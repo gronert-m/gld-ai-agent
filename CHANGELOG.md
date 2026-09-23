@@ -17,6 +17,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: The review loop, the simulator, and the card screen rulings
+
+**Commit:** this pull request; the hash is stamped in the next push.
+
+**What changed.** Three things, all from the owner's screen rulings of
+2026-09-23. First, the card screen: the code lines of a card always
+print in full, with no line cut. A long code-to-label table still
+shortens, but every unmapped code and every missing code always stays
+on the screen, and the count line says "all mapped" only when that is
+true of the hidden rows. The missing count now shows its share, for
+example `missing 2,101 (2.4%)`. The universe line names the variables
+a card depends on, with their card numbers. A card with an open
+checker flag shows a third approve key, `[a]pprove (this overrides
+the open flag)`, and that wording wins over the imputation wording.
+Color arrives at print time only: red for a contradiction or a stop,
+yellow for a judgment call, green for one line, the section summary.
+Second, the review loop (`review.py`): the person walks the cards
+with five keys (approve, spawn with a note, skip, undo, open the
+questionnaire page), every decision lands in the card file at once,
+a restart resumes from the files, and after a spawn the person
+approves from a short summary instead of a reprinted card. Third,
+the simulator (`simulate.py`): one free command that walks the whole
+block on an invented survey, with scripted model answers, the real
+engine, the real consents and gate, real Stata when the machine has
+one, and the real review loop at the end.
+
+**Why.** The screens hid exactly the rows a reviewer must see, the
+approvals had no workflow, and there was no way to try the block
+without paying for model calls. The owner reviewed a critique of the
+screens, accepted most of it, reversed the summary-versus-card point,
+and added the colors and the simulator.
+
+**What you will see.** The three note screens in section 7.1 of the
+design note carry the new lines, and the tests hold them equal to the
+note letter for letter. `python3 Codes/harmonization/simulate.py`
+walks the whole block in a scratch folder and ends in the live review
+loop. On a terminal, flags and unmapped codes are yellow, a Stata
+disagreement or a gate stop is red, and a finished section is green;
+piped output stays plain.
+
+---
+
 ## 2026-09-22: The section agent
 
 **Commit:** this pull request; the hash is stamped in the next push.

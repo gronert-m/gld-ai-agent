@@ -606,6 +606,48 @@ datasets the classification marked as lookups, crosswalks or
 aggregate tables, each with its key columns and its measured key
 status. Written by a free pass over prep-2's outputs.
 
+## The review loop and the simulator
+
+**Review loop.** The keyboard session over one survey's current
+cards (`review.py`). It shows each card, reads one key, and stamps
+the decision into the card file at once, through the card revision
+history. It works offline, makes no model call, and adds no billable
+step. Keys: `a` approve, `s` plus a note spawn, `k` skip, `u` undo
+one level, `p` open the cited questionnaire page.
+
+**Review order.** The order inside one section: flagged cards first,
+then cards with transforms, then clean cards. The loop announces it
+once per section.
+
+**Resume banner.** The one line a restarted review prints first, for
+example `demography 9 of 9 approved; labor at card 19 of 31 (18
+approved, 1 skipped)`. It comes only from the card files, so a killed
+session loses nothing.
+
+**Spawn seam.** The injected callable the review loop hands a card
+and a note to when the person presses `s`. The real variable agent
+can be wired in later; the simulator and the tests inject scripted
+fakes. The answer comes back as a summary the person approves from,
+and the note with its outcome lands in `review.history`.
+
+**Missing share.** The percentage next to the missing count in a
+card's NUMBERS block, one decimal: the missing rows over the rows
+with a value plus the missing rows.
+
+**Colorizer.** The one function (`card.colorize`) that adds color at
+print time only: red for a contradiction or a stoppage, yellow for a
+judgment call, green for the section-complete summary line alone.
+The rendered text and the goldens stay plain, and color appears only
+on a real terminal.
+
+**Simulator.** One command (`simulate.py`) that walks the block end
+to end for free: an invented demo survey in a scratch folder,
+scripted answers for every model step, the real engine, the real
+consents and gate, real Stata when present (else an in-process fake
+that says so), and the real review loop. Nothing is billed, nothing
+leaves the machine, and nothing writes outside the scratch folder.
+
+
 ## The variable agent
 
 **Variable agent.** One fresh, bounded model session per GLD variable

@@ -43,7 +43,7 @@ GOLDEN_AGE = """\
   LOGIC      gen age = B4_q5
              replace age = 98 if age > 98 & age != .
 
-  NUMBERS    n 596,686   missing 214   min 0  max 98   Stata agrees
+  NUMBERS    n 596,686   missing 214 (0.0%)   min 0  max 98   Stata agrees
 
   CHECKER    ok
 
@@ -65,7 +65,7 @@ GOLDEN_OCCUP = """\
 
   MAP        (300 codes; the 15 biggest shown; 285 more in the card file)
 
-  NUMBERS    n 227,802   missing 1,204   Stata agrees
+  NUMBERS    n 227,802   missing 1,204 (0.5%)   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
              unmatched: 3 codes, 412 rows -> missing   [listed in the card]
@@ -85,14 +85,14 @@ GOLDEN_WAGE = """\
              wage_band  D3    B5.3 q15 "Weekly wage bracket"      31
              (none)     -     components asked, not captured       -
 
-  UNIVERSE   employed wage workers
+  UNIVERSE   employed wage workers  (uses lstatus, card 33)
 
   LOGIC      gen wage = 60  if wage_band == 1    // bracket 20-100
              gen wage = ...
 
   MAP        12 brackets -> midpoints  [full table in the card file]
 
-  NUMBERS    n 84,310   missing 2,101   Stata agrees
+  NUMBERS    n 84,310   missing 2,101 (2.4%)   Stata agrees
              mean under lower bound 1,050 | midpoint 1,240 | upper 1,430
 
   TRANSFORM  imputation: bracket midpoint; top bracket = 1.5 x its
@@ -129,7 +129,7 @@ GOLDEN_MARITAL = """\
              2     currently married         2     Married          260,050
              9     not recorded              .     (missing)            214
 
-  NUMBERS    n 561,472   missing 214   Stata agrees
+  NUMBERS    n 561,472   missing 214 (0.0%)   Stata agrees
 
   CHECKER    ok
 
@@ -228,12 +228,129 @@ class TestGoldenScreens(unittest.TestCase):
         drawn = card_mod.render_card(card_mod.build_card(**parts), {},
                                      fx.MARITAL_PLACE)
         lines = drawn.split("\n")
-        self.assertIn(" " * 13 + "(3 more rows in the card file)", lines)
+        self.assertIn(" " * 13 + "(3 more rows in the card file, all mapped)",
+                      lines)
         self.assertTrue(any("answer 1 " in line for line in lines))
         self.assertFalse(any("answer 18" in line for line in lines),
                          "the smallest row stays in the card file")
         shown = [line for line in lines if "answer " in line]
         self.assertEqual(len(shown), 15)
+
+    def test_an_unmapped_row_survives_any_truncation(self):
+        """The exceptions are protected: with 30 mapped rows and one
+        small unmapped one, the unmapped row still shows, and the
+        count line does not claim "all mapped" falsely (the hidden
+        rows really are all mapped)."""
+        parts = fx.marital_parts()
+        parts["logic"]["response_map"] = [
+            {"raw": str(code), "raw_label": f"answer {code}",
+             "gld": code, "gld_label": f"category {code}"}
+            for code in range(1, 31)]
+        counts = {str(code): 1000 * (31 - code) for code in range(1, 31)}
+        counts["77"] = 3
+        parts["numbers"]["engine"]["by_category"] = counts
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.MARITAL_PLACE)
+        lines = drawn.split("\n")
+        held = next(line for line in lines if "?? unmapped" in line)
+        self.assertTrue(held.endswith("3"),
+                        "the smallest row shows because it is unmapped")
+        self.assertIn(" " * 13 + "(16 more rows in the card file, "
+                      "all mapped)", lines)
+
+    def test_a_missing_code_row_survives_any_truncation(self):
+        """A mapped row whose raw code is a missing token always
+        shows, however small its count."""
+        parts = fx.marital_parts()
+        parts["logic"]["response_map"] = [
+            {"raw": str(code), "raw_label": f"answer {code}",
+             "gld": code, "gld_label": f"category {code}"}
+            for code in range(1, 31)] + [
+            {"raw": "99", "raw_label": "not recorded", "gld": ".",
+             "gld_label": "(missing)"}]
+        counts = {str(code): 1000 * (31 - code) for code in range(1, 31)}
+        counts["99"] = 2
+        parts["numbers"]["engine"]["by_category"] = counts
+        parts["logic"]["missing_tokens"] = ["99"]
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.MARITAL_PLACE)
+        lines = drawn.split("\n")
+        self.assertTrue(any("not recorded" in line for line in lines),
+                        "the missing-code row shows")
+        self.assertIn(" " * 13 + "(16 more rows in the card file, "
+                      "all mapped)", lines)
+
+    def test_all_mapped_appears_only_when_true(self):
+        """Under the cap nothing is hidden, so no count line and no
+        "all mapped" claim prints at all."""
+        drawn = card_mod.render_card(fx.marital_card(), {},
+                                     fx.MARITAL_PLACE)
+        self.assertNotIn("all mapped", drawn)
+        self.assertNotIn("more rows in the card file", drawn)
+
+    def test_logic_is_never_truncated(self):
+        """A forty-line LOGIC block prints all forty lines (the
+        owner, 2026-09-23: no line truncation in LOGIC)."""
+        parts = fx.age_parts()
+        block = "\n".join(f"replace age = {n} if B4_q5 == {n}"
+                           for n in range(1, 41))
+        parts["logic"]["stata_block"] = block
+        parts["checker"] = {"verdict": "ok", "flags": []}
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.AGE_PLACE)
+        lines = drawn.split("\n")
+        shown = [line for line in lines if "replace age = " in line]
+        self.assertEqual(len(shown), 40)
+        self.assertIn(" " * 13 + "replace age = 40 if B4_q5 == 40", lines)
+
+    def test_numbers_shows_the_missing_share(self):
+        """One decimal, computed as missing over n plus missing."""
+        drawn = card_mod.render_card(fx.wage_card(), {}, fx.WAGE_PLACE)
+        self.assertIn("missing 2,101 (2.4%)", drawn)
+        parts = fx.age_parts()
+        parts["numbers"]["engine"].update(n=0, missing=0)
+        parts["checker"] = {"verdict": "ok", "flags": []}
+        empty = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.AGE_PLACE)
+        self.assertNotIn("%", empty.split("CHECKER")[0].split("NUMBERS")[1],
+                         "no share prints when n plus missing is zero")
+
+    def test_universe_names_dependencies_by_exception(self):
+        """A non-empty depends_on adds the tail with the card number
+        when the place maps one, and the bare name otherwise. An
+        empty depends_on adds nothing."""
+        drawn = card_mod.render_card(fx.wage_card(), {}, fx.WAGE_PLACE)
+        self.assertIn("  UNIVERSE   employed wage workers  "
+                      "(uses lstatus, card 33)", drawn.split("\n"))
+        place = {key: value for key, value in fx.WAGE_PLACE.items()
+                 if key != "cards"}
+        bare = card_mod.render_card(fx.wage_card(), {}, place)
+        self.assertIn("  UNIVERSE   employed wage workers  "
+                      "(uses lstatus)", bare.split("\n"))
+        plain = card_mod.render_card(fx.age_card(), {}, fx.AGE_PLACE)
+        self.assertIn("  UNIVERSE   all household members",
+                      plain.split("\n"))
+        self.assertNotIn("(uses", plain)
+
+    def test_the_flag_key_variant_and_its_precedence(self):
+        """A flag verdict renders the third key row; on a card with
+        both an imputation and an open flag, the flag wording wins."""
+        card = fx.marital_card()
+        card["checker"] = {"verdict": "flag", "flags": [
+            {"kind": "universe", "text": "an open objection"}]}
+        drawn = card_mod.render_card(card, {}, fx.MARITAL_PLACE)
+        self.assertTrue(drawn.endswith(card_mod.KEY_ROW_FLAG))
+        both = fx.wage_card()
+        both["checker"] = {"verdict": "flag", "flags": [
+            {"kind": "transform", "text": "an open objection"}]}
+        held = card_mod.render_card(both, {}, fx.WAGE_PLACE)
+        self.assertTrue(held.endswith(card_mod.KEY_ROW_FLAG))
+        self.assertNotIn(card_mod.KEY_ROW_IMPUTATION, held)
+
+    def test_the_flag_key_row_matches_the_note(self):
+        """The third variant, letter for letter against the note's
+        own snippet (block 6 of section 7.1)."""
+        self.assertEqual(note_blocks()[5], card_mod.KEY_ROW_FLAG)
 
     def test_report_by_exception(self):
         """An empty universe, a null benchmark and an empty transform

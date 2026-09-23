@@ -132,7 +132,7 @@ def wage_parts() -> dict:
                                   "// bracket 20-100\n"
                                   "gen wage = ..."),
                   "response_map": [], "missing_tokens": [],
-                  "depends_on": [], "feeds": [],
+                  "depends_on": ["lstatus"], "feeds": [],
                   "map_note": ("12 brackets -> midpoints  [full table in "
                                "the card file]")},
         "numbers": {"engine": {"n": 84310, "missing": 2101,
@@ -146,7 +146,8 @@ def wage_card() -> dict:
     return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **wage_parts())
 
 
-WAGE_PLACE = {"section": "labor", "n": 19, "of": 31, "card": 45}
+WAGE_PLACE = {"section": "labor", "n": 19, "of": 31, "card": 45,
+              "cards": {"lstatus": 33}}
 
 
 def marital_parts() -> dict:

@@ -351,14 +351,37 @@ Per section: "now running section 3: demography", the dataset legend
 fidelity run behind a typed yes, the section checker's flags, then the
 review loop.
 
-Review keys: [a]pprove, [s]pawn agent with a note, [k]skip.
-ANGELO DECIDES: the letters are fixed as a/s/k?
+Review keys (fixed, Angelo 2026-09-23): [a]pprove, [s]pawn agent
+with a note, [k]skip, plus [u]ndo (the last approval or skip of the
+session, one level) and [p] (open the cited questionnaire page of the
+card's first SOURCE row with the platform opener; on a failure the
+loop prints the path).
 
-* Approve stamps the card and hands the block to the template builder.
-* Spawn agent starts a fresh variable agent that receives the WHOLE
-  card plus the note; its answer overwrites mapping, logic and numbers;
-  review.history keeps every round.
-* Skip marks the dependents blocked, and the screen says which.
+* Approve stamps the card file immediately (review.state,
+  approved_by, approved_at, through the card revision machinery) and
+  hands the block to the template builder. The confirmation carries
+  both bearings: "approved -> template  (labor 1 of 31; survey 44 of
+  176)". The prompt carries the variable name ("empstat > ").
+* Spawn agent takes the rest of the line as the note and starts a
+  fresh variable agent that receives the WHOLE card plus the note;
+  its answer overwrites mapping, logic and numbers; review.history
+  keeps every round with the note and the outcome. The answer comes
+  back as a summary, not a reprinted card: the note, the changed
+  logic lines, the refreshed NUMBERS line, and "flag cleared" or the
+  remaining flags. The person approves from that summary (Angelo,
+  2026-09-23).
+* Skip stamps the card skipped and it returns at the end of its
+  section, where the loop offers the skipped cards once: "N skipped
+  (names): review them now? [y]es [n]o".
+
+Within a section the review order is: flagged cards first, then
+cards with transforms, then clean, and the section banner names the
+flagged variables ("section checker: 2 flags (empstat, wage)"). On a
+restart the loop prints the resume banner ("demography 9 of 9
+approved; labor at card 19 of 31 (18 approved, 1 skipped)") and opens
+the first pending card. The loop is offline, makes no model call and
+adds no billable step; its one model-shaped action, the spawn, goes
+through an injected seam. Implemented in review.py.
 
 Change agent on a later edit: it lists the approved dependents, the
 engine recomputes them, and the changed ones come back for
@@ -376,15 +399,32 @@ engine's numbers and the checker's flags. The screen renders it, the
 file keeps it, the approval is stamped into it. Files:
 Work/harmonization/cards/<variable>.json is the saved machine record.
 The renderer produces terminal text; automatic per-card Markdown export
-is not implemented. Review and template generation remain build 7.
+is not implemented. The review loop is implemented in review.py, and a
+free end-to-end walk of the block is implemented in simulate.py;
+template generation remains build 7.
 
 Rendering rules: WHAT, SOURCE (one data/question table), UNIVERSE,
 LOGIC, MAP, NUMBERS, TRANSFORM when needed, AGENT NOTES when present,
-CHECKER, then the key row. Use a blank line between blocks. Tables never
-wrap; long content truncates with a count and lives whole in the card
-file. The MAP table always
+CHECKER, then the key row. Use a blank line between blocks. Tables
+never wrap; a too-long table cell truncates, and the whole content
+lives in the card file. The LOGIC block always prints every line
+(Angelo, 2026-09-23: no line truncation in LOGIC). A MAP over the row
+cap truncates, but the truncation protects the exceptions: every
+"?? unmapped" row and every missing-code row always shows, the
+remaining slots go to the biggest mapped rows, and the count line
+says "all mapped" only when that is true of the hidden rows, as in
+"(270 more rows in the card file, all mapped)". The NUMBERS block
+shows the missing share next to the missing count, one decimal,
+computed as missing over n plus missing. The UNIVERSE line names
+logic.depends_on by exception: a non-empty list adds
+"  (uses lstatus, card 33)", with the card number when the
+dependency's card exists and the bare name otherwise. The MAP table
 shows every observed raw code (an unmapped one renders as "??
-unmapped" in yellow), the dataset legend is per section.
+unmapped" in yellow), the dataset legend is per section. Color is
+print-time only, one function (colorize): red for a contradiction or
+a stoppage, yellow for a judgment call, green for the
+section-complete summary line alone; the renderer's text and the
+goldens stay plain (Angelo, 2026-09-23).
 
 Core schema (shared by every case):
 
@@ -468,7 +508,7 @@ A plain variable, empty transform list, checker ok:
   LOGIC      gen age = B4_q5
              replace age = 98 if age > 98 & age != .
 
-  NUMBERS    n 596,686   missing 214   min 0  max 98   Stata agrees
+  NUMBERS    n 596,686   missing 214 (0.0%)   min 0  max 98   Stata agrees
 
   CHECKER    ok
 
@@ -492,7 +532,7 @@ A lookup, the TRANSFORM block above the key row:
 
   MAP        (300 codes; the 15 biggest shown; 285 more in the card file)
 
-  NUMBERS    n 227,802   missing 1,204   Stata agrees
+  NUMBERS    n 227,802   missing 1,204 (0.5%)   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
              unmatched: 3 codes, 412 rows -> missing   [listed in the card]
@@ -514,14 +554,14 @@ An imputation on a provided-only source, the changed approve key:
              wage_band  D3    B5.3 q15 "Weekly wage bracket"      31
              (none)     -     components asked, not captured       -
 
-  UNIVERSE   employed wage workers
+  UNIVERSE   employed wage workers  (uses lstatus, card 33)
 
   LOGIC      gen wage = 60  if wage_band == 1    // bracket 20-100
              gen wage = ...
 
   MAP        12 brackets -> midpoints  [full table in the card file]
 
-  NUMBERS    n 84,310   missing 2,101   Stata agrees
+  NUMBERS    n 84,310   missing 2,101 (2.4%)   Stata agrees
              mean under lower bound 1,050 | midpoint 1,240 | upper 1,430
 
   TRANSFORM  imputation: bracket midpoint; top bracket = 1.5 x its
@@ -560,6 +600,15 @@ suggestion on the next line, as in:
 ```
   CHECKER    FLAG (universe): 3,120 persons aged 0-9 are married
              suggestion: add the age >= 10 universe, as 1994 did
+```
+
+A checker verdict of flag changes the approve key to the third
+variant. When the imputation wording also applies, the flag wording
+wins, because an unresolved objection outranks a stated assumption
+(Angelo, 2026-09-23):
+
+```
+  [a]pprove (this overrides the open flag)   [s]pawn   [k]skip
 ```
 
 One SOURCE row is one pairing claim: "this variable answers this

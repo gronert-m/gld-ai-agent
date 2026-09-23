@@ -13,7 +13,8 @@ block order, one blank line between blocks, the fixed table columns,
 and the key row. Rendering is report-by-exception: an empty universe
 row, a null benchmark and an empty transform list print nothing.
 
-Two renderer facts the approved screens pin down:
+The renderer facts the approved screens pin down (with the owner's
+2026-09-23 rulings):
 
 * The blocks run WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS,
   TRANSFORM, CHECKER, then the key row. The TRANSFORM block prints
@@ -21,8 +22,28 @@ Two renderer facts the approved screens pin down:
   and the key row, as the approved lookup screen shows.
 * The imputation sentence of the TRANSFORM block wraps as prose; the
   lookup lines carry file names and never wrap, and tables never wrap
-  either. Too-long table cells truncate, and a MAP over MAP_MAX_ROWS
-  rows truncates to the biggest rows plus a count line.
+  either. Too-long table cells truncate.
+* The LOGIC block always prints every line. The owner rejected logic
+  truncation on 2026-09-23.
+* A MAP over MAP_MAX_ROWS rows truncates, but the truncation protects
+  the exceptions: every "?? unmapped" row and every missing-code row
+  always shows. The remaining slots go to the biggest mapped rows,
+  and the count line says "all mapped" only when that is true of the
+  hidden rows.
+* The NUMBERS block shows the missing share next to the missing
+  count, one decimal, computed as missing over n plus missing.
+* The UNIVERSE line names logic.depends_on by exception, with the
+  dependency's card number when ``place["cards"]`` carries one.
+* Three approve-key rows exist: plain, imputation, and open flag.
+  When a card has both an imputation and an open flag, the flag
+  wording wins, because an unresolved objection outranks a stated
+  assumption.
+
+``colorize`` styles a rendered text at print time only. The renderer
+stays pure text and the goldens stay plain. ANSI codes are emitted
+only for a real terminal, and Windows terminals get VT processing
+enabled first, in the pattern of Codes/readiness's ui module (plain
+everywhere styling cannot be proven safe, and GLD_PLAIN forces plain).
 
 No model call and no file write happens in this module.
 """
@@ -65,6 +86,8 @@ NOT_ASKED = "(not asked: NSO-derived)"
 KEY_ROW = "  [a]pprove     [s]pawn agent with a note     [k]skip"
 KEY_ROW_IMPUTATION = ("  [a]pprove (this accepts the stated assumption)"
                       "   [s]pawn   [k]skip")
+KEY_ROW_FLAG = ("  [a]pprove (this overrides the open flag)"
+                "   [s]pawn   [k]skip")
 
 # A template marker line inside a stata_block, like *<_age_> or
 # *</_age_>. The screen skips it; the card file keeps it.
@@ -391,7 +414,9 @@ def _logic_lines(card: dict) -> list[str]:
 def _map_rows(card: dict) -> list[dict]:
     """The MAP rows: the response map joined with the engine's counts,
     plus one '?? unmapped' row per observed raw code the map does not
-    handle."""
+    handle. Each row says whether it is an exception: an unmapped row,
+    or a missing-code row (the raw code is a missing token, the source
+    counted it as a missing code, or its gld value is the dot)."""
     logic = card.get("logic") or {}
     numbers = card.get("numbers") or {}
     source = numbers.get("source_counts") or {}
@@ -401,22 +426,29 @@ def _map_rows(card: dict) -> list[dict]:
         # Old cards remain readable, but fidelity refuses their ambiguous
         # statistics contract until they have been recomputed.
         counts = (numbers.get("engine") or {}).get("by_category") or {}
+    missing_raws = {str(token) for token in logic.get("missing_tokens") or []}
+    missing_raws |= {str(raw) for raw in (source.get("missing_codes")
+                                          or {})}
     rows = []
     seen = set()
     for entry in logic.get("response_map") or []:
         raw = str(entry.get("raw"))
         seen.add(raw)
+        gld = entry.get("gld")
         rows.append({"raw": raw,
                      "raw_label": str(entry.get("raw_label") or ""),
-                     "gld": entry.get("gld"),
+                     "gld": gld,
                      "gld_label": str(entry.get("gld_label") or ""),
                      "rows": int(counts.get(raw, 0)),
-                     "unmapped": False})
+                     "unmapped": False,
+                     "exception": raw in missing_raws or gld is None
+                     or str(gld) == "."})
     for raw, count in counts.items():
         if str(raw) in seen:
             continue
         rows.append({"raw": str(raw), "raw_label": "", "gld": None,
-                     "gld_label": "", "rows": int(count), "unmapped": True})
+                     "gld_label": "", "rows": int(count), "unmapped": True,
+                     "exception": True})
     return rows
 
 
@@ -450,20 +482,67 @@ def _map_lines(card: dict) -> list[str] | None:
     lines = ["raw   raw label            ->   gld   gld label          rows",
              "---   ------------------        ---   --------------  -------"]
     if len(rows) > MAP_MAX_ROWS:
-        rest = len(rows) - MAP_MAX_ROWS
-        rows = sorted(rows, key=lambda r: -r["rows"])[:MAP_MAX_ROWS]
-        lines += [_map_row_line(row) for row in rows]
-        lines.append(f"({rest} more rows in the card file)")
+        # The truncation protects the exceptions (the owner, 2026-09-23):
+        # every unmapped row and every missing-code row always shows.
+        # The remaining slots go to the biggest mapped rows. The count
+        # line proves the absence of hidden exceptions.
+        protected = [row for row in rows if row["exception"]]
+        mapped = sorted((row for row in rows if not row["exception"]),
+                        key=lambda r: -r["rows"])
+        slots = max(0, MAP_MAX_ROWS - len(protected))
+        shown = protected + mapped[:slots]
+        hidden = mapped[slots:]
+        shown = sorted(shown, key=lambda r: -r["rows"])
+        lines += [_map_row_line(row) for row in shown]
+        tail = ", all mapped" if all(not row["exception"]
+                                     for row in hidden) else ""
+        lines.append(f"({len(hidden)} more rows in the card file{tail})")
     else:
         lines += [_map_row_line(row) for row in rows]
     return lines
+
+
+def _missing_share(engine: dict) -> str:
+    """The missing share, one decimal, missing over n plus missing.
+    The rows with a value and the missing rows together are the
+    denominator. A card without countable numbers shows no share."""
+    n = engine.get("n", 0)
+    missing = engine.get("missing", 0)
+    for value in (n, missing):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return ""
+    total = n + missing
+    if total <= 0:
+        return ""
+    return f" ({missing / total * 100:.1f}%)"
+
+
+def _universe_line(card: dict, place: dict) -> str:
+    """The UNIVERSE content: the universe sentence, and the
+    dependencies by exception. A non-empty logic.depends_on adds
+    "  (uses lstatus, card 33)", with the card number when
+    ``place["cards"]`` maps the dependency to one, and the bare name
+    otherwise. An empty depends_on adds nothing."""
+    logic = card.get("logic") or {}
+    universe = str(logic.get("universe") or "")
+    depends = [str(name) for name in logic.get("depends_on") or []]
+    if not depends:
+        return universe
+    numbers = (place or {}).get("cards") or {}
+    said = []
+    for name in depends:
+        number = numbers.get(name)
+        said.append(f"{name}, card {number}" if number is not None else name)
+    tail = "(uses " + "; ".join(said) + ")"
+    return universe + "  " + tail if universe else tail
 
 
 def _numbers_lines(card: dict) -> list[str]:
     numbers = card.get("numbers") or {}
     engine = numbers.get("engine") or {}
     parts = [f"n {_num(engine.get('n', 0))}",
-             f"missing {_num(engine.get('missing', 0))}"]
+             f"missing {_num(engine.get('missing', 0))}"
+             + _missing_share(engine)]
     if engine.get("min") is not None or engine.get("max") is not None:
         parts.append(f"min {_num(engine.get('min'))}  "
                      f"max {_num(engine.get('max'))}")
@@ -552,7 +631,7 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     blocks: list[tuple[str, list[str] | None]] = []
     blocks.append(("WHAT", [str(card.get("definition") or "")]))
     blocks.append(("SOURCE", _source_lines(card, legend)))
-    universe = str((card.get("logic") or {}).get("universe") or "")
+    universe = _universe_line(card, place)
     blocks.append(("UNIVERSE", [universe] if universe else None))
     logic_lines = _logic_lines(card)
     blocks.append(("LOGIC", logic_lines or None))
@@ -573,5 +652,94 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     lines.append("")
     imputed = any(t.get("type") == "imputation"
                   for t in card.get("transforms") or [])
-    lines.append(KEY_ROW_IMPUTATION if imputed else KEY_ROW)
+    flagged = (card.get("checker") or {}).get("verdict") == "flag"
+    # When both variants apply, the flag wording wins, because an
+    # unresolved objection outranks a stated assumption (the owner,
+    # 2026-09-23).
+    if flagged:
+        lines.append(KEY_ROW_FLAG)
+    elif imputed:
+        lines.append(KEY_ROW_IMPUTATION)
+    else:
+        lines.append(KEY_ROW)
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# the colorizer (print time only; the renderer and the goldens stay plain)
+# ---------------------------------------------------------------------------
+
+# The scheme the owner delegated on 2026-09-23. RED marks a
+# contradiction or a stoppage. YELLOW marks a judgment call. GREEN
+# marks exactly one thing, the section-complete summary line.
+_ANSI_RED = "\x1b[31m"
+_ANSI_YELLOW = "\x1b[33m"
+_ANSI_GREEN = "\x1b[32m"
+_ANSI_RESET = "\x1b[0m"
+
+_RED_MARKS = ("Stata differs", "RED:", "agent_failed")
+_YELLOW_MARKS = ("FLAG (", "?? unmapped", "doubtful")
+_GREEN_LINE = re.compile(r"^\s*section \S+ complete:")
+_SKIPPED_COUNT = re.compile(r"\b([1-9][0-9,]*) skipped\b")
+
+
+def _vt_ready(stream: Any) -> bool:
+    """True when the stream is a terminal that renders ANSI codes.
+
+    This mirrors the plain-mode triggers of Codes/readiness's ui
+    module: piped output, GLD_PLAIN and a missing terminal all stay
+    plain. On Windows, VT processing is enabled first, the way rich
+    does for that ui module; when enabling fails, the text stays
+    plain rather than printing raw escapes into PowerShell.
+    """
+    import os  # noqa: PLC0415
+
+    if os.environ.get("GLD_PLAIN", "").strip():
+        return False
+    try:
+        if not stream.isatty():
+            return False
+    except Exception:
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes  # noqa: PLC0415
+
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        # 0x0004 is ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+        return bool(kernel.SetConsoleMode(handle, mode.value | 0x0004))
+    except Exception:
+        return False
+
+
+def _colorize_line(line: str) -> str:
+    if _GREEN_LINE.match(line):
+        return _ANSI_GREEN + line + _ANSI_RESET
+    if any(mark in line for mark in _RED_MARKS):
+        return _ANSI_RED + line + _ANSI_RESET
+    if any(mark in line for mark in _YELLOW_MARKS):
+        return _ANSI_YELLOW + line + _ANSI_RESET
+    return _SKIPPED_COUNT.sub(_ANSI_YELLOW + r"\1 skipped" + _ANSI_RESET,
+                              line)
+
+
+def colorize(text: str, stream: Any = None) -> str:
+    """The rendered text with print-time colors, or unchanged.
+
+    RED: a contradiction or a stoppage ("Stata differs", the gate's
+    "RED:", "agent_failed"). YELLOW: a judgment call ("FLAG (",
+    "?? unmapped", "doubtful", and a nonzero skipped count in a
+    summary). GREEN: only the section-complete summary line. Nothing
+    else is colored. ANSI codes are emitted only when ``stream`` (the
+    default is sys.stdout) is a terminal that renders them.
+    """
+    if stream is None:
+        stream = sys.stdout
+    if not _vt_ready(stream):
+        return text
+    return "\n".join(_colorize_line(line) for line in text.split("\n"))
