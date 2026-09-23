@@ -37,6 +37,7 @@ where provided and each component carry {"variable", "dataset",
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,11 +77,20 @@ The rules:
 4. Say what you are unsure about in flag_reasons. An honest doubt is
    cheap; a wrong confident answer costs a review round.
 
-The tools and their caps: read_question(number) and read_page(number)
-pull one question entry or one questionnaire page, at most 3 calls
-together. search_variables, read_manual, read_csd and run_stats are
-counts-and-text tools with the caps their descriptions name. Every
-pull lands in the log.
+The callable tools are submit_classification(facts), try_block(stata_block),
+crosstab(a, b, stata_block?), read_question(id), read_page(page),
+search_variables(query), read_manual(query), and submit_coding(answer).
+The tool schemas define their exact arguments. Questionnaire retrieval is
+capped at 3 calls; coding trials, comparisons and searches have their own
+reported caps. Every pull lands in the log.
+
+Execute against the approved assembled dataset. Candidate dataset/variable
+identities describe provenance; execution_variable gives the exact column
+to use after assembly. Never guess a join-renamed column or switch to a raw
+month/subsample. Approved upstream coding has already been materialized.
+Candidates marked execution_role crosswalk describe reference-table columns;
+their counts describe the lookup table, not the survey population. Read them
+through an approved merge before using their columns in coding.
 """
 
 # The first half of block 6.
@@ -183,15 +193,46 @@ def _profiles():
     return python_profiles
 
 
+class ProfileCache:
+    """One full profile per stable input fingerprint within a brief/run."""
+    def __init__(self):
+        self._datasets = {}
+
+    def seed(self, path, frame, meta, fingerprint):
+        key = (str(Path(path).resolve()), fingerprint)
+        if key not in self._datasets:
+            rows = _profiles()._profile_frame(frame, meta, Path(path), Path(path).name)
+            self._datasets[key] = (frame, meta, {str(row["variable"]): row for row in rows})
+        return key
+
+    def read(self, path):
+        from execution_context import file_fingerprint
+        path = Path(path)
+        stamp = (str(path.resolve()), path.stat().st_size, path.stat().st_mtime_ns)
+        held = getattr(self, "_stat_keys", {}).get(stamp)
+        if held is not None:
+            return held
+        fingerprint = file_fingerprint(path)["sha256"]
+        key = (str(path.resolve()), fingerprint)
+        if key not in self._datasets:
+            frame, meta = _profiles().read_dta(path)
+            if file_fingerprint(path)["sha256"] != fingerprint:
+                raise ValueError("dataset changed while its response profile was built")
+            self.seed(path, frame, meta, fingerprint)
+        if not hasattr(self, "_stat_keys"):
+            self._stat_keys = {}
+        self._stat_keys[stamp] = key
+        return key
+
+
 def response_card_entry(dta_path: Path, dataset: str,
-                        variable: str) -> dict[str, Any]:
-    """One variable's response card: categories, counts and value
-    labels, from the profile. The observed values of a string-coded
-    variable stay in the data; the card carries only their count."""
+                        variable: str, *, cache: ProfileCache | None = None,
+                        cache_key=None) -> dict[str, Any]:
+    """A metadata/aggregate card, retrieved from a cached dataset profile."""
     pp = _profiles()
-    frame, meta = pp.read_dta(dta_path)
-    rows = pp._profile_frame(frame, meta, dta_path, dataset)
-    by_name = {str(row["variable"]): row for row in rows}
+    cache = cache if cache is not None else ProfileCache()
+    key = cache_key if cache_key is not None else cache.read(dta_path)
+    frame, meta, by_name = cache._datasets[key]
     if variable not in by_name:
         raise ValueError(f"the response card names the variable {variable}, "
                          f"which is not in {dataset}")
@@ -246,15 +287,10 @@ def _upstream_states(cards_dir: Path | str | None) -> list[dict]:
     folder = Path(cards_dir)
     if not folder.is_dir():
         return states
-    for path in sorted(folder.glob("*.json")):
-        try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(saved, dict):
-            continue
+    import revisions
+    for saved in revisions.load_current(folder):
         states.append({
-            "variable": saved.get("variable") or path.stem,
+            "variable": saved.get("variable"),
             "case": saved.get("case"),
             "display_case": saved.get("display_case"),
             "state": (saved.get("review") or {}).get("state"),
@@ -290,7 +326,17 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         raise ValueError(f"the brief for {variable} needs the candidates "
                          f"entry for {variable}, and the candidates file "
                          "carries none")
-    entry = entries[variable]
+    entry = deepcopy(entries[variable])
+    execution = paths.get("execution_context")
+    profile_cache = paths.get("profile_cache") or ProfileCache()
+    cache_key = None
+    if execution is not None:
+        execution.assert_unchanged()
+        context = deepcopy(context)
+        context["execution"] = {key: deepcopy(execution.receipt[key])
+                                for key in ("dataset", "input_revision", "row_key", "rows")}
+        profile_frame, profile_meta = execution.reader.profile_inputs()
+        cache_key = profile_cache.seed(execution.assembly_path, profile_frame, profile_meta, execution.receipt["input_revision"])
 
     # The evidence pack. The cited questions come from the index; a
     # cited question the index does not hold is a real fault.
@@ -318,10 +364,24 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         name = str(row.get("variable") or "")
         if not dataset or not name:
             continue
-        file_name = str(legend.get(dataset, dataset))
-        dta = Path(paths.get("data_dir") or "") / file_name
-        dta = _need_file(variable, dta, f"the dataset {file_name}")
-        response_card.append(response_card_entry(dta, dataset, name))
+        if execution is not None:
+            execution_name = execution.resolve(dataset, name, legend)
+            execution_dataset, profile_path = execution.profile_source(dataset, legend)
+            row["execution_variable"] = execution_name
+            row["execution_dataset"] = execution_dataset
+            row["execution_role"] = "crosswalk" if execution_dataset != execution.dataset else "assembled"
+            row["source_dataset"] = str(legend.get(dataset, dataset))
+            response = response_card_entry(profile_path, dataset, execution_name,
+                                          cache=profile_cache, cache_key=cache_key if execution_dataset == execution.dataset else None)
+            response.update(variable=name, execution_variable=execution_name,
+                            execution_dataset=execution_dataset, execution_role=row["execution_role"],
+                            source_dataset=row["source_dataset"])
+            response_card.append(response)
+        else:
+            file_name = str(legend.get(dataset, dataset))
+            dta = Path(paths.get("data_dir") or "") / file_name
+            dta = _need_file(variable, dta, f"the dataset {file_name}")
+            response_card.append(response_card_entry(dta, dataset, name, cache=profile_cache))
 
     brief = {
         "variable": variable,
@@ -353,6 +413,9 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         ],
     }
 
+    if execution is not None:
+        execution.assert_unchanged()
+        brief["execution_input"] = deepcopy(execution.receipt)
     out_path = brief_path(paths, variable)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(_durable(json.dumps(brief, indent=2, default=str)),

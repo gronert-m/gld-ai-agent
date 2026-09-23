@@ -8,12 +8,13 @@ enforce.
 
 ## Where the work lives
 
-- Branch `harmonization-prep-2` (pushed) holds everything finished.
-- Branch `feat/question-index` is the working branch for the block;
-  it fast-forwards into harmonization-prep-2 after each step.
-- Worktrees on this Mac: `~/Downloads/gld-prep2` (harmonization-prep-2)
-  and `~/Downloads/gld-harmz-qindex` (feat/question-index). The code
-  is `Codes/harmonization`.
+- Target branch: `harmonization-prep-2`. Main is not the target.
+- Builds 1 to 5 originally came from `feat/question-index`.
+- Integration corrections are developed on `fix/harmonization-integration`
+  in `~/Downloads/gld-harmonization-fixes`, for a pull request into
+  `harmonization-prep-2`. The base checkout is `~/Downloads/gld-prep2`.
+- Product code is `Codes/harmonization`; shared request limits also touch
+  the existing readiness chat transport.
 - The laptop pulls harmonization-prep-2 in GitHub Desktop; a watcher
   may commit to it, so fetch and merge before every push.
 
@@ -25,11 +26,11 @@ behind skip-if-absent guards. PYTHONDONTWRITEBYTECODE=1 and
 -p no:cacheprovider. Simplified Technical English, no em-dashes, no
 Co-Authored-By line, one CHANGELOG entry per step with the commit hash
 stamped, GLOSSARY terms defined, never commit .pyc. After the check
-passes: commit on feat/question-index, stamp the hash, push, merge
-(fast-forward) into harmonization-prep-2, run the harmonization tests
-there, push. The known suite failure is
-test_runs_with_no_question_and_caps_at_zero; everything else must
-pass.
+passes: commit on a separate topic branch, push it, and open a pull
+request into harmonization-prep-2. Keep unrelated laptop changes intact.
+Do not merge into main. Record the actual test results in the pull
+request; old build specifications mention a historical test failure,
+which is not a standing exemption for a new failure.
 
 ## The steps
 
@@ -49,13 +50,15 @@ pass.
    high and is true to if, gen stores single precision, round breaks
    ties up), proved equal to real Stata by agreement tests. Plus
    stats, crosstab, sensitivity, universe_counts, run_coding and
-   card_numbers. 59 tests.
+   card_numbers. Integration tests also check the actual card-to-fidelity
+   handoff, not independently reconstructed statistics.
 4. DONE (65a5450): fidelity.py. Per section, the cards' blocks run in
    guarded batch Stata against the assembled dataset, upstream blocks
    first in dependency order; markers carry the statistics back; code
    compares number for number and stamps numbers.stata_agrees, with
    the diffs on a false. Saves nothing; the lint refuses any save.
-   35 tests, ten against real Stata. NEXT IS STEP 5.
+   Integration tests cover real Stata where installed, including recodes,
+   digit-coded strings, extended missing values, weights and imputation.
 5. DONE: variable_agent.py, spec in build_specs/step5. Two stages
    (classify from verified facts, then code through the engine), the
    enumeration boundary in code (a tool lists values only for coded
@@ -63,31 +66,67 @@ pass.
    every outcome a saved card with the path of attempts. The laptop
    trial of one real variable is Angelo's:
    python3 Codes/harmonization/variable_agent.py <survey> <variable>
-   --gld-schema <folder> --candidates <file>. NEXT IS STEP 6, the
-   section agent (it must produce the candidates file the brief and
-   this CLI still take by hand).
-6. The section agent: the checker-supervisor. Opening view = the FULL
+   --gld-schema <folder> --candidates <file>. It now requires a current,
+   completed approved assembly and a versioned questionnaire index.
+   NEXT IS STEP 6, after integration corrections are reviewed: the
+   section agent must produce the candidates file still supplied by hand.
+6. PLANNED: The section agent: the checker-supervisor. Opening view = the FULL
    variable inventory (the model chooses candidates; no word list
    selects, Angelo's standing rule). Produces the candidates file;
    after the variable agents, audits with counts-only tools and
    flags. Also the critical variables gate (design note section 6):
    weight and lstatus, red flag, confirm, draft-email agent or waive.
-7. The review loop and the template builder: render cards one at a
+7. PLANNED: The review loop and the template builder: render cards one at a
    time, keys [a]pprove / [s]pawn agent with a note / [k]skip,
    approvals stamped into cards, approved blocks assembled into the
    GLD template do-file (template_locals conventions from prep-2).
    Works offline from the card files.
-8. The change agent: the dependency graph (the GLD Schema folder's
+8. PLANNED: The change agent: the dependency graph (the GLD Schema folder's
    derived_from fields, one filling pass pending), recompute
    dependents through the engine, re-approval flow.
-9. Ground truth: run Demography on a survey GLD already harmonized
+9. PLANNED: Ground truth: run Demography on a survey GLD already harmonized
    and compare with the published do-file and data.
+
+## Integration corrections to builds 1 to 5
+
+- `execution_context.py` binds the approved assembly, its unique row key,
+  source-column mappings, approved crosswalks and upstream cards. The
+  variable CLI no longer executes whichever raw file appears first in
+  its candidates. Fidelity checks the same current input revisions.
+- `numbers.engine` version 2 contains output statistics: numeric/string
+  type, row and missing counts, missing-code splits, numeric summaries,
+  and optional weighted summaries. `numbers.source_counts` feeds MAP.
+  Legacy cards can be read, but their ambiguous statistics must be
+  recomputed before fidelity.
+- `evidence.py` recomputes final-block comparison and transform duties.
+  `imputation_bounds.py` checks declared ranges against printed metadata.
+  Warnings remain in `agent_flags`; a new card's checker says `not_run`.
+  The original coding answer and computed evidence remain in provenance.
+- `revisions.py` preserves earlier cards and approvals while publishing
+  an explicit current attempt. A running or failed retry retires the old
+  result for consumers. Fidelity cannot revive that retired result.
+- `questionnaire_pages.py` returns actual PDF page bytes, including
+  continuation pages. The encoder fingerprints its PDF, prompt, schema
+  and version; `--replace-index` archives stale indexes. Successful
+  batches checkpoint before another batch starts.
+- The shared chat transport enforces each session's request limit and
+  deadline before every HTTP request. Hidden SDK retries are disabled
+  for bounded sessions; failed sends count and completed sessions stop.
+- The supported merge subset requires explicit `keep(master match)`.
+  No silent Python reinterpretation of a bare Stata merge remains.
+
+These changes do not implement section orchestration, human approval
+collection, template generation or change propagation. The existing
+workflow files in `build_specs/` are historical build recipes; the
+current contracts above and design note section 11 supersede their
+original interfaces. The corrected specifications retain that context.
 
 ## Pending small passes (no model, any time)
 
-- Fill the 149 empty derivation graphs and the 114 boilerplate
-  construction notes in "Environment Prepping/GLD Schema" (build
-  order: DEM first).
+- Review the 149 empty derivation graphs and 114 boilerplate construction
+  notes recorded at the initial inventory of "Environment Prepping/GLD
+  Schema" (DEM first). Direct variables may legitimately have no
+  dependencies; do not invent them merely to fill an empty field.
 - Replace the encoder's invented token-estimate constants with
   measured numbers after the first real run.
 
@@ -102,8 +141,9 @@ pass.
 
 ## Standing constraints (do not relax)
 
-Survey data values never go to a model; metadata and disclosed
-aggregates only. The World Bank gateway is the only model route.
+Survey data rows never go to a model; metadata, questionnaire pages,
+and disclosed aggregates only. Coded category enumeration follows the
+explicit boundary described in step 5. The World Bank gateway is the only model route.
 Billable steps ask a typed yes and Angelo launches real runs himself.
 Merges, appends and data edits happen only in Stata in prep-2's
 assembly; in the harmonization engine, Python computes numbers in

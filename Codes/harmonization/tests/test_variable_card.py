@@ -68,7 +68,7 @@ GOLDEN_OCCUP = """\
   NUMBERS    n 227,802   missing 1,204   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
-             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
+             unmatched: 3 codes, 412 rows -> missing
 
   CHECKER    ok
 
@@ -256,6 +256,7 @@ class TestGoldenScreens(unittest.TestCase):
     def test_legend_maps_a_dataset_to_its_handle(self):
         parts = fx.age_parts()
         parts["mapping"]["sources"][0]["dataset"] = "persons.dta"
+        parts["checker"] = {"verdict": "ok", "flags": []}
         drawn = card_mod.render_card(card_mod.build_card(**parts),
                                      {"persons.dta": "D1"}, fx.AGE_PLACE)
         self.assertEqual(drawn, GOLDEN_AGE)
@@ -456,6 +457,18 @@ class TestBuildCard(unittest.TestCase):
         before = copy.deepcopy(card)
         card_mod.check_card(card)
         self.assertEqual(card, before)
+
+    def test_unchecked_card_retains_agent_warnings_without_claiming_review(self):
+        warning = {"about": "reference period",
+                   "reason": "Questionnaire says monthly; raw label says weekly."}
+        card = card_mod.build_card(**fx.age_parts(), agent_flags=[warning])
+        self.assertEqual({"verdict": "not_run", "flags": []}, card["checker"])
+        self.assertEqual([warning], card["agent_flags"])
+        drawn = card_mod.render_card(card, {}, fx.AGE_PLACE)
+        self.assertIn("AGENT NOTES", drawn)
+        self.assertIn(warning["reason"], drawn)
+        self.assertIn("Review has not run", drawn)
+        self.assertNotIn("CHECKER    ok", drawn)
 
 
 if __name__ == "__main__":

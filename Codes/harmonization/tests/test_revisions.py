@@ -1,0 +1,67 @@
+"""A retry cannot leave an earlier approval current, even after a crash."""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import revisions
+
+
+def card(state="approved", block="gen coded = raw"):
+    return {"variable": "coded", "logic": {"stata_block": block}, "review": {"state": state}}
+
+
+def test_failed_retry_preserves_approval_but_retires_current(tmp_path):
+    cards = tmp_path / "cards"
+    first = revisions.begin(cards, "coded", {"sha": "old"})
+    revisions.succeed(cards, first, card())
+    second = revisions.begin(cards, "coded", {"sha": "new"})
+    assert revisions.load_current(cards) == []
+    revisions.fail(cards, second, card("agent_failed"))
+    assert revisions.load_current(cards) == []
+    assert revisions.current_status(cards, "coded")["status"] == "failed"
+    previous = json.loads((tmp_path / "revisions/coded" / first["attempt_id"] / "card.json").read_text())
+    assert previous["review"]["state"] == "approved"
+    with pytest.raises(ValueError, match="retired"):
+        revisions.save_current(card(), cards)
+
+
+def test_older_attempt_cannot_publish_over_newer_attempt(tmp_path):
+    first = revisions.begin(tmp_path / "cards", "coded")
+    second = revisions.begin(tmp_path / "cards", "coded")
+    with pytest.raises(ValueError, match="superseded"):
+        revisions.succeed(tmp_path / "cards", first, card())
+    revisions.succeed(tmp_path / "cards", second, card("pending_review"))
+    assert revisions.load_current(tmp_path / "cards")[0]["review"]["state"] == "pending_review"
+
+
+def test_review_update_has_history_and_tampering_refuses(tmp_path):
+    cards = tmp_path / "cards"
+    attempt = revisions.begin(cards, "coded", {"assembly": "same"})
+    revisions.succeed(cards, attempt, card("pending_review"))
+    revisions.save_current(card(), cards)
+    assert revisions.load_current(cards) == [card()]
+    assert revisions.current_status(cards, "coded")["input_revision"] == {"assembly": "same"}
+    with pytest.raises(ValueError, match="changed variable logic"):
+        revisions.save_current(card(block="gen coded = 9"), cards)
+    (cards / "coded.json").write_text(json.dumps(card(block="gen coded = 9")))
+    with pytest.raises(ValueError, match="outside its revision"):
+        revisions.load_current(cards)
+
+
+def test_legacy_later_failure_does_not_reactivate_old_card(tmp_path):
+    cards = tmp_path / "cards"
+    failed = tmp_path / "failed"
+    cards.mkdir(); failed.mkdir()
+    (cards / "coded.json").write_text(json.dumps(card()))
+    (failed / "coded.json").write_text(json.dumps(card("agent_failed")))
+    os.utime(cards / "coded.json", (10, 10))
+    os.utime(failed / "coded.json", (20, 20))
+    assert revisions.load_current(cards) == []
+    attempt = revisions.begin(cards, "coded")
+    revisions.succeed(cards, attempt, card("pending_review"))
+    assert revisions.load_current(cards) == [card("pending_review")]

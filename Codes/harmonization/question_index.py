@@ -33,9 +33,12 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import hashlib
 import io
 import json
+import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -61,6 +64,7 @@ KIND_PAGES = "pages"
 MODE = "page_pdf"
 
 SCHEMA_VERSION = 1
+ENCODER_VERSION = 2
 HARMONIZATION_DIRNAME = "harmonization"
 ENCODE_DIRNAME = "encode"
 INDEX_NAME = "question_index.json"
@@ -129,6 +133,21 @@ def load_prompt() -> str:
 
 def load_schema() -> dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def source_fingerprint(document: Path | str) -> dict[str, Any]:
+    """The exact source and encoding contract that a saved index describes."""
+    digest = hashlib.sha256()
+    with Path(document).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {
+        "document_sha256": digest.hexdigest(),
+        "schema_sha256": hashlib.sha256(SCHEMA_PATH.read_bytes()).hexdigest(),
+        "prompt_sha256": hashlib.sha256(
+            (SYSTEM_SENTENCE + "\n" + load_prompt()).encode("utf-8")).hexdigest(),
+        "encoder_version": ENCODER_VERSION,
+    }
 
 
 ANSWER_SCHEMA = load_schema()
@@ -495,8 +514,19 @@ def load_index(path: Path) -> dict[str, Any] | None:
 def write_index(index: dict[str, Any], path: Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_durable(json.dumps(index, indent=2, default=str)),
-                    encoding="utf-8")
+    # A killed process must leave either the previous checkpoint or the new
+    # checkpoint, never a truncated JSON file that would repay earlier pages.
+    descriptor, name = tempfile.mkstemp(prefix=".question-index-", suffix=".tmp",
+                                       dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(_durable(json.dumps(index, indent=2, default=str)))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
 
 
 def write_receipt(path: Path, record: dict[str, Any]) -> None:
@@ -540,13 +570,42 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
 
     out_dir = Path(out_dir)
     receipts_path = out_dir / ENCODE_DIRNAME / RECEIPTS_NAME
+    fingerprint = source_fingerprint(document)
+    if prior is not None and prior.get("source_fingerprint") != fingerprint:
+        raise ValueError("the questionnaire index is stale; explicitly replace it before encoding")
     reader = PdfReader(str(document))
 
-    prior_entries = list((prior or {}).get("entries") or [])
+    prior_entries = list((prior or {}).get("source_entries")
+                         or (prior or {}).get("entries") or [])
     languages: list[str | None] = [(prior or {}).get("language")]
     new_entries: list[dict[str, Any]] = []
     read: list[int] = []
     sentence = ""
+
+    def checkpoint():
+        unread = [page for page in pages if page not in set(read)]
+        combined = prior_entries + new_entries
+        kept, duplicates = drop_duplicate_ids(combined)
+        entries, merges = stitch(kept)
+        question_pages = {entry["id"]: [int(entry["page"])] for entry in kept}
+        for target, continuation in merges:
+            question_pages[target] = sorted(set(question_pages[target])
+                                            | set(question_pages.pop(continuation)))
+        index = {
+            "survey": survey_id, "document": _durable(str(document)),
+            "source_fingerprint": fingerprint,
+            "language": header_language(languages), "pages": total,
+            "encoded_on": _now(), "schema": SCHEMA_VERSION,
+            "entries": [canonical_entry(entry) for entry in entries],
+            "source_entries": [canonical_entry(entry) for entry in combined],
+            "question_pages": question_pages,
+            "unread_pages": unread,
+            "doubtful": sum(1 for entry in entries if not entry.get("sure")),
+        }
+        write_index(index, out_dir / INDEX_NAME)
+        return index, duplicates
+
+    checkpoint()
 
     for call_number, batch in enumerate(batches(pages, per_call), 1):
         parts = page_parts(reader, batch)
@@ -556,6 +615,7 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
             "call": call_number,
             "pages_sent": list(batch),
             "mode": MODE,
+            "source_fingerprint": fingerprint,
             "request_bytes": sum(part["bytes"] for part in parts),
         }
         try:
@@ -587,12 +647,9 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
         languages.append(obj["language"])
         new_entries.extend(obj["entries"])
         read.extend(batch)
+        checkpoint()
 
-    seen = set(read)
-    unread = [page for page in pages if page not in seen]
-
-    combined = prior_entries + new_entries
-    kept, duplicates = drop_duplicate_ids(combined)
+    index, duplicates = checkpoint()
     for first, second in duplicates:
         write_receipt(receipts_path, {
             "when": _now(),
@@ -600,30 +657,16 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
             "kept_page": first.get("page"),
             "dropped_page": second.get("page"),
         })
-    entries, _merges = stitch(kept)
-    doubtful = sum(1 for entry in entries if not entry.get("sure"))
-
-    index = {
-        "survey": survey_id,
-        "document": _durable(str(document)),
-        "language": header_language(languages),
-        "pages": total,
-        "encoded_on": _now(),
-        "schema": SCHEMA_VERSION,
-        "entries": [canonical_entry(entry) for entry in entries],
-        "unread_pages": unread,
-        "doubtful": doubtful,
-    }
     index_path = out_dir / INDEX_NAME
-    write_index(index, index_path)
+    unread = index["unread_pages"]
 
     return {
         "status": "encoded" if not unread else "stopped",
         "sentence": sentence,
         "pages_read": total - len(unread),
         "pages": total,
-        "entries": len(entries),
-        "doubtful": doubtful,
+        "entries": len(index["entries"]),
+        "doubtful": index["doubtful"],
         "unread_pages": unread,
         "index_path": index_path,
     }
@@ -771,7 +814,8 @@ def _summary(survey_id: str, result: dict[str, Any]) -> str:
 
 def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
              encode_flag: bool | None = None, adapter: Any = None,
-             ask=None, per_call: int = PAGES_PER_CALL) -> dict[str, Any]:
+             ask=None, per_call: int = PAGES_PER_CALL,
+             replace_index: bool = False) -> dict[str, Any]:
     """The whole step for one survey. Returns what happened.
 
     ``encode_flag`` carries the command line: None asks the person for
@@ -784,16 +828,6 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     out_dir = harmonization_folder(survey)
     index_path = out_dir / INDEX_NAME
     prior = load_index(index_path)
-
-    if prior is not None and not prior.get("unread_pages"):
-        entries = len(prior.get("entries") or [])
-        summary = _durable(
-            f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
-            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
-            f"{index_path}. Nothing was sent. Delete the file to encode "
-            "again.")
-        return {"status": "already_encoded", "summary": summary,
-                "index_path": index_path}
 
     if encode_flag is False:
         return {"status": "refused",
@@ -839,12 +873,31 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
             f"{document.name} is not a PDF. This step splits a PDF with "
             "pypdf and sends its pages; convert the document first. "
             "No model call was made.")}
-    if prior is not None and prior.get("document") and \
-            Path(str(prior["document"])).name != document.name:
-        return {"status": "needs_document", "sentence": (
-            "the saved partial index is for "
-            f"{Path(str(prior['document'])).name}, not {document.name}. "
-            "Finish or delete it first. No model call was made.")}
+    fingerprint = source_fingerprint(document)
+    if prior is not None and prior.get("source_fingerprint") != fingerprint \
+            and not replace_index:
+        return {"status": "stale_index", "index_path": index_path,
+                "sentence": (
+                    "The saved questionnaire index does not match the PDF, "
+                    "encoder prompt, or schema. Run with --replace-index "
+                    "to archive it and encode the current document. "
+                    "No model call was made.")}
+    if prior is not None and not prior.get("unread_pages") and not replace_index:
+        if prior.get("document") != _durable(str(document)):
+            # A moved but byte-identical PDF is still the same source. Keep
+            # later page retrieval pointed at the verified, available copy.
+            prior["document"] = _durable(str(document))
+            write_index(prior, index_path)
+        entries = len(prior.get("entries") or [])
+        summary = _durable(
+            f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
+            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
+            f"{index_path}. The PDF and encoding contract match. Nothing was sent.")
+        return {"status": "already_encoded", "summary": summary,
+                "index_path": index_path}
+    replaced = prior if replace_index else None
+    if replace_index:
+        prior = None
 
     total = page_count(document)
     pages = [int(page) for page in (prior or {}).get("unread_pages") or []]
@@ -866,6 +919,11 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
 
     if adapter is None:
         adapter = build_adapter()
+    if replaced is not None:
+        content = json.dumps(replaced, sort_keys=True, default=str).encode("utf-8")
+        old_id = hashlib.sha256(content).hexdigest()[:16]
+        write_index(replaced, out_dir / ENCODE_DIRNAME / "history"
+                    / f"question-index-{old_id}.json")
     result = encode(survey_id, document, out_dir, adapter, pages=pages,
                     total=total, prior=prior, per_call=per_call)
     result["consent"] = lines
@@ -882,6 +940,8 @@ def main() -> None:
     parser.add_argument("--document", type=Path, default=None,
                         help="the questionnaire PDF; without it, the "
                              "candidates doc-review filed are offered")
+    parser.add_argument("--replace-index", action="store_true",
+                        help="archive the saved index and encode the current PDF again")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--encode", dest="encode", action="store_true",
                        default=None,
@@ -901,12 +961,12 @@ def main() -> None:
             sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     result = run_step(args.survey_dir, document=args.document,
-                      encode_flag=args.encode)
+                      encode_flag=args.encode, replace_index=args.replace_index)
     if result.get("summary"):
         print(result["summary"])
     if result.get("sentence"):
         print(result["sentence"])
-    if result.get("status") in ("stopped", "bad_document", "needs_document"):
+    if result.get("status") in ("stopped", "bad_document", "needs_document", "stale_index"):
         sys.exit(1)
 
 

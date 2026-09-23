@@ -1,8 +1,14 @@
 # The harmonization block: design note
 
-Status: draft for Angelo, 2026-09-21. Nothing here is built. The open
-decisions are marked "ANGELO DECIDES". Every number in an example is
-invented.
+Status: design and implementation record, updated 2026-09-22. Builds
+1 to 5 exist: questionnaire encoding, schemas and briefs, the Python
+execution engine, Stata fidelity, and one-variable agent sessions.
+The integration corrections below bind them to the same approved input
+and measured evidence. The section supervisor, interactive approvals,
+template assembly, downstream change workflow, and survey ground-truth
+run remain planned builds 6 to 9. This is not a complete harmonization
+pipeline. Open decisions are marked "ANGELO DECIDES". Every number in
+an illustrative screen is invented; tests compute their own results.
 
 ## 1. What the block is
 
@@ -29,8 +35,8 @@ Four principles:
 
 1. The screen and the review loop (PowerShell, approve / spawn agent /
    skip, typed consents).
-2. Knowledge retrieval (question index, link table, exemplars,
-   response cards).
+2. Knowledge retrieval (question index, model-selected candidates,
+   response cards, and original questionnaire pages).
 3. Output structuring (the agent schemas, the variable card, the
    template builder).
 4. Agent orchestration (variable agents in parallel, the section agent
@@ -45,9 +51,10 @@ Four principles:
 9. The model access layer (inherited from prep-2: gateway runner,
    token refresh, chain recovery, retries).
 
-Features 5, 7 and 8 need no model. Feature 2 needs one only for
-scanned pages and unlinked leftovers. Build the free parts first: they
-are also the riskiest.
+Features 5, 7 and 8 compute their results locally. Feature 2 uses a
+model for every questionnaire page and, when build 6 exists, to choose
+candidates from the whole inventory. Tests use fake model responses;
+real questionnaire reading and variable reasoning remain billable.
 
 ## 3. The agents
 
@@ -72,7 +79,7 @@ the hard ones.
 
 ## 4. The question index (questionnaire extraction)
 
-Built once per survey, then frozen and reused.
+Built once per source version, then reused while its fingerprint matches.
 
 THE MODEL READS EVERY QUESTIONNAIRE (Angelo's decisions, 2026-09-21:
 most questionnaires are a mess, so code never parses one; and no
@@ -82,7 +89,8 @@ text layer of a boxed form scrambles the reading order, and the forms
 are boxes with weird, inconsistent layouts. One mode, 3 to 5 pages per
 call, same prompt and entry schema for every page.
 Code does the bookkeeping: splitting, batching, stitching entries
-across page breaks, and the skim render. The encoding never reads the
+across page breaks, and saving the JSON index. There is no separate
+human transcript; the questionnaire remains the human source. The encoding never reads the
 data (Angelo, 2026-09-21): linking variables to questions happens
 later, by the section agent's judgment over the inventory and the
 list together. The doc check proves the gateway accepts document
@@ -97,7 +105,7 @@ Entry schema:
  "options": [{"code": "1", "label": "...", "goto": "B4_q7"}],
  "universe": "all household members",
  "goto": null,
- "source": "scanned_page_model", "sure": true,
+ "source": "page_model", "sure": true,
  "continues_from": null}
 ```
 
@@ -121,42 +129,46 @@ ICLS sequence for lstatus, as encoded fact. Skip arrows are what scans
 mangle most, so goto fields carry the sure mechanism and doubtful
 skips sort to the top of the skim.
 
-Safeguards: every entry keeps its page number (the receipt), and
-Angelo skims the rendered index for ten minutes before any coding
-starts.
+Safeguards: every entry keeps its original page and all continuation
+pages. The index records hashes of the PDF bytes, prompt and schema,
+plus the encoder version. Both complete reuse and partial resume check
+that identity. A mismatch refuses reuse; --replace-index archives the
+old index and starts a separately consented encoding. Each successful
+batch checkpoints atomically, so a stopped process does not lose all
+completed batches. Angelo still checks sample entries against the PDF;
+a stored human skim approval gate belongs to the planned review flow.
 
 ## 5. Retrieval
 
 Lookup-first. No vector database, no embeddings: one questionnaire of
 about 200 questions with a built-in ID system does not need them.
 
-Build-time artifacts: the question index; the link table (question
-codes in variable names, prep-2's label-proposal links, word overlap,
-each link with its evidence and a sure mark); the exemplar table (the
-same variable's block cut from an adjacent-year GLD do-file); the
-response cards (categories, counts, value labels, from the profile).
+Retrieval artifacts are the question index, the full variable inventory,
+the candidates file with reasons and question citations, and response
+cards with counts and labels. Adjacent-year exemplars and CSD slices are
+deferred. Word overlap must not shortlist variables before the model
+sees the inventory.
 
 THE MODEL CHOOSES THE VARIABLE CANDIDATES, as in the key agent
-(Angelo's rule: no word list selects). The section agent's opening
-view lists every variable of the section's datasets, metadata only,
-and in one pass it names, per GLD variable, the provided candidate,
-the component candidates, or "nothing here", each with a reason. Code
-supplies EVIDENCE (the prior-year mapping, the question links) and
-VERIFIES groundings (a quoted label must match the real label), and it
-never filters what the model may consider. The variable agent inherits
-the candidates and may overrule them through its pull tools, grounded
-by quote.
+(Angelo's rule: no word list selects). The planned section agent sees
+the full inventory and proposes provided variables, components, or
+"nothing here". Code verifies names, citations and source-column
+mappings; it does not make a semantic selection. Build 6 will write
+that candidates file. The current one-variable CLI still requires a
+candidates file supplied by the caller. The variable agent can overrule
+it through bounded searches of the full inventory.
 
-Run time: a linked variable's brief is a dictionary lookup, zero
-tokens. An unlinked variable gets one bounded model step over 5 to 10
-shortlisted candidates. A variable agent can pull more through two
-tools, read_question(number) and read_page(number), capped at 2 or 3
-calls.
-
-A brief holds: the GLD definition, the question entry, the ONE source
-page image, the response card, the exemplar, the allowed upstream
-variables, the output schema. Roughly 2,500 tokens. The full
-questionnaire never enters a variable agent's context.
+Building the brief is local lookup, with no model call. The brief holds
+the GLD definition, cited question entries, references to all source
+pages for a split question, response profiles, approved upstream
+variables, and the schemas. Profiles are shared within the build rather
+than rebuilt for every candidate from the same input. The variable agent
+receives English question text and can call read_question(id) or
+read_page(page), subject to the session's retrieval cap. read_page sends
+the original one-page PDF bytes through the gateway document interface;
+it does not substitute the extracted question entries for the page.
+A missing or changed source PDF is an explicit retrieval failure.
+The full questionnaire is not sent in the opening brief.
 
 ### 5.1 The prompt anatomy (what an agent is sent)
 
@@ -173,15 +185,15 @@ cache, the schema last:
    currency, the dataset legend.
 4. THE CANDIDATES (~300): the section agent's reading, marked as an
    opinion the variable agent may overrule.
-5. THE EVIDENCE PACK (~1,000-2,500): the question entry; the page
-   image when the questionnaire is scanned (per-survey policy from the
-   index's source field); the response card; the allowed upstream
-   variables. (Angelo dropped the adjacent-year exemplar and the CSD
-   slice, 2026-09-21. Carry-forward later fills the exemplar slot with
-   OUR OWN approved cards from the prior round.)
+5. THE EVIDENCE PACK (~1,000-2,500): the question entry; original
+   PDF page references, including continuation pages; the response
+   card; the allowed upstream variables. Angelo dropped adjacent-year
+   exemplars and CSD slices on 2026-09-21. A later carry-forward feature
+   may use our own approved cards from an earlier round.
 6. THE TASK AND THE SCHEMAS (~400): the classification facts object,
-   then the coding answer; the tool list (read_question, read_page,
-   search_variables, read_manual, read_csd, run_stats).
+   then the coding answer; the actual tools are submit_classification,
+   try_block, crosstab, read_question, read_page, search_variables,
+   read_manual, and submit_coding.
 
 The section agent's prompt swaps blocks 4 and 5 for the FULL variable
 inventory of the section's datasets plus the section's question-index
@@ -189,10 +201,11 @@ slice, paid once and cached across its turns. The spawned agent's
 prompt is blocks 1 to 3, then the whole card, the person's note
 verbatim, and the round history.
 
-NOT in any prompt: the raw data, the full questionnaire, other
-variables' cards, the whole manual, the section chat's history. Each
-is reachable through a capped pull tool, and every pull lands in the
-log, which teaches us what the briefs are missing.
+The opening prompt excludes raw data rows, the full questionnaire,
+unrelated cards, the whole manual, and section chat history. Capped
+tools retrieve specific question entries, original pages, inventory
+metadata and the target manual page. They do not provide raw data rows.
+Approved upstream card summaries are part of the evidence pack.
 
 Retrieval sources, where the blocks come from: (1) the question index
 with its page images; (2) the variable inventory; (3) GLD knowledge:
@@ -208,12 +221,18 @@ later). Validation is internal-only for now: the engine's statistics,
 the schema pages' consistency checks, the cross-variable checks, and
 the person at review.
 
-Triangulation for bad scans: the questionnaire entry, the data's own
-value labels, and the prior-year do-file. When the three agree, scan
-quality barely matters; when they disagree, the disagreement is what
-the agent must reason about and the card must show.
+For uncertain extraction, compare the encoded entry, the original PDF
+page, and the data's own value labels. Agreement is supporting evidence,
+not proof that transcription is correct. Disagreement remains visible
+on the card. No prior-year do-file is included in this build.
 
 ## 6. The interface
+
+This section describes the planned section/review workflow. The current
+entry points run questionnaire encoding, one variable, or a fidelity
+check. They do not yet run a whole section and collect human approvals.
+The one-variable CLI validates the completed assembly and current
+questionnaire index before opening its model session.
 
 Gate 1: prep complete (assembled.dta, plan complete). Gate 2: build
 the question index (billable, one time, consent names the pages and
@@ -275,12 +294,15 @@ one run at the end (cheaper, approvals rest on mirror numbers).
 One card per variable. Code builds it from the agent's answer, the
 engine's numbers and the checker's flags. The screen renders it, the
 file keeps it, the approval is stamped into it. Files:
-Work/harmonization/cards/<variable>.json plus a rendered .md.
+Work/harmonization/cards/<variable>.json is the saved machine record.
+The renderer produces terminal text; automatic per-card Markdown export
+is not implemented. Review and template generation remain build 7.
 
-Rendering rules: eight fixed blocks (WHAT, DATA/QUESTION as one SOURCE
-table, UNIVERSE, LOGIC, MAP, NUMBERS, CHECKER, and the key row), a
-blank line between blocks, tables never wrap, long content truncates
-with a count and lives whole in the card file, the MAP table always
+Rendering rules: WHAT, SOURCE (one data/question table), UNIVERSE,
+LOGIC, MAP, NUMBERS, TRANSFORM when needed, AGENT NOTES when present,
+CHECKER, then the key row. Use a blank line between blocks. Tables never
+wrap; long content truncates with a count and lives whole in the card
+file. The MAP table always
 shows every observed raw code (an unmapped one renders as "??
 unmapped" in yellow), the dataset legend is per section.
 
@@ -310,15 +332,38 @@ Core schema (shared by every case):
     "missing_tokens": [], "depends_on": [], "feeds": []
   },
   "numbers": {
-    "engine": {"n": 0, "missing": 0, "by_category": {}},
+    "engine": {"statistics_version": 2, "kind": "numeric",
+               "scope": "all_assembled_rows", "rows": 0,
+               "n": 0, "missing": 0, "by_category": {},
+               "missing_codes": {}, "min": null, "max": null, "mean": null},
+    "source_counts": null,
     "stata_agrees": null,
     "prior_year": null, "benchmark": null
   },
-  "checker": {"verdict": "ok", "flags": []},
-  "review": {"state": "pending", "history": [],
+  "agent_flags": [],
+  "checker": {"verdict": "not_run", "flags": []},
+  "review": {"state": "pending_review", "history": [],
              "approved_by": null, "approved_at": null}
 }
 ```
+
+The MAP table joins response_map to numbers.source_counts, which counts
+raw source responses. numbers.engine describes only the harmonized output:
+its measured numeric/string type, counts, missing-code split and numeric
+summaries. Optional weighted summaries identify the weight and positive,
+nonmissing weighted rows; n and missing remain unweighted row counts.
+The scope is all assembled rows, not an inferred filter from the textual
+universe sentence. Old cards remain readable, but fidelity requires
+recomputed version-2 statistics instead of guessing their meaning.
+
+Agent doubts are retained in agent_flags and shown as AGENT NOTES.
+checker.verdict defaults to not_run. A successful schema or statistics
+check is not a section supervisor review. provenance keeps the submitted
+answer, measured evidence, final block hash and input revision.
+
+The screens below illustrate cards whose checker has already returned
+ok. Newly generated cards say "Review has not run". The example code is
+abbreviated; executable crosswalk merges require keep(master match).
 
 ### 7.1 The approved renderings (the ground truth for the screen)
 
@@ -370,7 +415,7 @@ A lookup, the TRANSFORM block above the key row:
   NUMBERS    n 227,802   missing 1,204   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
-             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
+             unmatched: 3 codes, 412 rows -> missing
 
   CHECKER    ok
 
@@ -465,21 +510,27 @@ union over the card's case and every transform entry. Transform duties
 are unconditional, whatever the source:
 
 * arithmetic owes the formula, one line.
-* lookup owes the crosswalk file name (the checker verifies it exists)
-  and the unmatched codes, counted and listed.
+* lookup owes the crosswalk file name, a matching approved inventory
+  entry and executed join, and locally measured unmatched-key counts.
+  Its missing/nonmissing output disposition must also be measured.
 * imputation owes the one-sentence assumption, the sensitivity (the
   statistic under lower bound, midpoint and upper bound), the explicit
   top-bracket rule with its share, and the approve prompt changes to
   "approve (this accepts the stated assumption)". Every imputation
-  record also lands in one survey-level assumptions register.
+  record stays on the card. When imputation creates an intermediate
+  helper, its sensitivity names that helper and says it is measured
+  before later transforms; final-target statistics remain separate.
+  A survey-level assumptions register belongs to the planned
+  section/review workflow.
 
 Guard rails, because two fields can disagree where one could not:
 
 * VALID_PAIRS rejects the impossible cards: case D, F or H with a
   non-empty transform list.
-* A free code cross-check: a Stata block that contains a crosswalk
-  merge or a midpoint constant while transforms is empty fails the
-  card before review.
+* A free code cross-check requires a lookup transform for an executed
+  crosswalk merge. A response interval mapped to its known midpoint
+  requires a disclosed imputation. Source bounds and measured output
+  are checked independently of the model's stated transform type.
 * The classifier prompt asks the two questions in order, and the agent
   must quote the raw variable or question that grounds the source
   answer.
@@ -569,8 +620,8 @@ the data.* No rebuild is possible.
   [], "choice": "provided", "why": "components not captured; the GLD
   definition cannot be applied"}.
 * checker duty: the card says plainly that the definition is the
-  NSO's; the external benchmark (ILOSTAT) is the only check and was
-  compared. This is a weaker harmonization, and the card looks weaker.
+  NSO's and a component rebuild was unavailable. External ILOSTAT/WDI
+  comparisons are deferred and must not be claimed as completed.
 
 **C. Components only.** No ready variable; built from several
 questions. Example: lstatus from seven activity questions.
@@ -662,30 +713,64 @@ is not a transform; it is the source case B.
 * Internal: universe checks, exhaustive maps, cross-variable
   consistency (the employed have an industry; hsize matches the
   roster).
-* External: ILOSTAT and WDI rates for labor and education, cached once
-  per survey, with a tolerance band. ANGELO DECIDES: the band.
+* External, deferred: ILOSTAT and WDI rates for labor and education,
+  with a tolerance band. No benchmark fetcher runs in the current build.
+  ANGELO DECIDES: the band.
 * Ground truth: run the block on a survey GLD already harmonized
   (IND_1999_EUS itself qualifies) and compare variable by variable
   against the published do-file and data. This is the regression
   benchmark for every prompt change.
 
-## 11. Build order
+## 11. Build order and current integration contract
 
-1. gld_variables.yaml for Demography, the questionnaire parser, the
-   question index and the cross-check. No model except tier 3 pages.
-2. The brief builder and the schemas (card, agent output, index entry).
-3. The Python mirror engine and the statistics.
-4. The Stata fidelity run (reuse prep-2's guard and markers).
-5. The variable agent session with a scripted fake.
-6. The section agent session with a scripted fake.
-7. The review loop and the template builder.
-8. The change agent's graph.
-9. The benchmark fetchers with cache and consent.
-10. The ground-truth evaluation.
+The build plan beside this note is the status record:
 
-Steps 1 to 4 first, Demography only: they contain the two risky bets
-(the questionnaire parse, the Python-Stata fidelity) and cost no
-model calls to prove.
+1. Questionnaire encoder: every page goes to a model as a PDF.
+2. Schemas, card renderer, brief builder and free metadata passes.
+3. Python interpreter of the Stata subset and local statistics.
+4. Stata fidelity against the same input and code.
+5. One-variable model session with scripted fake coverage.
+6. Planned: section supervisor and candidate selection from the full inventory.
+7. Planned: interactive approval flow and GLD template builder.
+8. Planned: dependency updates, downstream recomputation and re-approval.
+9. Planned: whole-survey ground-truth evaluation.
+
+The integration corrections to builds 1 to 5 enforce these contracts:
+
+* Execution uses the completed, approved assembly and its final row key.
+  The assembly receipt records its file hash, approved plan, source-column
+  lineage, crosswalks and approved upstream cards. Raw respondent files
+  provide attribution metadata; the first candidate cannot select a
+  smaller execution dataset. Python materializes approved upstream blocks
+  in dependency order. Fidelity verifies the same assembly and revisions.
+* Coding preserves input and upstream columns and the row set. A supported
+  crosswalk merge must spell keep(master match), so the unchanged block
+  has the same behavior in Python and Stata.
+* Final submission reruns the final block and recomputes B1/twins
+  comparisons, lookup counts and imputation sensitivity locally. Earlier
+  trial comparisons cannot certify changed code. Imputation bounds must
+  match clear source value labels or linked questionnaire options; unclear
+  wording needs clarified evidence. Numeric receipts identify the final
+  code and input; model prose stays separate from measurements.
+* Each variable has an explicit current attempt under
+  Work/harmonization/revisions/<variable>/current.json. Starting a retry
+  retires its former current result. A failed retry cannot expose the old
+  card as a successful current result. Prior cards and approvals remain
+  in history; fidelity and review updates also preserve earlier revisions.
+* PDF retrieval sends actual document bytes. Index reuse/resume checks
+  document, schema and prompt hashes plus encoder version. Replacement
+  archives the old index, and each successful batch writes a checkpoint.
+* Request and deadline limits apply before each model HTTP request,
+  including failed attempts and transport recovery. Bounded sessions
+  disable hidden SDK retries, set the request timeout from remaining
+  time, and stop further requests when the variable session ends.
+  Accounting belongs to the session, so parallel agents do not share a
+  process-global request allowance.
+
+Tests use fake model adapters and, where installed, real Stata. Passing
+synthetic tests does not establish questionnaire transcription quality
+or prove a whole-survey harmonization. Those require the owner trial and
+build 9. External benchmark fetchers remain deferred.
 
 ## 12. Open decisions (ANGELO DECIDES)
 
@@ -698,5 +783,5 @@ model calls to prove.
    dup_seq).
 6. Whether the provided-versus-rebuilt default (rebuilt wins) holds for
    every case B variable.
-7. The default imputation rule for case J when no GLD precedent
+7. The default imputation transform rule when no GLD precedent
    exists (midpoint? lower bound?), and the default top-bracket rule.

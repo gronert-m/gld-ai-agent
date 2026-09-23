@@ -52,6 +52,7 @@ of the question-index encoder. The calls are BILLABLE.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import sys
@@ -70,6 +71,7 @@ import brief as brief_mod  # noqa: E402
 import card as card_mod  # noqa: E402
 import classification  # noqa: E402
 import engine  # noqa: E402
+import evidence  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
 CODING_SCHEMA_PATH = HERE / "schemas" / "coding-answer.schema.json"
@@ -140,6 +142,22 @@ The rules of this session:
    the not_asked or absent facts of submit_classification. Never invent
    a mapping. A case D or F card codes gen <variable> = . with the
    searched evidence, and that is a correct answer.
+5. For B1 name comparison.provided, rebuilt_from, choice and why. If
+   choosing the provided result, also name a separate rebuilt column
+   created by the final block. Code recomputes agreement on that final
+   block; a previous crosstab never certifies a changed block.
+6. For bracket imputation declare detail.source, brackets (code to
+   [lower, upper or null]), point (lower, midpoint, or upper), and an
+   explicit top_factor. Optional output names an intermediate column.
+   Bounds must match the source value labels or the linked questionnaire
+   options, and an intermediate output must feed the final variable.
+   Code verifies the chosen values and computes all three means and
+   the top-bracket share. Never invent those statistics. Crosswalk
+   merges require keep(master match) and an approved inventory entry.
+7. Code and classification facts use execution_variable names from the
+   approved assembly. Mapping citations keep the original dataset and
+   variable names; code validates their execution aliases. Preserve all
+   input and approved upstream columns; use new helper columns instead.
 """
 
 
@@ -270,8 +288,8 @@ TOOL_SCHEMAS = [
     {
         "name": "read_page",
         "description": (
-            "The question entries of one questionnaire page, with the "
-            "one-page PDF reference. Shares a cap of "
+            "The original questionnaire page as a one-page PDF, with its "
+            "question entries. Shares a cap of "
             f"{MAX_QUESTION_PULLS} calls with read_question."),
         "input_schema": {
             "type": "object",
@@ -356,6 +374,7 @@ class VariableSession:
                  question_index: dict | None = None,
                  crosswalks: list[str] | None = None,
                  using: Any = None,
+                 execution_context: Any = None,
                  clock=time.monotonic,
                  max_try_blocks: int = MAX_TRY_BLOCKS,
                  max_crosstabs: int = MAX_CROSSTABS,
@@ -364,13 +383,24 @@ class VariableSession:
                  max_manual_reads: int = MAX_MANUAL_READS,
                  max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
                  ) -> None:
-        """``dataset`` is the file the block runs on; the default is the
-        dataset of the first candidate row. ``question_index`` is the
+        """Production sessions execute through the approved execution context.
+
+        Low-level callers without a bound brief may supply ``dataset``;
+        their legacy default is the first candidate. ``question_index`` is the
         survey's whole index; the default is the brief's cited slice.
         ``crosswalks`` is the merge allow-list, and ``using`` resolves a
         merge path; both pass through to the engine."""
+        if execution_context is None and brief.get('execution_input'):
+            raise ValueError('an approved assembly brief requires its execution context')
         self.brief = brief
         self.reader = reader
+        self.execution_context = execution_context
+        self.input_revision = (execution_context.receipt if execution_context is not None
+                               else brief.get("execution_input") or {})
+        if execution_context is not None:
+            dataset = execution_context.dataset
+            crosswalks = execution_context.crosswalks
+            using = execution_context.using
         self.blocks = {str(block.get("name")): block
                        for block in brief.get("blocks") or []}
         self.variable = str(brief.get("variable") or "")
@@ -417,6 +447,17 @@ class VariableSession:
                                             "variable": str(name),
                                             "label": str(label or "")})
                 self.inventory_labels.setdefault(str(name), str(label or ""))
+
+        if execution_context is not None:
+            # Facts and code name materialized columns. Raw names are source
+            # citations only and must resolve through the approved lineage.
+            self.inventory_labels = dict(reader.columns(self.dataset))
+            for row in self.inventory_rows:
+                try:
+                    row["execution_variable"] = execution_context.resolve(
+                        row["dataset"], row["variable"], self.legend)
+                except ValueError:
+                    row["execution_variable"] = None
 
         # The caps and the spend bookkeeping.
         self.caps = {"try_block": int(max_try_blocks),
@@ -624,6 +665,8 @@ class VariableSession:
     # -- stage two: the iteration loop --------------------------------------
 
     def _run_block(self, block: str) -> dict[str, Any]:
+        if self.execution_context is not None:
+            self.execution_context.assert_unchanged()
         using = self.using
         if using is None:
             def using(name: str):
@@ -733,12 +776,8 @@ class VariableSession:
             number = int(page)
         except (TypeError, ValueError):
             return f"{page!r} is not a page number."
-        entries = [entry for entry in self._entries()
-                   if entry.get("page") == number]
-        document = self.index.get("document") \
-            if isinstance(self.index, dict) else None
-        return json.dumps({"document": document, "page": number,
-                           "entries": entries}, default=str)
+        from questionnaire_pages import page_result
+        return page_result(self.index, number)
 
     def search_variables(self, words: Any) -> str:
         note = self._capped("search_variables", "search_variables")
@@ -822,6 +861,12 @@ class VariableSession:
                                "classification expected "
                                f"{expected or 'none'}.")
 
+        submitted_answer = copy.deepcopy(answer)
+        answer = copy.deepcopy(answer)
+        try:
+            self._ground_mapping(answer)
+        except ValueError as exc:
+            return self._fault("code", str(exc))
         block = str((answer.get("logic") or {}).get("stata_block") or "")
         run = self._run_block(block)
         lines = self._count_lines(block)
@@ -836,19 +881,37 @@ class VariableSession:
                          f"{self.variable}", lines)
             return self._fault("code", "the block does not create the "
                                        f"variable {self.variable}.")
+        changed_inputs = set(run["columns_changed"]) & set(self.reader.frame(self.dataset).columns)
+        if changed_inputs:
+            return self._fault("code", "variable coding must preserve input and upstream columns; "
+                               "create helpers instead of replacing " + ", ".join(sorted(changed_inputs)))
         self.last_columns = run["columns"]
         self.last_labels = run["labels"]
         frame = self._measure_frame()
         fault = self._mapping_fault(answer, frame)
         if fault:
             return self._fault("code", fault)
-        numbers = engine.card_numbers(answer, frame,
-                                      labels=run["labels"])
-
-        if self.case == "B1":
-            fault = self._comparison_fault(answer)
-            if fault:
-                return self._fault("code", fault)
+        source_frame = self.reader.frame(self.dataset)
+        try:
+            self._require_disclosed_imputation(answer)
+            using = self.using or self.reader.frame
+            questions = {q['id']: q for q in self.index.get('entries', [])}
+            options = {}
+            for source in answer['mapping']['sources']:
+                name = source.get('execution_variable') or source.get('variable')
+                question = questions.get((source.get('question') or {}).get('id'), {})
+                options.setdefault(name, []).extend(question.get('options', []))
+            answer, measured = evidence.measure(
+                answer, self.case, frame, source_frame,
+                self.classification["facts"], using=using,
+                inventory=self.crosswalks,
+                labels=self.reader.value_labels(self.dataset) or {},
+                question_options=options)
+            numbers = engine.card_numbers(answer, frame,
+                                          labels=run["labels"],
+                                          source_frame=source_frame)
+        except (ValueError, engine.Refusal) as exc:
+            return self._fault("code", str(exc))
 
         try:
             card = card_mod.build_card(
@@ -860,6 +923,7 @@ class VariableSession:
                 case_evidence=answer.get("case_evidence") or {},
                 logic=answer.get("logic") or {},
                 numbers=numbers,
+                agent_flags=answer.get("flag_reasons") or [],
                 review={"state": STATE_PENDING, "history": [],
                         "approved_by": None, "approved_at": None})
         except ValueError as exc:
@@ -869,19 +933,55 @@ class VariableSession:
                      f"accepted: n {made['n']}, missing {made['missing']}",
                      lines)
         card["provenance"] = {"facts": self.classification,
+                              "input_revision": getattr(self, "input_revision", {}),
                               "case_derived": self.case,
                               "attempts": list(self.attempts),
-                              "spend": self.spend()}
+                              "spend": self.spend(),
+                              "evidence": measured,
+                              "submitted_answer": submitted_answer}
         self.card = card
         return json.dumps({"accepted": True, "case": self.case,
                            "n": made["n"], "missing": made["missing"],
                            "sentence": "the card is accepted and waits "
                                        "for the person's review."})
 
+    def _ground_mapping(self, answer: dict) -> None:
+        by_id = {entry["id"]: entry for entry in self._entries()}
+        lookups = set()
+        for _, line in engine.code_lines(answer['logic']['stata_block']):
+            merge = engine._MERGE.match(line)
+            if merge:
+                lookups.add(Path(merge['path'].strip('"').replace('\\', '/')).name)
+        for source in answer["mapping"]["sources"]:
+            name = source.get("variable")
+            if name:
+                execution_name = name
+                is_lookup = False
+                if self.execution_context is not None:
+                    file_name = self.legend.get(source.get('dataset'), source.get('dataset'))
+                    is_lookup = file_name in self.execution_context.crosswalks
+                    if is_lookup and file_name not in lookups:
+                        raise ValueError('the cited crosswalk is not used by the final coding block')
+                    execution_name = self.execution_context.resolve(
+                        source.get("dataset"), name, self.legend)
+                if source.get("execution_variable") not in (None, execution_name):
+                    raise ValueError("the source citation disagrees with the approved execution column")
+                if not is_lookup and execution_name not in self.inventory_labels:
+                    raise ValueError(f"the mapping source {name} is not in the execution inventory")
+                if self.execution_context is not None:
+                    source["execution_variable"] = execution_name
+            question = source.get("question")
+            if question is not None:
+                actual = by_id.get(question["id"])
+                if actual is None or classification._fold(question["text"]) != classification._fold(actual["text"]):
+                    raise ValueError("the source question citation does not match the encoded question")
+                if question.get("page") != actual.get("page"):
+                    raise ValueError("the source question page does not match the encoded question")
+
     def _mapping_fault(self, answer: dict, frame) -> str:
         """The boundary check of the card's category counts.
 
-        ``engine.card_numbers`` fills ``numbers.engine.by_category``
+        ``engine.card_numbers`` fills ``numbers.source_counts.by_category``
         from the first mapping source present in the frame when the
         answer maps responses. That source must be a coded
         categorical, or the card would carry raw values. The check
@@ -889,7 +989,7 @@ class VariableSession:
         if not ((answer.get("logic") or {}).get("response_map") or []):
             return ""
         for source in (answer.get("mapping") or {}).get("sources") or []:
-            name = str(source.get("variable") or "")
+            name = str(source.get("execution_variable") or source.get("variable") or "")
             if not name or name not in frame.columns:
                 continue
             why = self._column_fault(frame, name)
@@ -900,25 +1000,32 @@ class VariableSession:
             return ""
         return ""
 
-    def _comparison_fault(self, answer: dict) -> str:
-        """The B1 duty the session itself verifies: the cross table was
-        measured here, and the submitted share is a measured share."""
-        comparison = (answer.get("case_evidence") or {}) \
-            .get("comparison") or {}
-        if not self.measured_shares:
-            return ("the case B1 card owes the provided-versus-rebuilt "
-                    "comparison, and this session measured no cross "
-                    "table: call crosstab before submit_coding.")
-        share = comparison.get("agreement_share")
-        if share is None:
-            return ""  # build_card refuses the missing field itself.
-        if not any(abs(float(share) - measured) <= SHARE_TOLERANCE
-                   for measured in self.measured_shares):
-            return ("the case B1 card owes the measured agreement share: "
-                    f"the answer says {share}, and the session measured "
-                    + ", ".join(f"{m:.4f}" for m in self.measured_shares)
-                    + ".")
-        return ""
+    def _require_disclosed_imputation(self, answer: dict) -> None:
+        """Reject a midpoint mapping disguised as a plain categorical recode.
+
+        This narrow check uses actual value labels, not a model's asserted
+        response labels. Other ambiguous transformations remain human notes.
+        """
+        if any(t["type"] == "imputation" for t in answer.get("transforms", [])):
+            return
+        labels = self.reader.value_labels(self.dataset) or {}
+        source = next((row.get("execution_variable") or row.get("variable")
+                       for row in answer["mapping"]["sources"]
+                       if row.get("variable")), None)
+        actual = labels.get(source) or {}
+        interval = re.compile(r"(?<![\d.])([0-9]+(?:\.[0-9]+)?)\s*[-–—]\s*([0-9]+(?:\.[0-9]+)?)(?![\d.])")
+        for row in answer["logic"].get("response_map") or []:
+            label = next((text for code, text in actual.items()
+                          if str(code) == str(row["raw"])
+                          or (isinstance(code, (float, int)) and isinstance(row["raw"], (float, int)) and float(code) == float(row["raw"]))), "")
+            match = interval.search(str(label))
+            if not match or not isinstance(row["gld"], (int, float)):
+                continue
+            low, high = map(float, match.groups())
+            if high > low and row["gld"] == (low + high) / 2:
+                raise ValueError("a response interval is mapped to its midpoint: "
+                                 "declare an imputation with source, brackets, "
+                                 "point, and top_factor")
 
     # -- the dispatch --------------------------------------------------------
 
@@ -928,8 +1035,8 @@ class VariableSession:
         if self.failed_reason:
             return ("the session has ended: " + self.failed_reason)
         if self.tool_calls_turn > self.max_tool_calls_per_turn:
-            return self._budget_note("tool calls per turn",
-                                     self.max_tool_calls_per_turn) + "."
+            self.failed_reason = self._budget_note("tool calls per turn", self.max_tool_calls_per_turn)
+            return self.failed_reason + "."
         try:
             args = args or {}
             if name == "submit_classification":
@@ -971,7 +1078,7 @@ def opening_text(brief: dict) -> str:
         if part.get("type") == "text":
             held.append(f"[{part.get('block')}]\n{part.get('text') or ''}")
         elif part.get("type") == "input_file":
-            held.append(f"[page image] {part.get('document')} page "
+            held.append(f"[source page] {part.get('document')} page "
                         f"{part.get('page')} - pull it with "
                         f"read_page({part.get('page')}).")
     held.append(TASK_RULES)
@@ -1034,7 +1141,8 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
                        failed_dir: Path | str | None = None,
                        max_requests: int = MAX_REQUESTS,
                        max_turns: int = MAX_TURNS,
-                       max_seconds: float = MAX_SECONDS
+                       max_seconds: float = MAX_SECONDS,
+                       attempt: dict | None = None
                        ) -> dict[str, Any]:
     """One bounded session for one variable. Returns and saves the card.
 
@@ -1051,7 +1159,16 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
     """
     if session is None:
         session = VariableSession(brief, reader)
+    import revisions
+    if cards_dir is not None and attempt is None:
+        attempt = revisions.begin(cards_dir, session.variable,
+                                  getattr(session, "input_revision", None))
     base_requests = _requests_of(runner)
+    if hasattr(runner, "configure_limits"):
+        runner.configure_limits(max_requests=max_requests,
+                                deadline=session.started + max_seconds,
+                                clock=session._clock,
+                                should_stop=session.finished)
 
     def budget_spent() -> str:
         if session.turns_used >= max_turns:
@@ -1079,7 +1196,8 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
             runner.run_turn(text)
         except Exception as exc:  # noqa: BLE001 - measured, never a crash
             session.end_turn()
-            reason = f"the model call failed: {type(exc).__name__}: {exc}"
+            reason = (str(exc) if type(exc).__name__ == "BudgetExceeded" else
+                      f"the model call failed: {type(exc).__name__}: {exc}")
             break
         session.end_turn()
         if session.tool_calls == before:
@@ -1098,12 +1216,14 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
     }
     if session.card is not None:
         card = session.card
+        card['provenance']['spend'] = session.spend()
         result["status"] = STATE_PENDING
         result["card"] = card
         if cards_dir is not None:
             import fidelity  # noqa: PLC0415
 
-            path = fidelity.save_card(card, cards_dir)
+            card_mod.check_card(card)
+            path = revisions.succeed(cards_dir, attempt, card)
             result["path"] = _durable(str(path))
         result["sentence"] = _durable(
             f"{session.variable}: the card is saved pending review"
@@ -1118,12 +1238,12 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
     result["reason"] = reason
     result["card"] = card
     if cards_dir is not None:
-        folder = Path(failed_dir) if failed_dir is not None \
-            else Path(cards_dir).parent / FAILED_DIRNAME
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{session.variable}.json"
-        path.write_text(json.dumps(card, indent=2, default=str) + "\n",
-                        encoding="utf-8")
+        path = revisions.fail(cards_dir, attempt, card)
+        if failed_dir is not None:
+            folder = Path(failed_dir)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{session.variable}.json").write_text(
+                json.dumps(card, indent=2, default=str) + "\n", encoding="utf-8")
         result["path"] = _durable(str(path))
     result["sentence"] = _durable(
         f"{session.variable}: the agent failed ({reason})"
@@ -1156,7 +1276,7 @@ def consent_lines(variable: str, survey_id: str) -> list[str]:
         f"  Budget: at most {MAX_REQUESTS} model requests, {MAX_TURNS} "
         f"turns, {int(MAX_SECONDS)} seconds.",
         "  The model reads the brief: metadata, counts and the cited "
-        "question entries.",
+        "question entries, and requested questionnaire PDF pages.",
         "  No data row is sent. Every number on the card comes from the "
         "engine.", "",
         "  The output is one card, pending review, under "
@@ -1178,14 +1298,10 @@ def run_step(survey_dir: Path | str, variable: str, *,
     tests; the command line passes neither.
     """
     survey = Path(survey_dir)
-    work = survey / "Work" / "harmonization"
-    paths = {"gld_schema": Path(gld_schema),
-             "survey_context": work / "survey_context.json",
-             "candidates": Path(candidates),
-             "question_index": work / "question_index.json",
-             "data_dir": survey / "Data" / "Stata",
-             "cards_dir": work / "cards",
-             "briefs": work / "briefs"}
+    import execution_context as execution_mod
+    import revisions
+    paths = execution_mod.default_paths(survey)
+    paths.update(gld_schema=Path(gld_schema), candidates=Path(candidates))
 
     if run_flag is False:
         return {"status": "refused",
@@ -1213,22 +1329,51 @@ def run_step(survey_dir: Path | str, variable: str, *,
             print("   " + line)
         print("   --run was given, and that is the consent.")
 
-    brief = brief_mod.build_brief(variable, paths)
-    assembly = str(CODES / "assembly")
-    if assembly not in sys.path:
-        sys.path.insert(0, assembly)
-    import key_tools  # noqa: PLC0415
-
-    reader = key_tools.DatasetReader(paths["data_dir"])
-    index = json.loads(Path(paths["question_index"])
-                       .read_text(encoding="utf-8"))
-    session = VariableSession(brief, reader, question_index=index)
-    if runner is None:
-        runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
-    result = run_variable_agent(brief, reader, runner, session=session,
-                                cards_dir=paths["cards_dir"])
-    result["consent"] = lines
-    return result
+    attempt = revisions.begin(paths["cards_dir"], variable)
+    try:
+        context = execution_mod.load(survey, cards_dir=paths["cards_dir"], target=variable)
+        paths["execution_context"] = context
+        index = json.loads(Path(paths["question_index"]).read_text(encoding="utf-8"))
+        import question_index as qindex
+        document = Path(str(index.get("document") or ""))
+        if index.get("unread_pages") or not document.is_file():
+            raise ValueError("finish encoding the questionnaire before coding variables")
+        if index.get("source_fingerprint") != qindex.source_fingerprint(document):
+            raise ValueError("the questionnaire index is stale or unversioned; re-encode with --replace-index")
+        # Bind the assembled snapshot, candidate opinion, and questionnaire.
+        context.receipt["questionnaire"] = {"path": str(paths["question_index"]),
+                                            **execution_mod.file_fingerprint(paths["question_index"])}
+        context.receipt["questionnaire_pdf"] = {"path": str(document),
+                                                **execution_mod.file_fingerprint(document)}
+        context.receipt["candidates"] = {"path": str(paths["candidates"]),
+                                        **execution_mod.file_fingerprint(paths["candidates"])}
+        for input_path in (paths["question_index"], paths["candidates"], document):
+            context._fingerprints[str(input_path)] = execution_mod.file_fingerprint(input_path)
+        context.receipt["input_revision"] = revisions.fingerprint(
+            {key: value for key, value in context.receipt.items() if key != "input_revision"})
+        brief = brief_mod.build_brief(variable, paths)
+        session = VariableSession(brief, context.reader, question_index=index,
+                                  execution_context=context)
+        if runner is None:
+            runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
+        result = run_variable_agent(brief, context.reader, runner, session=session,
+                                    cards_dir=paths["cards_dir"], attempt=attempt)
+        result["consent"] = lines
+        return result
+    except Exception as exc:
+        reason = f"the variable run could not finish: {type(exc).__name__}: {exc}"
+        failure = {"survey": survey.name, "section": "setup", "variable": variable,
+                   "review": {"state": STATE_FAILED, "history": [],
+                              "approved_by": None, "approved_at": None},
+                   "reason": reason}
+        current = revisions.current_status(paths["cards_dir"], variable)
+        if current and current.get("attempt_id") == attempt["attempt_id"] and current.get("status") == "running":
+            path = revisions.fail(paths["cards_dir"], attempt, failure)
+        else:
+            path = None
+        return {"status": STATE_FAILED, "card": failure, "reason": reason,
+                "path": str(path) if path else None, "consent": lines,
+                "sentence": reason}
 
 
 def main() -> None:

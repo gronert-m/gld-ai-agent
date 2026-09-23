@@ -1,3 +1,5 @@
+// Historical build recipe. Current integration contracts: harmonization_block_design.md section 11
+// and harmonization_build_plan.md. Original worktree/commit references below record build context.
 export const meta = {
   name: 'harmz-stata-fidelity',
   description: 'Build step 4 of the harmonization block: the per-section Stata fidelity run that executes the cards\' blocks in guarded batch Stata and stamps stata_agrees on every card by comparing with the engine, number for number',
@@ -42,12 +44,14 @@ THE BUILD, new module Codes/harmonization/fidelity.py:
    - then the section's candidate blocks, same ordering rule;
    - after each candidate block, the statistics markers for that card's variable, the pattern of
      test_engine_stata_agreement: the row count, the missing count with the extended codes split, one count per
-     category the ENGINE observed, plus one count of rows in none of those categories (so a code Stata produces
-     that the engine never saw is caught), min and max for a numeric, and the weighted forms when the card's
+     harmonized output category the ENGINE observed, plus one count of rows in none of those categories (so a code Stata produces
+     that the engine never saw is caught), min, max and mean for a numeric, and the weighted forms when the card's
      numbers are weighted;
    - THE FILE SAVES NOTHING: no save, no export, no outfile; the guard's lint must refuse a save if one ever
      appears. Fidelity verifies; only prep-2's assembly saves datasets.
-2. THE RUN. run_fidelity(cards, survey, ...) writes the do-file, shows the typed-yes panel (what runs, how many
+2. THE RUN. run_fidelity(cards, survey, ...) first verifies current card revisions and their approved assembly
+   receipts, including upstream blocks and the same file fingerprints Python used. It refuses stale/failed
+   attempts, missing receipts and legacy ambiguous statistics. It then writes the do-file, shows the typed-yes panel (what runs, how many
    blocks, the do-file sha, that nothing is saved and no model is called), runs through stata_exec.run_guarded
    with the data read-only, parses the log with the stata_run marker conventions, and refuses to interpret a log
    whose run hit any r() error: the error names the variable whose block was running, from the markers.
@@ -55,7 +59,7 @@ THE BUILD, new module Codes/harmonization/fidelity.py:
    numbers.stata_agrees true or false and, on false, numbers.stata_diffs: a list of {statistic, engine, stata}
    biggest difference first. The cards are updated on disk through the card machinery (validated again), and a
    fidelity report lands at Work/harmonization/fidelity/<section>.json: per variable the verdict, the diffs, the
-   do-file sha and the log path. Screen output: one line per variable, verdict by exception (a disagreeing
+   do-file sha and the log path. Card updates preserve earlier revisions and approvals. Screen output: one line per variable, verdict by exception (a disagreeing
    variable prints its biggest diff; an agreeing one prints nothing beyond the section summary line).
 4. THE CLI: python3 fidelity.py <survey_dir> --section <name> [--yes], reading the cards from
    Work/harmonization/cards, refusing plainly when the assembled dataset or the cards are missing. --yes is the

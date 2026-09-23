@@ -255,7 +255,8 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
                case: str, transforms: list[dict], mapping: dict,
                case_evidence: dict, logic: dict, numbers: dict,
                checker: dict | None = None,
-               review: dict | None = None) -> dict:
+               review: dict | None = None,
+               agent_flags: list[dict] | None = None) -> dict:
     """Assemble one card from its parts, check it, and return it.
 
     ``display_case`` is written here, by the fixed function, never
@@ -275,8 +276,9 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
         "case_evidence": case_evidence if case_evidence is not None else {},
         "logic": logic,
         "numbers": numbers,
+        "agent_flags": list(agent_flags or []),
         "checker": checker if checker is not None
-        else {"verdict": "ok", "flags": []},
+        else {"verdict": "not_run", "flags": []},
         "review": review if review is not None
         else {"state": "pending", "history": [],
               "approved_by": None, "approved_at": None},
@@ -382,8 +384,14 @@ def _map_rows(card: dict) -> list[dict]:
     plus one '?? unmapped' row per observed raw code the map does not
     handle."""
     logic = card.get("logic") or {}
-    counts = ((card.get("numbers") or {}).get("engine") or {}) \
-        .get("by_category") or {}
+    numbers = card.get("numbers") or {}
+    source = numbers.get("source_counts") or {}
+    counts = {**(source.get("by_category") or {}),
+              **(source.get("missing_codes") or {})}
+    if not source and not (numbers.get("engine") or {}).get("statistics_version"):
+        # Old cards remain readable, but fidelity refuses their ambiguous
+        # statistics contract until they have been recomputed.
+        counts = (numbers.get("engine") or {}).get("by_category") or {}
     rows = []
     seen = set()
     for entry in logic.get("response_map") or []:
@@ -487,8 +495,7 @@ def _transform_lines(card: dict) -> list[str]:
             unmatched = detail.get("unmatched") or {}
             lines.append(f"unmatched: {unmatched.get('codes')} codes, "
                          f"{unmatched.get('rows')} rows -> "
-                         f"{unmatched.get('to', 'missing')}"
-                         "   [listed in the card]")
+                         f"{unmatched.get('to', 'unverified')}")
         elif kind == "imputation":
             sentence = (f"imputation: {detail.get('assumption')}; "
                         f"top bracket = "
@@ -502,10 +509,12 @@ def _transform_lines(card: dict) -> list[str]:
 
 
 def _checker_lines(card: dict) -> list[str]:
-    flags = (card.get("checker") or {}).get("flags") or []
-    if not flags:
-        return ["ok"]
-    lines = []
+    checker = card.get("checker") or {}
+    flags = checker.get("flags") or []
+    verdict = checker.get("verdict", "not_run")
+    lines = ["Review has not run"] if verdict == "not_run" else []
+    if not flags and not lines:
+        return ["ok" if verdict == "ok" else "Review flagged this variable"]
     for flag in flags:
         kind = str(flag.get("kind") or "flag")
         lines.append(f"FLAG ({kind}): {flag.get('text')}")
@@ -533,6 +542,8 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     blocks.append(("NUMBERS", _numbers_lines(card)))
     transform_lines = _transform_lines(card)
     blocks.append(("TRANSFORM", transform_lines or None))
+    notes = [f"{f['about']}: {f['reason']}" for f in card.get("agent_flags") or []]
+    blocks.append(("AGENT NOTES", notes or None))
     blocks.append(("CHECKER", _checker_lines(card)))
 
     lines = [_header(card, place)]

@@ -39,6 +39,7 @@ ALLOWED_WRITE_PREFIXES = (
     "Work/harmonization-prep/stata_scratch",
     "Work/harmonization/fidelity",
     "Work/harmonization/cards",
+    "Work/harmonization/revisions",
 )
 
 

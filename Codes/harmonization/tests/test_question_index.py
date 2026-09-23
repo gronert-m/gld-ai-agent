@@ -22,6 +22,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -396,6 +397,115 @@ class TestTheResume(SurveyCase):
                             encode_flag=None, adapter=adapter, ask=no_ask)
         self.assertEqual("already_encoded", again["status"])
         self.assertEqual(0, adapter.calls)
+
+
+class TestFreshnessAndCheckpoints(SurveyCase):
+    def test_replacing_pdf_bytes_under_same_name_refuses_cached_complete_index(self):
+        self.run_encoded()
+        saved = self.index_path.read_bytes()
+        self.document.write_bytes(self.document.read_bytes() + b"\n% revised source\n")
+        adapter = fakes.FakeAdapter([])
+        result = qi.run_step(self.survey, document=self.document, encode_flag=True,
+                             adapter=adapter, ask=no_ask)
+        self.assertEqual("stale_index", result["status"])
+        self.assertEqual(0, adapter.calls)
+        self.assertEqual(saved, self.index_path.read_bytes())
+
+    def test_a_new_named_pdf_is_checked_before_reusing_complete_index(self):
+        self.run_encoded()
+        different = self.root / "other.pdf"
+        fixtures.build_blank_pdf(different, 2)
+        result = qi.run_step(self.survey, document=different, encode_flag=True,
+                             adapter=fakes.FakeAdapter([]), ask=no_ask)
+        self.assertEqual("stale_index", result["status"])
+
+    def test_a_byte_identical_moved_source_updates_page_retrieval_without_reencoding(self):
+        from questionnaire_pages import page_result
+
+        self.run_encoded()
+        moved = self.root / "moved.pdf"
+        moved.write_bytes(self.document.read_bytes())
+        self.document.unlink()
+        result = qi.run_step(self.survey, document=moved, encode_flag=True,
+                             adapter=fakes.FakeAdapter([]), ask=no_ask)
+        self.assertEqual("already_encoded", result["status"])
+        self.assertEqual(str(moved), self.read_index()["document"])
+        self.assertEqual([1], json.loads(page_result(self.read_index(), 1))["attached_pages"])
+
+    def test_prompt_and_schema_versions_invalidate_saved_index(self):
+        self.run_encoded()
+        for attribute in ("PROMPT_PATH", "SCHEMA_PATH"):
+            with self.subTest(changed=attribute):
+                changed = self.root / attribute
+                changed.write_bytes(getattr(qi, attribute).read_bytes() + b"\n")
+                with mock.patch.object(qi, attribute, changed):
+                    result = qi.run_step(self.survey, document=self.document,
+                                         encode_flag=True, adapter=fakes.FakeAdapter([]))
+                self.assertEqual("stale_index", result["status"])
+
+    def test_explicit_replacement_archives_old_index_after_consent(self):
+        self.run_encoded()
+        original = self.read_index()
+        self.document.write_bytes(self.document.read_bytes() + b"\n% revised source\n")
+        result, adapter = self.run_encoded(replace_index=True)
+        self.assertEqual("encoded", result["status"])
+        self.assertEqual(1, adapter.calls)
+        history = list((self.out_dir / qi.ENCODE_DIRNAME / "history").glob("*.json"))
+        self.assertEqual(1, len(history))
+        self.assertEqual(original, json.loads(history[0].read_text()))
+        self.assertNotEqual(original["source_fingerprint"], self.read_index()["source_fingerprint"])
+
+    def test_abrupt_stop_keeps_paid_batch_and_resumes_only_unread_pages(self):
+        fixture = self
+        class Interrupted:
+            calls = 0
+            def classify(self, packet):
+                self.calls += 1
+                if self.calls == 1:
+                    return fakes.FakeResult(fixtures.answer_pages_1_2())
+                fixture.assertEqual([3], fixture.read_index()["unread_pages"])
+                raise KeyboardInterrupt("simulated process interruption")
+        with self.assertRaises(KeyboardInterrupt):
+            qi.run_step(self.survey, document=self.document, encode_flag=True,
+                        adapter=Interrupted(), per_call=2)
+        second = fakes.FakeAdapter([fakes.FakeResult(fixtures.answer_page_3())])
+        result = qi.run_step(self.survey, encode_flag=True, adapter=second, per_call=2)
+        self.assertEqual("encoded", result["status"])
+        self.assertEqual([[3]], [packet["page_selection"] for packet in second.packets])
+        self.assertEqual([2, 3], self.read_index()["question_pages"]["B4_q7"])
+
+    def test_retrieved_pdf_contains_all_pages_of_stitched_question(self):
+        from pypdf import PdfReader
+        from questionnaire_pages import page_result
+
+        self.run_encoded()
+        result = page_result(self.read_index(), 2)
+        self.assertEqual([2, 3], json.loads(result)["attached_pages"])
+        self.assertEqual(2, len(result.documents))
+        for part in result.documents:
+            data = base64.b64decode(part["file_data"].split(",", 1)[1])
+            self.assertTrue(data.startswith(b"%PDF"))
+            self.assertEqual(1, len(PdfReader(io.BytesIO(data)).pages))
+        # Reading the continuation page also supplies the start of its question.
+        self.assertEqual([2, 3], json.loads(page_result(self.read_index(), 3))["attached_pages"])
+
+    def test_page_pull_refuses_unavailable_changed_or_unversioned_source(self):
+        from questionnaire_pages import page_result
+
+        self.run_encoded()
+        index = self.read_index()
+        with self.assertRaisesRegex(ValueError, "outside"):
+            page_result(index, 4)
+        legacy = dict(index)
+        legacy.pop("source_fingerprint")
+        with self.assertRaisesRegex(ValueError, "unversioned"):
+            page_result(legacy, 1)
+        self.document.write_bytes(self.document.read_bytes() + b"\n% changed\n")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            page_result(index, 1)
+        self.document.unlink()
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            page_result(index, 1)
 
 
 class TestTheBoundary(SurveyCase):

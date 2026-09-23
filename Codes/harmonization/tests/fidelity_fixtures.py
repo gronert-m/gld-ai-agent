@@ -72,45 +72,19 @@ class _Reader:
         return self._frame.copy(deep=True)
 
 
-def _numbers(found: dict) -> dict:
-    """One ``stats`` result as the card's numbers member."""
-    made = engine.engine_numbers(found)
-    if found.get("missing_codes"):
-        made["missing_codes"] = {token: int(count) for token, count
-                                 in found["missing_codes"].items()}
-    return {"engine": made, "stata_agrees": None, "prior_year": None,
-            "benchmark": None}
-
-
 def card_numbers() -> dict[str, dict]:
-    """The three cards' numbers, computed by the engine.
-
-    ``run_coding`` runs the blocks cumulatively, in dependency order,
-    exactly as the fidelity do-file runs them in Stata.
-    """
-    reader = _Reader(assembled_frame())
-    age = engine.run_coding(reader, DATA_NAME, AGE_BLOCK)
-    child = engine.run_coding(reader, DATA_NAME,
-                              AGE_BLOCK + "\n" + CHILD_BLOCK)
-    wage = engine.run_coding(reader, DATA_NAME, WAGE_BLOCK)
-    for ran in (age, child, wage):
-        assert ran["refusal"] is None, ran["refusal"]
-
-    numbers = {"age": _numbers(age["stats"]["age"]),
-               "child": _numbers(child["stats"]["child"]),
-               "wage": _numbers(wage["stats"]["wage"])}
-
-    # The weighted forms. summarize [aw=w] counts rows in r(N), and
-    # the fixture's weight column has no missing row, so the weighted
-    # rows equal the unweighted nonmissing count.
+    """Use the same card handoff as the variable agent, without patching stats."""
     frame = assembled_frame()
-    ran = engine.execute(frame, WAGE_BLOCK)
-    weighted = engine.stats(ran["frame"], "wage", weight="w",
-                            categorical=False)
-    wage_numbers = numbers["wage"]["engine"]
-    wage_numbers["weight"] = "w"
-    wage_numbers["weighted"] = {"rows": wage_numbers["n"],
-                                "mean": weighted["mean"]}
+    numbers = {}
+    for variable, block in (("age", AGE_BLOCK),
+                             ("child", AGE_BLOCK + "\n" + CHILD_BLOCK),
+                             ("wage", WAGE_BLOCK)):
+        ran = engine.execute(frame, block)
+        answer = {"variable": variable, "mapping": {"sources": []},
+                  "logic": {"response_map": []}}
+        numbers[variable] = engine.card_numbers(
+            answer, ran["frame"], labels=ran["labels"],
+            source_frame=frame, weight="w" if variable == "wage" else None)
     return numbers
 
 
@@ -175,8 +149,11 @@ def build_survey(root: Path, cards: list[dict] | None = None) -> Path:
                  / DATA_NAME)
     assembled.parent.mkdir(parents=True)
     pyreadstat.write_dta(assembled_frame(), str(assembled))
+    import execution_fixtures
+    context = execution_fixtures.bind_assembly(survey, assembled_frame(), "raw_household.dta", ["hhid"])
     cards_dir = survey / "Work" / "harmonization" / "cards"
     for card in cards if cards is not None else three_cards():
+        execution_fixtures.bind_card(card, context)
         fidelity.save_card(card, cards_dir)
     return survey
 

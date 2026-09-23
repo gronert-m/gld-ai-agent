@@ -1,0 +1,147 @@
+"""Use the whole approved assembly and explicit column provenance."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+import pandas as pd
+import pyreadstat
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent))
+import execution_context as ec
+import revisions
+import execution_fixtures as fx
+
+
+def test_full_assembly_replaces_candidate_subsample_and_uses_canonical_work(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path, versioned=True)
+    ctx = ec.load(survey)
+    assert "V02_A_GLD/Work" in str(ctx.assembly_path)
+    assert len(ctx.reader.frame("assembled.dta")) == 4
+    assert ctx.resolve("D2", "raw", {"D2": "women.dta"}) == "raw"
+    assert dict(ctx.reader.columns("women.dta"))["raw"] == "Survey answer"
+    with pytest.raises(FileNotFoundError, match="only assembled"):
+        ctx.reader.frame("women.dta")
+    ctx.reader.frame("assembled.dta")["raw"] = 999
+    assert ctx.reader.frame("assembled.dta")["raw"].tolist() == [1, 2, 3, 4]
+
+
+def test_upstream_approval_replayed_in_dependency_order_and_failed_retry_retires(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    first = ec.load(survey)
+    age = fx.approval("age", "gen age = raw + 10", first)
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), age)
+    second = ec.load(survey)
+    adult = fx.approval("adult", "gen adult = age >= 12", second, ["age"])
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "adult"), adult)
+    ctx = ec.load(survey, target="coded")
+    assert [c["variable"] for c in ctx.upstream_cards] == ["age", "adult"]
+    assert ctx.reader.frame("assembled.dta")["adult"].tolist() == [0, 1, 1, 1]
+    # A rewrite of age cannot depend on adult produced from the old age.
+    rebuilding = ec.load(survey, target="age")
+    assert rebuilding.upstream_cards == []
+    attempt = revisions.begin(paths["cards_dir"], "age")
+    with pytest.raises(ValueError, match="superseded"):
+        ctx.assert_unchanged()
+    revisions.fail(paths["cards_dir"], attempt, {"variable": "age", "review": {"state": "agent_failed"}})
+    with pytest.raises(ValueError):
+        ec.load(survey, target="coded")
+
+
+def test_legacy_or_changed_input_approval_never_executes(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    ctx = ec.load(survey)
+    saved = fx.approval("age", "gen age = raw", ctx)
+    saved.pop("provenance")
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), saved)
+    with pytest.raises(ValueError, match="no versioned input"):
+        ec.load(survey)
+    saved = fx.approval("age", "gen age = raw", ctx)
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), saved)
+    frame = ctx.reader.frame("assembled.dta"); frame["raw"] = 9
+    pyreadstat.write_dta(frame, str(paths["assembled"]))
+    with pytest.raises(ValueError, match="differs from the coding input"):
+        ec.load(survey)
+
+
+def test_metadata_or_assembly_changes_invalidate_existing_context(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    ctx = ec.load(survey)
+    frame, _ = ec.key_tools._read_dta(data / "women.dta")
+    pyreadstat.write_dta(frame, str(data / "women.dta"), column_labels={"raw": "A changed question"})
+    with pytest.raises(ValueError, match="metadata changed"):
+        ctx.assert_unchanged()
+    with pytest.raises(ValueError, match="metadata changed"):
+        ec.validate_receipt(ctx.receipt, survey)
+
+
+def test_incomplete_or_stale_assembly_refused_before_reading_rows(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    plan["append_key"] = ["pid"]
+    paths["assembly_plan"].write_text(json.dumps(plan))
+    with pytest.raises(ValueError, match="older plan"):
+        ec.load(survey)
+    plan["status"] = "incomplete"
+    paths["assembly_plan"].write_text(json.dumps(plan))
+    with pytest.raises(ValueError, match="completed, approved"):
+        ec.load(survey)
+
+
+def test_lookup_frames_only_from_allowlist_and_fingerprint_changes_block(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    pyreadstat.write_dta(pd.DataFrame({"raw": [1, 2, 3, 4], "lookup": [3, 4, 5, 6]}), str(data / "lookup.dta"))
+    paths["crosswalks"].parent.mkdir(parents=True, exist_ok=True)
+    paths["crosswalks"].write_text(json.dumps({"crosswalks": [{"dataset": "lookup.dta"}]}))
+    ctx = ec.load(survey)
+    assert list(ctx.using("lookup.dta")["lookup"]) == [3, 4, 5, 6]
+    with pytest.raises(ValueError, match="approved crosswalk"):
+        ctx.using("men.dta")
+    paths["crosswalks"].write_text(json.dumps({"crosswalks": []}))
+    with pytest.raises(ValueError, match="changed"):
+        ctx.assert_unchanged()
+
+
+def test_key_aliases_are_explicit_and_dropped_overlaps_cannot_be_guessed(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    headers = {p.name: ec._header(p) for p in data.glob("*.dta")}
+    headers["women.dta"].column_names = ["line", "raw", "sample"]
+    plan["steps"] = [{"n": 1, "operation": "merge", "input": "women.dta", "left_key": ["pid"],
+                      "right_key": ["line"], "using_columns_dropped": ["raw"]}]
+    mapped = ec._column_mapping(plan, headers, {"pid", "raw", "sample"})
+    assert mapped["women.dta"]["line"] == "pid"
+    assert "raw" not in mapped["women.dta"]
+
+
+def test_stata_tagged_missing_is_numeric_in_execution_and_missing_in_profile(tmp_path):
+    import engine
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    frame = pd.DataFrame({"pid": [1, 2, 1, 2], "sample": [1, 1, 2, 2], "raw": [1, "a", 3, 4]})
+    pyreadstat.write_dta(frame, str(paths["assembled"]), missing_user_values={"raw": ["a"]},
+                         variable_value_labels={"raw": {1: "Yes", "a": "Not stated"}})
+    ctx = ec.load(survey)
+    observed = ctx.reader.frame("assembled.dta")
+    coded = engine.execute(observed, "gen tagged = raw == .a")["frame"]
+    assert coded["tagged"].tolist() == [0, 1, 0, 0]
+    profiled, _ = ctx.reader.profile_inputs()
+    assert profiled["raw"].isna().sum() == 1
+    assert not observed["raw"].isna().any()
+    frame["pid"] = [1, "a", 1, 2]
+    pyreadstat.write_dta(frame, str(paths["assembled"]), missing_user_values={"raw": ["a"], "pid": ["a"]})
+    with pytest.raises(ValueError, match="identity is missing"):
+        ec.load(survey)
+
+
+def test_lookup_column_resolves_only_from_its_named_allowlisted_header(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    pyreadstat.write_dta(pd.DataFrame({"code": [1, 2], "mapped": [3, 4]}), str(data / "lookup.dta"))
+    paths["crosswalks"].parent.mkdir(parents=True, exist_ok=True)
+    paths["crosswalks"].write_text(json.dumps({"crosswalks": [{"dataset": "lookup.dta"}]}))
+    ctx = ec.load(survey)
+    assert ctx.resolve("D3", "mapped", {"D3": "lookup.dta"}) == "mapped"
+    assert ctx.profile_source("D3", {"D3": "lookup.dta"}) == ("lookup.dta", data / "lookup.dta")
+    assert "mapped" not in ctx.reader.frame("assembled.dta")
+    with pytest.raises(ValueError, match="does not exist"):
+        ctx.resolve("lookup.dta", "raw")

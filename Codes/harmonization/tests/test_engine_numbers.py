@@ -100,12 +100,20 @@ class TestStats(unittest.TestCase):
 
         found = engine.stats(self.frame, "y", categorical=False)
         shaped = engine.engine_numbers(found)
-        self.assertEqual({"n": 3, "missing": 2, "by_category": {},
-                          "min": 1.0, "max": 2.0}, shaped)
+        self.assertEqual({"statistics_version": 2, "kind": "numeric",
+                          "rows": 5, "scope": "all_assembled_rows",
+                          "n": 3, "missing": 2, "by_category": {},
+                          "missing_codes": {".": 1, ".a": 1},
+                          "min": 1.0, "max": 2.0, "mean": 4 / 3}, shaped)
         schema = card_mod.load_card_schema()
         engine_schema = schema["properties"]["numbers"]["properties"][
             "engine"]
         jsonschema.validate(shaped, engine_schema)
+
+    def test_weight_sums_cannot_be_mislabeled_as_card_row_counts(self):
+        found = engine.stats(self.frame, "y", weight="w")
+        with self.assertRaisesRegex(engine.Refusal, "unweighted statistics"):
+            engine.engine_numbers(found)
 
     def test_a_missing_weight_leaves_the_row_out(self):
         # x: 1, 2, 3 with weights 1, ., 2 -> n = 3, mean = (1+6)/3.
@@ -113,6 +121,11 @@ class TestStats(unittest.TestCase):
         found = engine.stats(frame, "x", weight="w", categorical=False)
         self.assertEqual(3.0, found["n"])
         self.assertAlmostEqual(7 / 3, found["mean"])
+
+    def test_negative_analytic_weights_are_refused(self):
+        frame = pd.DataFrame({"x": [1, 2], "w": [1, -1]})
+        with self.assertRaisesRegex(engine.Refusal, "negative weights"):
+            engine.stats(frame, "x", weight="w", categorical=False)
 
 
 class TestCrosstab(unittest.TestCase):
@@ -298,9 +311,14 @@ class TestTheRunWrapper(unittest.TestCase):
                        "gld": ".", "gld_label": "(missing)"}]}}
         numbers = engine.card_numbers(answer, ran["frame"])
         # marital: 1, 1, 2, . and the raw B4_q6 codes 1, 1, 2, 9.
-        self.assertEqual({"n": 3, "missing": 1,
+        self.assertEqual({"statistics_version": 2, "kind": "numeric",
+                          "rows": 4, "scope": "all_assembled_rows",
+                          "n": 3, "missing": 1,
+                          "by_category": {"1": 2, "2": 1},
+                          "missing_codes": {".": 1}}, numbers["engine"])
+        self.assertEqual({"variable": "B4_q6", "dataset": "D1",
                           "by_category": {"1": 2, "2": 1, "9": 1},
-                          "min": 1.0, "max": 2.0}, numbers["engine"])
+                          "missing_codes": {}}, numbers["source_counts"])
         self.assertIsNone(numbers["stata_agrees"])
 
     def test_the_filled_numbers_build_a_real_card(self):
@@ -316,8 +334,10 @@ class TestTheRunWrapper(unittest.TestCase):
             {"variable": "marital", "mapping": parts["mapping"],
              "logic": parts["logic"]}, ran["frame"])
         card = card_mod.build_card(**parts)
-        self.assertEqual({"1": 2, "2": 1, "9": 1},
+        self.assertEqual({"1": 2, "2": 1},
                          card["numbers"]["engine"]["by_category"])
+        self.assertEqual({"1": 2, "2": 1, "9": 1},
+                         card["numbers"]["source_counts"]["by_category"])
 
 
 class TestTheAggregateBoundary(unittest.TestCase):

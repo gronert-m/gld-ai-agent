@@ -66,7 +66,9 @@ class TestHappyPathCaseA(AgentCase):
         engine_numbers = card["numbers"]["engine"]
         self.assertEqual(engine_numbers["n"], 60)
         self.assertEqual(engine_numbers["missing"], 0)
-        self.assertEqual(engine_numbers["by_category"],
+        # Raw response counts belong to MAP, not the imputed output.
+        self.assertEqual(engine_numbers["by_category"], {})
+        self.assertEqual(card["numbers"]["source_counts"]["by_category"],
                          {"1": 20, "2": 20, "3": 20})
         self.assertEqual(engine_numbers["min"], 60)
         self.assertEqual(engine_numbers["max"], 750)
@@ -170,7 +172,7 @@ class TestBudgets(AgentCase):
         result, fake, session = self.run_one("wage", fakes.LoopsForever)
         self.assertEqual(result["status"], "agent_failed")
         self.assertEqual(result["reason"],
-                         f"the model request budget of {va.MAX_REQUESTS} "
+                         f"the tool calls per turn budget of {va.MAX_TOOL_CALLS_PER_TURN} "
                          "is spent")
         self.assertEqual(result["card"]["reason"], result["reason"])
 

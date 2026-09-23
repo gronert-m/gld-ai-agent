@@ -1,6 +1,8 @@
+// Historical build recipe. Current integration contracts: harmonization_block_design.md section 11
+// and harmonization_build_plan.md. Original worktree/commit references below record build context.
 export const meta = {
   name: 'harmz-question-index-builder',
-  description: 'Build the questionnaire encoding step: the model reads every page (text or image mode) and encodes the question list with options, universes and skips into question_index.json',
+  description: 'Build the questionnaire encoding step: the model reads every page as a one-page PDF and encodes the question list with options, universes and skips into question_index.json',
   phases: [
     { title: 'Build', detail: 'the encoder, the consent, the stitching, the tests' },
     { title: 'Check', detail: 'one checker' },
@@ -71,6 +73,9 @@ THE BUILD. A new package Codes/harmonization with:
                            "unread_pages": [], "doubtful": <count>}
      encode/receipts.jsonl: one line per call: the pages sent, the mode, the request size, the raw answer, retries.
      The screen prints one summary line: pages read, entries, doubtful count, where the file landed. Nothing else.
+   - INTEGRATION UPDATE: fingerprint PDF bytes, the prompt, schema and encoder version before complete reuse
+     or partial resume. A mismatch requires --replace-index, archives the old index after consent, and encodes
+     the replacement. Checkpoint each successful batch atomically and preserve all continuation page numbers.
 2. A fake adapter for the tests (the pattern of dataset_classification's FakeAdapter), scripted per call.
 3. TESTS, both directions, in Codes/harmonization/tests:
    - a three-page invented questionnaire fixture (build the PDF with pypdf in the fixture, text-layer pages and

@@ -45,7 +45,7 @@ def age_parts() -> dict:
 
 
 def age_card() -> dict:
-    return card_mod.build_card(**age_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **age_parts())
 
 
 AGE_PLACE = {"section": "demography", "n": 2, "of": 9, "card": 2}
@@ -89,7 +89,7 @@ def occup_parts() -> dict:
 
 
 def occup_card() -> dict:
-    return card_mod.build_card(**occup_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **occup_parts())
 
 
 OCCUP_PLACE = {"section": "labor", "n": 12, "of": 31, "card": 38}
@@ -141,7 +141,7 @@ def wage_parts() -> dict:
 
 
 def wage_card() -> dict:
-    return card_mod.build_card(**wage_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **wage_parts())
 
 
 WAGE_PLACE = {"section": "labor", "n": 19, "of": 31, "card": 45}
@@ -181,7 +181,7 @@ def marital_parts() -> dict:
 
 
 def marital_card() -> dict:
-    return card_mod.build_card(**marital_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **marital_parts())
 
 
 MARITAL_PLACE = {"section": "demography", "n": 3, "of": 9, "card": 3}

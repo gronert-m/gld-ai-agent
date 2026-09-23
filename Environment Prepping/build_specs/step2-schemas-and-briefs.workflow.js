@@ -1,3 +1,5 @@
+// Historical build recipe. Current integration contracts: harmonization_block_design.md section 11
+// and harmonization_build_plan.md. Original worktree/commit references below record build context.
 export const meta = {
   name: 'harmz-schemas-and-brief-builder',
   description: 'Build step 2 of the harmonization block: the three frozen schemas, the variable card builder and renderer with the duty tables, the classification decision tree, and the brief builder with its two free input passes',
@@ -27,6 +29,12 @@ anywhere: everything here is pure code, and the tests use hand-written fixtures.
 
 ALSO READ: "Environment Prepping/GLD Schema/DEM/VAR-marital.md" and VAR-age.md (the GLD knowledge pages this build
 reads), and Codes/harmonization/question_index.py (the index this build consumes).
+
+INTEGRATION UPDATE: numbers.engine holds only harmonized output statistics (statistics_version 2, explicit
+numeric/string kind, rows, missing-code split, numeric mean and optional separate weighted forms).
+numbers.source_counts holds raw response counts. Original source names remain citations; execution_variable
+names the approved assembly column. Candidate profiling uses the approved execution context when available.
+The section supervisor and full-inventory candidate selection remain build 6; no word-list shortlisting.
 
 THE BUILD, new modules under Codes/harmonization:
 
@@ -62,10 +70,12 @@ THE BUILD, new modules under Codes/harmonization:
      blocks WHAT, SOURCE (the pairing table with the D1 dataset handles), UNIVERSE, LOGIC, MAP, NUMBERS, TRANSFORM
      (only when the list is non-empty, directly above the key row), CHECKER, then the key row "[a]pprove   [s]pawn
      agent with a note   [k]skip"; one blank line between blocks; tables never wrap (truncate with a count); the
-     MAP table joins logic.response_map with numbers.engine.by_category for the rows column, shows every observed
+     MAP table joins logic.response_map with numbers.source_counts.by_category for the rows column, shows every observed
      raw code, and renders an unhandled observed code as "?? unmapped"; a MAP over 15 rows truncates to the 15
      biggest plus "N more rows in the card file"; the approve key reads "[a]pprove (this accepts the stated
-     assumption)" when any transform is an imputation; a clean checker renders the one word ok. Rendering is
+     assumption)" when any transform is an imputation; a completed clean checker renders ok. A new card defaults
+     to checker.verdict not_run. Agent flag_reasons survive separately as agent_flags and render as AGENT NOTES.
+     Rendering is
      report-by-exception: an empty universe row, a null benchmark and an empty transform list print nothing.
 4. brief.py, the brief builder of note 5.1:
    - build_brief(variable, paths) assembles the six blocks from files on disk: (1) the fixed system text, one
@@ -102,7 +112,7 @@ THE BUILD, new modules under Codes/harmonization:
      golden texts live in the test file and cite note section 7.1 as their source;
    - build_brief: on a fixture survey with a hand-written index, candidates file, GLD schema pages and a small
      .dta, the brief holds the six blocks, the saved file equals the returned brief, the response card carries
-     counts and labels and no raw data value (plant a sentinel value in the .dta and assert it appears nowhere in
+     counts and labels and no raw data row (plant a sentinel value in the .dta and assert it appears nowhere in
      the brief or the prompt parts), and a missing artifact gives a plain sentence naming the file;
    - the two passes: golden outputs from fixture inputs; no drive alias in any written path (reuse durable_text).
 7. Run python3 -m pytest Codes wba -q -p no:cacheprovider and paste the tail. The known failure is

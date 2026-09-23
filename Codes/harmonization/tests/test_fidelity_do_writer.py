@@ -49,6 +49,8 @@ display "GLD_FIDELITY age miss_other " r(N)
 quietly summarize age
 display "GLD_FIDELITY age min " %20.0g r(min)
 display "GLD_FIDELITY age max " %20.0g r(max)
+quietly summarize age
+display "GLD_FIDELITY age mean " %20.0g r(mean)
 
 display "GLD_FIDELITY wage BEGIN"
 gen wage = wage_raw
@@ -65,9 +67,13 @@ display "GLD_FIDELITY wage miss_other " r(N)
 quietly summarize wage
 display "GLD_FIDELITY wage min " %20.0g r(min)
 display "GLD_FIDELITY wage max " %20.0g r(max)
+quietly summarize wage
+display "GLD_FIDELITY wage mean " %20.0g r(mean)
 quietly summarize wage [aw=w]
 display "GLD_FIDELITY wage wrows " r(N)
 display "GLD_FIDELITY wage wmean " %20.0g r(mean)
+quietly summarize w if !mi(wage) & !mi(w) & w > 0
+display "GLD_FIDELITY wage sum_weights " %20.0g r(sum)
 
 display "GLD_FIDELITY child BEGIN"
 gen child = age < 15

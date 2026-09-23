@@ -16,9 +16,9 @@ The subset, and nothing more:
   ``inlist``, ``inrange``, ``cond``, ``int``, ``floor``, ``ceil``,
   ``round``, ``abs``, the dot missing literal and the extended missing
   literals ``.a`` to ``.z``;
-* ``merge m:1 KEY using "PATH"``, resolved against a fixtures folder,
-  a mapping, or the reader's own folder, with the crosswalk inventory
-  as an optional allow-list;
+* ``merge m:1 KEY using "PATH", keep(master match)``, resolved against
+  a fixtures folder, a mapping, or the reader's own folder, with the
+  crosswalk inventory as an optional allow-list;
 * ``label var``, ``label define`` and ``label values``, recorded into
   a labels map with no data effect;
 * ``drop NAME`` and ``keep NAME`` for helper columns the block itself
@@ -28,8 +28,8 @@ A line outside the subset is refused with a plain sentence that names
 the line. The engine never skips a code line silently. Any command
 that drops rows (``drop if``, ``keep if``, ``duplicates``) is refused,
 because variable coding must never change the row set. For the same
-reason the merge keeps the master rows and never adds a using-only
-row: it behaves as ``keep(master match)`` always.
+reason a merge must explicitly request ``keep(master match)``. A
+bare merge is refused because Stata would add using-only rows.
 
 Stata semantics exactly, which is the point of the build:
 
@@ -857,16 +857,21 @@ class Interpreter:
         keys = matched.group("keys").split()
         path_text = matched.group("path").strip('"')
         nogen = False
+        preserves_rows = False
         for option in re.findall(r"keep\([^)]*\)|\S+",
                                  (matched.group("options") or "").lower()):
             if option in ("nogen", "nogenerate"):
                 nogen = True
             elif re.fullmatch(r"keep\(\s*(?:master\s+match|match\s+master)"
                               r"\s*\)", option):
-                pass  # the engine's own behavior already
+                preserves_rows = True
             else:
                 raise _refuse(line_no, f"the merge option {option!r} is "
                               "outside the engine's Stata subset")
+        if not preserves_rows:
+            raise _refuse(line_no, "merge must explicitly include "
+                          "keep(master match) to preserve the row set; "
+                          "a bare Stata merge adds using-only rows")
         using_frame = self._resolve_using(path_text, line_no)
         using_state = _State(using_frame)
         for key in keys:
@@ -1097,7 +1102,7 @@ def _code_text(value: float) -> str:
         return missing_token(v)
     if v.is_integer():
         return str(int(v))
-    return f"{v:g}"
+    return format(v, ".17g")
 
 
 def _label_map(labels: Any, variable: str) -> dict[str, str]:
@@ -1133,7 +1138,10 @@ def _weights(frame: pd.DataFrame, weight: str | None,
     value = _to_value(frame[weight])
     if value.kind != "num":
         raise Refusal(f"the weight column {weight} is a string")
-    usable = ~_is_missing(value.arr)
+    present = ~_is_missing(value.arr)
+    if np.any(present & (value.arr < 0)):
+        raise Refusal(f"the weight column {weight} contains negative weights")
+    usable = present & (value.arr > 0)
     w = np.where(usable, value.arr, 0.0)
     return w, usable
 
@@ -1170,6 +1178,8 @@ def stats(frame: pd.DataFrame, variable: str, weight: str | None = None,
     missing_total = float(np.sum(w[usable & miss]))
     out: dict[str, Any] = {
         "variable": variable,
+        "kind": "numeric" if value.kind == "num" else "string",
+        "rows": len(frame),
         "weighted": weight is not None,
         "weight": weight,
         "n": n if weight is not None else int(round(n)),
@@ -1215,16 +1225,30 @@ def stats(frame: pd.DataFrame, variable: str, weight: str | None = None,
 
 
 def engine_numbers(found: dict[str, Any]) -> dict[str, Any]:
-    """One stats result in the card schema's numbers.engine shape."""
+    """Unweighted output statistics, never source-response counts.
+
+    Weighted ``stats`` counts are sums of weights, not row counts.
+    Call ``card_numbers(weight=...)`` to add weighted summaries without
+    changing the meaning of n, missing, or categories.
+    """
+    if found.get("weighted"):
+        raise Refusal("engine_numbers requires unweighted statistics; "
+                      "use card_numbers(weight=...) for weighted summaries")
     out: dict[str, Any] = {
+        "statistics_version": 2,
+        "kind": found["kind"],
+        "scope": "all_assembled_rows",
+        "rows": int(found["rows"]),
         "n": int(round(found["n"])),
         "missing": int(round(found["missing"])),
         "by_category": {key: int(round(count)) for key, count
                         in (found.get("by_category") or {}).items()},
+        "missing_codes": dict(found["missing_codes"]),
     }
     if "min" in found:
         out["min"] = found["min"]
         out["max"] = found["max"]
+        out["mean"] = found["mean"]
     return out
 
 
@@ -1429,31 +1453,51 @@ def run_coding(reader: Any, dataset: str, stata_block: str | list[str], *,
 
 
 def card_numbers(answer: dict, frame: pd.DataFrame, *,
-                 labels: Any = None) -> dict[str, Any]:
+                 labels: Any = None, weight: str | None = None,
+                 source_frame: pd.DataFrame | None = None) -> dict[str, Any]:
     """The card's numbers member from a coding answer plus the frame
     the block already ran on.
 
     The frame is the execute() result frame, holding the created
     variable. ``n``, ``missing``, ``min`` and ``max`` measure the
     created variable, unweighted, because the card's numbers count
-    rows. ``by_category`` counts the raw codes of the first mapping
-    source present in the frame when the answer maps responses, so the
-    MAP table can join its rows column; it is empty otherwise. The
-    step 5 variable agent plugs in here without touching the engine.
+    rows. Output categories and raw response counts are kept separate:
+    fidelity checks ``engine`` and MAP reads ``source_counts``. Pass
+    the unmodified assembled input as ``source_frame`` when source
+    columns may have been replaced by the block.
     """
     variable = str(answer.get("variable"))
-    made = stats(frame, variable, labels=labels, categorical=False)
-    numbers = engine_numbers(made)
-    numbers["by_category"] = {}
     response_map = (answer.get("logic") or {}).get("response_map") or []
+    imputed = any(t.get("type") == "imputation"
+                  for t in answer.get("transforms") or [])
+    made = stats(frame, variable, labels=labels,
+                 categorical=True if response_map and not imputed else None)
+    numbers = engine_numbers(made)
+    if weight:
+        if made["kind"] != "numeric":
+            raise Refusal("weighted means require a numeric output variable")
+        weighted = stats(frame, variable, weight=weight, categorical=False)
+        _, usable = _weights(frame, weight, len(frame))
+        valid = usable & ~_is_missing(_to_value(frame[variable]).arr)
+        numbers["weight"] = weight
+        numbers["weighted"] = {
+            "rows": int(np.sum(valid)), "mean": weighted["mean"],
+            "sum_weights": weighted["n"],
+        }
+    source_counts = None
+    if source_frame is None:
+        source_frame = frame
     if response_map:
         for source in (answer.get("mapping") or {}).get("sources") or []:
-            raw_name = source.get("variable")
-            if raw_name and raw_name in frame.columns:
-                raw = stats(frame, str(raw_name), categorical=True)
-                numbers["by_category"] = {
-                    key: int(round(count)) for key, count
-                    in (raw.get("by_category") or {}).items()}
+            raw_name = source.get("execution_variable") or source.get("variable")
+            if raw_name and raw_name in source_frame.columns:
+                raw = stats(source_frame, str(raw_name), categorical=True)
+                source_counts = {
+                    "variable": str(raw_name), "dataset": source.get("dataset"),
+                    "by_category": dict(raw.get("by_category") or {}),
+                    "missing_codes": dict(raw["missing_codes"]),
+                }
                 break
     return {"engine": numbers, "stata_agrees": None,
+            "source_counts": source_counts,
             "prior_year": None, "benchmark": None}

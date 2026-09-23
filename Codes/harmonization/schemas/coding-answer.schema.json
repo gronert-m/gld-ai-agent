@@ -21,6 +21,7 @@
             "required": ["note"],
             "properties": {
               "variable": {"type": ["string", "null"]},
+              "execution_variable": {"type": ["string", "null"]},
               "dataset": {"type": ["string", "null"]},
               "question": {
                 "type": ["object", "null"],
@@ -62,6 +63,7 @@
           "required": ["provided", "rebuilt_from", "choice", "why"],
           "properties": {
             "provided": {"type": "string"},
+            "rebuilt": {"type": "string", "description": "The independently rebuilt column in the final block; required when choosing the provided result."},
             "rebuilt_from": {"type": "array", "items": {"type": "string"}},
             "agreement_share": {"type": ["number", "null"]},
             "who_differs": {"type": ["string", "null"]},

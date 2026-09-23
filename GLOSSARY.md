@@ -524,8 +524,10 @@ options, the printed skips, and a sure flag. When the printed language
 is not English, the `_orig` fields keep the wording as printed. Code
 never parses a questionnaire; it splits the pages, batches the calls,
 and stitches a question that runs across a page break. The index is
-built once per survey, then frozen and reused. It is the only output:
-the questionnaire itself is the human version.
+built once per source version, then reused while its fingerprint matches.
+The fingerprint covers PDF bytes, prompt, schema and encoder version.
+Changed sources need explicit --replace-index; the old index is archived.
+The questionnaire itself remains the human version.
 
 **Encoding receipt.** One line in `Work/harmonization/encode/
 receipts.jsonl` for every model call the question index paid for: the
@@ -628,7 +630,7 @@ invents a mapping. The result is a case D or F card whose code is
 answer.
 
 **Enumeration boundary.** The rule that a tool answer and a card
-field list a column's distinct values only when the column is a coded
+field list a source column's distinct values only when the column is a coded
 categorical: at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing
 values, each an integer code, a digit-like text, or a key of the
 column's value-label map. Free text and continuous measurements stay
@@ -641,8 +643,36 @@ with raw values.
 accepted card: the review state `agent_failed`, the measured reason
 (the budget, the second fault, or the model failure), and the path of
 attempts. It lands in `Work/harmonization/failed/`, beside the cards
-folder and never inside it, because the fidelity run reads every card
-in the cards folder. A session never saves nothing.
+folder and never inside it. The current revision records the failure, so
+fidelity cannot load an older successful card as the result of that run.
+Previous cards, including approved work, remain in revision history.
+
+## Current inputs and revisions
+
+**Approved execution input.** The completed prep assembly and the
+specific upstream cards and crosswalks used by a variable run. Its
+record includes the assembly file hash, approved plan, unique row key
+and source-column mapping. A raw source file supplies attribution;
+it does not replace the approved assembled input for computation.
+
+**Fingerprint.** A recorded hash of a file or structured record. It
+identifies the exact bytes or content a result used, so changing the
+input prevents silent reuse of an old result.
+
+**Current revision.** The explicit status and result of the latest
+attempt for one variable, stored under
+`Work/harmonization/revisions/<variable>/current.json`. A new running
+or failed attempt retires the former result for current consumers.
+The former card and its approvals remain in history.
+
+**Source response counts.** `numbers.source_counts` on a card: counts
+of the raw source codes used to populate its MAP table. These are
+separate from `numbers.engine`, which measures the harmonized output.
+
+**Agent notes.** The variable agent's retained doubts, stored in
+`agent_flags` and shown as AGENT NOTES. They are separate from a
+supervisor's checker flags. `checker.verdict = not_run` means the
+supervisor has not reviewed the card; a valid schema is not approval.
 
 ## The execution engine
 
@@ -654,7 +684,7 @@ interpreter of a small Stata subset over pandas, so the block on the
 card is the thing that runs.
 
 **Stata subset.** The commands and expressions the engine accepts:
-`gen`, `replace`, one `merge m:1`, the label commands, `drop` and
+`gen`, `replace`, `merge m:1` with explicit `keep(master match)`, the label commands, `drop` and
 `keep` of helper columns, and plain expressions with the common
 operators and ten functions. A line outside the subset is refused
 with a plain sentence that names the line; nothing is guessed and no
@@ -676,7 +706,9 @@ step 4 fidelity run and is skipped on a machine without Stata.
 the mean of the imputed values under the lower bound, the midpoint
 and the upper bound of each bracket, with the top bracket set by the
 "factor x lower bound" rule. The imputation duty on the card shows
-these three numbers before the approval.
+these three numbers before the approval. For an intermediate helper,
+the statistic explicitly names the helper and says "before later
+transforms"; it does not claim to be the final target's statistic.
 
 ## The fidelity run
 

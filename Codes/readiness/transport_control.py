@@ -1,0 +1,95 @@
+"""Per-session request limits and document-bearing tool replies.
+
+Request accounting happens before the SDK call, including failed attempts.
+The gateway's token ledger remains separate from these hard request limits.
+"""
+from __future__ import annotations
+
+import time
+
+
+class BudgetExceeded(RuntimeError):
+    """A request was refused before it could reach the gateway."""
+
+
+class ToolResult(str):
+    """Text for the tool protocol, with PDF parts for the next model input."""
+
+    def __new__(cls, text: str, documents=()):
+        obj = super().__new__(cls, text)
+        obj.documents = tuple(documents)
+        return obj
+
+
+class RequestControl:
+    def __init__(self):
+        self.usage = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+        self.limit = None
+        self.deadline = None
+        self.clock = time.monotonic
+        self.should_stop = lambda: False
+        # Preserve attachments if a later tool in the same reply is interrupted.
+        # Their tool outputs may already be in history when the caller resumes.
+        self.pending_documents = []
+
+    def configure(self, *, max_requests: int, deadline=None,
+                  clock=time.monotonic, should_stop=None):
+        if max_requests < 0:
+            raise ValueError("max_requests must be nonnegative")
+        self.limit = self.usage["requests"] + int(max_requests)
+        self.deadline = deadline
+        self.clock = clock
+        self.should_stop = should_stop or (lambda: False)
+
+    @property
+    def bounded(self):
+        return self.limit is not None or self.deadline is not None
+
+    def begin_request(self):
+        if self.should_stop():
+            return False
+        if self.deadline is not None and self.clock() >= self.deadline:
+            raise BudgetExceeded("the time budget is spent; no further model request was sent")
+        if self.limit is not None and self.usage["requests"] >= self.limit:
+            raise BudgetExceeded("the model request budget is spent; no further model request was sent")
+        self.usage["requests"] += 1
+        return True
+
+    def client_for_request(self, client):
+        if not self.bounded:
+            return client
+        # SDK retries are HTTP requests too. Let the caller handle an error
+        # rather than spending several invisible attempts inside one create().
+        options = {"max_retries": 0}
+        if self.deadline is not None:
+            remaining = self.deadline - self.clock()
+            if remaining <= 0:
+                raise BudgetExceeded("the time budget is spent; no further model request was sent")
+            options["timeout"] = remaining
+        return client.with_options(**options) if hasattr(client, "with_options") else client
+
+    def observe(self, usage):
+        for ours, names in (("input_tokens", ("input_tokens", "prompt_tokens")),
+                            ("output_tokens", ("output_tokens", "completion_tokens"))):
+            for name in names:
+                value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+                if value is not None:
+                    self.usage[ours] += int(value or 0)
+                    break
+
+
+def document_message(documents, *, transport):
+    """Attach actual PDF bytes; paths and extracted text are not substitutes."""
+    content = []
+    for doc in documents:
+        if doc.get("type") != "input_file" or not str(doc.get("file_data", "")).startswith(
+                "data:application/pdf;base64,"):
+            raise ValueError("questionnaire page retrieval requires an attached PDF")
+        if transport == "responses":
+            content.append(dict(doc))
+        elif transport == "chat":
+            content.append({"type": "file", "file": {
+                "filename": doc["filename"], "file_data": doc["file_data"]}})
+        else:
+            raise ValueError(f"document inputs are unsupported by transport {transport!r}")
+    return {"role": "user", "content": content}

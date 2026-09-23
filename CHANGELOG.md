@@ -17,9 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: Consistent inputs and evidence for harmonization cards
+
+**Commit:** this pull request; the hash is stamped in the next push.
+
+**What changed.** Variable coding and Stata verification use the same
+approved assembly and upstream revisions. Cards separate raw response
+counts from output statistics, retain model warnings, and say when the
+checker has not run. Final comparisons and transform statistics are
+recomputed locally. A failed retry retires the old current result while
+preserving earlier cards and approvals. Questionnaire retrieval delivers
+real PDF pages; changed documents or encoding rules require explicit
+index replacement. Each model session enforces its own request limit.
+
+**Why.** A card must describe the data and code actually reviewed, with
+measured numbers and visible uncertainty. Earlier results must not look
+current after a failure, and raw response counts must not be verified as
+if they were harmonized categories.
+
+**What you will see differently.** Stale inputs and ambiguous old cards
+request a fresh run; new cards show "Review has not run" until checked.
+The separate branch targets `harmonization-prep-2`. Section orchestration,
+interactive approval, template generation, downstream change handling
+and the whole-survey evaluation remain planned.
+
 ## 2026-09-22: The variable agent
 
-**Commit:** unpushed; the hash lands in the next push.
+**Commit:** [1a9a307](https://github.com/gronert-m/gld-ai-agent/commit/1a9a307) (merged into harmonization-prep-2).
 
 **What changed.** The harmonization block gains its **variable agent**,
 `Codes/harmonization/variable_agent.py`, step 5 of the build plan. It
