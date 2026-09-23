@@ -38,7 +38,7 @@ without changing one word of the content.
 
 What you will see: in a terminal, the review screens carry the box,
 the bar and the colors. With --plain, or in any file, nothing
-changes. (hash: pending)
+changes. (hash: b7374b9)
 
 ## 2026-09-23: The section agent's page tool now accepts a document name
 
