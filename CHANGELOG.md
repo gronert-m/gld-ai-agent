@@ -17,6 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: One entry command shows the chain status of a survey
+
+What changed: the harmonization block has an entry command,
+`python3 Codes/harmonization/harmonize.py <survey folder>` (or
+`python3 -m Codes.harmonization <survey folder>`). It reads the
+folder and shows the chain status: a discovery banner that says what
+the folder holds, one line per chain step that says done, pending, or
+blocked on which step, and the exact command for the first pending
+step, ready to paste. A command that makes paid model calls is
+printed with the word "billable". The entry command itself starts no
+paid step and writes no file. When cards exist, the enter key opens
+the free review loop. The benchmark step shows as optional and never
+blocks the chain. The screen carries the styled theme on a terminal,
+and --plain or GLD_PLAIN keeps the plain form. The section agent's
+early checks also speak plainly now: a missing prep input answers a
+sentence that names the file and the step to run, instead of a raw
+Python error.
+
+Why: before this, a person had to know eight commands and their
+order, and a survey with a missing input answered a refusal or a raw
+error. One front door shows where the survey stands and what to type
+next, without spending money by accident.
+
+What you will see: type the entry command with a survey folder and
+read the chain status. The first pending step's command is on the
+screen, ready to paste. (hash: pending)
+
 ## 2026-09-23: The review screens carry a styled theme on a terminal
 
 What changed: the card review loop now draws the styled theme the

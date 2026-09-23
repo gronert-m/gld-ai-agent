@@ -643,6 +643,22 @@ prints it yellow on a terminal, and adds one checker flag that states
 the numbers. It never blocks approval; the approve key overrides the
 open flag.
 
+## The entry command
+
+**Entry command.** The one front door of the harmonization block
+(`harmonize.py`). You type the command and the survey folder, and it
+shows the chain status for that folder. It reads only. It starts no
+billable step: for a paid step it prints the command with the word
+"billable", and you run that command yourself. When cards exist, the
+enter key opens the review loop, which is free and offline.
+
+**Chain status.** The screen the entry command shows. First the
+discovery banner: what the survey folder holds, one handle (D1, D2,
+...) per finding. Then one line per chain step, in order. Each line
+says done, pending, or blocked on which step. The first pending step
+prints the exact command that runs it. The benchmark step is
+optional, so "not fetched" never blocks the chain.
+
 ## The review loop and the simulator
 
 **Review loop.** The keyboard session over one survey's current

@@ -2085,6 +2085,60 @@ def _retire_preflight_failure(survey: Path, section: str, kind: str,
     state.fail(survey, section, kind, attempt, str(reason))
 
 
+def _durable_text(text: str) -> str:
+    """The text with any Windows drive alias replaced by the durable
+    path. Elsewhere the helper does nothing."""
+    try:
+        from short_paths import durable_text  # noqa: PLC0415
+    except ImportError:
+        return text
+    return durable_text(text)
+
+
+def _missing_input_sentence(survey: Path) -> str | None:
+    """The polite sentence for the first missing chain input, or None.
+
+    The sentence pattern is the one the sibling steps use: the thing,
+    its path, "does not exist", the step to run, and "nothing was
+    written". A raw exception never reaches the screen through this.
+    """
+    paths = execution_context.default_paths(survey)
+    plan = paths["assembly_plan"]
+    if not plan.is_file():
+        return _durable_text(
+            f"the assembly plan {plan} does not exist. Run "
+            "harmonization-prep first; nothing was written.")
+    assembled = paths["assembled"]
+    if not assembled.is_file():
+        return _durable_text(
+            f"the assembled dataset {assembled} does not exist. "
+            "Run harmonization-prep's assembly first; nothing was "
+            "written.")
+    survey_context = paths["survey_context"]
+    if not survey_context.is_file():
+        return _durable_text(
+            f"the survey context {survey_context} does not exist. "
+            "Run Codes/harmonization/survey_context.py first; "
+            "nothing was written.")
+    return None
+
+
+def _polite_preflight_reason(survey: Path, kind: str,
+                             exc: Exception) -> str:
+    """One plain sentence for a failed preflight. The exception type
+    name stays off the screen."""
+    sentence = _missing_input_sentence(survey)
+    if sentence:
+        return sentence
+    if isinstance(exc, FileNotFoundError):
+        missing = getattr(exc, "filename", None) or str(exc)
+        return _durable_text(
+            f"the file {missing} does not exist. Run the earlier "
+            "chain steps first; nothing was written.")
+    return _durable_text(
+        f"the {kind} preflight failed: {exc}. Nothing was written.")
+
+
 def run_candidates_step(survey_dir: Path | str, section: str, *,
                         gld_schema: Path | str,
                         workbook: Path | str | None = None,
@@ -2098,7 +2152,7 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
             survey, section, Path(gld_schema),
             workbook=Path(workbook) if workbook else None)
     except Exception as exc:
-        reason = f"candidate preflight failed: {type(exc).__name__}: {exc}"
+        reason = _polite_preflight_reason(survey, "candidates", exc)
         try:
             _retire_preflight_failure(survey, section, "candidates", reason)
         except Exception as state_exc:
@@ -2302,7 +2356,7 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
     try:
         prepared = _audit_inputs(survey, section, Path(gld_schema))
     except Exception as exc:
-        reason = f"audit preflight failed: {type(exc).__name__}: {exc}"
+        reason = _polite_preflight_reason(survey, "audit", exc)
         try:
             _retire_preflight_failure(survey, section, "audit", reason)
         except Exception as state_exc:
