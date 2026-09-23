@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: The discovery screen counts a copied document once
+
+What changed: the GLD folder convention keeps a copy of the Doc
+folder inside the derived folder. The discovery screen listed both
+copies, so a survey with three questionnaires showed six. A file
+whose name and bytes match an earlier find now counts once, and the
+master folder's copy wins. Two different files that share a name
+both stay.
+
+Why: the encode step must ask for each questionnaire one time, and a
+double count doubles the plan and the cost estimate.
+
+What you will see: the GEO 2024 folder shows 3 questionnaires and
+2 technical reports, and each earlier showed twice that.
+(hash: 46230a3)
+
 ## 2026-09-23: One entry command shows the chain status of a survey
 
 What changed: the harmonization block has an entry command,
