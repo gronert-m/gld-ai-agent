@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-23: The BENCHMARK block on the variable card
 
-**Commit:** (hash: pending)
+**Commit:** (hash: 75631b7)
 
 **What changed.** The variable card gains a BENCHMARK block, between
 its numbers and its transform notes. The block puts our weighted rate
