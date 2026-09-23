@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-23: The review loop, the simulator, and the card screen rulings
 
-**Commit:** this pull request; the hash is stamped in the next push.
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
 
 **What changed.** Three things, all from the owner's screen rulings of
 2026-09-23. First, the card screen: the code lines of a card always
@@ -61,7 +61,7 @@ piped output stays plain.
 
 ## 2026-09-22: The section agent
 
-**Commit:** this pull request; the hash is stamped in the next push.
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
 
 **What changed.** Step 6 adds the section agent's two bounded phases.
 The first reads the complete survey variable inventory and writes the
@@ -135,7 +135,7 @@ push carries the fixes:
 
 ## 2026-09-22: Consistent inputs and evidence for harmonization cards
 
-**Commit:** this pull request; the hash is stamped in the next push.
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
 
 **What changed.** Variable coding and Stata verification use the same
 approved assembly and upstream revisions. Cards separate raw response
