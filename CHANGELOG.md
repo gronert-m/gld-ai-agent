@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-23: One question index per questionnaire document
 
-**Commit:** (hash: pending)
+**Commit:** (hash: ad3275d)
 
 **What changed.** A survey often has several questionnaires, and the
 block now keeps one question index per encoded document. The indexes
