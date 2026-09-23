@@ -127,8 +127,13 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
         raise ValueError("source metadata changed since coding; recompute the card")
     inventory_path = paths["crosswalks"]
     allowed = []
+    inventory_fingerprint = None
     if inventory_path.is_file():
+        inventory_fingerprint = file_fingerprint(inventory_path)
         allowed = [_safe_name(row.get("dataset")) for row in _json(inventory_path).get("crosswalks") or []]
+    if inventory_fingerprint != receipt.get("crosswalk_inventory"):
+        raise ValueError(
+            "the approved crosswalk inventory changed since coding")
     current_crosswalks = {name: file_fingerprint(raw_dir / name) for name in allowed}
     if current_crosswalks != receipt.get("crosswalks"):
         raise ValueError("the approved crosswalk inputs changed since coding")
@@ -196,7 +201,12 @@ def _upstream(cards_dir, target):
     import fidelity
     approved = [card for card in revisions.load_current(cards_dir)
                 if (card.get("review") or {}).get("state") == "approved"]
-    excluded = {target} if target else set()
+    if target is None:
+        excluded = set()
+    elif isinstance(target, str):
+        excluded = {target}
+    else:
+        excluded = {str(variable) for variable in target}
     while True:
         found = {card["variable"] for card in approved if set((card.get("logic") or {}).get("depends_on") or []) & excluded}
         if found <= excluded:
@@ -274,6 +284,16 @@ class ExecutionReader:
             return str(self._frame[column].dtype)
         meta = self._meta if name == DATASET else self._headers[name]
         return key_tools._storage_types(meta, meta.column_names).get(column, "")
+
+    def display_format(self, name, column):
+        """Return one metadata format; never inspect an observation."""
+        meta = self._meta if name == DATASET else self._headers[name]
+        return str((meta.original_variable_types or {}).get(column) or "")
+
+    def value_label_name(self, name, column):
+        """Return the assigned label-set identity from file metadata."""
+        meta = self._meta if name == DATASET else self._headers[name]
+        return str((meta.variable_to_label or {}).get(column) or "")
 
 
 @dataclass
@@ -394,6 +414,7 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
         "plan_fingerprint": plan_digest, "assembly_fingerprint": before[str(assembled)], "row_key": row_key,
         "rows": len(frame), "source_columns": mapping, "source_metadata": source_metadata, "cards_dir": str(cards_dir.resolve()),
         "upstream": [{"variable": card["variable"], "card_sha256": revisions.fingerprint(card)} for card in upstream],
+        "crosswalk_inventory": before.get(str(inventory_path)),
         "crosswalks": {name: before[str(path)] for name, path in crosswalk_paths.items()}}
     receipt["input_revision"] = revisions.fingerprint(receipt)
     source_inventory = [{"dataset": name, "variable": column, "label": label}

@@ -17,6 +17,39 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: The section agent
+
+**Commit:** this pull request; the hash is stamped in the next push.
+
+**What changed.** Step 6 adds the section agent's two bounded phases.
+The first reads the complete survey variable inventory and writes the
+source candidates that variable briefs consume. Code checks every
+dataset, variable, question, quote and approved assembly mapping before
+publishing the file. Its first pass also drives the critical gate for
+`weight` and `lstatus`: a missing source needs a person's confirmation,
+then an editable email draft or a reasoned waiver. After the variable
+cards exist, the agent audits every current card with counts-only tools.
+Code adds measured failures, derives the checker verdict and preserves
+the card's logic, numbers, review state and earlier revisions. The two
+new frozen schemas and prompts record these boundaries.
+
+**Why.** Hand-written candidate files made the one-variable agent hard
+to run for a whole section, and a valid card still had no independent
+semantic review. The new step lets the model reason over the whole
+inventory while code keeps source identities, measurements, budgets and
+current-state decisions authoritative. Critical variables cannot vanish
+quietly, and a failed retry cannot make an older candidate or audit look
+current.
+
+**What you will see differently.** Candidate selection and card audit
+each show a separate BILLABLE consent panel with a hard budget. A clean
+critical pass says nothing. A missing weight or labor status prints one
+red exception and waits for a recorded decision; the pipeline can draft
+an email but cannot send it. Candidate files remain compatible with the
+existing variable-agent CLI. Section audit results land under
+`Work/harmonization/audits`, and cards say `ok` or show grounded checker
+flags. The a/s/k approval screen and template builder remain step 7.
+
 ## 2026-09-22: Consistent inputs and evidence for harmonization cards
 
 **Commit:** this pull request; the hash is stamped in the next push.

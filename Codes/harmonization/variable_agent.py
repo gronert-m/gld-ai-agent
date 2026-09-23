@@ -1306,6 +1306,26 @@ def run_step(survey_dir: Path | str, variable: str, *,
     if run_flag is False:
         return {"status": "refused",
                 "sentence": "--no-run was given: no model call was made."}
+
+    # Preflight before asking for billable-call consent. A Step-6 candidates
+    # file is authoritative only through its succeeded current pointer, and
+    # neither the section model nor --run may waive the human critical gate.
+    try:
+        candidate_packet = json.loads(Path(paths["candidates"]).read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "blocked",
+                "sentence": f"the candidates file is unreadable: {exc}",
+                "reason": f"the candidates file is unreadable: {exc}"}
+    import section_agent  # noqa: PLC0415
+    try:
+        section_agent.validate_generated_candidates(
+            survey, paths["candidates"], paths["gld_schema"])
+    except ValueError as exc:
+        return {"status": "blocked",
+                "sentence": f"the section-agent preflight refused: {exc}",
+                "reason": f"the section-agent preflight refused: {exc}"}
+
     lines = consent_lines(variable, survey.name)
     if run_flag is None:
         ui = _ui()
@@ -1408,7 +1428,7 @@ def main() -> None:
                       candidates=args.candidates, run_flag=args.run)
     if result.get("sentence"):
         print(result["sentence"])
-    if result.get("status") in ("refused", "declined", STATE_FAILED):
+    if result.get("status") in ("refused", "declined", "blocked", STATE_FAILED):
         sys.exit(1)
 
 

@@ -62,6 +62,52 @@ class WorkbookMetadataTests(unittest.TestCase):
         region["categories"][0]["label"] = "MUTATED"
         self.assertEqual("North", wm.lookup_variable(snapshot, "persons.dta", "region")["categories"][0]["label"])
 
+    def test_safe_profile_fields_load_without_notes_or_raw_cell_examples(self):
+        secret_note = "SECRET REVIEW NOTE"
+        secret_cell = "SECRET RESPONDENT CELL"
+        headers = [
+            "source_dataset", "variable", "variable_label", "storage_type",
+            "label_source", "review_status",
+            "display_format", "value_label_name", "total_obs",
+            "nonmissing", "missing", "distinct_nonmissing",
+            "rule_based_type", "classification_reason", "review_flag",
+            "mean", "min", "max", "harmonizer_note", "sample_values",
+        ]
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        book = openpyxl.Workbook()
+        profile = book.active
+        profile.title = "raw_variable_profile"
+        profile.append(headers)
+        profile.append([
+            "persons.dta", "status", "Labor status", "byte", "raw", "",
+            "%8.0g", "status_lbl", 100, 97, 3, 4,
+            "categorical", "four labeled response codes", "none",
+            2.5, 1, 9, secret_note, secret_cell,
+        ])
+        book.create_sheet("categorical_values").append(CATEGORIES)
+        book.save(self.path)
+        book.close()
+
+        snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("ready", snapshot["status"], snapshot["issues"])
+        entry = wm.lookup_variable(snapshot, "persons.dta", "status")
+        self.assertEqual("%8.0g", entry["display_format"])
+        self.assertEqual("status_lbl", entry["value_label_name"])
+        self.assertEqual(100, entry["total_obs"])
+        self.assertEqual(97, entry["nonmissing"])
+        self.assertEqual(3, entry["missing"])
+        self.assertEqual(4, entry["distinct_nonmissing"])
+        self.assertEqual("categorical", entry["rule_based_type"])
+        self.assertEqual("four labeled response codes",
+                         entry["classification_reason"])
+        self.assertEqual("none", entry["review_flag"])
+        payload = json.dumps(entry)
+        self.assertNotIn(secret_note, payload)
+        self.assertNotIn(secret_cell, payload)
+        self.assertNotIn('"mean"', payload)
+        self.assertNotIn('"min"', payload)
+        self.assertNotIn('"max"', payload)
+
     def test_mapping_approval_does_not_approve_proposed_label(self):
         write_book(self.path, [["p.dta", "age", "Age", "byte", "proposed (unsure)", "approved"]])
         book = openpyxl.load_workbook(self.path)
@@ -86,7 +132,10 @@ class WorkbookMetadataTests(unittest.TestCase):
         self.assertTrue(entry["rejected"])
         self.assertEqual(1, len(entry["categories"]))
         self.assertIsNone(entry["categories"][0]["label"])
-        self.assertNotIn("name", json.dumps(snapshot["entries"]))
+        self.assertNotIn(
+            "name",
+            [category["code"] for category in entry["categories"]],
+        )
 
     def test_duplicate_numeric_alias_blocks(self):
         snapshot = self.load([["p.dta", "sex", "Sex", "byte", "raw"]], [

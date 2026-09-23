@@ -68,14 +68,19 @@ which is not a standing exemption for a new failure.
    python3 Codes/harmonization/variable_agent.py <survey> <variable>
    --gld-schema <folder> --candidates <file>. It now requires a current,
    completed approved assembly and a versioned questionnaire index.
-   NEXT IS STEP 6, after integration corrections are reviewed: the
-   section agent must produce the candidates file still supplied by hand.
-6. PLANNED: The section agent: the checker-supervisor. Opening view = the FULL
-   variable inventory (the model chooses candidates; no word list
-   selects, Angelo's standing rule). Produces the candidates file;
-   after the variable agents, audits with counts-only tools and
-   flags. Also the critical variables gate (design note section 6):
-   weight and lstatus, red flag, confirm, draft-email agent or waive.
+   The one-variable CLI consumes the section agent's candidates file.
+6. DONE: The section-agent contract, spec in
+   build_specs/step6-section-agent.workflow.js. The candidate phase sees
+   the FULL variable inventory (the model chooses candidates; no word
+   list selects, Angelo's standing rule), writes a brief-compatible
+   candidates file and records its current input revision. The critical
+   gate handles weight and lstatus by exception: red flag, explicit
+   missing confirmation, explicitly requested local email draft or typed
+   waiver. The draft is deterministic and makes no model call. After the
+   variable agents, the audit phase uses counts-only
+   tools, writes grounded flags and ranks cards. Code adds measured
+   failures and derives the checker verdict. The audit never writes
+   variable code or approves a card.
 7. PLANNED: The review loop and the template builder: render cards one at a
    time, keys [a]pprove / [s]pawn agent with a note / [k]skip,
    approvals stamped into cards, approved blocks assembled into the
@@ -114,12 +119,24 @@ which is not a standing exemption for a new failure.
   for bounded sessions; failed sends count and completed sessions stop.
 - The supported merge subset requires explicit `keep(master match)`.
   No silent Python reinterpretation of a bare Stata merge remains.
+- `section_candidates.schema.json` and its prompt freeze the full-inventory
+  opinion that `brief.py` consumes. Names, quotes, question citations and
+  approved assembly mappings are checked before publication; a failed
+  retry cannot leave its former candidates current.
+- `critical-gate.json` records the weight/lstatus exception flow. A
+  missing source blocks coding until the person rejects the judgment or
+  confirms it and chooses a saved email draft or a reasoned waiver. The
+  pipeline has no email-send action.
+- `section_audit.schema.json` and its prompt freeze the adversarial
+  checker boundary. Counts come from local tool receipts, model flags stay
+  opinions, and code derives the final card verdict. Audit writes preserve
+  variable logic, numbers, review state and revision history.
 
-These changes do not implement section orchestration, human approval
-collection, template generation or change propagation. The existing
-workflow files in `build_specs/` are historical build recipes; the
-current contracts above and design note section 11 supersede their
-original interfaces. The corrected specifications retain that context.
+These changes do not implement human approval collection, template
+generation or change propagation. The existing workflow files in
+`build_specs/` are build recipes; the current contracts above and design
+note section 11 supersede older interfaces. The corrected specifications
+retain that context.
 
 ## Pending small passes (no model, any time)
 

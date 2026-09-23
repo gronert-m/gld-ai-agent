@@ -584,9 +584,12 @@ evidence pack, and the task with the schemas. (The remote-run brief,
 
 **Candidates file.** The section agent's reading of one section: per
 GLD variable, the provided candidate, the component candidates, or
-"nothing here", each with a reason. It is an opinion the variable
-agent may overrule. Today the tests hand-write it; the section agent
-will produce it later.
+"nothing here", each with exact source quotes, rejected alternatives,
+a reason and any doubt. It is an opinion the variable agent may
+overrule. The section agent writes it only after seeing the complete
+inventory, and code checks every named source and question before
+publishing it. Its shape is frozen in
+`section_candidates.schema.json`.
 
 **Response card.** The part of a brief that describes a candidate
 variable from the data: labels, counts, categories and value labels,
@@ -646,6 +649,56 @@ attempts. It lands in `Work/harmonization/failed/`, beside the cards
 folder and never inside it. The current revision records the failure, so
 fidelity cannot load an older successful card as the result of that run.
 Previous cards, including approved work, remain in revision history.
+
+## The section agent
+
+**Section agent.** The supervisor that works one GLD section at a
+time. Its candidate phase proposes sources from the full inventory.
+Its later audit phase challenges the finished cards. The two phases
+have separate typed consents and hard budgets because variable coding
+changes the evidence between them. The agent never writes a variable's
+code and never approves a card.
+
+**Full-inventory pass.** The candidate pass in which every source
+column from every survey dataset reaches the section agent with its
+metadata, approved execution mapping and safe aggregates. Code may
+divide the GLD target list into fixed batches of 20, but it does not
+shortlist source columns by names, labels or keywords. The model makes
+the semantic choice.
+
+**Question leftovers.** The question ids that no accepted candidate
+entry cited. Code derives the list from the complete candidate file.
+An entry on this list is not automatically a missing GLD source; many
+survey questions intentionally have no GLD target.
+
+**Critical variables gate.** The exception check for `weight` and
+`lstatus`, run before section coding. A found source is silent. A
+missing source must be confirmed by a person, then resolved with a
+saved email draft or a typed waiver. Rejecting the missing judgment
+sends the candidates back for another pass. The durable state is
+`Work/harmonization/critical-gate.json`.
+
+**Email draft.** An editable request to the data provider, saved under
+`Work/harmonization/emails` after a person explicitly chooses it. Local
+code writes the short draft without a model call. The pipeline has no tool
+that sends it.
+
+**Section audit.** The adversarial check of every current finished
+card in a section. The agent cites card, questionnaire and GLD evidence
+and may ask local counts-only tools to test a concern. Code adds
+mandatory measured flags and derives the final checker verdict. The
+shape is frozen in `section_audit.schema.json`; the durable record is
+`Work/harmonization/audits/<section>.json`.
+
+**Measurement receipt.** The id and aggregate result of one local
+section-audit tool call. A measured checker flag must cite its receipt.
+This keeps an agent-authored number from becoming evidence merely
+because it appears in prose.
+
+**Current section result.** The explicit status of the newest
+candidate or audit attempt for one section. Starting a retry retires
+the former result for current consumers. A failed or partial retry
+keeps the older history but cannot make it reviewable.
 
 ## Current inputs and revisions
 

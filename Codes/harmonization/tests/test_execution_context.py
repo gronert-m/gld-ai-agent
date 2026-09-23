@@ -104,6 +104,27 @@ def test_lookup_frames_only_from_allowlist_and_fingerprint_changes_block(tmp_pat
         ctx.assert_unchanged()
 
 
+def test_crosswalk_metadata_only_change_invalidates_saved_receipt(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    pyreadstat.write_dta(
+        pd.DataFrame({"code": [1, 2], "mapped": [3, 4]}),
+        str(data / "lookup.dta"),
+    )
+    paths["crosswalks"].parent.mkdir(parents=True, exist_ok=True)
+    paths["crosswalks"].write_text(json.dumps({"crosswalks": [{
+        "dataset": "lookup.dta", "kinds": ["lookup"],
+        "key": ["code"], "key_status": "unique_primary_key_found",
+    }]}))
+    ctx = ec.load(survey)
+
+    paths["crosswalks"].write_text(json.dumps({"crosswalks": [{
+        "dataset": "lookup.dta", "kinds": ["lookup"],
+        "key": ["mapped"], "key_status": "duplicate_key",
+    }]}))
+    with pytest.raises(ValueError, match="crosswalk inventory changed"):
+        ec.validate_receipt(ctx.receipt, survey)
+
+
 def test_key_aliases_are_explicit_and_dropped_overlaps_cannot_be_guessed(tmp_path):
     survey, data, paths, plan = fx.write_survey(tmp_path)
     headers = {p.name: ec._header(p) for p in data.glob("*.dta")}

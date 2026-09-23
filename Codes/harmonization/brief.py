@@ -28,11 +28,11 @@ Work/harmonization/briefs/<variable>.json and returns it.
 ``prompt_parts`` renders a brief to the prompt parts, text blocks
 plus input_file references, and sends nothing.
 
-The candidates file is the section agent's future output; today it is
-hand-written. Its shape: {"section", "made_by", "entries":
-{variable: {"provided"?, "components"?, "not_found"?, "reason"}}},
-where provided and each component carry {"variable", "dataset",
-"question"?}.
+The section agent writes the candidates file. The one-variable CLI still
+receives that file explicitly with ``--candidates``. Its brief-facing shape is
+{"section", "made_by", "entries": {variable: {"provided"?, "components"?,
+"not_found"?, "reason"}}}, where provided and each component carry
+{"variable", "dataset", "question"?}.
 """
 from __future__ import annotations
 

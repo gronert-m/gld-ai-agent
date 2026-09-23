@@ -1,14 +1,16 @@
 # The harmonization block: design note
 
 Status: design and implementation record, updated 2026-09-22. Builds
-1 to 5 exist: questionnaire encoding, schemas and briefs, the Python
-execution engine, Stata fidelity, and one-variable agent sessions.
-The integration corrections below bind them to the same approved input
-and measured evidence. The section supervisor, interactive approvals,
-template assembly, downstream change workflow, and survey ground-truth
-run remain planned builds 6 to 9. This is not a complete harmonization
-pipeline. Open decisions are marked "ANGELO DECIDES". Every number in
-an illustrative screen is invented; tests compute their own results.
+1 to 6 exist: questionnaire encoding, schemas and briefs, the Python
+execution engine, Stata fidelity, one-variable agent sessions, and the
+section supervisor contract for candidate selection, the critical gate
+and adversarial card audit. The integration corrections below bind them
+to the same approved input and measured evidence. Interactive approvals,
+template assembly, downstream change workflow, and the survey
+ground-truth run remain planned builds 7 to 9. This is not a complete
+harmonization pipeline. Open decisions are marked "ANGELO DECIDES".
+Every number in an illustrative screen is invented; tests compute their
+own results.
 
 ## 1. What the block is
 
@@ -63,10 +65,14 @@ real questionnaire reading and variable reasoning remain billable.
   variable card. It maps the variable, groups the responses, writes the
   Stata block, and names its case (section 7).
 * **Section agent.** The supervisor and the adversarial checker. It
-  never writes a variable's code. Jobs: build the question map
-  leftovers, dispatch briefs, then check what comes back with
-  counts-only tools (variable_stats, crosstab, universe_check,
-  benchmark_compare), flag, rank, and run the review loop.
+  never writes a variable's code. Its candidate phase reads the full
+  inventory, builds the question map leftovers and writes the candidates
+  file that dispatches briefs. Its later audit phase checks every current
+  card with counts-only tools (variable_stats, crosstab and
+  universe_check), then flags and ranks cards for the planned review
+  loop. External benchmarks remain deferred, so benchmark_compare is not
+  a tool in this build. Code derives the checker verdict from validated
+  flags and measured failures; the model never approves a card.
 * **Change agent.** Code first: the dependency graph lists the
   downstream variables of a change; the engine recomputes their
   numbers; only re-coding uses a model. Changed variables come back to
@@ -150,13 +156,40 @@ deferred. Word overlap must not shortlist variables before the model
 sees the inventory.
 
 THE MODEL CHOOSES THE VARIABLE CANDIDATES, as in the key agent
-(Angelo's rule: no word list selects). The planned section agent sees
-the full inventory and proposes provided variables, components, or
-"nothing here". Code verifies names, citations and source-column
-mappings; it does not make a semantic selection. Build 6 will write
-that candidates file. The current one-variable CLI still requires a
-candidates file supplied by the caller. The variable agent can overrule
-it through bounded searches of the full inventory.
+(Angelo's rule: no word list selects). The section agent sees the full
+inventory and proposes provided variables, components, or "nothing
+here". Code verifies the exact section key set, names, citations,
+quotes and approved source-column mappings; it does not make a semantic
+selection. The saved file fits section_candidates.schema.json and
+remains the candidates file that brief.py and the one-variable CLI
+consume. The variable agent can overrule it through bounded searches of
+the full inventory.
+
+The candidate input is every source column in every survey file, its
+dataset handle, original label, approved execution column or null,
+storage metadata and safe aggregate profile. Approved crosswalk columns
+are identified separately. Code may split this input only by a fixed
+byte limit; it never uses names, labels, keywords or the target section
+to shortlist rows. Until an explicit stored question-to-section map
+exists, the first pass receives the complete question index. This is the
+safe interpretation of "the section's question-index slice": the model
+creates the links, and code does not guess them lexically.
+
+The published candidate entry keeps the source keys brief.py already
+reads: provided, components, dataset, variable and question. It also
+records exact variable/question quotes, rejected alternatives, the
+reason, certainty and flags. not_found is true exactly when provided is
+null and components is empty. Code adds the input revision and derives
+question_leftovers. A running or failed candidate retry retires its old
+current result for consumers while keeping history.
+
+Candidate output runs in deterministic batches of at most 20 GLD
+variables in schema-file order. Every batch sees the same complete
+inventory. Code publishes nothing until the validated union covers the
+section's exact variable set. The default hard budget is 12 requests,
+6 turns and 600 seconds. Each turn may spend at most two transport
+requests, so the 105-variable LAB section fits six batches without
+hiding a larger billable allowance.
 
 Building the brief is local lookup, with no model call. The brief holds
 the GLD definition, cited question entries, references to all source
@@ -195,11 +228,14 @@ cache, the schema last:
    try_block, crosstab, read_question, read_page, search_variables,
    read_manual, and submit_coding.
 
-The section agent's prompt swaps blocks 4 and 5 for the FULL variable
-inventory of the section's datasets plus the section's question-index
-slice, paid once and cached across its turns. The spawned agent's
-prompt is blocks 1 to 3, then the whole card, the person's note
-verbatim, and the round history.
+The section agent's candidate prompt swaps blocks 4 and 5 for the FULL
+variable inventory plus the current question-index input, paid once and
+cached across its turns. The later audit is a separate bounded phase
+because cards and fidelity results changed in between. It receives
+complete cards in deterministic size-bounded batches and finishes with
+a cross-card pass over their summaries. The spawned review agent's
+prompt is blocks 1 to 3, then the whole card, the person's note verbatim,
+and the round history.
 
 The opening prompt excludes raw data rows, the full questionnaire,
 unrelated cards, the whole manual, and section chat history. Capped
@@ -228,11 +264,12 @@ on the card. No prior-year do-file is included in this build.
 
 ## 6. The interface
 
-This section describes the planned section/review workflow. The current
-entry points run questionnaire encoding, one variable, or a fidelity
-check. They do not yet run a whole section and collect human approvals.
-The one-variable CLI validates the completed assembly and current
-questionnaire index before opening its model session.
+This section separates the built section-agent phases from the planned
+human review workflow. Current entry points run questionnaire encoding,
+one variable, a fidelity check, section candidates, the critical gate,
+or a section audit. They do not yet collect card approvals or build the
+template. Every entry point validates the completed assembly and current
+evidence before opening its model session.
 
 Gate 1: prep complete (assembled.dta, plan complete). Gate 2: build
 the question index (billable, one time, consent names the pages and
@@ -250,8 +287,8 @@ components), with the rejected candidates listed. When one is missing:
   with the search evidence, and the person confirms it is truly
   missing (a weight under a nonsense name is what the person can
   catch here);
-* then the choice: [d]raft the email, a spawned agent writes the
-  request to the data provider from the survey's facts, saved to
+* then the choice: [d]raft the email, code writes a short deterministic
+  request naming the missing GLD variable and survey, saved to
   Work/harmonization/emails/ and printed for editing, never sent by
   the pipeline; or [w]aive, typed and logged like prep's waivers;
 * either way the run continues: the variable is coded in its template
@@ -265,6 +302,36 @@ and the run goes straight to the sections. They are coded in their
 template places as ordinary variables (weight usually case E, lstatus
 B or C). The section order forces weight and the IDs before any
 variable whose card shows a rate.
+
+The durable gate is Work/harmonization/critical-gate.json. Its state is
+versioned against the assembly and candidate evidence. A found source
+makes no finding, so a fully found gate is clear and silent. A missing
+source records a finding and the state needs_confirmation. If the person
+says the source was overlooked, the gate stays unresolved while a new
+candidate pass starts; its new candidate receipt makes the old gate
+stale. A confirmed missing source reaches resolved only after a
+an explicitly requested email draft exists or a nonempty typed waiver is
+logged. Drafting makes no model call; the draft is editable and has no send
+tool. The compact resolved
+gate summary enters later briefs, so a confirmed missing weight stays
+visible as unweighted until the change-agent path replaces it.
+
+The audit reads only current succeeded cards whose candidate and input
+receipts still match. The model submits grounded semantic or measured
+flags under section_audit.schema.json. A measured flag cites a local
+tool receipt. Code adds mandatory measured flags, derives each checker
+verdict, saves that exact checker in the audit artifact, and records
+updates through the card revision history without changing logic,
+numbers or review state. The model answer omits the checker field. The
+section audit pointer is published last. Missing, stale, retired or
+partially updated cards make the audit incomplete, so the later review
+loop cannot treat it as current. A Stata disagreement is a flag; a null
+fidelity result remains visibly not run.
+
+The audit's default hard budget is 24 requests, 12 turns and 900
+seconds. Candidate and audit budgets are separate and each has its own
+typed consent. The shared transport checks both request and time limits
+before every HTTP send and disables hidden SDK retries.
 
 Per section: "now running section 3: demography", the dataset legend
 (D1, D2, ...), agent progress lines, the engine's statistics, one Stata
@@ -730,7 +797,8 @@ The build plan beside this note is the status record:
 3. Python interpreter of the Stata subset and local statistics.
 4. Stata fidelity against the same input and code.
 5. One-variable model session with scripted fake coverage.
-6. Planned: section supervisor and candidate selection from the full inventory.
+6. Section supervisor: full-inventory candidates, the weight/lstatus
+   critical gate, and revision-safe adversarial card audit.
 7. Planned: interactive approval flow and GLD template builder.
 8. Planned: dependency updates, downstream recomputation and re-approval.
 9. Planned: whole-survey ground-truth evaluation.
