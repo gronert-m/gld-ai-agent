@@ -535,6 +535,63 @@
           }
         }
       }
+    },
+    "benchmark": {
+      "type": "object",
+      "description": "The BENCHMARK block of design note section 7.2: our weighted rates beside the WDI, ILOSTAT and report values. A null value is an honest hole and renders as a dash. The block never blocks approval.",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "band"
+      ],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "ours",
+              "wdi",
+              "ilostat",
+              "report",
+              "breach"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "ours": {
+                "type": ["number", "null"]
+              },
+              "wdi": {
+                "type": ["number", "null"]
+              },
+              "ilostat": {
+                "type": ["number", "null"]
+              },
+              "report": {
+                "type": ["number", "null"]
+              },
+              "breach": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "band": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "note": {
+          "type": ["string", "null"]
+        }
+      }
     }
   }
 }

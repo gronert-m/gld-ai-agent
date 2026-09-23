@@ -615,6 +615,56 @@ One SOURCE row is one pairing claim: "this variable answers this
 question". Rows may have one side empty; the geometry carries the
 case.
 
+### 7.2 The BENCHMARK block
+
+The owner approved this block on 2026-09-23 through the GEO 2024
+mock. The block compares our weighted rates against three sources:
+the WDI API, the ILOSTAT API, and the survey's own published report.
+It renders directly after NUMBERS and before TRANSFORM. Every number
+below is invented; the shape is the ground truth:
+
+```
+  BENCHMARK  weighted, age 15+            ours    WDI   ILOSTAT   report
+             -------------------------   -----   ----   -------   ------
+             ⚠ employment rate            47.1   56.9         -     47.1
+             ⚠ unemployment rate          13.9   11.6       7.5     13.9
+             ⚠ share agriculture          16.0   34.8      32.7        -
+             (ILOSTAT shares computed from published counts)
+```
+
+The rules:
+
+* **Applicability.** The block appears only on a variable whose GLD
+  schema VAR page declares benchmark rows under a top-level
+  `benchmarks:` key. A page without the key means no block. The row
+  ids live in `ROW_DEFINITIONS` in benchmarks.py, and the pages
+  declare them for lstatus (the six rates), empstat (the four
+  status shares), ocusec (the public-sector share), and
+  industrycat10 and industrycat4 (the three sector shares).
+* **The dash.** A missing source renders a dash. It is an honest
+  hole, never a zero, and it never flags.
+* **The band.** A breach is |ours - source| over the band, on
+  numeric pairs only. The band default is 1.5 percentage points and
+  is PROVISIONAL (ANGELO DECIDES). It is stored in benchmarks.json
+  and a person may hand-edit it there.
+* **Breach to flag.** A breached row carries the leading "⚠ " mark
+  and appends one checker flag whose text states the numbers only.
+  The card then takes the existing FLAG key row, and approve
+  overrides the open flag. The block never blocks approval. The
+  flag renders as:
+
+```
+             FLAG (benchmark): share agriculture: ours 16.0 vs WDI 34.8 / ILOSTAT 32.7, band 1.5
+```
+
+* **The counts note.** An ILOSTAT share computed from published
+  counts carries the note "computed from published counts" in the
+  cache, and the block prints the note once as its trailing line.
+* **The allow-list.** The block persists only numeric aggregates
+  and the labels of `ROW_DEFINITIONS`. The gate `clean_benchmark`
+  drops a foreign label and turns a non-number value into the dash,
+  and both the attacher and the renderer pass through it.
+
 ## 8. The typology: the source case and the transforms
 
 The board debate of 2026-09-21 settled the structure, on Angelo's own
@@ -845,8 +895,11 @@ is not a transform; it is the source case B.
   consistency (the employed have an industry; hsize matches the
   roster).
 * External, deferred: ILOSTAT and WDI rates for labor and education,
-  with a tolerance band. No benchmark fetcher runs in the current build.
-  ANGELO DECIDES: the band.
+  with a tolerance band. The fetcher exists in benchmarks.py and
+  feeds the BENCHMARK block of section 7.2. It runs only after a
+  plain yes, and only the country code and the year leave the
+  machine. ANGELO DECIDES: the band (the provisional default is 1.5
+  percentage points).
 * Ground truth: run the block on a survey GLD already harmonized
   (IND_1999_EUS itself qualifies) and compare variable by variable
   against the published do-file and data. This is the regression

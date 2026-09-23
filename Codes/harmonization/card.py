@@ -17,9 +17,13 @@ The renderer facts the approved screens pin down (with the owner's
 2026-09-23 rulings):
 
 * The blocks run WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS,
-  TRANSFORM, CHECKER, then the key row. The TRANSFORM block prints
-  only when the transform list is non-empty, above the CHECKER block
-  and the key row, as the approved lookup screen shows.
+  BENCHMARK, TRANSFORM, CHECKER, then the key row. The TRANSFORM
+  block prints only when the transform list is non-empty, above the
+  CHECKER block and the key row, as the approved lookup screen shows.
+  The BENCHMARK block prints only on a card that carries one, after
+  NUMBERS and before TRANSFORM, as the owner approved on 2026-09-23
+  through the GEO 2024 mock (design note section 7.2). Its content
+  passes through the allow-list gate in benchmarks.py.
 * The imputation sentence of the TRANSFORM block wraps as prose; the
   lookup lines carry file names and never wrap, and tables never wrap
   either. Too-long table cells truncate.
@@ -60,6 +64,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import benchmarks  # noqa: E402
 import classification  # noqa: E402
 import enumeration  # noqa: E402
 
@@ -568,6 +573,56 @@ def _numbers_lines(card: dict) -> list[str]:
     return lines
 
 
+# The BENCHMARK table geometry: the label column, then one column per
+# source, separated by three spaces. The columns run ours, WDI,
+# ILOSTAT, report, as the owner approved on 2026-09-23 through the
+# GEO 2024 mock.
+BENCH_LABEL_WIDTH = 25
+BENCH_COLUMNS = (("ours", 5), ("WDI", 4), ("ILOSTAT", 7), ("report", 6))
+BENCH_GAP = "   "
+BENCH_HEAD = "weighted, age 15+"
+
+
+def _bench_cell(value: Any, width: int) -> str:
+    """One BENCHMARK value cell: one decimal, or the dash of an honest
+    hole. A missing source is never a zero."""
+    if value is None:
+        return "-".rjust(width)
+    return f"{value:.1f}".rjust(width)
+
+
+def _benchmark_lines(card: dict) -> list[str] | None:
+    """The BENCHMARK block body, or None when the card has no block.
+
+    The block passes through the allow-list gate, so the screen only
+    ever shows numbers and the labels of ROW_DEFINITIONS. A breached
+    row carries the leading "⚠ " mark. The counts note prints once,
+    as the trailing line, when any counts-derived row is present.
+    """
+    if card.get("benchmark") is None:
+        return None
+    block = benchmarks.clean_benchmark(card.get("benchmark"))
+    if not block["rows"]:
+        return None
+    head = BENCH_HEAD.ljust(BENCH_LABEL_WIDTH) \
+        + "".join(BENCH_GAP + name.rjust(width)
+                  for name, width in BENCH_COLUMNS)
+    rule = "-" * BENCH_LABEL_WIDTH \
+        + "".join(BENCH_GAP + "-" * width for _, width in BENCH_COLUMNS)
+    lines = [head, rule]
+    for row in block["rows"]:
+        label = ("⚠ " if row["breach"] else "") + row["label"]
+        cells = (_bench_cell(row["ours"], BENCH_COLUMNS[0][1]),
+                 _bench_cell(row["wdi"], BENCH_COLUMNS[1][1]),
+                 _bench_cell(row["ilostat"], BENCH_COLUMNS[2][1]),
+                 _bench_cell(row["report"], BENCH_COLUMNS[3][1]))
+        lines.append(_fit(label, BENCH_LABEL_WIDTH).ljust(BENCH_LABEL_WIDTH)
+                     + "".join(BENCH_GAP + cell for cell in cells))
+    if block["note"]:
+        lines.append(f"({block['note']})")
+    return lines
+
+
 def _transform_lines(card: dict) -> list[str]:
     lines: list[str] = []
     for transform in card.get("transforms") or []:
@@ -637,6 +692,7 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     blocks.append(("LOGIC", logic_lines or None))
     blocks.append(("MAP", _map_lines(card)))
     blocks.append(("NUMBERS", _numbers_lines(card)))
+    blocks.append(("BENCHMARK", _benchmark_lines(card)))
     transform_lines = _transform_lines(card)
     blocks.append(("TRANSFORM", transform_lines or None))
     notes = [f"{f['about']}: {f['reason']}" for f in card.get("agent_flags") or []]
@@ -678,7 +734,7 @@ _ANSI_GREEN = "\x1b[32m"
 _ANSI_RESET = "\x1b[0m"
 
 _RED_MARKS = ("Stata differs", "RED:", "agent_failed")
-_YELLOW_MARKS = ("FLAG (", "?? unmapped", "doubtful")
+_YELLOW_MARKS = ("FLAG (", "?? unmapped", "doubtful", "⚠")
 _GREEN_LINE = re.compile(r"^\s*section \S+ complete:")
 _SKIPPED_COUNT = re.compile(r"\b([1-9][0-9,]*) skipped\b")
 
@@ -733,8 +789,8 @@ def colorize(text: str, stream: Any = None) -> str:
 
     RED: a contradiction or a stoppage ("Stata differs", the gate's
     "RED:", "agent_failed"). YELLOW: a judgment call ("FLAG (",
-    "?? unmapped", "doubtful", and a nonzero skipped count in a
-    summary). GREEN: only the section-complete summary line. Nothing
+    "?? unmapped", "doubtful", a breached benchmark row's "⚠", and a
+    nonzero skipped count in a summary). GREEN: only the section-complete summary line. Nothing
     else is colored. ANSI codes are emitted only when ``stream`` (the
     default is sys.stdout) is a terminal that renders them.
     """

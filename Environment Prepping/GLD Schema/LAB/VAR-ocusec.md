@@ -59,6 +59,10 @@ source_hints:
     - "type of employer"
   typical_section_names:
     - "Labour"
+
+# --- Benchmarks ---
+benchmarks:
+  - share_public_sector
 ---
 
 ## Definition

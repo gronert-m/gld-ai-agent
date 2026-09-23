@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: The BENCHMARK block on the variable card
+
+**Commit:** (hash: pending)
+
+**What changed.** The variable card gains a BENCHMARK block, between
+its numbers and its transform notes. The block puts our weighted rate
+beside three outside sources: the World Bank's WDI numbers, the ILO's
+ILOSTAT numbers, and the survey's own published report. It appears
+only on the variables whose GLD schema pages declare benchmark rows:
+labor status, employment status, sector of employment and the two
+industry variables. A source with no value shows a dash, never a
+zero. When our value and a source differ by more than the band (1.5
+percentage points for now, a provisional owner decision), the row
+gets a warning sign and the card gets one checker flag that states
+the numbers. The flag changes the approve key wording, but approval
+stays possible. The fetched values live in one file,
+`Work/harmonization/benchmarks.json`, which a person may hand-edit.
+The web fetch is free but asks a plain yes first, and only the
+country code and the year leave the machine. Reading the published
+report uses the model, costs money, and asks a typed yes first, like
+the questionnaire encoding. The new code lives in
+`Codes/harmonization/benchmarks.py`, and the screen's shape is
+recorded in section 7.2 of the design note. The terms **benchmark
+row**, **band** and **breach** are defined in
+[GLOSSARY.md](GLOSSARY.md).
+
+**Why.** The owner approved the block on 2026-09-23 through a mock of
+the Georgia 2024 survey. A reviewer who sees our employment rate next
+to the published rates catches a wrong universe or a wrong weight at
+once, before approving the variable.
+
+**What you will see.** On a card with declared benchmarks, a new
+table under the numbers, with the columns ours, WDI, ILOSTAT and
+report. A disagreeing row starts with a warning sign and prints
+yellow on a terminal. The card then ends with `[a]pprove (this
+overrides the open flag)`.
+
+---
+
 ## 2026-09-23: The review loop, the simulator, and the card screen rulings
 
 **Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)

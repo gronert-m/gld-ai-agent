@@ -72,6 +72,12 @@ source_hints:
     - "what type of industry"
   typical_section_names:
     - "Labour"
+
+# --- Benchmarks ---
+benchmarks:
+  - share_agriculture
+  - share_industry
+  - share_services
 ---
 
 ## Definition

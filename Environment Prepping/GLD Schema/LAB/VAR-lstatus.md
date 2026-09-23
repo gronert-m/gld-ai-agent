@@ -59,6 +59,15 @@ source_hints:
     - "available to start work"
   typical_section_names:
     - "Labour"
+
+# --- Benchmarks ---
+benchmarks:
+  - employment_rate
+  - employment_rate_male
+  - employment_rate_female
+  - unemployment_rate
+  - unemployment_rate_male
+  - unemployment_rate_female
 ---
 
 ## Definition

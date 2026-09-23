@@ -606,6 +606,26 @@ datasets the classification marked as lookups, crosswalks or
 aggregate tables, each with its key columns and its measured key
 status. Written by a free pass over prep-2's outputs.
 
+**Benchmark row.** One line of the card's BENCHMARK block: a labeled
+rate, with our weighted value beside the WDI value, the ILOSTAT value
+and the survey report's value. The fixed table of rows lives in
+`benchmarks.py`. A source with no value shows a dash, which is an
+honest hole and never a zero. The fetched values live in
+`Work/harmonization/benchmarks.json`, and a person may hand-edit that
+file.
+
+**Band.** The tolerance around a benchmark comparison, in percentage
+points. Two values within the band agree. The default is 1.5 and it
+is provisional: the owner has not ruled on it yet. It is stored in
+`benchmarks.json`, so a person can change it there.
+
+**Breach.** A measured benchmark disagreement: our value and a
+source's value differ by more than the band. Only a pair of real
+numbers can breach. A breach marks its row with a warning sign,
+prints it yellow on a terminal, and adds one checker flag that states
+the numbers. It never blocks approval; the approve key overrides the
+open flag.
+
 ## The review loop and the simulator
 
 **Review loop.** The keyboard session over one survey's current
