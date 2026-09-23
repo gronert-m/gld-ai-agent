@@ -514,3 +514,32 @@ class TestCommandTruth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCopiesCountOnce(WithSurvey):
+    """The GLD folder's copy of a document must not count twice."""
+
+    def test_an_identical_copy_in_the_derived_folder_counts_once(self):
+        master = self.survey / "TST_2026_LFS_V01_M"
+        derived = self.survey / "TST_2026_LFS_V01_M_V01_A_GLD"
+        for root in (master, derived):
+            folder = root / "Doc" / "Questionnaires"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "Main.pdf").write_bytes(b"%PDF-1.4 same bytes")
+        found = harmonize.discover(self.survey)
+        names = [p.name for p in found["documents"]]
+        self.assertEqual(names.count("Main.pdf"), 1)
+        kept = [p for p in found["documents"] if p.name == "Main.pdf"][0]
+        self.assertIn("TST_2026_LFS_V01_M/", str(kept).replace("\\", "/"))
+
+    def test_a_different_file_with_the_same_name_stays(self):
+        master = self.survey / "TST_2026_LFS_V01_M"
+        derived = self.survey / "TST_2026_LFS_V01_M_V01_A_GLD"
+        for root, body in ((master, b"%PDF-1.4 first"),
+                           (derived, b"%PDF-1.4 second")):
+            folder = root / "Doc" / "Questionnaires"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "Main.pdf").write_bytes(body)
+        found = harmonize.discover(self.survey)
+        names = [p.name for p in found["documents"]]
+        self.assertEqual(names.count("Main.pdf"), 2)

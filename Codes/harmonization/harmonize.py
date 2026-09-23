@@ -31,6 +31,7 @@ theme.py on a terminal, and --plain or GLD_PLAIN gives the plain form.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shlex
@@ -119,17 +120,44 @@ def _roots(survey: Path) -> list[Path]:
 
 
 def _files_under(survey: Path, *tail: str) -> list[Path]:
+    """The files under the tail folder of every root, copies once.
+
+    The GLD convention copies the Doc folder into the derived
+    folder, so the same document sits under two roots. A file whose
+    name and bytes match an earlier find counts once, and the first
+    root's copy (the master) wins. Two different files that share a
+    name both stay, because a name proves nothing.
+    """
     found: list[Path] = []
+    seen: dict[str, bytes] = {}
     for root in _roots(survey):
         folder = root.joinpath(*tail)
         if not folder.is_dir():
             continue
         try:
-            found += sorted(p for p in folder.iterdir()
-                            if p.is_file() and not p.name.startswith("."))
+            batch = sorted(p for p in folder.iterdir()
+                           if p.is_file() and not p.name.startswith("."))
         except OSError:
             continue
+        for path in batch:
+            digest = _content_digest(path)
+            if path.name in seen and seen[path.name] == digest:
+                continue
+            seen[path.name] = digest
+            found.append(path)
     return found
+
+
+def _content_digest(path: Path) -> bytes:
+    """A digest of the file bytes, or a marker when unreadable."""
+    try:
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256()
+            for piece in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(piece)
+        return digest.digest()
+    except OSError:
+        return b"unreadable:" + str(path).encode("utf-8", "replace")
 
 
 def _pdfs_under(survey: Path, *tail: str) -> list[Path]:
