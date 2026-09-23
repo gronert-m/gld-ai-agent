@@ -278,12 +278,17 @@ TOOL_SCHEMAS = [
     {
         "name": "read_question",
         "description": (
-            "One entry of the question index, by its id. Shares a cap of "
+            "One entry of the question index, by its id. A survey with "
+            "several questionnaires addresses one as <document>:<id>; a "
+            "bare id answers when one document holds it, and an "
+            "ambiguous bare id returns the candidates. Shares a cap of "
             f"{MAX_QUESTION_PULLS} calls with read_page."),
         "input_schema": {
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "the question id"},
+                "id": {"type": "string",
+                       "description": "the question id, or "
+                                      "<document>:<id>"},
             },
             "required": ["id"],
         },
@@ -292,13 +297,18 @@ TOOL_SCHEMAS = [
         "name": "read_page",
         "description": (
             "The original questionnaire page as a one-page PDF, with its "
-            "question entries. Shares a cap of "
-            f"{MAX_QUESTION_PULLS} calls with read_question."),
+            "question entries. A survey with several questionnaires "
+            "names the document slug beside the page number. Shares a "
+            f"cap of {MAX_QUESTION_PULLS} calls with read_question."),
         "input_schema": {
             "type": "object",
             "properties": {
                 "page": {"type": "integer", "description": "the page "
                                                            "number"},
+                "document": {"type": "string",
+                             "description": "the document slug; may be "
+                                            "left out when one document "
+                                            "is encoded"},
             },
             "required": ["page"],
         },
@@ -425,11 +435,25 @@ class VariableSession:
         if dataset is None:
             dataset = next(iter(self.legend.values()), "")
         self.dataset = str(dataset)
-        self.index = question_index if question_index is not None else {
+        held = question_index if question_index is not None else {
             "document": ((self.blocks.get("evidence_pack") or {})
                          .get("pages") or [{}])[0].get("document"),
             "entries": (self.blocks.get("evidence_pack") or {})
             .get("questions") or []}
+        # One index per encoded document. A plain single index and the
+        # {slug: index} mapping of the loader both serve; ``self.index``
+        # stays the combined view the free checks read.
+        import question_index as qindex_mod  # noqa: PLC0415
+        if isinstance(held, dict) and "entries" not in held \
+                and held and all(isinstance(v, dict) for v in held.values()):
+            self.indexes: dict[str, dict] = dict(held)
+        else:
+            slug = qindex_mod.slugify(
+                Path(str(held.get("document") or "")).name) or "questionnaire"
+            self.indexes = {slug: held}
+        self.index = (next(iter(self.indexes.values()))
+                      if len(self.indexes) == 1
+                      else qindex_mod.combined_view(self.indexes))
         self.crosswalks = crosswalks
         self.using = using
         self._clock = clock
@@ -761,17 +785,50 @@ class VariableSession:
 
     # -- the pull tools ------------------------------------------------------
 
+    def _find_question(self, wanted: str) -> list[tuple[str, dict]]:
+        """Every (slug, entry) whose id matches ``wanted``.
+
+        A slugged id (<document>:<id>) looks in that document only. A
+        bare id looks in every document.
+        """
+        slug = None
+        bare = wanted
+        if ":" in wanted:
+            head, tail = wanted.split(":", 1)
+            if head in self.indexes:
+                slug, bare = head, tail
+        found: list[tuple[str, dict]] = []
+        for name, index in self.indexes.items():
+            if slug is not None and name != slug:
+                continue
+            for entry in index.get("entries") or []:
+                if isinstance(entry, dict) and str(entry.get("id")) == bare:
+                    found.append((name, entry))
+        return found
+
     def read_question(self, question_id: Any) -> str:
         note = self._capped("question_pulls", "read_question and read_page")
         if note:
             return note
         wanted = str(question_id or "")
-        for entry in self._entries():
-            if str(entry.get("id")) == wanted:
-                return json.dumps(entry, default=str)
+        found = self._find_question(wanted)
+        if len(found) == 1:
+            slug, entry = found[0]
+            answer = dict(entry)
+            if len(self.indexes) > 1:
+                answer["document"] = slug
+            return json.dumps(answer, default=str)
+        if found:
+            # An ambiguous bare id returns the candidates, never a guess.
+            return json.dumps({
+                "ambiguous": wanted,
+                "candidates": [f"{slug}:{entry.get('id')}"
+                               for slug, entry in found],
+                "sentence": "the id is in several documents; ask again "
+                            "with <document>:<id>."})
         return f"the question {wanted} is not in the question index."
 
-    def read_page(self, page: Any) -> str:
+    def read_page(self, page: Any, document: Any = None) -> str:
         note = self._capped("question_pulls", "read_question and read_page")
         if note:
             return note
@@ -779,8 +836,14 @@ class VariableSession:
             number = int(page)
         except (TypeError, ValueError):
             return f"{page!r} is not a page number."
+        import question_index as qindex_mod  # noqa: PLC0415
+        try:
+            _slug, index = qindex_mod.pick_index(
+                self.indexes, str(document) if document else None)
+        except ValueError as exc:
+            return str(exc)
         from questionnaire_pages import page_result
-        return page_result(self.index, number)
+        return page_result(index, number)
 
     def search_variables(self, words: Any) -> str:
         note = self._capped("search_variables", "search_variables")
@@ -898,11 +961,15 @@ class VariableSession:
         try:
             self._require_disclosed_imputation(answer)
             using = self.using or self.reader.frame
-            questions = {q['id']: q for q in self.index.get('entries', [])}
             options = {}
             for source in answer['mapping']['sources']:
                 name = source.get('execution_variable') or source.get('variable')
-                question = questions.get((source.get('question') or {}).get('id'), {})
+                cited = source.get('question') or {}
+                matches = self._find_question(str(cited.get('id') or ''))
+                if cited.get('document'):
+                    matches = [(s, e) for s, e in matches
+                               if s == cited['document']]
+                question = matches[0][1] if len(matches) == 1 else {}
                 options.setdefault(name, []).extend(question.get('options', []))
             answer, measured = evidence.measure(
                 answer, self.case, frame, source_frame,
@@ -949,7 +1016,6 @@ class VariableSession:
                                        "for the person's review."})
 
     def _ground_mapping(self, answer: dict) -> None:
-        by_id = {entry["id"]: entry for entry in self._entries()}
         lookups = set()
         for _, line in engine.code_lines(answer['logic']['stata_block']):
             merge = engine._MERGE.match(line)
@@ -975,7 +1041,16 @@ class VariableSession:
                     source["execution_variable"] = execution_name
             question = source.get("question")
             if question is not None:
-                actual = by_id.get(question["id"])
+                matches = self._find_question(str(question.get("id") or ""))
+                if question.get("document"):
+                    matches = [(s, e) for s, e in matches
+                               if s == question["document"]]
+                if len(matches) > 1:
+                    raise ValueError(
+                        "the source question id is in several documents; "
+                        "cite it as <document>:<id> or name the "
+                        "question's document")
+                actual = matches[0][1] if matches else None
                 if actual is None or classification._fold(question["text"]) != classification._fold(actual["text"]):
                     raise ValueError("the source question citation does not match the encoded question")
                 if question.get("page") != actual.get("page"):
@@ -1052,7 +1127,8 @@ class VariableSession:
             if name == "read_question":
                 return self.read_question(args.get("id"))
             if name == "read_page":
-                return self.read_page(args.get("page"))
+                return self.read_page(args.get("page"),
+                                      args.get("document"))
             if name == "search_variables":
                 return self.search_variables(args.get("words"))
             if name == "read_manual":
@@ -1361,28 +1437,42 @@ def run_step(survey_dir: Path | str, variable: str, *,
     try:
         context = execution_mod.load(survey, cards_dir=paths["cards_dir"], target=variable)
         paths["execution_context"] = context
-        index = json.loads(Path(paths["question_index"]).read_text(encoding="utf-8"))
+        # Every reader goes through the one loader, so a survey with
+        # several questionnaires binds every encoded document.
         import question_index as qindex
-        document = Path(str(index.get("document") or ""))
-        if index.get("unread_pages") or not document.is_file():
-            raise ValueError("finish encoding the questionnaire before coding variables")
-        if index.get("source_fingerprint") != qindex.source_fingerprint(document):
-            raise ValueError("the questionnaire index is stale or unversioned; re-encode with --replace-index")
-        # Bind the assembled snapshot, candidate opinion, and questionnaire.
+        index_files = qindex.index_files(paths["question_index"])
+        indexes = qindex.load_indexes(paths["question_index"])
+        if not indexes:
+            raise ValueError("encode the questionnaire before coding variables")
+        documents: dict[str, Path] = {}
+        for slug, index in indexes.items():
+            document = Path(str(index.get("document") or ""))
+            if index.get("unread_pages") or not document.is_file():
+                raise ValueError("finish encoding the questionnaire before coding variables")
+            if index.get("source_fingerprint") != qindex.source_fingerprint(document):
+                raise ValueError("the questionnaire index is stale or unversioned; re-encode with --replace-index")
+            documents[slug] = document
+        # Bind the assembled snapshot, candidate opinion, and questionnaires.
         # The receipt is persisted with the card, so every path goes
         # through the durable-path helper.
-        context.receipt["questionnaire"] = {"path": _durable(str(paths["question_index"])),
-                                            **execution_mod.file_fingerprint(paths["question_index"])}
-        context.receipt["questionnaire_pdf"] = {"path": _durable(str(document)),
-                                                **execution_mod.file_fingerprint(document)}
+        context.receipt["questionnaire"] = {
+            slug: {"path": _durable(str(index_files[slug])),
+                   **execution_mod.file_fingerprint(index_files[slug])}
+            for slug in sorted(indexes)}
+        context.receipt["questionnaire_pdf"] = {
+            slug: {"path": _durable(str(documents[slug])),
+                   **execution_mod.file_fingerprint(documents[slug])}
+            for slug in sorted(documents)}
         context.receipt["candidates"] = {"path": _durable(str(paths["candidates"])),
                                         **execution_mod.file_fingerprint(paths["candidates"])}
-        for input_path in (paths["question_index"], paths["candidates"], document):
+        for input_path in (*index_files.values(), paths["candidates"],
+                           *documents.values()):
             context._fingerprints[str(input_path)] = execution_mod.file_fingerprint(input_path)
         context.receipt["input_revision"] = revisions.fingerprint(
             {key: value for key, value in context.receipt.items() if key != "input_revision"})
         brief = brief_mod.build_brief(variable, paths)
-        session = VariableSession(brief, context.reader, question_index=index,
+        session = VariableSession(brief, context.reader,
+                                  question_index=indexes,
                                   execution_context=context)
         attempt = revisions.begin(paths["cards_dir"], variable,
                                   session.input_revision)

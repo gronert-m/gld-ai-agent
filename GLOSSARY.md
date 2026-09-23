@@ -516,8 +516,10 @@ waive it, open the agent, or leave it.
 
 ## The question index
 
-**Question index.** The survey's questionnaire, encoded as one JSON
-file, `Work/harmonization/question_index.json`. The model reads every
+**Question index.** One questionnaire document, encoded as one JSON
+file, `Work/harmonization/question_index/<document-slug>.json`. A
+survey often has several questionnaires, and each encoded document
+gets its own index file. The model reads every
 page of the questionnaire and returns one entry per printed question:
 the id, the block, the number, the page, the wording in English, the
 options, the printed skips, and a sure flag. When the printed language
@@ -526,8 +528,23 @@ never parses a questionnaire; it splits the pages, batches the calls,
 and stitches a question that runs across a page break. The index is
 built once per source version, then reused while its fingerprint matches.
 The fingerprint covers PDF bytes, prompt, schema and encoder version.
-Changed sources need explicit --replace-index; the old index is archived.
+Changed sources need explicit --replace-index; the old index is
+archived. --replace-index acts on one document: it needs --document
+when more than one index exists.
 The questionnaire itself remains the human version.
+
+**Document slug.** The short name of one questionnaire document,
+made from its file name: lowercase, letters, digits and hyphens only.
+Example: `GEO_2024_Q-Main.pdf` becomes `geo-2024-q-main`. The slug
+names the document's index file, and it makes a question id unique
+across the survey as `<slug>:<id>`. Two different documents whose
+names give the same slug get `-2`, `-3`.
+
+**Index manifest.** The file
+`Work/harmonization/question_index/manifest.json`. It lists every
+encoded document: the slug, the source path as given, the page count,
+the encode time, and the entry count. The pipeline rebuilds it from
+the index files after every encode, so it never disagrees with them.
 
 **Encoding receipt.** One line in `Work/harmonization/encode/
 receipts.jsonl` for every model call the question index paid for: the

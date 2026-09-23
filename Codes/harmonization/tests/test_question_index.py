@@ -56,7 +56,9 @@ class SurveyCase(unittest.TestCase):
                          / fixtures.DOCUMENT_NAME)
         fixtures.build_pdf(self.document)
         self.out_dir = self.survey / "Work" / qi.HARMONIZATION_DIRNAME
-        self.index_path = self.out_dir / qi.INDEX_NAME
+        # One index per document: the fixture document's slug file.
+        self.index_path = (self.out_dir / qi.INDEX_DIRNAME
+                           / (qi.slugify(fixtures.DOCUMENT_NAME) + ".json"))
         self.receipts_path = (self.out_dir / qi.ENCODE_DIRNAME
                               / qi.RECEIPTS_NAME)
 
@@ -174,7 +176,9 @@ class TestTheConsent(SurveyCase):
         self.assertIn("World Bank", text)
         self.assertIn("No survey data is sent, and this step never opens "
                       "a dataset.", text)
-        self.assertIn("question_index.json", text)
+        # The output line names the per-document slug file, so the
+        # assertion changed with the one-index-per-document layout.
+        self.assertIn("question_index/<document-slug>.json", text)
 
 
 class TestTheAnswer(SurveyCase):
@@ -411,13 +415,22 @@ class TestFreshnessAndCheckpoints(SurveyCase):
         self.assertEqual(0, adapter.calls)
         self.assertEqual(saved, self.index_path.read_bytes())
 
-    def test_a_new_named_pdf_is_checked_before_reusing_complete_index(self):
+    def test_a_new_named_pdf_encodes_into_its_own_slug_file(self):
+        # The assertion changed with the one-index-per-document layout.
+        # A different PDF is a different document, so it encodes into
+        # its own slug file and the first index stays byte-identical.
         self.run_encoded()
+        saved = self.index_path.read_bytes()
         different = self.root / "other.pdf"
         fixtures.build_blank_pdf(different, 2)
+        empty = {"language": "English", "entries": []}
         result = qi.run_step(self.survey, document=different, encode_flag=True,
-                             adapter=fakes.FakeAdapter([]), ask=no_ask)
-        self.assertEqual("stale_index", result["status"])
+                             adapter=fakes.FakeAdapter(
+                                 [fakes.FakeResult(empty)]), ask=no_ask)
+        self.assertEqual("encoded", result["status"])
+        self.assertEqual(saved, self.index_path.read_bytes())
+        other = self.out_dir / qi.INDEX_DIRNAME / "other.json"
+        self.assertTrue(other.is_file())
 
     def test_a_byte_identical_moved_source_updates_page_retrieval_without_reencoding(self):
         from questionnaire_pages import page_result

@@ -1,8 +1,9 @@
 """One command that walks the harmonization block end to end, free.
 
 The simulator builds a small invented demo survey in a scratch
-folder, then runs the real chain with scripted fakes for every model
-step: the encoder's answers, the section candidates, the variable
+folder, with TWO questionnaires (a Main form and a Demographic form)
+so the whole chain proves the document dimension end to end, then
+runs the real chain with scripted fakes for every model step: the encoder's answers, the section candidates, the variable
 agents and the checker are scripts; the engine is the real engine;
 the state, the consents, the critical gate, the card machinery and
 the review loop are the real code. The fidelity step runs real Stata
@@ -86,17 +87,24 @@ SCHEMA_PAGES = {
               ("LAB", "VAR-wage_no_compen.md"), ("SUR", "VAR-weight.md")),
 }
 
-PAGE_1_LINES = [
+# The demo survey has TWO questionnaires, the common case: a
+# Demographic form with the roster and the work screen, and a Main
+# form with the labor detail. Each encodes into its own index.
+DEMOGRAPHIC_DOC = f"{SURVEY_ID}_Q-Demographic.pdf"
+MAIN_DOC = f"{SURVEY_ID}_Q-Main.pdf"
+DEMOGRAPHIC_SLUG = question_index.slugify(DEMOGRAPHIC_DOC)
+MAIN_SLUG = question_index.slugify(MAIN_DOC)
+DEMOGRAPHIC_LINES = [
     "BLOCK 4. DEMOGRAPHY",
     "Ask all household members.",
     "5. Age in completed years? ____",
     "6. Current marital status?",
     "   1. Never married   2. Currently married   9. Not recorded",
+    "7. Did you work last week?   1. Yes   2. No",
 ]
-PAGE_2_LINES = [
+MAIN_LINES = [
     "BLOCK 5. LABOR",
     "Ask persons aged 15 and over.",
-    "1. Did you work last week?   1. Yes   2. No",
     "2. Were you available to start work?   1. Yes   2. No",
     "3. Status in employment?",
     "   1. Employee  2. Employer  3. Own-account  4. Unpaid family",
@@ -212,15 +220,14 @@ class ScriptedCandidateRunner:
 # ---------------------------------------------------------------------------
 
 
-def build_questionnaire(path: Path) -> Path:
-    """The two-page invented questionnaire, with a real text layer,
+def build_questionnaire(path: Path, lines: list[str]) -> Path:
+    """One one-page invented questionnaire, with a real text layer,
     built with the test fixtures' pypdf page builder."""
     import qindex_fixtures  # noqa: PLC0415
     from pypdf import PdfWriter  # noqa: PLC0415
 
     writer = PdfWriter()
-    qindex_fixtures._add_text_page(writer, PAGE_1_LINES)
-    qindex_fixtures._add_text_page(writer, PAGE_2_LINES)
+    qindex_fixtures._add_text_page(writer, lines)
     buffer = io.BytesIO()
     writer.write(buffer)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,34 +235,41 @@ def build_questionnaire(path: Path) -> Path:
     return path
 
 
-def scripted_index_entries() -> list[dict]:
-    def entry(qid, block, number, page, text, options, universe=None):
-        return {"id": qid, "block": block, "number": number, "page": page,
-                "text": text, "options": options, "universe": universe,
-                "goto": None, "source": "page_model", "sure": True,
-                "continues_from": None}
+def _entry(qid, block, number, page, text, options, universe=None):
+    return {"id": qid, "block": block, "number": number, "page": page,
+            "text": text, "options": options, "universe": universe,
+            "goto": None, "source": "page_model", "sure": True,
+            "continues_from": None}
 
+
+def demographic_index_entries() -> list[dict]:
     return [
-        entry("B4_q5", "4", "5", 1, "Age in completed years?", [],
-              "all household members"),
-        entry("B4_q6", "4", "6", 1, "Current marital status?",
-              [{"code": "1", "label": "Never married"},
-               {"code": "2", "label": "Currently married"},
-               {"code": "9", "label": "Not recorded"}]),
-        entry("B5_q1", "5", "1", 2, "Did you work last week?",
-              [{"code": "1", "label": "Yes"}, {"code": "2", "label": "No"}],
-              "persons aged 15 and over"),
-        entry("B5_q2", "5", "2", 2, "Were you available to start work?",
-              [{"code": "1", "label": "Yes"}, {"code": "2", "label": "No"}]),
-        entry("B5_q3", "5", "3", 2, "Status in employment?",
-              [{"code": "1", "label": "Employee"},
-               {"code": "2", "label": "Employer"},
-               {"code": "3", "label": "Own-account"},
-               {"code": "4", "label": "Unpaid family"}]),
-        entry("B5_q4", "5", "4", 2, "Weekly wage bracket?",
-              [{"code": "1", "label": "20-100"},
-               {"code": "2", "label": "100-200"},
-               {"code": "3", "label": "200 and over"}]),
+        _entry("B4_q5", "4", "5", 1, "Age in completed years?", [],
+               "all household members"),
+        _entry("B4_q6", "4", "6", 1, "Current marital status?",
+               [{"code": "1", "label": "Never married"},
+                {"code": "2", "label": "Currently married"},
+                {"code": "9", "label": "Not recorded"}]),
+        _entry("B4_q7", "4", "7", 1, "Did you work last week?",
+               [{"code": "1", "label": "Yes"},
+                {"code": "2", "label": "No"}]),
+    ]
+
+
+def main_index_entries() -> list[dict]:
+    return [
+        _entry("B5_q2", "5", "2", 1, "Were you available to start work?",
+               [{"code": "1", "label": "Yes"}, {"code": "2", "label": "No"}],
+               "persons aged 15 and over"),
+        _entry("B5_q3", "5", "3", 1, "Status in employment?",
+               [{"code": "1", "label": "Employee"},
+                {"code": "2", "label": "Employer"},
+                {"code": "3", "label": "Own-account"},
+                {"code": "4", "label": "Unpaid family"}]),
+        _entry("B5_q4", "5", "4", 1, "Weekly wage bracket?",
+               [{"code": "1", "label": "20-100"},
+                {"code": "2", "label": "100-200"},
+                {"code": "3", "label": "200 and over"}]),
     ]
 
 
@@ -279,7 +293,8 @@ def build_survey(scratch: Path) -> tuple[Path, Path]:
     (work / "survey_context.json").write_text(json.dumps(
         {"survey": SURVEY_ID, "datasets": {"D1": "persons.dta"}},
         indent=2), encoding="utf-8")
-    build_questionnaire(survey / f"{SURVEY_ID}_questionnaire.pdf")
+    build_questionnaire(survey / DEMOGRAPHIC_DOC, DEMOGRAPHIC_LINES)
+    build_questionnaire(survey / MAIN_DOC, MAIN_LINES)
 
     schema = scratch / "gld-schema"
     for section, pages in SCHEMA_PAGES.items():
@@ -331,8 +346,9 @@ def candidate_answer() -> dict:
             "lstatus": {
                 "provided": None,
                 "components": [
-                    source("work1", "B5_q1", "Did you work last week?",
-                           "The employment screening question."),
+                    source("work1", "B4_q7", "Did you work last week?",
+                           "The screening question on the demographic "
+                           "form."),
                     source("avail1", "B5_q2",
                            "Were you available to start work?",
                            "Availability separates unemployment from "
@@ -379,7 +395,8 @@ def agent_answers() -> list[dict]:
          "depends_on": [], "response_map": [], "missing_tokens": [],
          "sources": [{"variable": "age_raw", "dataset": "D1",
                       "question": {"id": "B4_q5", "page": 1,
-                                   "text": "Age in completed years?"},
+                                   "text": "Age in completed years?",
+                                   "document": DEMOGRAPHIC_SLUG},
                       "note": ""}],
          "evidence": "the label and the question agree",
          "case_evidence": {}},
@@ -397,7 +414,8 @@ def agent_answers() -> list[dict]:
               "gld_label": "(missing)"}],
          "sources": [{"variable": "marital_raw", "dataset": "D1",
                       "question": {"id": "B4_q6", "page": 1,
-                                   "text": "Current marital status?"},
+                                   "text": "Current marital status?",
+                                   "document": DEMOGRAPHIC_SLUG},
                       "note": ""}],
          "evidence": "the label and the question agree",
          "case_evidence": {}},
@@ -416,8 +434,9 @@ def agent_answers() -> list[dict]:
              {"raw": "4", "raw_label": "unpaid family", "gld": 2,
               "gld_label": "Non-paid employee"}],
          "sources": [{"variable": "empstat_raw", "dataset": "D1",
-                      "question": {"id": "B5_q3", "page": 2,
-                                   "text": "Status in employment?"},
+                      "question": {"id": "B5_q3", "page": 1,
+                                   "text": "Status in employment?",
+                                   "document": MAIN_SLUG},
                       "note": ""}],
          "evidence": "the label names the status in employment",
          "case_evidence": {}},
@@ -429,12 +448,14 @@ def agent_answers() -> list[dict]:
          "response_map": [],
          "sources": [
              {"variable": "work1", "dataset": "D1",
-              "question": {"id": "B5_q1", "page": 2,
-                           "text": "Did you work last week?"},
+              "question": {"id": "B4_q7", "page": 1,
+                           "text": "Did you work last week?",
+                           "document": DEMOGRAPHIC_SLUG},
               "note": ""},
              {"variable": "avail1", "dataset": "D1",
-              "question": {"id": "B5_q2", "page": 2,
-                           "text": "Were you available to start work?"},
+              "question": {"id": "B5_q2", "page": 1,
+                           "text": "Were you available to start work?",
+                           "document": MAIN_SLUG},
               "note": ""}],
          "evidence": "the components construct the ICLS priority order",
          "case_evidence": {"construction": {
@@ -462,8 +483,9 @@ def agent_answers() -> list[dict]:
          "map_note": "3 brackets -> midpoints  [full table in the card "
                      "file]",
          "sources": [{"variable": "wage_band", "dataset": "D1",
-                      "question": {"id": "B5_q4", "page": 2,
-                                   "text": "Weekly wage bracket?"},
+                      "question": {"id": "B5_q4", "page": 1,
+                                   "text": "Weekly wage bracket?",
+                                   "document": MAIN_SLUG},
                       "note": ""}],
          "evidence": "the label names the weekly wage bracket",
          "case_evidence": {}},
@@ -657,6 +679,7 @@ def scripted_spawn(frame) -> Callable:
 
 def run(scratch: Path | str | None = None, *,
         review_ask: Callable | None = None,
+        review_opener: Callable | None = None,
         stream: Any = None) -> dict[str, Any]:
     stream = stream if stream is not None else sys.stdout
 
@@ -694,20 +717,24 @@ def run(scratch: Path | str | None = None, *,
     survey, schema = build_survey(scratch)
     frame = assembled_frame(survey)
     say(f"  survey: {survey.name}, {len(frame)} rows, "
-        f"{len(frame.columns)} columns; questionnaire: 2 pages")
+        f"{len(frame.columns)} columns; questionnaires: 2 documents, "
+        "one page each")
 
     say("")
-    say("[2] the question index (real step, scripted encoder)")
+    say("[2] the question indexes, one per document (real step, "
+        "scripted encoder)")
     import qindex_fakes  # noqa: PLC0415
 
-    adapter = qindex_fakes.FakeAdapter([qindex_fakes.FakeResult(
-        {"language": "English", "entries": scripted_index_entries()})])
-    result = question_index.run_step(
-        survey, document=survey / f"{SURVEY_ID}_questionnaire.pdf",
-        encode_flag=None, adapter=adapter, ask=ask)
-    say("  " + str(result.get("summary") or result.get("sentence")))
-    if result.get("status") not in {"encoded", "already_encoded"}:
-        raise RuntimeError(f"the encode step did not finish: {result}")
+    for document, entries in ((DEMOGRAPHIC_DOC, demographic_index_entries()),
+                              (MAIN_DOC, main_index_entries())):
+        adapter = qindex_fakes.FakeAdapter([qindex_fakes.FakeResult(
+            {"language": "English", "entries": entries})])
+        result = question_index.run_step(
+            survey, document=survey / document,
+            encode_flag=None, adapter=adapter, ask=ask)
+        say("  " + str(result.get("summary") or result.get("sentence")))
+        if result.get("status") not in {"encoded", "already_encoded"}:
+            raise RuntimeError(f"the encode step did not finish: {result}")
 
     say("")
     say("[3] section candidates for labor (real step, scripted model)")
@@ -744,7 +771,7 @@ def run(scratch: Path | str | None = None, *,
     say("[7] the review loop (the real loop; you type a, s, k, u, p)")
     loop = review.ReviewLoop(
         survey, cards_dir=cards_dir, ask=review_ask, stream=stream,
-        spawn=scripted_spawn(frame),
+        spawn=scripted_spawn(frame), opener=review_opener,
         actor=getpass.getuser() + " (simulated run)")
     summary = loop.run()
     say("")

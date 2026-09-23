@@ -43,11 +43,13 @@ class Keyboard:
         return self.answers.pop(0)
 
 
-def run_simulation(scratch: Path, answers: list[str]) -> tuple[dict, str]:
+def run_simulation(scratch: Path, answers: list[str],
+                   opener=None) -> tuple[dict, str]:
     out = io.StringIO()
     keys = Keyboard(answers, out)
     with contextlib.redirect_stdout(out):
-        result = simulate.run(scratch, review_ask=keys, stream=out)
+        result = simulate.run(scratch, review_ask=keys,
+                              review_opener=opener, stream=out)
     return result, out.getvalue()
 
 
@@ -62,11 +64,15 @@ class TestSimulator(unittest.TestCase):
         os.chdir(cls.outside)
         held = socket.socket
         socket.socket = _NoNetwork
+        cls.opened = []
         try:
+            # The review keys press p on the lstatus card, whose SOURCE
+            # rows point into the two different questionnaires. The
+            # fake opener records the file the key opens.
             cls.result, cls.screen = run_simulation(
                 cls.scratch,
                 ["a", "k", "y", "a", "s exclude persons under 15",
-                 "a", "a", "a"])
+                 "a", "a", "p", "a"], opener=cls.opened.append)
         finally:
             socket.socket = held
             os.chdir(cls.cwd_before)
@@ -111,6 +117,29 @@ class TestSimulator(unittest.TestCase):
                       "under 15", self.screen)
         self.assertIn("flag cleared", self.screen)
         self.assertEqual(self.result["review"]["approved"], 5)
+
+    def test_p_opens_the_right_document_for_a_mixed_source_card(self):
+        # The lstatus card's first SOURCE row cites the Demographic
+        # form, so [p] must open that document's page, not the Main
+        # form's.
+        self.assertEqual(1, len(self.opened))
+        opened = Path(self.opened[0])
+        self.assertEqual(
+            f"{simulate.DEMOGRAPHIC_SLUG}-page-001.pdf", opened.name)
+        self.assertTrue(opened.is_file())
+        self.assertTrue(opened.read_bytes().startswith(b"%PDF"))
+
+    def test_the_two_questionnaires_are_both_encoded(self):
+        import question_index  # noqa: PLC0415
+
+        survey = self.scratch / simulate.SURVEY_ID
+        indexes = question_index.load_indexes(survey)
+        self.assertEqual({simulate.DEMOGRAPHIC_SLUG, simulate.MAIN_SLUG},
+                         set(indexes))
+        manifest = (survey / "Work" / "harmonization"
+                    / question_index.INDEX_DIRNAME
+                    / question_index.MANIFEST_NAME)
+        self.assertTrue(manifest.is_file())
 
     def test_nothing_lands_outside_the_scratch_folder(self):
         self.assertEqual(list(self.outside.iterdir()), [],

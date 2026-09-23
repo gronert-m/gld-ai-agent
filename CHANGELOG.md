@@ -17,6 +17,41 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: One question index per questionnaire document
+
+**Commit:** (hash: pending)
+
+**What changed.** A survey often has several questionnaires, and the
+block now keeps one question index per encoded document. The indexes
+live under `Work/harmonization/question_index/`, one file per
+**document slug**, and the **index manifest** beside them lists every
+encoded document. An old single `question_index.json` moves into the
+new layout on the first run, and nothing is deleted. `--replace-index`
+now archives and re-encodes only the document named by `--document`,
+and it refuses when several indexes exist and no document is named.
+The new `--state` flag prints, per questionnaire that doc-review
+filed, whether its index exists, and it exits with 1 when one is
+still pending. The variable agent's question and page tools, the
+review loop's `p` key, and the brief all know which document a
+question lives in. The simulator's demo survey now has two
+questionnaires, so the whole chain proves the behavior.
+
+**Why.** Multi-questionnaire surveys are the common case. GEO 2024
+has a Main and a Demographic PDF. Before this change, encoding the
+second document destroyed the first index.
+
+**What you will see.** Encoding writes
+`question_index/<document-slug>.json` instead of one
+`question_index.json`. The candidate offer marks a document that is
+already encoded with "(encoded)". `python3 question_index.py <survey>
+--state` prints one line per filed questionnaire, `encoded` or
+`pending`, and says "not ready: N filed questionnaires have no
+index" when the survey cannot be harmonized yet. In the review loop,
+`p` opens the page of the right PDF when a card cites a question in
+another questionnaire.
+
+---
+
 ## 2026-09-23: The BENCHMARK block on the variable card
 
 **Commit:** (hash: 75631b7)

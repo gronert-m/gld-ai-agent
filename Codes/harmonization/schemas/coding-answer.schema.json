@@ -30,7 +30,9 @@
                 "properties": {
                   "id": {"type": "string", "minLength": 1},
                   "text": {"type": "string"},
-                  "page": {"type": ["integer", "null"], "minimum": 1}
+                  "page": {"type": ["integer", "null"], "minimum": 1},
+                  "document": {"type": ["string", "null"],
+                               "description": "The slug of the questionnaire document that holds the question."}
                 }
               },
               "note": {"type": "string"}

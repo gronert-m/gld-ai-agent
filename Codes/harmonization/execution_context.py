@@ -117,11 +117,20 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
         raise ValueError("the coding input receipt changed outside its recorded revision")
     for name in ("questionnaire", "questionnaire_pdf", "candidates"):
         source = receipt.get(name)
-        if source is not None:
-            if not isinstance(source, dict) or not source.get("path"):
+        if source is None:
+            continue
+        if not isinstance(source, dict):
+            raise ValueError("the coding evidence receipt has no durable source path")
+        # A multi-questionnaire receipt maps document slugs to sources;
+        # a single source carries its path directly.
+        sources = [source] if source.get("path") else list(source.values())
+        if not sources:
+            raise ValueError("the coding evidence receipt has no durable source path")
+        for one in sources:
+            if not isinstance(one, dict) or not one.get("path"):
                 raise ValueError("the coding evidence receipt has no durable source path")
-            expected = {key: source.get(key) for key in ("sha256", "size")}
-            if file_fingerprint(Path(source["path"])) != expected:
+            expected = {key: one.get(key) for key in ("sha256", "size")}
+            if file_fingerprint(Path(one["path"])) != expected:
                 raise ValueError("questionnaire or candidate evidence changed since coding")
     paths = default_paths(survey)
     assembled = Path(assembled_path) if assembled_path else paths["assembled"]

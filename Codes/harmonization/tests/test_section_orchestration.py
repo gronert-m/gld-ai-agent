@@ -373,9 +373,13 @@ def _audit_environment(tmp_path: Path, monkeypatch):
         lambda *_args, **_kwargs: deepcopy(candidate))
     monkeypatch.setattr(section_agent, "validate_gate_for_current",
                         lambda *_args, **_kwargs: {"state": "clear"})
+    # The loader now answers every encoded document: the combined view,
+    # the PDFs by slug, and the index files by slug.
     monkeypatch.setattr(section_agent, "_load_index",
                         lambda _path: ({"entries": [],
-                                       "document": str(document)}, document))
+                                        "document": str(document)},
+                                       {"questionnaire": document},
+                                       {"questionnaire": document}))
     monkeypatch.setattr(section_agent, "load_targets",
                         lambda *_args, **_kwargs: deepcopy(targets))
     monkeypatch.setattr(section_agent.execution_context, "load",

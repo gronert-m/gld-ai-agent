@@ -350,8 +350,10 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
     """Assemble, save and return one variable's brief.
 
     ``paths`` names the artifacts on disk: "gld_schema" (the GLD
-    Schema folder), "survey_context", "candidates" and
-    "question_index" (three JSON files), "data_dir" (the folder with
+    Schema folder), "survey_context" and "candidates" (two JSON
+    files), "question_index" (a locator the question-index loader
+    accepts: the survey folder, the harmonization folder, or the
+    legacy question_index.json path), "data_dir" (the folder with
     the datasets), "cards_dir" (the finished cards, may be absent)
     and "briefs" (the output folder). A missing artifact raises
     ValueError with a plain sentence naming the file.
@@ -362,8 +364,20 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
                          "the survey context file")
     candidates = _load_json(variable, paths.get("candidates"),
                             "the candidates file")
-    index = _load_json(variable, paths.get("question_index"),
-                       "the question index")
+    # Every reader goes through the one loader, so a survey with several
+    # questionnaires briefs every encoded document.
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import question_index as qindex_mod  # noqa: PLC0415
+    locator = paths.get("question_index")
+    if not locator:
+        raise ValueError(f"the brief for {variable} needs the question "
+                         "index, and the paths name none")
+    indexes = qindex_mod.load_indexes(locator)
+    if not indexes:
+        raise ValueError(f"the brief for {variable} needs the question "
+                         f"index, and {_durable(str(locator))} does not "
+                         "exist")
 
     entries = candidates.get("entries") or {}
     if variable not in entries:
@@ -387,23 +401,57 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         cache_key = profile_cache.seed(execution.assembly_path, profile_frame, profile_meta, execution.receipt["input_revision"])
 
     # The evidence pack. The cited questions come from the index; a
-    # cited question the index does not hold is a real fault.
-    by_id = {str(e.get("id")): e for e in index.get("entries") or []}
+    # cited question the index does not hold is a real fault, and an
+    # ambiguous bare id across documents is one too.
+    def _question_matches(cited_id: str) -> list[tuple[str, dict]]:
+        slug = None
+        bare = cited_id
+        if ":" in cited_id:
+            head, tail = cited_id.split(":", 1)
+            if head in indexes:
+                slug, bare = head, tail
+        found: list[tuple[str, dict]] = []
+        for name in sorted(indexes):
+            if slug is not None and name != slug:
+                continue
+            for row in indexes[name].get("entries") or []:
+                if isinstance(row, dict) and str(row.get("id")) == bare:
+                    found.append((name, row))
+        return found
+
     cited: list[str] = []
     for row in _candidate_rows(entry):
         question = str(row.get("question") or "").strip()
         if question and question not in cited:
             cited.append(question)
+    doc_names = {slug: Path(str(indexes[slug].get("document")
+                               or "")).name or slug for slug in indexes}
     questions = []
+    page_refs: set[tuple[str, int]] = set()
     for question in cited:
-        if question not in by_id:
+        matches = _question_matches(question)
+        if not matches:
             raise ValueError(f"the candidates for {variable} cite the "
                              f"question {question}, which is not in the "
                              "question index")
-        questions.append(by_id[question])
-    document = str(index.get("document") or "")
-    pages = [{"document": document, "page": page} for page in
-             sorted({int(q["page"]) for q in questions if q.get("page")})]
+        if len(matches) > 1:
+            raise ValueError(f"the candidates for {variable} cite the "
+                             f"question {question}, which is in several "
+                             "documents; cite it as <document>:<id>")
+        slug, found = matches[0]
+        held = dict(found)
+        held["document"] = slug
+        questions.append(held)
+        if found.get("page"):
+            page_refs.add((slug, int(found["page"])))
+    pages = [{"document": doc_names[slug], "page": page}
+             for slug, page in sorted(page_refs)]
+    questionnaires = [
+        {"slug": slug,
+         "document": doc_names[slug],
+         "pages": indexes[slug].get("pages"),
+         "entries": len(indexes[slug].get("entries") or [])}
+        for slug in sorted(indexes)]
 
     legend = context.get("datasets") or {}
     response_card = []
@@ -450,6 +498,7 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
             {"name": "evidence_pack",
              "questions": questions,
              "pages": pages,
+             "questionnaires": questionnaires,
              "response_card": response_card,
              "upstream_cards": _upstream_states(paths.get("cards_dir"))},
             {"name": "task_and_schemas",
@@ -501,8 +550,8 @@ def prompt_parts(brief: dict) -> list[dict[str, Any]]:
                           "text": json.dumps(body, indent=2, default=str)})
         elif name == "evidence_pack":
             body = {key: block.get(key)
-                    for key in ("questions", "response_card",
-                                "upstream_cards")}
+                    for key in ("questions", "questionnaires",
+                                "response_card", "upstream_cards")}
             parts.append({"type": "text", "block": name,
                           "text": json.dumps(body, indent=2, default=str)})
             for page in block.get("pages") or []:

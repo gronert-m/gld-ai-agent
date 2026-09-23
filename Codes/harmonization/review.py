@@ -24,8 +24,11 @@ rulings:
   review.history.
 * ``u`` undoes the last approval or skip of this session, one level.
 * ``p`` opens the cited questionnaire page of the card's first SOURCE
-  row with the platform opener. No viewer dependency: when opening
-  fails, the loop prints the path.
+  row with the platform opener. The row's question reference carries
+  the document slug, so the key opens the right PDF's page. An old
+  card without a slug falls back to the single encoded document, and
+  the key says so when several documents are encoded. No viewer
+  dependency: when opening fails, the loop prints the path.
 
 Within a section the order is: flagged cards first, then cards with
 transforms, then clean. Card numbers (the template bearings) come
@@ -460,7 +463,16 @@ class ReviewLoop:
         if not isinstance(page, int) or page < 1:
             self._say("this card cites no questionnaire page.")
             return
-        path = self._page_file(page)
+        slug = self._cited_slug(question)
+        if slug is None:
+            indexes = self._indexes()
+            if len(indexes) > 1:
+                self._say("this card cites no document, and "
+                          f"{len(indexes)} questionnaires are encoded "
+                          f"({', '.join(sorted(indexes))}); the page "
+                          "was not opened.")
+                return
+        path = self._page_file(page, slug)
         if path is None:
             self._say(f"the questionnaire page {page} is not available "
                       f"under {self._pages_dir()}")
@@ -470,20 +482,51 @@ class ReviewLoop:
         except Exception:
             self._say(f"could not open the page; the file is at {path}")
 
-    def _page_file(self, page: int) -> Path | None:
+    @staticmethod
+    def _cited_slug(question: dict) -> str | None:
+        """The document slug the card's question reference carries: the
+        document field, or the <slug>:<id> prefix. An old card carries
+        neither and answers None."""
+        slug = str(question.get("document") or "").strip()
+        if slug:
+            return slug
+        cited = str(question.get("id") or "")
+        if ":" in cited:
+            return cited.split(":", 1)[0]
+        return None
+
+    def _indexes(self) -> dict:
+        import question_index  # noqa: PLC0415
+
+        try:
+            return question_index.load_indexes(self.cards_dir.parent)
+        except Exception:
+            return {}
+
+    def _page_file(self, page: int, slug: str | None = None) -> Path | None:
         """The encoder's one-page PDF under Work/harmonization/pages,
-        written from the questionnaire on first use."""
-        path = self._pages_dir() / f"questionnaire-page-{page:03d}.pdf"
-        if path.is_file():
-            return path
+        written from the questionnaire on first use. With a slug the
+        file belongs to that document; an old card without one falls
+        back to the single encoded document."""
+        if slug is None:
+            legacy = self._pages_dir() / f"questionnaire-page-{page:03d}.pdf"
+            if legacy.is_file():
+                return legacy
+        else:
+            path = self._pages_dir() / f"{slug}-page-{page:03d}.pdf"
+            if path.is_file():
+                return path
         try:
             import base64  # noqa: PLC0415
 
             import question_index  # noqa: PLC0415
             from pypdf import PdfReader  # noqa: PLC0415
 
-            index = question_index.load_index(
-                self.cards_dir.parent / question_index.INDEX_NAME)
+            indexes = self._indexes()
+            slug, index = question_index.pick_index(indexes, slug)
+            path = self._pages_dir() / f"{slug}-page-{page:03d}.pdf"
+            if path.is_file():
+                return path
             document = Path(str((index or {}).get("document") or ""))
             reader = PdfReader(str(document))
             part = question_index.page_parts(reader, [page])[0]

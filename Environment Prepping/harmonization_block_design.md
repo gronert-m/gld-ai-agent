@@ -151,6 +151,32 @@ batch checkpoints atomically, so a stopped process does not lose all
 completed batches. Angelo still checks sample entries against the PDF;
 a stored human skim approval gate belongs to the planned review flow.
 
+ONE INDEX PER DOCUMENT (Angelo's decision, 2026-09-23): a survey
+often has several questionnaires, so the block keeps one index per
+encoded document. Each index lives at
+question_index/<document-slug>.json, and manifest.json beside them
+lists every encoded document: slug, source path as given, page count,
+encoded_utc, and entry count. The slug comes from the document file
+name (lowercase, alnum and hyphen only), and a name collision gets
+-2, -3. A legacy single question_index.json is read as one document,
+and the first run in the new layout moves it in place and writes the
+manifest; nothing is deleted. Consent, the token estimate, and the
+resume state stay per document, and encoding a second document never
+touches the first index. --replace-index acts per document: it
+archives and re-encodes only the document named by --document, and it
+refuses with a plain sentence when no --document is given and more
+than one index exists. Every reader goes through one loader,
+load_indexes, which returns {slug: index}. Lookups gain the document
+dimension: a question id is unique across the survey as <slug>:<id>,
+a bare id resolves when one document holds it, an ambiguous bare id
+answers the candidate list, and a page read names its document when
+several are encoded. The review loop's [p] key resolves the page
+through the card's source row, whose question reference carries the
+slug. The brief lists every encoded document. encoded_state and the
+--state flag report, per doc-review-filed questionnaire, whether its
+index exists, so readiness has a truthful answer to "is this survey
+ready to harmonize".
+
 ## 5. Retrieval
 
 Lookup-first. No vector database, no embeddings: one questionnaire of
@@ -945,6 +971,8 @@ The integration corrections to builds 1 to 5 enforce these contracts:
 * PDF retrieval sends actual document bytes. Index reuse/resume checks
   document, schema and prompt hashes plus encoder version. Replacement
   archives the old index, and each successful batch writes a checkpoint.
+  Each questionnaire document has its own index, archive and consent
+  (see the one-index-per-document rule in section 4).
 * The variable agent keeps its own approved budgets, checked before
   each model HTTP request, including failed attempts and transport
   recovery. The section candidate and audit sessions have no budgets
