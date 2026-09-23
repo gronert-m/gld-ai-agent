@@ -27,6 +27,18 @@ import survey_paths
 DATASET = "assembled.dta"
 
 
+def _durable_text(value) -> str:
+    """A persisted path as text, through the durable-path helper."""
+    readiness = Path(__file__).resolve().parents[1] / "readiness"
+    if str(readiness) not in sys.path:
+        sys.path.insert(0, str(readiness))
+    try:
+        import short_paths  # noqa: PLC0415
+    except ImportError:
+        return str(value)
+    return short_paths.durable_text(str(value))
+
+
 def file_fingerprint(path: Path) -> dict:
     before = path.stat()
     digest = hashlib.sha256()
@@ -410,9 +422,11 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
         reader._derived_labels.update(ran["labels"].get("variables") or {})
         for column, labelset in (ran["labels"].get("values") or {}).items():
             reader._derived_values[column] = deepcopy((ran["labels"].get("definitions") or {}).get(labelset) or {})
-    receipt = {"schema_version": 1, "dataset": DATASET, "path": str(assembled.resolve()),
+    receipt = {"schema_version": 1, "dataset": DATASET,
+        "path": _durable_text(assembled.resolve()),
         "plan_fingerprint": plan_digest, "assembly_fingerprint": before[str(assembled)], "row_key": row_key,
-        "rows": len(frame), "source_columns": mapping, "source_metadata": source_metadata, "cards_dir": str(cards_dir.resolve()),
+        "rows": len(frame), "source_columns": mapping, "source_metadata": source_metadata,
+        "cards_dir": _durable_text(cards_dir.resolve()),
         "upstream": [{"variable": card["variable"], "card_sha256": revisions.fingerprint(card)} for card in upstream],
         "crosswalk_inventory": before.get(str(inventory_path)),
         "crosswalks": {name: before[str(path)] for name, path in crosswalk_paths.items()}}

@@ -227,6 +227,114 @@ def test_critical_command_records_real_ordered_human_decisions(
                for line in messages)
 
 
+def _missing_weight_survey(tmp_path: Path, monkeypatch) -> Path:
+    survey = _survey(tmp_path)
+    artifact = fx.validated_candidates()
+    artifact["entries"]["weight"] = \
+        fx.missing_critical("weight")["entries"]["weight"]
+    receipt = section_state.build_receipt(
+        survey, fx.SECTION, "candidates", {"assembly": {"sha256": "v1"}})
+    attempt = section_state.begin(survey, fx.SECTION, "candidates", receipt)
+    section_state.succeed(
+        survey, fx.SECTION, "candidates", attempt, artifact)
+    monkeypatch.setattr(
+        section_agent, "_validate_current_candidate_inputs",
+        lambda root, section, _schema: section_state.load_current(
+            root, section, "candidates", required=True))
+    return survey
+
+
+class ScriptedDraftRunner:
+    """The scripted fake for the email drafting session."""
+
+    def __init__(self, dispatch):
+        self.dispatch = dispatch
+        self.turns = 0
+
+    def run_turn(self, text):
+        self.turns += 1
+        facts = json.loads(
+            text.split("[THE FACTS OF THE REQUEST]\n", 1)[1]
+            .rsplit("\n\nDraft the email", 1)[0])
+        answer = self.dispatch("submit_email", {"email": {
+            "subject": (f"Missing {facts['missing_variable']} source "
+                        f"for {facts['survey']}"),
+            "body": (f"Dear colleagues,\n\nWe are harmonizing "
+                     f"{facts['survey']} (round {facts['round']}) for "
+                     f"GLD and found no source for "
+                     f"{facts['missing_variable']}. "
+                     f"{facts['search_result']} Could you tell us "
+                     "whether a supplementary file supplies it?\n\n"
+                     "Thank you."),
+        }})
+        assert "accepted" in answer
+
+
+def test_gate_email_is_drafted_by_an_agent_saved_and_never_sent(
+        tmp_path, monkeypatch):
+    survey = _missing_weight_survey(tmp_path, monkeypatch)
+    built = []
+
+    def fake_build_runner(system, tools, dispatch):
+        assert system == section_agent.EMAIL_DRAFT_SYSTEM
+        assert [tool["name"] for tool in tools] == ["submit_email"]
+        runner = ScriptedDraftRunner(dispatch)
+        built.append(runner)
+        return runner
+
+    monkeypatch.setattr(section_agent, "build_runner", fake_build_runner)
+    answers = iter(["yes", "d", "yes"])
+    result = section_agent.run_critical_step(
+        survey, gld_schema=survey / "schema", actor="Angelo",
+        ask=lambda prompt: next(answers), say=lambda *_args: None)
+
+    assert result["status"] == "succeeded"
+    assert len(built) == 1 and built[0].turns == 1
+    email_path = (section_agent.execution_context.default_paths(survey)
+                  ["cards_dir"].parent / "emails" / "weight-request.md")
+    saved = email_path.read_text(encoding="utf-8")
+    assert saved.startswith("Subject: Missing weight source for "
+                            f"{survey.name}")
+    assert "found no source for weight" in saved
+    assert "It has not been sent." in saved
+    # No send path exists: the drafting session has exactly one tool.
+    assert [tool["name"] for tool in section_agent.EMAIL_DRAFT_TOOLS] == \
+        ["submit_email"]
+    gate = section_state.load_critical_gate(survey, required=True)
+    assert gate["state"] == "resolved"
+    assert [(row["variable"], row["action"]) for row in gate["decisions"]] \
+        == [("weight", "confirm_missing"), ("weight", "draft_email")]
+    assert "not sent" in gate["decisions"][-1]["note"]
+
+
+def test_declined_draft_consent_makes_no_call_and_waiver_still_resolves(
+        tmp_path, monkeypatch):
+    survey = _missing_weight_survey(tmp_path, monkeypatch)
+
+    def refuse_build(*_args, **_kwargs):
+        raise AssertionError("a declined consent must make no model call")
+
+    monkeypatch.setattr(section_agent, "build_runner", refuse_build)
+    answers = iter(["yes", "d", "no"])
+    result = section_agent.run_critical_step(
+        survey, gld_schema=survey / "schema", actor="Angelo",
+        ask=lambda prompt: next(answers), say=lambda *_args: None)
+    assert result["status"] == "needs_confirmation"
+    email_path = (section_agent.execution_context.default_paths(survey)
+                  ["cards_dir"].parent / "emails" / "weight-request.md")
+    assert not email_path.exists()
+
+    # The gate still resolves by waiver, as before.
+    answers = iter(["yes", "w", "no usable weight in this round"])
+    result = section_agent.run_critical_step(
+        survey, gld_schema=survey / "schema", actor="Angelo",
+        ask=lambda prompt: next(answers), say=lambda *_args: None)
+    assert result["status"] == "succeeded"
+    gate = section_state.load_critical_gate(survey, required=True)
+    assert gate["state"] == "resolved"
+    assert not email_path.exists()
+
+
 def _audit_environment(tmp_path: Path, monkeypatch):
     survey = _survey(tmp_path, "IND_1999_EUS")
     paths = section_agent.execution_context.default_paths(survey)
@@ -299,7 +407,11 @@ def test_audit_inputs_bind_the_exact_current_card_revisions(
     changed = deepcopy(cards[0])
     changed["agent_flags"].append(
         {"about": "source", "reason": "new human-visible doubt"})
-    revisions.save_current(changed, paths["cards_dir"])
+    # A changed agent flag is not a review member, so the change goes
+    # through an explicit new attempt, not save_current.
+    retry = revisions.begin(paths["cards_dir"], changed["variable"],
+                            {"input_revision": "fixture-card-input"})
+    revisions.succeed(paths["cards_dir"], retry, changed)
     second = section_agent._audit_inputs(
         survey, "demography", survey / "schema")
     assert second["receipt"] != first["receipt"]
@@ -419,7 +531,11 @@ def test_successful_audit_binds_post_card_hashes_and_later_card_change_is_stale(
     changed = deepcopy(revisions.load_current(paths["cards_dir"])[0])
     changed["agent_flags"].append(
         {"about": "post-audit", "reason": "new evidence"})
-    revisions.save_current(changed, paths["cards_dir"])
+    # A changed agent flag needs an explicit new attempt; save_current
+    # allows only checker, review and the Stata stamps.
+    retry = revisions.begin(paths["cards_dir"], changed["variable"],
+                            {"input_revision": "fixture-card-input"})
+    revisions.succeed(paths["cards_dir"], retry, changed)
     with pytest.raises(ValueError, match="changed after the audit"):
         section_agent.validate_generated_audit(
             survey, "demography", gld_schema=survey / "schema")

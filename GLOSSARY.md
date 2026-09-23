@@ -632,15 +632,20 @@ invents a mapping. The result is a case D or F card whose code is
 `gen <variable> = .` with the searched evidence, and that is a correct
 answer.
 
-**Enumeration boundary.** The rule that a tool answer and a card
-field list a source column's distinct values only when the column is a coded
-categorical: at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing
-values, each an integer code, a digit-like text, or a key of the
-column's value-label map. Free text and continuous measurements stay
-behind the wall: `try_block` withholds the enumeration and keeps the
-counts, `crosstab` refuses with the reason named, and `submit_coding`
-refuses a mapping source that would fill the card's category counts
-with raw values.
+**Enumeration boundary.** The rule that a persisted field lists a
+column's distinct values only when the column is a coded categorical:
+at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing values, each
+an integer code, a digit-like text, or a key of the column's
+value-label map. Any other column persists the withheld form: the
+distinct count and the reason. One allow-list module,
+`Codes/harmonization/enumeration.py`, applies the rule in every
+writer: the card numbers, the card file, the audit artifact and the
+screen renderer. The deployment is sandboxed, so a model prompt or a
+tool answer may enumerate freely; the variable agent's own tools stay
+stricter than required: `try_block` withholds the enumeration and
+keeps the counts, `crosstab` refuses with the reason named, and
+`submit_coding` refuses a mapping source that would fill the card's
+category counts with raw values.
 
 **Failed card.** The card a session saves when it ends without an
 accepted card: the review state `agent_failed`, the measured reason
@@ -655,14 +660,15 @@ Previous cards, including approved work, remain in revision history.
 **Section agent.** The supervisor that works one GLD section at a
 time. Its candidate phase proposes sources from the full inventory.
 Its later audit phase challenges the finished cards. The two phases
-have separate typed consents and hard budgets because variable coding
-changes the evidence between them. The agent never writes a variable's
-code and never approves a card.
+have separate typed consents because variable coding changes the
+evidence between them. Neither phase has a request, turn or time
+budget; a session runs until the model submits or fails. The agent
+never writes a variable's code and never approves a card.
 
 **Full-inventory pass.** The candidate pass in which every source
 column from every survey dataset reaches the section agent with its
-metadata, approved execution mapping and safe aggregates. Code may
-divide the GLD target list into fixed batches of 20, but it does not
+metadata, approved execution mapping and safe aggregates. The complete
+GLD target list of the section goes in one packet, and code does not
 shortlist source columns by names, labels or keywords. The model makes
 the semantic choice.
 
@@ -679,9 +685,11 @@ sends the candidates back for another pass. The durable state is
 `Work/harmonization/critical-gate.json`.
 
 **Email draft.** An editable request to the data provider, saved under
-`Work/harmonization/emails` after a person explicitly chooses it. Local
-code writes the short draft without a model call. The pipeline has no tool
-that sends it.
+`Work/harmonization/emails` after a person explicitly chooses it. A
+spawned model session drafts the text from the survey's facts, as one
+schema-forced answer behind its own BILLABLE consent. A declined
+consent drafts nothing, and the gate still resolves by waiver. The
+pipeline has no tool that sends the draft.
 
 **Section audit.** The adversarial check of every current finished
 card in a section. The agent cites card, questionnaire and GLD evidence

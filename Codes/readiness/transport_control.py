@@ -32,11 +32,17 @@ class RequestControl:
         # Their tool outputs may already be in history when the caller resumes.
         self.pending_documents = []
 
-    def configure(self, *, max_requests: int, deadline=None,
+    def configure(self, *, max_requests: int | None = None, deadline=None,
                   clock=time.monotonic, should_stop=None):
-        if max_requests < 0:
-            raise ValueError("max_requests must be nonnegative")
-        self.limit = self.usage["requests"] + int(max_requests)
+        """Set the session hooks. ``max_requests`` None means no
+        request limit; a session without budgets still stops cleanly
+        through ``should_stop``."""
+        if max_requests is None:
+            self.limit = None
+        else:
+            if max_requests < 0:
+                raise ValueError("max_requests must be nonnegative")
+            self.limit = self.usage["requests"] + int(max_requests)
         self.deadline = deadline
         self.clock = clock
         self.should_stop = should_stop or (lambda: False)
@@ -56,10 +62,9 @@ class RequestControl:
         return True
 
     def client_for_request(self, client):
-        if not self.bounded:
-            return client
-        # SDK retries are HTTP requests too. Let the caller handle an error
-        # rather than spending several invisible attempts inside one create().
+        # SDK retries are HTTP requests too, always. Let the caller handle
+        # an error rather than spending several invisible attempts inside
+        # one create(), whether or not the session carries a budget.
         options = {"max_retries": 0}
         if self.deadline is not None:
             remaining = self.deadline - self.clock()

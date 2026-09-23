@@ -130,12 +130,10 @@ class WorkbookMetadataTests(unittest.TestCase):
         entry = wm.lookup_variable(snapshot, "p.dta", "status")
         self.assertIsNone(entry["variable_label"])
         self.assertTrue(entry["rejected"])
-        self.assertEqual(1, len(entry["categories"]))
-        self.assertIsNone(entry["categories"][0]["label"])
-        self.assertNotIn(
-            "name",
-            [category["code"] for category in entry["categories"]],
-        )
+        # A rejected category loses its label, so keeping the entry would
+        # carry only the raw value into the candidate inventory. It is
+        # dropped, together with the unlabelled string echo.
+        self.assertEqual([], entry["categories"])
 
     def test_duplicate_numeric_alias_blocks(self):
         snapshot = self.load([["p.dta", "sex", "Sex", "byte", "raw"]], [

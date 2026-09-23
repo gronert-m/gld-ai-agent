@@ -279,6 +279,50 @@ def _candidate_rows(entry: dict) -> list[dict]:
     return rows
 
 
+def _gate_summary(paths: dict) -> str | None:
+    """The resolved critical-gate summary for the survey-context block.
+
+    The design note says the resolved gate summary enters every later
+    brief, so a confirmed missing weight stays visible. The summary
+    exists only when the gate file records a decision for a missing
+    critical variable; otherwise the brief carries nothing.
+    """
+    gate_path = paths.get("critical_gate")
+    if not gate_path and paths.get("cards_dir"):
+        gate_path = Path(paths["cards_dir"]).parent / "critical-gate.json"
+    if not gate_path or not Path(gate_path).is_file():
+        return None
+    try:
+        gate = json.loads(Path(gate_path).read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if not isinstance(gate, dict):
+        return None
+    words = {"waive": "waived",
+             "draft_email": "requested from the provider",
+             "confirm_missing": "confirmed missing"}
+    parts = []
+    unweighted = False
+    for row in gate.get("findings") or []:
+        variable = str(row.get("variable") or "")
+        actions = {str(d.get("action")) for d in gate.get("decisions") or []
+                   if str(d.get("variable")) == variable}
+        resolution = next((words[name] for name in
+                           ("waive", "draft_email", "confirm_missing")
+                           if name in actions), None)
+        if resolution:
+            parts.append(f"{variable} is missing and {resolution}")
+            if variable == "weight":
+                unweighted = True
+    if not parts:
+        return None
+    summary = "the critical gate resolved: " + "; ".join(parts) + "."
+    if unweighted:
+        summary += (" Dependent estimates stay unweighted until a "
+                    "weight arrives.")
+    return summary
+
+
 def _upstream_states(cards_dir: Path | str | None) -> list[dict]:
     """The card states of the variables coded before this one."""
     states = []
@@ -327,6 +371,10 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
                          f"entry for {variable}, and the candidates file "
                          "carries none")
     entry = deepcopy(entries[variable])
+    gate_summary = _gate_summary(paths)
+    if gate_summary:
+        context = deepcopy(context)
+        context["critical_gate"] = gate_summary
     execution = paths.get("execution_context")
     profile_cache = paths.get("profile_cache") or ProfileCache()
     cache_key = None

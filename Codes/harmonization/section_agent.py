@@ -39,6 +39,7 @@ for _folder in (HERE, CODES / "readiness", CODES / "varprofile"):
 
 import card as card_mod  # noqa: E402
 import engine  # noqa: E402
+import enumeration  # noqa: E402
 import execution_context  # noqa: E402
 import fidelity  # noqa: E402
 import question_index as question_index_mod  # noqa: E402
@@ -53,17 +54,16 @@ AUDIT_SCHEMA_PATH = HERE / "schemas" / "section_audit.schema.json"
 CANDIDATE_PROMPT_PATH = HERE / "prompts" / "section_candidates.md"
 AUDIT_PROMPT_PATH = HERE / "prompts" / "section_audit.md"
 
-MAX_REQUESTS = 12
-MAX_TURNS = 6
-MAX_SECONDS = 600.0
+# The owner removed the session budgets (2026-09-23): no request cap,
+# no turn cap, no time cap, no batch split and no opening-size cap. A
+# candidate or audit session runs until the model submits or fails.
+# The per-turn and per-tool caps below are stuck-agent guards, not
+# session budgets.
 MAX_TOOL_CALLS_PER_TURN = 8
 MAX_IDLE_TURNS = 2
-TARGETS_PER_BATCH = 20
 MAX_PAGE_PULLS = 6
 MAX_MANUAL_PULLS = 8
 MAX_AUDIT_TOOL_CALLS = 24
-MAX_CANDIDATE_OPENING_CHARS = 3_000_000
-MAX_AUDIT_OPENING_CHARS = 1_500_000
 
 _STATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 _SECTION = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
@@ -614,19 +614,17 @@ def validate_candidate_answer(answer: Any, *, section: str,
             "question_leftovers": leftovers}
 
 
-def _candidate_batches(targets: list[dict], size: int = TARGETS_PER_BATCH
-                       ) -> list[list[dict]]:
-    return [targets[at:at + max(1, int(size))]
-            for at in range(0, len(targets), max(1, int(size)))]
-
-
 class CandidateSession:
-    """One bounded session over the full inventory and target batches."""
+    """One session over the full inventory and the full target packet.
+
+    Every GLD target of the section is in one packet; there is no
+    batch split. The session runs until the model submits the complete
+    packet or fails.
+    """
 
     def __init__(self, *, section: str, targets: list[dict], inventory: list[dict],
                  question_index: dict, survey_context: dict,
                  context: Any | None = None, clock=time.monotonic,
-                 batch_size: int = TARGETS_PER_BATCH,
                  approved_crosswalks: list[dict] | None = None) -> None:
         self.section = _section_name(section)
         self.targets = targets
@@ -636,7 +634,7 @@ class CandidateSession:
         self.approved_crosswalks = deepcopy(approved_crosswalks or [])
         self.context = context
         self.legend = dict(survey_context.get("datasets") or {})
-        self.batches = _candidate_batches(targets, batch_size)
+        self.batches = [list(targets)] if targets else []
         self.batch_index = 0
         self.entries: dict[str, dict] = {}
         self.failed_reason = ""
@@ -676,13 +674,14 @@ class CandidateSession:
         if first:
             parts.append("[FULL INVENTORY AND QUESTION INDEX]\n" +
                          json.dumps(packet, ensure_ascii=False))
-        parts.append("[CURRENT GLD TARGET BATCH]\n" +
+        parts.append("[GLD TARGETS, THE COMPLETE SECTION]\n" +
                      json.dumps(target_packet, ensure_ascii=False))
         parts.append(
             "Use the full inventory above. Do not shortlist by word overlap. "
-            "Submit exactly this batch with submit_candidate_batch. A selected "
-            "source must quote its current variable label and, when cited, the "
-            "current English question text exactly.")
+            "Submit every listed target in one call to "
+            "submit_candidate_batch. A selected source must quote its "
+            "current variable label and, when cited, the current English "
+            "question text exactly.")
         return "\n\n".join(parts)
 
     def submit(self, answer: Any) -> str:
@@ -814,29 +813,21 @@ def build_runner(system: str, tools: list[dict], dispatch: Callable):
     return readiness_chat.build_runner("company", system, tools, dispatch)
 
 
-def run_candidate_agent(session: CandidateSession, runner: Any, *,
-                        max_requests: int = MAX_REQUESTS,
-                        max_turns: int = MAX_TURNS,
-                        max_seconds: float = MAX_SECONDS) -> dict[str, Any]:
-    """Drive all batches; a partial or over-budget answer is a failure."""
+def run_candidate_agent(session: CandidateSession, runner: Any
+                        ) -> dict[str, Any]:
+    """Drive the session until the model submits or fails.
+
+    The session has no request, turn or time budget (the owner's
+    decision, 2026-09-23). The runner still disables hidden SDK
+    retries, and ``should_stop`` stops further requests once the
+    session is finished.
+    """
     base = _requests_of(runner)
     if hasattr(runner, "configure_limits"):
-        runner.configure_limits(max_requests=max_requests,
-                                deadline=session.started + max_seconds,
-                                clock=session._clock,
-                                should_stop=session.finished)
+        runner.configure_limits(should_stop=session.finished)
     first = True
     idle = 0
     while not session.finished():
-        if session.turns >= max_turns:
-            session.failed_reason = f"the turn budget of {max_turns} is spent"
-            break
-        if _requests_of(runner) - base >= max_requests:
-            session.failed_reason = f"the model request budget of {max_requests} is spent"
-            break
-        if session.elapsed() >= max_seconds:
-            session.failed_reason = f"the time budget of {int(max_seconds)} seconds is spent"
-            break
         before = session.tool_calls
         session.begin_turn()
         try:
@@ -1035,6 +1026,24 @@ def _validate_flag(flag: Any, *, variable: str,
     return result
 
 
+def _persistable_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
+    """One tool receipt as the saved audit artifact may carry it.
+
+    A tool answer may enumerate freely for the model, but the saved
+    artifact is a persisted output, so its category enumerations pass
+    through the enumeration allow-list.
+    """
+    held = deepcopy(receipt)
+    result = held.get("result")
+    if isinstance(result, dict):
+        result = enumeration.allow_counts(result)
+        if isinstance(result.get("source_counts"), dict):
+            result["source_counts"] = enumeration.allow_counts(
+                result["source_counts"])
+        held["result"] = result
+    return held
+
+
 def validate_audit_answer(answer: Any, cards: list[dict], *,
                           tool_receipts: list[dict] | tuple[dict, ...] = (),
                           input_revision: dict | None = None,
@@ -1214,7 +1223,8 @@ def validate_audit_answer(answer: Any, cards: list[dict], *,
             "card_reviews": canonical_reviews,
             "section_flags": canonical_section_flags,
             "ranking": canonical_ranking,
-            "tool_receipts": list(receipts.values()),
+            "tool_receipts": [_persistable_receipt(receipt)
+                              for receipt in receipts.values()],
             "spend": deepcopy(answer.get("spend") or {})}
 
 
@@ -1476,20 +1486,6 @@ def _audit_opening_text(*, section: str, cards: list[dict], candidates: dict,
                       separators=(",", ":"))
 
 
-def _assert_audit_opening_size(*, section: str, cards: list[dict],
-                               candidates: dict, question_index: dict,
-                               targets: list[dict], gate: dict) -> None:
-    opening_chars = len(_audit_opening_text(
-        section=section, cards=cards, candidates=candidates,
-        question_index=question_index, targets=targets, gate=gate))
-    if opening_chars > MAX_AUDIT_OPENING_CHARS:
-        raise ValueError(
-            f"the compact section audit packet is {opening_chars:,} characters, "
-            f"over the {MAX_AUDIT_OPENING_CHARS:,} safety limit; define "
-            "smaller GLD section folders and regenerate their cards instead "
-            "of sending an unbounded model prompt")
-
-
 class AuditSession:
     """Fresh adversarial session with only counts and current-card evidence."""
 
@@ -1714,33 +1710,20 @@ AUDIT_TOOLS = [
 ]
 
 
-AUDIT_MAX_REQUESTS = 24
-AUDIT_MAX_TURNS = 12
-AUDIT_MAX_SECONDS = 900.0
+def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
+    """Drive the audit until the model submits or fails.
 
-
-def run_audit_agent(session: AuditSession, runner: Any, *,
-                    max_requests: int = AUDIT_MAX_REQUESTS,
-                    max_turns: int = AUDIT_MAX_TURNS,
-                    max_seconds: float = AUDIT_MAX_SECONDS) -> dict[str, Any]:
+    The session has no request, turn or time budget (the owner's
+    decision, 2026-09-23). The runner still disables hidden SDK
+    retries, and ``should_stop`` stops further requests once the
+    session is finished.
+    """
     base = _requests_of(runner)
     if hasattr(runner, "configure_limits"):
-        runner.configure_limits(max_requests=max_requests,
-                                deadline=session.started + max_seconds,
-                                clock=session._clock,
-                                should_stop=session.finished)
+        runner.configure_limits(should_stop=session.finished)
     idle = 0
     first = True
     while not session.finished():
-        if session.turns >= max_turns:
-            session.failed_reason = f"the turn budget of {max_turns} is spent"
-            break
-        if _requests_of(runner) - base >= max_requests:
-            session.failed_reason = f"the model request budget of {max_requests} is spent"
-            break
-        if session.elapsed() >= max_seconds:
-            session.failed_reason = f"the time budget of {int(max_seconds)} seconds is spent"
-            break
         before = session.tool_calls
         session.begin_turn()
         prompt = session.opening() if first else (
@@ -1806,20 +1789,6 @@ def _candidate_inputs(survey: Path, section: str, gld_schema: Path,
     inventory = build_inventory(context, survey_context.get("datasets") or {}, snapshot)
     approved_crosswalks = _approved_crosswalk_manifest(
         paths["crosswalks"], context.crosswalks)
-    stable_chars = len(json.dumps(
-        inventory_packet(inventory, index, survey_context,
-                         approved_crosswalks), ensure_ascii=False))
-    batch_chars = max(len(json.dumps(
-        [{"variable": row["variable"], "file": row["file"],
-          "gld_page": row["text"]} for row in batch], ensure_ascii=False))
-        for batch in _candidate_batches(targets))
-    opening_chars = stable_chars + batch_chars
-    if opening_chars > MAX_CANDIDATE_OPENING_CHARS:
-        raise ValueError(
-            f"the complete section packet is {opening_chars:,} characters, "
-            f"over the {MAX_CANDIDATE_OPENING_CHARS:,} safety limit; define "
-            "smaller GLD section folders and run each named section separately "
-            "instead of silently dropping inventory rows")
     inputs = {
         "assembly": deepcopy(context.receipt),
         "survey_context": _file_fingerprint(paths["survey_context"]),
@@ -1838,7 +1807,6 @@ def _candidate_inputs(survey: Path, section: str, gld_schema: Path,
         "workbook_path": snapshot.get("path"),
         "schema": _file_fingerprint(CANDIDATE_SCHEMA_PATH),
         "prompt": _file_fingerprint(CANDIDATE_PROMPT_PATH),
-        "batch_size": TARGETS_PER_BATCH,
     }
     receipt = _section_state().build_receipt(survey, section, "candidates", inputs)
     return {"paths": paths, "context": context,
@@ -2101,11 +2069,14 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
         f"Survey: {survey.name}; section: {section}.",
         f"The model receives all {len(prepared['inventory'])} source variables, "
         f"all {len(prepared['index'].get('entries') or [])} question entries, "
-        f"and {len(prepared['targets'])} GLD target definitions.",
-        f"Targets are sent in batches of {TARGETS_PER_BATCH}.",
-        f"Budget: at most {MAX_REQUESTS} model requests, {MAX_TURNS} turns, "
-        f"and {int(MAX_SECONDS)} seconds.",
-        "No respondent row is sent. The calls are billable.",
+        f"and {len(prepared['targets'])} GLD target definitions, in one packet.",
+        "The session has no request, turn or time budget. It runs until "
+        "the model submits or fails.",
+        "This deployment is sandboxed: the model may read raw data rows, "
+        "and persisted outputs carry no raw values.",
+        "This step's tools send metadata, counts, question text and "
+        "requested questionnaire PDF pages.",
+        "The calls are BILLABLE.",
     ]
     if not _confirm("billable model calls: section candidates", lines,
                     run_flag, ask):
@@ -2215,9 +2186,6 @@ def _audit_inputs(survey: Path, section: str, gld_schema: Path) -> dict[str, Any
     expected = set((candidates.get("entries") or {}).keys())
     if {card["variable"] for card in cards} != expected:
         raise ValueError("audit needs one current finished card for every section candidate")
-    _assert_audit_opening_size(
-        section=section, cards=cards, candidates=candidates,
-        question_index=index, targets=targets, gate=gate)
     context = execution_context.load(survey, cards_dir=paths["cards_dir"],
                                      target=expected)
     _validate_audit_card_receipts(
@@ -2300,10 +2268,16 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
                        f"{type(state_exc).__name__}: {state_exc}")
         return {"status": "failed", "reason": reason, "sentence": reason}
     lines = [f"Survey: {survey.name}; section: {section}.",
-             f"The checker reads {len(prepared['cards'])} finished cards.",
-             f"Budget: at most {AUDIT_MAX_REQUESTS} model requests, "
-             f"{AUDIT_MAX_TURNS} turns, and {int(AUDIT_MAX_SECONDS)} seconds.",
-             "Only aggregate count tools are available. The calls are billable."]
+             f"The checker reads {len(prepared['cards'])} finished cards "
+             "in one packet.",
+             "The session has no request, turn or time budget. It runs "
+             "until the model submits or fails.",
+             "This deployment is sandboxed: the model may read raw data "
+             "rows, and persisted outputs carry no raw values.",
+             "The count tools send aggregates, and read_question, "
+             "read_page and read_manual also send questionnaire text, "
+             "questionnaire PDF pages and GLD manual text.",
+             "The calls are BILLABLE."]
     if not _confirm("billable model calls: section audit", lines,
                     run_flag, ask):
         return {"status": "declined", "sentence":
@@ -2374,9 +2348,152 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
         return {"status": "failed", "reason": reason, "sentence": reason}
 
 
+EMAIL_DRAFT_SYSTEM = (
+    "You draft one short, polite email to a survey data provider (an "
+    "NSO) for the GLD harmonization team. Use only the facts the task "
+    "gives you. Never invent a contact, a number or a promise. Submit "
+    "exactly one draft with submit_email. A person edits the saved "
+    "draft; nothing is sent by this system.")
+
+EMAIL_DRAFT_TOOLS = [{
+    "name": "submit_email",
+    "description": "Submit the one email draft: a subject and a body.",
+    "input_schema": {
+        "type": "object", "additionalProperties": False,
+        "required": ["email"],
+        "properties": {"email": {
+            "type": "object", "additionalProperties": False,
+            "required": ["subject", "body"],
+            "properties": {"subject": {"type": "string"},
+                           "body": {"type": "string"}}}}}}]
+
+
+class EmailDraftSession:
+    """One drafting session: the facts in, one schema-forced draft out."""
+
+    def __init__(self, facts: dict[str, Any]) -> None:
+        self.facts = deepcopy(facts)
+        self.email: dict[str, str] | None = None
+        self.failed_reason = ""
+
+    def finished(self) -> bool:
+        return self.email is not None or bool(self.failed_reason)
+
+    def opening(self) -> str:
+        return ("[THE FACTS OF THE REQUEST]\n"
+                + json.dumps(self.facts, ensure_ascii=False, indent=2)
+                + "\n\nDraft the email from these facts and submit it "
+                  "once with submit_email.")
+
+    def dispatch(self, name: str, args: dict) -> str:
+        if self.email is not None:
+            return "the draft is already submitted; stop the session"
+        if name != "submit_email":
+            return f"unknown tool: {name}"
+        obj = (args or {}).get("email", args) or {}
+        try:
+            subject = _plain_text(obj.get("subject"), "the email subject",
+                                  maximum=200)
+            body = _plain_text(obj.get("body"), "the email body")
+        except ValueError as exc:
+            return "email draft refused: " + str(exc)
+        # The draft is a persisted output, so local machine paths are
+        # stripped the same way the audit opening strips them.
+        self.email = {"subject": _audit_safe_value(subject),
+                      "body": _audit_safe_value(body)}
+        return "the draft is accepted and saved for editing; stop the session"
+
+
+def _email_facts(survey: Path, variable: str, entry: dict[str, Any],
+                 gld_schema: Path | str | None) -> dict[str, Any]:
+    """The facts the drafting model receives: the survey identity, the
+    missing variable, and what GLD needs it for."""
+    for folder in (CODES / "harmonization",):
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
+    import survey_context as survey_context_mod  # noqa: PLC0415
+
+    named = survey_context_mod.parse_survey_name(survey.name)
+    needs = (f"GLD requires the variable {variable} in every "
+             "harmonized survey.")
+    if gld_schema is not None:
+        try:
+            import brief as brief_mod  # noqa: PLC0415
+            _, page = brief_mod.knowledge_page(variable, gld_schema)
+            needs = page[:2000]
+        except ValueError:
+            pass
+    return {"survey": survey.name,
+            "country": named.get("country"),
+            "round": named.get("year"),
+            "missing_variable": variable,
+            "search_result": str(entry.get("reason") or ""),
+            "gld_needs": needs}
+
+
+def draft_gate_email(survey: Path, variable: str, *,
+                     entry: dict[str, Any],
+                     gld_schema: Path | str | None = None,
+                     runner: Any | None = None,
+                     run_flag: bool | None = None,
+                     ask: Callable | None = None) -> Path | None:
+    """Draft the provider email with a spawned model session.
+
+    The draft is one BILLABLE model call behind its own consent. The
+    saved file under ``Work/harmonization/emails`` is editable and is
+    never sent; no send tool exists. A declined consent drafts nothing
+    and returns None. A failed session raises ValueError.
+    """
+    lines = [
+        f"Survey: {survey.name}; variable: {variable}.",
+        "The draft is one BILLABLE model call.",
+        "The model receives the survey identity, the missing variable "
+        "and the GLD definition text; no data row is needed.",
+        "The draft is saved under Work/harmonization/emails for "
+        "editing. Nothing is sent.",
+    ]
+    if not _confirm("billable model call: provider email draft", lines,
+                    run_flag, ask):
+        return None
+    session = EmailDraftSession(_email_facts(survey, variable, entry,
+                                             gld_schema))
+    if runner is None:
+        runner = build_runner(EMAIL_DRAFT_SYSTEM, EMAIL_DRAFT_TOOLS,
+                              session.dispatch)
+    idle = 0
+    while not session.finished():
+        try:
+            runner.run_turn(session.opening() if idle == 0 else
+                            "Submit the one draft with submit_email.")
+        except Exception as exc:  # noqa: BLE001 - measured, never a crash
+            session.failed_reason = (
+                f"the model call failed: {type(exc).__name__}: {exc}")
+            break
+        if session.email is None:
+            idle += 1
+            if idle >= MAX_IDLE_TURNS:
+                session.failed_reason = ("the drafting agent submitted "
+                                         "no draft")
+    if session.email is None:
+        raise ValueError("the email draft failed: "
+                         + (session.failed_reason or "no draft"))
+    email_path = (execution_context.default_paths(survey)["cards_dir"].parent
+                  / "emails" / f"{variable}-request.md")
+    email_path.parent.mkdir(parents=True, exist_ok=True)
+    email_path.write_text(
+        f"Subject: {session.email['subject']}\n\n"
+        f"{session.email['body']}\n\n"
+        "This is an editable draft. It has not been sent.\n",
+        encoding="utf-8")
+    return email_path
+
+
 def resolve_gate_step(survey_dir: Path | str, *, variable: str, action: str,
                       actor: str, note: str = "",
-                      gld_schema: Path | str | None = None) -> dict[str, Any]:
+                      gld_schema: Path | str | None = None,
+                      runner: Any | None = None,
+                      run_flag: bool | None = None,
+                      ask: Callable | None = None) -> dict[str, Any]:
     """Record one explicit human decision and optionally save an email draft."""
     survey = Path(survey_dir)
     if variable not in CRITICAL_VARIABLES:
@@ -2403,16 +2520,16 @@ def resolve_gate_step(survey_dir: Path | str, *, variable: str, action: str,
                    row.get("action") == "confirm_missing"
                    for row in gate.get("decisions") or []):
             raise ValueError("confirm the variable is missing before drafting an email")
-        email_path = (execution_context.default_paths(survey)["cards_dir"].parent /
-                      "emails" / f"{variable}-request.md")
-        email_path.parent.mkdir(parents=True, exist_ok=True)
-        email_path.write_text(
-            f"Subject: Missing source needed for GLD variable {variable}\n\n"
-            f"The harmonization inventory could not identify a source for "
-            f"`{variable}` in {survey.name}. Please confirm whether a "
-            "supplementary dataset, question, or constructed field supplies it.\n\n"
-            "This is an editable draft. It has not been sent.\n",
-            encoding="utf-8")
+        email_path = draft_gate_email(survey, variable, entry=entry,
+                                      gld_schema=gld_schema, runner=runner,
+                                      run_flag=run_flag, ask=ask)
+        if email_path is None:
+            refreshed = refresh_critical_gate(survey, gld_schema)
+            return {"status": refreshed["status"], "variable": variable,
+                    "action": "declined", "email_path": None,
+                    "critical_gate": refreshed,
+                    "sentence": "not confirmed. No model call was made "
+                                "and no draft was saved."}
         note = (note + ("; " if note else "") +
                 f"editable draft saved at {email_path.name}; not sent")
     state.record_critical_decision(
@@ -2427,7 +2544,12 @@ def resolve_gate_step(survey_dir: Path | str, *, variable: str, action: str,
 def run_critical_step(survey_dir: Path | str, *, gld_schema: Path | str,
                       actor: str | None = None, ask=input, say=print
                       ) -> dict[str, Any]:
-    """Resolve gate exceptions interactively, with no model call or default."""
+    """Resolve gate exceptions interactively, with no default.
+
+    The confirmation and the waiver make no model call. The email
+    draft is one BILLABLE model call behind its own consent inside
+    resolve_gate_step; a declined consent drafts nothing.
+    """
     survey = Path(survey_dir)
     found = refresh_critical_gate(survey, gld_schema)
     if found["status"] == "unassessed":
@@ -2480,8 +2602,14 @@ def run_critical_step(survey_dir: Path | str, *, gld_schema: Path | str,
         except EOFError:
             action = ""
         if action == "d":
-            resolve_gate_step(survey, variable=variable, action="draft_email",
-                              actor=named_actor, gld_schema=gld_schema)
+            resolved = resolve_gate_step(
+                survey, variable=variable, action="draft_email",
+                actor=named_actor, gld_schema=gld_schema, ask=ask)
+            if resolved.get("action") == "declined":
+                return {"status": "needs_confirmation", "variable": variable,
+                        "sentence": "The draft consent was declined; "
+                                    f"{variable} has no resolution yet. "
+                                    "A waiver still resolves it."}
         elif action == "w":
             try:
                 reason = str(ask("Type the waiver reason: ") or "").strip()

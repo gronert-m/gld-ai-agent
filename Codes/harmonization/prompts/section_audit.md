@@ -13,9 +13,11 @@ the final checker verdict and every card write.
 
 You receive compact current-card evidence, the section candidate opinion, the
 critical gate summary, and questionnaire and GLD manifests. Retrieve exact
-question or rule text only when needed. Counts arrive through local tools. You
-never receive or request a respondent row. Do not enumerate free text or claim
-that an external comparison ran; ILOSTAT and WDI retrieval is deferred.
+question or rule text only when needed. Counts arrive through local tools. The
+deployment is sandboxed, so a tool answer may show raw values; the persisted
+artifact withholds every enumeration that is not a coded categorical. Do not
+copy a raw text value into your flag prose, and do not claim that an external
+comparison ran; ILOSTAT and WDI retrieval is deferred.
 
 The callable tools are variable_stats(variable), crosstab(a, b),
 universe_check(variable, condition), read_question(id), read_page(page),

@@ -139,11 +139,32 @@ def load_current(cards_dir) -> list[dict]:
     return result
 
 
+# The members a review/fidelity update may change on a current card:
+# the checker verdict, the review state, and the numbers the Stata
+# fidelity run stamps. Everything else needs an explicit new attempt.
+MUTABLE_MEMBERS = ("checker", "review")
+MUTABLE_NUMBERS = ("stata_agrees", "stata_diffs")
+
+
+def _immutable_view(card: dict) -> dict:
+    held = {key: value for key, value in card.items()
+            if key not in MUTABLE_MEMBERS}
+    numbers = held.get("numbers")
+    if isinstance(numbers, dict):
+        held["numbers"] = {key: value for key, value in numbers.items()
+                          if key not in MUTABLE_NUMBERS}
+    return held
+
+
 def save_current(card: dict, cards_dir) -> Path:
     """Save a review/fidelity update, preserving its prior card as history.
 
-    A changed coding block needs an explicit new attempt. Fidelity cannot revive
-    a card while a newer retry is running or after that retry failed.
+    The update may change only the allow-listed mutable members:
+    ``checker``, ``review`` and the numbers the Stata run stamps
+    (``stata_agrees`` and ``stata_diffs``). Any other change, a coding
+    block, a mapping or an engine number, needs an explicit new
+    attempt. Fidelity cannot revive a card while a newer retry is
+    running or after that retry failed.
     """
     variable = _name(card.get("variable"))
     existing = current_status(cards_dir, variable)
@@ -154,7 +175,9 @@ def save_current(card: dict, cards_dir) -> Path:
         previous = _read(path)
         if fingerprint(previous) != existing.get("card_sha256"):
             raise ValueError("the previous card was modified outside its revision")
-        if previous.get("logic") != card.get("logic"):
-            raise ValueError("changed variable logic requires an explicit new attempt")
+        if _immutable_view(previous) != _immutable_view(card):
+            raise ValueError("a review update may change only checker, review "
+                             "and the Stata fidelity stamps; any other change "
+                             "requires an explicit new attempt")
     return succeed(cards_dir, begin(cards_dir, variable,
                     existing.get("input_revision") if existing else None), card)

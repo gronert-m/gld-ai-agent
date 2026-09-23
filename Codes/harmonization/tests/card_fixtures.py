@@ -62,7 +62,9 @@ def occup_parts() -> dict:
                             "from": "NCO-68", "to": "ISCO-88",
                             "crosswalk": "India_occup_correspondences.dta",
                             "unmatched": {"codes": 3, "rows": 412,
-                                          "to": "missing"}}}],
+                                          "to": "missing",
+                                          "listed": ["101", "204", "307"],
+                                          "unlisted": 0}}}],
         "mapping": {"sources": [
             {"variable": "B51_q6", "dataset": "D3",
              "question": {"id": "B5.1_q6", "text": "Occupation (NCO-68)",

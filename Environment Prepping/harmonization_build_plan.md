@@ -75,12 +75,14 @@ which is not a standing exemption for a new failure.
    list selects, Angelo's standing rule), writes a brief-compatible
    candidates file and records its current input revision. The critical
    gate handles weight and lstatus by exception: red flag, explicit
-   missing confirmation, explicitly requested local email draft or typed
-   waiver. The draft is deterministic and makes no model call. After the
-   variable agents, the audit phase uses counts-only
-   tools, writes grounded flags and ranks cards. Code adds measured
-   failures and derives the checker verdict. The audit never writes
-   variable code or approves a card.
+   missing confirmation, explicitly requested email draft or typed
+   waiver. A spawned model session drafts the email from the survey's
+   facts, one BILLABLE call behind its own consent; the draft is saved
+   for editing and never sent. After the variable agents, the audit
+   phase uses counts-only tools, writes grounded flags and ranks
+   cards. Code adds measured failures and derives the checker verdict.
+   The audit never writes variable code or approves a card. Neither
+   section phase has a session budget (Angelo, 2026-09-23).
 7. PLANNED: The review loop and the template builder: render cards one at a
    time, keys [a]pprove / [s]pawn agent with a note / [k]skip,
    approvals stamped into cards, approved blocks assembled into the

@@ -1491,13 +1491,25 @@ def card_numbers(answer: dict, frame: pd.DataFrame, *,
         for source in (answer.get("mapping") or {}).get("sources") or []:
             raw_name = source.get("execution_variable") or source.get("variable")
             if raw_name and raw_name in source_frame.columns:
-                raw = stats(source_frame, str(raw_name), categorical=True)
+                raw = stats(source_frame, str(raw_name), labels=labels,
+                            categorical=True)
                 source_counts = {
                     "variable": str(raw_name), "dataset": source.get("dataset"),
                     "by_category": dict(raw.get("by_category") or {}),
+                    "labels": dict(raw.get("labels") or {}),
                     "missing_codes": dict(raw["missing_codes"]),
                 }
                 break
+    # The card is a persisted output. Its category enumerations pass
+    # through the one allow-list, so a free-text or continuous column
+    # persists the withheld form by construction.
+    import enumeration  # noqa: PLC0415 - engine is imported first
+
+    numbers = enumeration.allow_counts(
+        numbers, labeled=set(_label_map(labels, variable)))
+    if source_counts is not None:
+        source_counts = enumeration.allow_counts(source_counts)
+        source_counts.pop("labels", None)
     return {"engine": numbers, "stata_agrees": None,
             "source_counts": source_counts,
             "prior_year": None, "benchmark": None}

@@ -13,7 +13,22 @@ from pathlib import Path
 import numpy as np
 
 import engine
+import enumeration
 from imputation_bounds import verify_brackets
+
+
+def _key_text(key: tuple) -> str:
+    """One unmatched crosswalk key as the card lists it: each part as
+    a code text, composite keys joined with a comma."""
+    parts = []
+    for part in key:
+        if isinstance(part, tuple) and len(part) == 2 and part[0] == 'miss':
+            parts.append(str(part[1]))
+        elif isinstance(part, float):
+            parts.append(engine._code_text(part))
+        else:
+            parts.append(str(part))
+    return ','.join(parts)
 
 
 def _values(frame, name):
@@ -208,9 +223,21 @@ def _lookup_receipts(answer, frame, source_frame, using, inventory):
         output = _values(frame, answer['variable'])
         n_missing = int((unmatched & _missing(output)).sum())
         n_nonmissing = int(unmatched.sum()) - n_missing
-        disposition = (f'{n_missing} missing, {n_nonmissing} nonmissing in {answer["variable"]}'
-                       if missing_keys else 'not applicable')
-        counts = {'codes': len(set(missing_keys)), 'rows': len(missing_keys), 'to': disposition}
+        if not missing_keys:
+            disposition = 'not applicable'
+        elif not n_nonmissing:
+            disposition = 'missing'
+        elif not n_missing:
+            disposition = 'nonmissing'
+        else:
+            disposition = f'{n_missing} missing, {n_nonmissing} nonmissing'
+        # The unmatched keys are counted and listed. They are crosswalk
+        # codes, so the card lists them, capped at the enumeration cap
+        # with a count of the rest.
+        listed = sorted({_key_text(key) for key in missing_keys})
+        cap = enumeration.MAX_ENUMERATED_VALUES
+        counts = {'codes': len(set(missing_keys)), 'rows': len(missing_keys), 'to': disposition,
+                  'listed': listed[:cap], 'unlisted': max(0, len(listed) - cap)}
         detail['unmatched'] = counts
         receipts.append({'crosswalk': named, 'keys': keys, **counts})
     return receipts

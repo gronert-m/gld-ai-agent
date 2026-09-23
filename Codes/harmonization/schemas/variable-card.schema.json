@@ -47,7 +47,8 @@
                   "codes": {"type": "integer", "minimum": 0},
                   "rows": {"type": "integer", "minimum": 0},
                   "to": {"type": "string", "description": "What an unmatched row becomes, usually 'missing'."},
-                  "listed": {"type": "array", "items": {"type": ["string", "number"]}, "description": "The unmatched codes themselves."}
+                  "listed": {"type": "array", "items": {"type": ["string", "number"]}, "description": "The unmatched codes themselves, capped at the enumeration cap."},
+                  "unlisted": {"type": "integer", "minimum": 0, "description": "How many distinct unmatched codes the capped list leaves out."}
                 }
               },
               "assumption": {"type": "string", "description": "The one-sentence assumption of an imputation."},
@@ -308,7 +309,11 @@
         "engine": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["n", "missing", "by_category"],
+          "required": ["n", "missing"],
+          "oneOf": [
+            {"required": ["by_category"]},
+            {"required": ["categories_withheld"]}
+          ],
           "if": {"required": ["statistics_version"]},
           "then": {"required": ["statistics_version", "kind", "rows", "scope", "missing_codes"]},
           "properties": {
@@ -317,7 +322,17 @@
             "by_category": {
               "type": "object",
               "additionalProperties": {"type": "integer"},
-              "description": "Observed harmonized output categories and their unweighted row counts. Source response counts belong in numbers.source_counts."
+              "description": "Observed harmonized output categories and their unweighted row counts, present only for a coded categorical under the enumeration cap. Source response counts belong in numbers.source_counts."
+            },
+            "categories_withheld": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["distinct_values", "reason"],
+              "description": "The withheld form the allow-list persists when the output is not a coded categorical: the distinct count and the reason, never the values.",
+              "properties": {
+                "distinct_values": {"type": "integer", "minimum": 0},
+                "reason": {"type": "string"}
+              }
             },
             "min": {"type": ["number", "null"]},
             "max": {"type": ["number", "null"]},
@@ -391,8 +406,12 @@
           "required": [
             "variable",
             "dataset",
-            "by_category",
             "missing_codes"
+          ],
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["by_category"], "not": {"required": ["categories_withheld"]}},
+            {"type": "object", "required": ["categories_withheld"], "not": {"required": ["by_category"]}}
           ],
           "properties": {
             "variable": {
@@ -409,6 +428,16 @@
               "additionalProperties": {
                 "type": "integer",
                 "minimum": 0
+              }
+            },
+            "categories_withheld": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["distinct_values", "reason"],
+              "description": "The withheld form the allow-list persists when the source is not a coded categorical.",
+              "properties": {
+                "distinct_values": {"type": "integer", "minimum": 0},
+                "reason": {"type": "string"}
               }
             },
             "missing_codes": {

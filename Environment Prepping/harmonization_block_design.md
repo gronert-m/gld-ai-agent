@@ -29,9 +29,16 @@ Four principles:
    the fast iteration engine, and Stata verifies fidelity before a
    person approves.
 3. Only measured facts block. A model's opinion flags; a count decides.
-4. This block sends AGGREGATES to the model: summary statistics, rates,
-   category shares, and the provided-versus-rebuilt comparisons. The
-   consent text says so once, plainly.
+4. The boundary rule (Angelo, 2026-09-23, confirmed with IT): the data
+   environment is sandboxed, so a prompt or a tool answer may carry
+   raw data rows and distinct values. Every PERSISTED output, the
+   saved cards, the rendered screens, the reports, the logs and the
+   do-files, carries no raw value. The writers make that true BY
+   CONSTRUCTION through one enumeration allow-list (enumeration.py),
+   never by after-the-fact scanning; the sentinel tests remain only as
+   a backstop. The block's own tools still send aggregates: summary
+   statistics, rates, category shares, and the provided-versus-rebuilt
+   comparisons. The consent text says both, plainly.
 
 ## 2. The nine features
 
@@ -183,13 +190,12 @@ null and components is empty. Code adds the input revision and derives
 question_leftovers. A running or failed candidate retry retires its old
 current result for consumers while keeping history.
 
-Candidate output runs in deterministic batches of at most 20 GLD
-variables in schema-file order. Every batch sees the same complete
-inventory. Code publishes nothing until the validated union covers the
-section's exact variable set. The default hard budget is 12 requests,
-6 turns and 600 seconds. Each turn may spend at most two transport
-requests, so the 105-variable LAB section fits six batches without
-hiding a larger billable allowance.
+Candidate output is one packet: every GLD target of the section, in
+schema-file order, beside the same complete inventory. Code publishes
+nothing until the validated answer covers the section's exact variable
+set. The session has no request, turn or time budget (Angelo,
+2026-09-23). It runs until the model submits or fails, and the consent
+panel says so.
 
 Building the brief is local lookup, with no model call. The brief holds
 the GLD definition, cited question entries, references to all source
@@ -230,10 +236,11 @@ cache, the schema last:
 
 The section agent's candidate prompt swaps blocks 4 and 5 for the FULL
 variable inventory plus the current question-index input, paid once and
-cached across its turns. The later audit is a separate bounded phase
-because cards and fidelity results changed in between. It receives
-complete cards in deterministic size-bounded batches and finishes with
-a cross-card pass over their summaries. The spawned review agent's
+cached across its turns. The later audit is a separate phase with its
+own consent because cards and fidelity results changed in between. Its
+opening is one packet that carries a compact projection of every
+current card of the section, and the model reviews each card exactly
+once in that one session. The spawned review agent's
 prompt is blocks 1 to 3, then the whole card, the person's note verbatim,
 and the round history.
 
@@ -273,7 +280,9 @@ evidence before opening its model session.
 
 Gate 1: prep complete (assembled.dta, plan complete). Gate 2: build
 the question index (billable, one time, consent names the pages and
-the tokens). Gate 3: Angelo confirms the index skim. Gate 4: "Begin
+the tokens). Gate 3: Angelo reviews question_index.json before coding;
+the encoder writes JSON only, so the JSON file is what he reviews,
+sample entries against the PDF. Gate 4: "Begin
 harmonization?" with the section table (variables per tier, estimated
 requests, BILLABLE).
 
@@ -287,10 +296,12 @@ components), with the rejected candidates listed. When one is missing:
   with the search evidence, and the person confirms it is truly
   missing (a weight under a nonsense name is what the person can
   catch here);
-* then the choice: [d]raft the email, code writes a short deterministic
-  request naming the missing GLD variable and survey, saved to
-  Work/harmonization/emails/ and printed for editing, never sent by
-  the pipeline; or [w]aive, typed and logged like prep's waivers;
+* then the choice: [d]raft the email, a spawned model session drafts
+  the request from the survey's facts (the survey id, the round, the
+  missing variable, and what GLD needs it for), one schema-forced
+  answer behind its own BILLABLE consent, saved to
+  Work/harmonization/emails/ for editing, never sent by the pipeline;
+  or [w]aive, typed and logged like prep's waivers;
 * either way the run continues: the variable is coded in its template
   place as missing, its card says "requested from the provider" or
   "waived", and every dependent card says "unweighted" until a weight
@@ -309,11 +320,13 @@ makes no finding, so a fully found gate is clear and silent. A missing
 source records a finding and the state needs_confirmation. If the person
 says the source was overlooked, the gate stays unresolved while a new
 candidate pass starts; its new candidate receipt makes the old gate
-stale. A confirmed missing source reaches resolved only after a
-an explicitly requested email draft exists or a nonempty typed waiver is
-logged. Drafting makes no model call; the draft is editable and has no send
-tool. The compact resolved
-gate summary enters later briefs, so a confirmed missing weight stays
+stale. A confirmed missing source reaches resolved only after an
+explicitly requested email draft exists or a nonempty typed waiver is
+logged. Drafting is one BILLABLE model call behind its own consent; a
+declined consent drafts nothing, and the gate still resolves by
+waiver. The draft is editable and has no send tool. When a gate
+resolution exists, brief.py adds the gate summary string to the
+brief's survey-context block, so a confirmed missing weight stays
 visible as unweighted until the change-agent path replaces it.
 
 The audit reads only current succeeded cards whose candidate and input
@@ -328,10 +341,10 @@ partially updated cards make the audit incomplete, so the later review
 loop cannot treat it as current. A Stata disagreement is a flag; a null
 fidelity result remains visibly not run.
 
-The audit's default hard budget is 24 requests, 12 turns and 900
-seconds. Candidate and audit budgets are separate and each has its own
-typed consent. The shared transport checks both request and time limits
-before every HTTP send and disables hidden SDK retries.
+The audit session, like the candidate session, has no request, turn
+or time budget (Angelo, 2026-09-23). Each phase has its own typed
+consent, and the consent says the session runs until the model submits
+or fails. The shared transport always disables hidden SDK retries.
 
 Per section: "now running section 3: demography", the dataset legend
 (D1, D2, ...), agent progress lines, the engine's statistics, one Stata
@@ -482,7 +495,7 @@ A lookup, the TRANSFORM block above the key row:
   NUMBERS    n 227,802   missing 1,204   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
-             unmatched: 3 codes, 412 rows -> missing
+             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
 
   CHECKER    ok
 
@@ -578,8 +591,10 @@ are unconditional, whatever the source:
 
 * arithmetic owes the formula, one line.
 * lookup owes the crosswalk file name, a matching approved inventory
-  entry and executed join, and locally measured unmatched-key counts.
-  Its missing/nonmissing output disposition must also be measured.
+  entry and executed join, and the unmatched keys, counted and listed:
+  the card carries the counts and the unmatched codes themselves,
+  capped at the enumeration cap with a count of the rest. Its
+  missing/nonmissing output disposition must also be measured.
 * imputation owes the one-sentence assumption, the sensitivity (the
   statistic under lower bound, midpoint and upper bound), the explicit
   top-bracket rule with its share, and the approve prompt changes to
@@ -828,12 +843,13 @@ The integration corrections to builds 1 to 5 enforce these contracts:
 * PDF retrieval sends actual document bytes. Index reuse/resume checks
   document, schema and prompt hashes plus encoder version. Replacement
   archives the old index, and each successful batch writes a checkpoint.
-* Request and deadline limits apply before each model HTTP request,
-  including failed attempts and transport recovery. Bounded sessions
-  disable hidden SDK retries, set the request timeout from remaining
-  time, and stop further requests when the variable session ends.
-  Accounting belongs to the session, so parallel agents do not share a
-  process-global request allowance.
+* The variable agent keeps its own approved budgets, checked before
+  each model HTTP request, including failed attempts and transport
+  recovery. The section candidate and audit sessions have no budgets
+  (Angelo, 2026-09-23); they run until the model submits or fails.
+  Every session disables hidden SDK retries and stops further requests
+  when it ends. Accounting belongs to the session, so parallel agents
+  do not share a process-global request allowance.
 
 Tests use fake model adapters and, where installed, real Stata. Passing
 synthetic tests does not establish questionnaire transcription quality

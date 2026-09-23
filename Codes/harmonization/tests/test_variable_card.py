@@ -68,7 +68,7 @@ GOLDEN_OCCUP = """\
   NUMBERS    n 227,802   missing 1,204   Stata agrees
 
   TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
-             unmatched: 3 codes, 412 rows -> missing
+             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
 
   CHECKER    ok
 
@@ -260,6 +260,22 @@ class TestGoldenScreens(unittest.TestCase):
         drawn = card_mod.render_card(card_mod.build_card(**parts),
                                      {"persons.dta": "D1"}, fx.AGE_PLACE)
         self.assertEqual(drawn, GOLDEN_AGE)
+
+    def test_agent_notes_label_keeps_one_space_before_its_content(self):
+        """The 11-character AGENT NOTES label fills the label field, so
+        the renderer adds one separating space. The golden line pins
+        the spacing."""
+        parts = fx.age_parts()
+        parts["agent_flags"] = [{"about": "universe",
+                                 "reason": "Verify the age universe."}]
+        parts["checker"] = {"verdict": "ok", "flags": []}
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.AGE_PLACE)
+        lines = drawn.split("\n")
+        self.assertIn("  AGENT NOTES universe: Verify the age universe.",
+                      lines)
+        self.assertNotIn("  AGENT NOTESuniverse: Verify the age universe.",
+                         lines)
 
     def test_imputation_key_row_only_with_an_imputation(self):
         self.assertTrue(GOLDEN_WAGE.endswith(card_mod.KEY_ROW_IMPUTATION))

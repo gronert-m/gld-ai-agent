@@ -362,6 +362,47 @@ class TestTheAggregateBoundary(unittest.TestCase):
         self.assertEqual(set(found["by_category"]),
                          set(found.get("labels", {})) | {"1", "2"})
 
+    def test_card_numbers_withholds_a_string_outputs_raw_values(self):
+        # The card is a persisted output. A string output enumerates
+        # every distinct raw text in stats, so card_numbers must
+        # persist the withheld form instead: the distinct count and
+        # the reason, never the values.
+        sentinel_text = "SENTINEL_REMARK_93186"
+        frame = pd.DataFrame({"remark": [sentinel_text, "r2", "r3", ""]})
+        ran = engine.execute(frame, ["gen note_copy = remark"])
+        answer = {"variable": "note_copy",
+                  "mapping": {"sources": [{"variable": "remark",
+                                           "dataset": "D1",
+                                           "question": None, "note": ""}]},
+                  "logic": {"response_map": []}}
+        numbers = engine.card_numbers(answer, ran["frame"])
+        text = json.dumps(numbers)
+        self.assertNotIn(sentinel_text, text)
+        self.assertNotIn("by_category", numbers["engine"])
+        withheld = numbers["engine"]["categories_withheld"]
+        self.assertEqual(3, withheld["distinct_values"])
+        self.assertIn("not integer codes", withheld["reason"])
+        # The counts stay: n and missing are aggregates, not values.
+        self.assertEqual(3, numbers["engine"]["n"])
+        self.assertEqual(1, numbers["engine"]["missing"])
+
+    def test_a_dirty_old_card_still_renders_without_its_raw_values(self):
+        # The renderer is a persisted-output path too. A card written
+        # before the allow-list existed may hold raw values; the
+        # screen passes them through the allow-list again.
+        sys.path.insert(0, str(CODES / "harmonization"))
+        import card as card_mod  # noqa: PLC0415
+        import card_fixtures as fx  # noqa: PLC0415
+
+        sentinel_text = "SENTINEL_REMARK_93186"
+        card = card_mod.build_card(**fx.marital_parts())
+        card["numbers"]["source_counts"] = {
+            "variable": "B4_q6", "dataset": "D1",
+            "by_category": {sentinel_text: 3, "free text two": 1},
+            "missing_codes": {}}
+        drawn = card_mod.render_card(card, {}, fx.MARITAL_PLACE)
+        self.assertNotIn(sentinel_text, drawn)
+
     def test_execute_leaves_the_input_frame_alone(self):
         frame = pd.DataFrame({"x": [1.0, np.nan, 3.0]})
         before = frame.copy(deep=True)

@@ -1,4 +1,10 @@
-"""Bounded candidate sessions fail closed and expose the complete inventory."""
+"""Candidate sessions run until submission and expose the complete inventory.
+
+The owner removed the session budgets (2026-09-23): no request, turn
+or time cap and no batch split. A session ends when the model submits
+the complete target packet, when the transport fails, or when the
+agent stops calling tools.
+"""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -19,13 +25,13 @@ def targets():
             for name in ("weight", "lstatus")]
 
 
-def session(*, clock=lambda: 0.0, batch_size=1):
+def session(*, clock=lambda: 0.0):
     inventory = section_agent.build_inventory(fx.InventoryContext(), fx.LEGEND)
     return section_agent.CandidateSession(
         section=fx.SECTION, targets=targets(), inventory=inventory,
         question_index=deepcopy(fx.QUESTION_INDEX),
         survey_context={"survey": fx.SURVEY, "datasets": fx.LEGEND},
-        context=fx.InventoryContext(), clock=clock, batch_size=batch_size)
+        context=fx.InventoryContext(), clock=clock)
 
 
 class _Runner:
@@ -52,6 +58,21 @@ class Completes(_Runner):
         self.session.dispatch("submit_candidate_batch", {"answer": answer})
 
 
+class CompletesOnTurnTen(Completes):
+    """Slow but honest: reads pages for nine turns, submits on the tenth."""
+
+    def run_turn(self, text):
+        self.requests += 1
+        self.openings.append(text)
+        if len(self.openings) < 10:
+            self.session.dispatch("read_gld_variable", {"variable": "weight"})
+            return
+        names = [target["variable"] for target in self.session.current_targets()]
+        answer = fx.candidate_answer()
+        answer["entries"] = {name: answer["entries"][name] for name in names}
+        self.session.dispatch("submit_candidate_batch", {"answer": answer})
+
+
 class TooManyTools(_Runner):
     def run_turn(self, text):
         self.requests += 1
@@ -72,16 +93,8 @@ class TransportFails(_Runner):
         raise RuntimeError("gateway unavailable")
 
 
-class CompletesOneThenFails(Completes):
-    def run_turn(self, text):
-        if self.requests:
-            self.requests += 1
-            raise RuntimeError("second batch failed")
-        super().run_turn(text)
-
-
-def test_opening_contains_every_metadata_row_and_no_raw_sentinel():
-    held = session(batch_size=2)
+def test_opening_contains_every_metadata_row_and_the_whole_target_packet():
+    held = session()
     runner = Completes(held)
     result = section_agent.run_candidate_agent(held, runner)
     assert result["status"] == "succeeded"
@@ -89,11 +102,23 @@ def test_opening_contains_every_metadata_row_and_no_raw_sentinel():
     for source in fx.SOURCE_INVENTORY:
         assert source["variable"] in opening
     assert "Form item ZX-41" in opening
-    assert fx.SENTINEL_TEXT not in opening
-    assert str(fx.SENTINEL_NUMBER) not in opening
+    # Every target of the section is in the one packet; there is no
+    # batch split.
+    assert '"weight"' in opening and '"lstatus"' in opening
     assert set(result["candidates"]["entries"]) == {"weight", "lstatus"}
-    assert runner.configured["max_requests"] == section_agent.MAX_REQUESTS
+    # The runner is configured only to stop after completion; there is
+    # no request or time limit.
+    assert runner.configured == {"should_stop": held.finished}
     assert runner.configured["should_stop"]() is True
+
+
+def test_the_session_has_no_turn_or_request_budget():
+    held = session()
+    runner = CompletesOnTurnTen(held)
+    result = section_agent.run_candidate_agent(held, runner)
+    assert result["status"] == "succeeded", result
+    assert len(runner.openings) == 10
+    assert set(result["candidates"]["entries"]) == {"weight", "lstatus"}
 
 
 def test_tool_cap_ends_the_session_without_a_partial_candidate_result():
@@ -105,42 +130,19 @@ def test_tool_cap_ends_the_session_without_a_partial_candidate_result():
     assert result["spend"]["tool_calls"] == section_agent.MAX_TOOL_CALLS_PER_TURN + 1
 
 
-def test_model_request_cap_is_checked_before_another_turn():
+def test_an_agent_that_stops_calling_tools_fails_without_a_payload():
     held = session()
     runner = NeverSubmits(held)
-    result = section_agent.run_candidate_agent(
-        held, runner, max_requests=1, max_turns=5)
+    result = section_agent.run_candidate_agent(held, runner)
     assert result["status"] == "failed"
-    assert "model request budget" in result["reason"]
-    assert runner.requests == 1
+    assert "stopped calling tools" in result["reason"]
+    assert result["candidates"] is None
+    assert runner.requests == section_agent.MAX_IDLE_TURNS
 
 
-def test_deadline_after_a_turn_prevents_a_second_model_request():
-    now = [0.0]
-    held = session(clock=lambda: now[0])
-
-    class SpendsTime(NeverSubmits):
-        def run_turn(self, text):
-            super().run_turn(text)
-            now[0] = 11.0
-
-    runner = SpendsTime(held)
-    result = section_agent.run_candidate_agent(
-        held, runner, max_seconds=10.0, max_turns=5)
-    assert result["status"] == "failed"
-    assert "time budget" in result["reason"]
-    assert runner.requests == 1
-
-
-def test_transport_error_and_second_batch_failure_return_no_current_payload():
+def test_transport_error_returns_no_current_payload():
     held = session()
     failed = section_agent.run_candidate_agent(held, TransportFails(held))
     assert failed["status"] == "failed"
     assert "gateway unavailable" in failed["reason"]
     assert failed["candidates"] is None
-
-    held = session()
-    partial = section_agent.run_candidate_agent(held, CompletesOneThenFails(held))
-    assert partial["status"] == "failed"
-    assert "second batch failed" in partial["reason"]
-    assert partial["candidates"] is None

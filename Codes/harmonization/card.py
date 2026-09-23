@@ -40,6 +40,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import classification  # noqa: E402
+import enumeration  # noqa: E402
 
 CARD_SCHEMA_PATH = HERE / "schemas" / "variable-card.schema.json"
 
@@ -275,7 +276,9 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
         "mapping": mapping,
         "case_evidence": case_evidence if case_evidence is not None else {},
         "logic": logic,
-        "numbers": numbers,
+        # The card is a persisted output, so the writer itself passes
+        # the numbers through the enumeration allow-list.
+        "numbers": enumeration.clean_numbers(numbers),
         "agent_flags": list(agent_flags or []),
         "checker": checker if checker is not None
         else {"verdict": "not_run", "flags": []},
@@ -294,7 +297,13 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
 
 
 def _label(name: str) -> str:
-    return "  " + name.ljust(11)
+    """The block label, padded so the content column starts at BODY.
+    A name that fills the label field, such as AGENT NOTES, still gets
+    one separating space before its content."""
+    held = "  " + name.ljust(11)
+    if not held.endswith(" "):
+        held += " "
+    return held
 
 
 def _body(text: str) -> str:
@@ -493,9 +502,12 @@ def _transform_lines(card: dict) -> list[str]:
                 head += f"{detail['from']} -> {detail['to']} through "
             lines.append(head + str(detail.get("crosswalk")))
             unmatched = detail.get("unmatched") or {}
-            lines.append(f"unmatched: {unmatched.get('codes')} codes, "
-                         f"{unmatched.get('rows')} rows -> "
-                         f"{unmatched.get('to', 'unverified')}")
+            line = (f"unmatched: {unmatched.get('codes')} codes, "
+                    f"{unmatched.get('rows')} rows -> "
+                    f"{unmatched.get('to', 'unverified')}")
+            if unmatched.get("listed"):
+                line += "   [listed in the card]"
+            lines.append(line)
         elif kind == "imputation":
             sentence = (f"imputation: {detail.get('assumption')}; "
                         f"top bracket = "
@@ -530,7 +542,13 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     the section screen; a name the legend does not hold shows as it
     is. ``place`` carries the section name, the position ("n" of
     "of") and the card number, for the header line.
+
+    The screen is a persisted output, so the renderer passes the
+    card's numbers through the enumeration allow-list, even for an
+    old card written before the allow-list existed.
     """
+    card = dict(card)
+    card["numbers"] = enumeration.clean_numbers(card.get("numbers"))
     blocks: list[tuple[str, list[str] | None]] = []
     blocks.append(("WHAT", [str(card.get("definition") or "")]))
     blocks.append(("SOURCE", _source_lines(card, legend)))

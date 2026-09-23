@@ -96,6 +96,25 @@ class TransportLimits(unittest.TestCase):
                 self.assertIn("finished", self.run_transport(client, control, dispatch))
                 self.assertEqual(1, len(client.calls))
 
+    def test_sdk_retries_stay_disabled_without_a_session_budget(self):
+        # A session without budgets (the owner removed them,
+        # 2026-09-23) still never spends hidden SDK retries.
+        for transport in ("chat", "responses"):
+            with self.subTest(transport=transport):
+                finished = [False]
+                client, control = FakeClient(transport), RequestControl()
+                control.configure(should_stop=lambda: finished[0])
+                def dispatch(*args):
+                    finished[0] = True
+                    return "accepted"
+                self.assertIn("finished",
+                              self.run_transport(client, control, dispatch))
+                self.assertEqual(1, len(client.calls))
+                self.assertTrue(client.options)
+                self.assertTrue(all(o["max_retries"] == 0
+                                    for o in client.options))
+                self.assertIsNone(control.limit)
+
     def test_pdf_bytes_survive_tool_result_and_reach_both_protocols(self):
         for transport in ("chat", "responses"):
             with self.subTest(transport=transport):

@@ -45,6 +45,7 @@ def page_result(index: dict, number: int) -> ToolResult:
                   "filename": f"questionnaire-page-{part['page']:03d}.pdf",
                   "file_data": f"data:application/pdf;base64,{part['base64']}"}
                  for part in parts]
-    text = json.dumps({"document": str(document), "requested_page": number,
+    # The tool answer names the document, never the machine path.
+    text = json.dumps({"document": document.name, "requested_page": number,
                        "attached_pages": sorted(pages), "entries": entries})
     return ToolResult(text, documents=documents)

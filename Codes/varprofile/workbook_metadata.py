@@ -220,6 +220,10 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
                     # echo is not an explanatory label or a safe model payload.
                     if kind == "string" and label["label"] == row["raw_value"]:
                         continue
+                    # A rejected category loses its label, so keeping it would
+                    # put only its raw value into the candidate inventory.
+                    if label["rejected"] and not label["label"]:
+                        continue
                     if label["label"] or label["rejected"]:
                         entries[key]["categories"].append({"code": str(row["raw_value"]),
                             "value_kind": kind, "code_identity": typed, **label})

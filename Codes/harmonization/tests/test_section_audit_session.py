@@ -1,4 +1,11 @@
-"""The adversarial checker is bounded and has aggregate-only tools."""
+"""The adversarial checker: free tool answers, clean persisted outputs.
+
+The boundary rule (2026-09-23): a tool answer may enumerate freely
+because the deployment is sandboxed. Every persisted output, here the
+saved audit artifact and the checker-stamped cards, passes through the
+enumeration allow-list, so a raw value cannot persist by construction.
+The sentinel tests prove both directions.
+"""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -7,7 +14,6 @@ from pathlib import Path
 import sys
 
 import pandas as pd
-import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -82,26 +88,61 @@ class Fails(_Runner):
         raise RuntimeError("audit gateway unavailable")
 
 
-def test_opening_and_tools_never_expose_a_respondent_row():
+def test_opening_shape_and_the_tool_roster():
     held = session()
     opening = held.opening()
-    assert fx.SENTINEL_TEXT not in opening
     packet = json.loads(opening)
     assert packet["questionnaire"]["entry_count"] == 3
     assert "entries" not in packet["questionnaire"]
     assert packet["gld_targets"] == {
         "variables": ["age", "marital"], "available_via": "read_manual"}
-    stats = held.variable_stats("age")
-    assert fx.SENTINEL_TEXT not in stats
-    assert "20, 30, 40" not in stats
     table = held.crosstab("age", "marital")
-    assert fx.SENTINEL_TEXT not in table
     assert "both_nonmissing" in table and "agreement_share" in table
     assert "cells" not in table and "table" not in table
     assert "unknown tool" in held.dispatch(
         "benchmark_compare", {"variable": "age"})
     assert "benchmark_compare" not in {
         tool["name"] for tool in section_agent.AUDIT_TOOLS}
+
+
+def test_planted_sentinels_never_persist_and_coded_counts_do():
+    """The sentinel pattern of TestRawValueBoundary, on the audit's
+    PERSISTED artifact: plant sentinel values, let the tools enumerate
+    them freely, and prove the saved artifact withholds them while a
+    coded categorical keeps its codes and counts."""
+    held = session()
+    # The model-facing tool may enumerate the sentinel: the free-text
+    # card copy below is a card output over the wall.
+    held.by_card["free_note"] = {
+        "variable": "free_note", "section": "demography",
+        "numbers": {"engine": {"n": 3, "missing": 0, "by_category": {
+            fx.SENTINEL_TEXT: 1, "ordinary": 2}}},
+        "mapping": {"sources": []},
+    }
+    held.measurement_variables.add("free_note")
+    free = json.loads(held.variable_stats("free_note"))
+    assert fx.SENTINEL_TEXT in json.dumps(free)
+    coded = json.loads(held.variable_stats("marital"))
+    assert coded["by_category"] == {"1": 1, "2": 2}
+    del held.by_card["free_note"]
+
+    answer = fx.audit_answer()
+    artifact = section_agent.validate_audit_answer(
+        answer, held.cards, tool_receipts=held.receipts,
+        input_revision={}, question_index=held.question_index,
+        targets=list(held.targets.values()))
+    saved = fx.dump(artifact)
+    # The persisted artifact withholds the free-text enumeration with
+    # the count and the reason.
+    assert fx.SENTINEL_TEXT not in saved
+    assert "categories_withheld" in saved
+    receipts = {row["id"]: row for row in artifact["tool_receipts"]}
+    withheld = receipts["M1"]["result"]["categories_withheld"]
+    assert withheld["distinct_values"] == 2
+    assert "not integer codes" in withheld["reason"]
+    # The positive direction: the coded categorical persists its codes
+    # and counts.
+    assert receipts["M2"]["result"]["by_category"] == {"1": 1, "2": 2}
 
 
 def test_opening_and_stats_keep_safe_aggregate_counts_and_weight_metadata():
@@ -254,39 +295,7 @@ def test_opening_is_deterministic_compact_and_has_no_operational_identity_or_pat
     assert secret_manual in held.read_manual("age")
 
 
-def test_audit_preflight_refuses_an_oversize_opening_before_loading_rows(
-        monkeypatch, tmp_path):
-    held = session()
-    candidates = {
-        "section": "demography",
-        "entries": {card["variable"]: {} for card in held.cards},
-    }
-    paths = {"question_index": tmp_path / "question-index.json",
-             "cards_dir": tmp_path / "cards"}
-    monkeypatch.setattr(section_agent.execution_context, "default_paths",
-                        lambda survey: paths)
-    monkeypatch.setattr(section_agent, "_validate_current_candidate_inputs",
-                        lambda *args: candidates)
-    monkeypatch.setattr(section_agent, "validate_gate_for_current",
-                        lambda *args: held.gate)
-    monkeypatch.setattr(section_agent, "_load_index",
-                        lambda path: (held.question_index, tmp_path / "q.pdf"))
-    monkeypatch.setattr(section_agent, "load_targets",
-                        lambda *args: list(held.targets.values()))
-    monkeypatch.setattr(section_agent.revisions, "load_current",
-                        lambda path: held.cards)
-    monkeypatch.setattr(section_agent, "MAX_AUDIT_OPENING_CHARS", 10)
-
-    def rows_must_not_load(*args, **kwargs):
-        raise AssertionError("oversize audit reached row loading")
-
-    monkeypatch.setattr(section_agent.execution_context, "load",
-                        rows_must_not_load)
-    with pytest.raises(ValueError, match="compact section audit packet.*safety limit"):
-        section_agent._audit_inputs(tmp_path, "demography", tmp_path)
-
-
-def test_success_configures_limits_and_persists_code_derived_checkers():
+def test_success_persists_code_derived_checkers_without_session_budgets():
     held = session()
     runner = Completes(held)
     result = section_agent.run_audit_agent(held, runner)
@@ -295,8 +304,27 @@ def test_success_configures_limits_and_persists_code_derived_checkers():
     reviews = {row["variable"]: row for row in result["audit"]["card_reviews"]}
     assert reviews["age"]["checker"]["verdict"] == "flag"
     assert reviews["marital"]["checker"]["verdict"] == "ok"
-    assert runner.configured["max_requests"] == section_agent.AUDIT_MAX_REQUESTS
+    # The runner is configured only to stop after completion; there is
+    # no request or time limit (the owner's decision, 2026-09-23).
+    assert runner.configured == {"should_stop": held.finished}
     assert runner.configured["should_stop"]() is True
+
+
+def test_the_audit_runs_past_the_old_turn_budget_until_it_submits():
+    held = session()
+
+    class CompletesOnTurnFifteen(_Runner):
+        def run_turn(self, text):
+            self.requests += 1
+            self.openings.append(text)
+            if len(self.openings) < 15:
+                self.session.dispatch("read_question", {"id": "B5_q1"})
+                return
+            self.session.dispatch("submit_audit", {"audit": fx.audit_answer()})
+
+    result = section_agent.run_audit_agent(held, CompletesOnTurnFifteen(held))
+    assert result["status"] == "succeeded", result
+    assert result["spend"]["turns"] == 15
 
 
 def test_per_turn_tool_cap_fails_without_an_audit_payload():
@@ -309,39 +337,20 @@ def test_per_turn_tool_cap_fails_without_an_audit_payload():
 
 def test_whole_audit_tool_cap_cannot_be_evaded_across_turns():
     held = session()
-    result = section_agent.run_audit_agent(
-        held, SpendsGlobalToolBudget(held), max_requests=10, max_turns=10)
+    result = section_agent.run_audit_agent(held, SpendsGlobalToolBudget(held))
     assert result["status"] == "failed"
     assert "audit tool-call budget" in result["reason"]
     assert result["audit"] is None
     assert result["spend"]["tool_calls"] == section_agent.MAX_AUDIT_TOOL_CALLS + 1
 
 
-def test_request_cap_is_checked_before_another_audit_call():
+def test_an_idle_agent_and_a_transport_failure_fail_closed():
     held = session()
     runner = NeverSubmits(held)
-    result = section_agent.run_audit_agent(
-        held, runner, max_requests=1, max_turns=5)
+    result = section_agent.run_audit_agent(held, runner)
     assert result["status"] == "failed"
-    assert "model request budget" in result["reason"]
-    assert runner.requests == 1
-
-
-def test_elapsed_time_and_transport_failure_fail_closed():
-    now = [0.0]
-    held = session(clock=lambda: now[0])
-
-    class SpendsTime(NeverSubmits):
-        def run_turn(self, text):
-            super().run_turn(text)
-            now[0] = 11.0
-
-    runner = SpendsTime(held)
-    timed = section_agent.run_audit_agent(
-        held, runner, max_seconds=10.0, max_turns=5)
-    assert timed["status"] == "failed"
-    assert "time budget" in timed["reason"]
-    assert runner.requests == 1
+    assert "stopped calling tools" in result["reason"]
+    assert runner.requests == section_agent.MAX_IDLE_TURNS
 
     held = session()
     failed = section_agent.run_audit_agent(held, Fails(held))

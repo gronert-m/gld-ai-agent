@@ -42,13 +42,54 @@ quietly, and a failed retry cannot make an older candidate or audit look
 current.
 
 **What you will see differently.** Candidate selection and card audit
-each show a separate BILLABLE consent panel with a hard budget. A clean
-critical pass says nothing. A missing weight or labor status prints one
-red exception and waits for a recorded decision; the pipeline can draft
-an email but cannot send it. Candidate files remain compatible with the
-existing variable-agent CLI. Section audit results land under
+each show a separate BILLABLE consent panel. A clean critical pass says
+nothing. A missing weight or labor status prints one red exception and
+waits for a recorded decision; the pipeline can draft an email but
+cannot send it. Candidate files remain compatible with the existing
+variable-agent CLI. Section audit results land under
 `Work/harmonization/audits`, and cards say `ok` or show grounded checker
 flags. The a/s/k approval screen and template builder remain step 7.
+
+**The owner's review rulings (2026-09-23), in the same pull request.**
+The three-way review found faults, and the owner ruled on them. This
+push carries the fixes:
+
+1. Persisted outputs are clean by construction. The data environment
+   is sandboxed, so the model may read raw data rows in prompts and
+   tool answers. Every persisted output, the saved cards, the rendered
+   screens and the audit reports, passes its category counts through
+   one allow-list, `Codes/harmonization/enumeration.py`. A free-text
+   or continuous column persists the distinct count and the reason,
+   never the values; a coded categorical still persists its codes and
+   counts. No scanner cleans an output after the fact; the sentinel
+   tests remain as a backstop.
+2. The unmatched crosswalk keys are counted and listed. A lookup card
+   now stores the unmatched codes themselves, capped at the
+   enumeration cap with a count of the rest, and the screen reads
+   "unmatched: 3 codes, 412 rows -> missing   [listed in the card]".
+3. The section candidate and audit sessions have no budgets. The
+   owner removed the request, turn and time caps, the batch of 20 and
+   the opening-size caps. A session runs until the model submits or
+   fails; the consent panels say so. Hidden SDK retries stay disabled
+   for every gateway session, budget or none.
+4. The gate email is drafted by a model. When the person chooses
+   [d]raft, a spawned session drafts the provider email from the
+   survey's facts, one schema-forced answer behind its own BILLABLE
+   consent. The draft is saved for editing and is never sent. A
+   declined consent drafts nothing, and the gate still resolves by
+   waiver.
+5. The resolved gate summary now really enters later briefs: when a
+   gate resolution exists, the brief's survey-context block carries
+   the summary string, so a missing weight stays visible.
+6. Smaller fixes: a tool answer names the questionnaire document, not
+   its machine path, and persisted receipts go through the
+   durable-path helpers; a review update may change only checker,
+   review and the Stata fidelity stamps; a rejected unlabeled workbook
+   category no longer puts its raw value into the candidate
+   inventory; the AGENT NOTES screen label keeps one space before its
+   content; the consents spell BILLABLE the same way everywhere and
+   name what each tool sends; the design note and the build spec now
+   describe the built behavior.
 
 ## 2026-09-22: Consistent inputs and evidence for harmonization cards
 
@@ -73,6 +114,19 @@ request a fresh run; new cards show "Review has not run" until checked.
 The separate branch targets `harmonization-prep-2`. Section orchestration,
 interactive approval, template generation, downstream change handling
 and the whole-survey evaluation remain planned.
+
+Four behavior changes in this work were not declared at first; they are
+declared here. First, the engine now refuses a bare Stata merge: the
+block must spell `keep(master match)`, because a bare merge would add
+using-only rows in real Stata. Second, weighted statistics now treat a
+zero analytic weight as unusable and refuse a negative one; before, a
+zero weight counted as a weighted row. Third, the fidelity run now
+refuses a legacy card without version-2 output statistics, with the
+sentence "the fidelity run refuses legacy card statistics", because an
+old card's categories may describe raw responses. Fourth, when a
+variable-agent turn spends more tool calls than its per-turn budget,
+the session now ends with that reason; before, the turn got a note and
+the session continued.
 
 ## 2026-09-22: The variable agent
 

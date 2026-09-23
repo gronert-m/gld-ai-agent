@@ -481,6 +481,9 @@ class TestFreshnessAndCheckpoints(SurveyCase):
         self.run_encoded()
         result = page_result(self.read_index(), 2)
         self.assertEqual([2, 3], json.loads(result)["attached_pages"])
+        # The tool answer names the document, never the machine path.
+        self.assertEqual(self.document.name, json.loads(result)["document"])
+        self.assertNotIn(str(self.document.parent), str(result))
         self.assertEqual(2, len(result.documents))
         for part in result.documents:
             data = base64.b64decode(part["file_data"].split(",", 1)[1])

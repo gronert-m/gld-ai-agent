@@ -71,6 +71,7 @@ import brief as brief_mod  # noqa: E402
 import card as card_mod  # noqa: E402
 import classification  # noqa: E402
 import engine  # noqa: E402
+import enumeration  # noqa: E402
 import evidence  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
@@ -113,11 +114,13 @@ SHARE_TOLERANCE = 5e-4
 # distinct values only when the column is a coded categorical: at most
 # this many distinct nonmissing values, and every value an integer
 # code, a digit-like text, or a key of the column's value-label map.
-# Free text and continuous measurements stay behind this wall.
-MAX_ENUMERATED_VALUES = 40
+# Free text and continuous measurements stay behind this wall. The cap
+# and the code regex live in enumeration.py, the one allow-list module
+# that every persisted writer also uses.
+MAX_ENUMERATED_VALUES = enumeration.MAX_ENUMERATED_VALUES
 
 # A string value that is a code, not free text.
-_CODE_TEXT = re.compile(r"[+-]?\d+")
+_CODE_TEXT = enumeration.CODE_TEXT
 
 # The system text is block 1 of the brief, identical for every variable
 # agent, so the runner and the brief carry one text.
@@ -1277,8 +1280,10 @@ def consent_lines(variable: str, survey_id: str) -> list[str]:
         f"turns, {int(MAX_SECONDS)} seconds.",
         "  The model reads the brief: metadata, counts and the cited "
         "question entries, and requested questionnaire PDF pages.",
-        "  No data row is sent. Every number on the card comes from the "
-        "engine.", "",
+        "  This deployment is sandboxed: the model may read raw data "
+        "rows, and persisted outputs carry no raw values.",
+        "  This step's tools send no data row. Every number on the card "
+        "comes from the engine.", "",
         "  The output is one card, pending review, under "
         "Work/harmonization/cards.",
         "  A failed session writes the failure card under "
@@ -1349,7 +1354,10 @@ def run_step(survey_dir: Path | str, variable: str, *,
             print("   " + line)
         print("   --run was given, and that is the consent.")
 
-    attempt = revisions.begin(paths["cards_dir"], variable)
+    # The attempt begins after the session is built, so revisions.begin
+    # receives the same input revision the card's provenance records
+    # and attempt.json matches the card.
+    attempt = None
     try:
         context = execution_mod.load(survey, cards_dir=paths["cards_dir"], target=variable)
         paths["execution_context"] = context
@@ -1361,11 +1369,13 @@ def run_step(survey_dir: Path | str, variable: str, *,
         if index.get("source_fingerprint") != qindex.source_fingerprint(document):
             raise ValueError("the questionnaire index is stale or unversioned; re-encode with --replace-index")
         # Bind the assembled snapshot, candidate opinion, and questionnaire.
-        context.receipt["questionnaire"] = {"path": str(paths["question_index"]),
+        # The receipt is persisted with the card, so every path goes
+        # through the durable-path helper.
+        context.receipt["questionnaire"] = {"path": _durable(str(paths["question_index"])),
                                             **execution_mod.file_fingerprint(paths["question_index"])}
-        context.receipt["questionnaire_pdf"] = {"path": str(document),
+        context.receipt["questionnaire_pdf"] = {"path": _durable(str(document)),
                                                 **execution_mod.file_fingerprint(document)}
-        context.receipt["candidates"] = {"path": str(paths["candidates"]),
+        context.receipt["candidates"] = {"path": _durable(str(paths["candidates"])),
                                         **execution_mod.file_fingerprint(paths["candidates"])}
         for input_path in (paths["question_index"], paths["candidates"], document):
             context._fingerprints[str(input_path)] = execution_mod.file_fingerprint(input_path)
@@ -1374,6 +1384,8 @@ def run_step(survey_dir: Path | str, variable: str, *,
         brief = brief_mod.build_brief(variable, paths)
         session = VariableSession(brief, context.reader, question_index=index,
                                   execution_context=context)
+        attempt = revisions.begin(paths["cards_dir"], variable,
+                                  session.input_revision)
         if runner is None:
             runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
         result = run_variable_agent(brief, context.reader, runner, session=session,
@@ -1386,6 +1398,10 @@ def run_step(survey_dir: Path | str, variable: str, *,
                    "review": {"state": STATE_FAILED, "history": [],
                               "approved_by": None, "approved_at": None},
                    "reason": reason}
+        if attempt is None:
+            # A preflight failure still retires the former current
+            # result, because this run was explicitly requested.
+            attempt = revisions.begin(paths["cards_dir"], variable)
         current = revisions.current_status(paths["cards_dir"], variable)
         if current and current.get("attempt_id") == attempt["attempt_id"] and current.get("status") == "running":
             path = revisions.fail(paths["cards_dir"], attempt, failure)

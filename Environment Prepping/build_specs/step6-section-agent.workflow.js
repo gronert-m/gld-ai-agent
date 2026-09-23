@@ -20,7 +20,7 @@ no em dash. Do not commit .pyc or __pycache__.
 
 WHAT STEP 6 IS
 
-The section agent is one role with two independently consented, bounded phases because the inputs change while
+The section agent is one role with two independently consented phases because the inputs change while
 variable agents run. The candidate phase reads the complete inventory and proposes sources for every GLD variable
 in one section. The audit phase runs after current variable cards exist and checks them adversarially. Between the
 two phases, the critical gate resolves missing weight and lstatus. The section agent never writes variable code,
@@ -39,7 +39,7 @@ ARTIFACTS AND SCHEMAS
    authoritative checker verdict. The model omits card_reviews[].checker. Code adds input_revision,
    output_revision, status, tool receipts, spend and each exact derived checker to the saved artifact.
 3. Work/harmonization/candidates-<section>.json is published atomically only after the complete candidate answer
-   passes schema and grounding checks. A current-attempt pointer under Work/harmonization/section_revisions retires
+   passes schema and grounding checks. A current-attempt pointer under Work/harmonization/section-revisions retires
    a former candidate result as soon as a retry begins. History remains readable, but consumers refuse running or
    failed current attempts.
 4. Work/harmonization/critical-gate.json records one state for weight and lstatus. It is versioned against the
@@ -59,10 +59,8 @@ choice. Code may split it by deterministic byte size but may not shortlist by na
 
 The question input is the complete current index unless a previously stored, explicit question-to-section map
 provides a slice. Do not make a lexical slice. Include a compact GLD manifest for every target variable, parsed
-deterministically from its schema page. Deterministic output batches contain at most 20 target variables in file
-order; every batch receives the same full inventory and the union must cover the exact section key set. LAB's 105
-variables therefore fit six turns. Each turn may consume at most two transport requests, including one bounded
-retrieval reply before submission, so the 12-request hard cap remains honest.
+deterministically from its schema page. The output is one packet: every target variable of the section in file
+order, beside the same full inventory, and the answer must cover the exact section key set.
 
 The candidate tools are read_page, read_gld_variable and submit_candidate_batch. The complete question index is
 already in the opening packet. Code validates dataset
@@ -71,9 +69,10 @@ plus empty components is exactly not_found true. Any other combination is false.
 only when there was no plausible alternative; code never asks the model to invent one. The saved file remains
 compatible with brief._candidate_rows and becomes the candidates path passed to the existing variable CLI.
 
-Candidate defaults: MAX_REQUESTS = 12, MAX_TURNS = 6, MAX_SECONDS = 600,
-MAX_TOOL_CALLS_PER_TURN = 8, MAX_PAGE_PULLS = 6 and MAX_MANUAL_PULLS = 8. The shared runner enforces the request
-and deadline limits before every HTTP send, disables hidden SDK retries and stops after completion.
+The candidate session has no request, turn or time budget (the owner's decision, 2026-09-23). It runs until the
+model submits or fails. The stuck-agent guards stay: MAX_TOOL_CALLS_PER_TURN = 8, MAX_IDLE_TURNS = 2,
+MAX_PAGE_PULLS = 6 and MAX_MANUAL_PULLS = 8. The shared runner always disables hidden SDK retries and stops
+further requests after completion.
 
 CRITICAL GATE
 
@@ -84,17 +83,19 @@ is nonempty. Found variables make no finding. When both are found, the gate reco
 A missing variable prints one red exception with the candidate reason, rejected alternatives and flags. The person
 must explicitly confirm that it is truly missing. A no answer leaves the gate unresolved and starts a candidate
 rerun; the new candidate receipt makes the old gate stale. A yes answer requires one of two logged resolutions:
-draft an email or waive. Drafting is deterministic local code invoked by the
-person; it names the survey and missing GLD variable, writes an editable file under Work/harmonization/emails, and has no send
-tool. It resolves only after the file exists. A waiver is local and requires nonempty typed reasoning. Either
-resolution lets the run continue. The gate summary enters every later brief. A confirmed missing weight is stated
-as unweighted on dependent cards until a later change-agent run replaces it.
+draft an email or waive. Drafting spawns one model session behind its own BILLABLE consent; the model drafts the
+request from the survey's facts (the survey id, the round, the missing variable, and what GLD needs it for) as one
+schema-forced answer, and code writes the editable file under Work/harmonization/emails. No send tool exists. It
+resolves only after the file exists; a declined consent drafts nothing and the gate still resolves by waiver. A
+waiver is local and requires nonempty typed reasoning. Either resolution lets the run continue. When a gate
+resolution exists, brief.py adds the gate summary string to the brief's survey-context block. A confirmed missing
+weight is stated as unweighted on dependent cards until a later change-agent run replaces it.
 
 ADVERSARIAL AUDIT
 
 Audit only current succeeded cards for the section. Verify their card schemas, current input receipts and current
 candidate hash before a model call. Missing cards make the audit incomplete; stale, running or failed cards are
-not revived. Present deterministic compact projections of every card in one size-checked opening. Questionnaire
+not revived. Present deterministic compact projections of every card in one opening packet. Questionnaire
 and GLD prose stay behind explicit retrieval tools. The same role checks every card exactly once.
 
 The audit tools are variable_stats(variable), crosstab(a,b), universe_check(variable,condition), read_question,
@@ -111,10 +112,9 @@ model or mandatory code flag remains, otherwise ok. Code projects the result thr
 without changing logic, mapping, numbers or review state. The section audit pointer publishes after every card
 update. A crash or failed retry therefore cannot make a partial audit reviewable.
 
-Audit defaults: MAX_REQUESTS = 24, MAX_TURNS = 12, MAX_SECONDS = 900,
-MAX_TOOL_CALLS_PER_TURN = 8, MAX_AUDIT_TOOL_CALLS = 24 and MAX_PAGE_PULLS = 6. A compact opening over
-MAX_AUDIT_OPENING_CHARS refuses before consent and tells the person to define smaller GLD sections and regenerate
-their cards instead of silently omitting cards.
+The audit session has no request, turn or time budget (the owner's decision, 2026-09-23). It runs until the model
+submits or fails. The stuck-agent guards stay: MAX_TOOL_CALLS_PER_TURN = 8, MAX_IDLE_TURNS = 2,
+MAX_AUDIT_TOOL_CALLS = 24 and MAX_PAGE_PULLS = 6.
 
 CONSENT AND CLI
 
@@ -124,11 +124,12 @@ Create Codes/harmonization/section_agent.py with subcommands:
   python3 Codes/harmonization/section_agent.py <survey> critical --gld-schema <folder>
   python3 Codes/harmonization/section_agent.py <survey> audit --section LAB --gld-schema <folder>
 
-Each billable phase has its own typed yes and --run/--no-run behavior matching variable_agent.py. The consent panel
-names the survey, section, dataset/variable/question/card counts, exact hard budget, data boundary and output path.
---run still prints the panel. Decline and every setup, budget or model failure exit nonzero and write no successful
-current artifact. The local missing confirmation, email draft and waiver are
-not billable and make no model call.
+Each BILLABLE phase has its own typed yes and --run/--no-run behavior matching variable_agent.py. The consent panel
+names the survey, section, dataset/variable/question/card counts, the absence of session budgets, the data
+boundary (the sandboxed deployment lets the model read raw data rows; persisted outputs carry no raw values) and
+the output path. --run still prints the panel. Decline and every setup or model failure exit nonzero and write no
+successful current artifact. The local missing confirmation and the waiver make no model call. The email draft is
+one BILLABLE model call behind its own consent.
 
 TESTS
 
@@ -136,12 +137,13 @@ Use fake adapters and planted sentinels. Prove: the opening inventory contains e
 candidate with no lexical overlap; raw cell sentinels never enter prompt/tool/artifact text; exact GLD key coverage;
 source/question/quote/mapping groundings; not_found equivalence; atomic current-attempt retirement; stale input
 refusal; both critical variables found is silent; a missing critical variable needs confirmation and draft/waive;
-a rejected missing judgment requires candidate rerun; no email send path exists; unresolved/stale gates block
-coding; all cards are audited once; missing/stale cards make an incomplete audit; invented receipt ids and numbers
-are refused; measured failures become mandatory flags; code derives verdicts; checker updates preserve card logic,
-numbers, review state and prior revisions; a failed audit never exposes a partial/old result; request/deadline/tool
-caps apply before sends; declines make zero calls; external benchmarks are never claimed. Run the full existing
-suite and the new focused suite. No existing failure is exempt.
+a rejected missing judgment requires candidate rerun; the email draft comes from a scripted fake, is saved and is
+never sent, and a declined draft consent makes zero calls while the waiver still resolves; unresolved/stale gates
+block coding; all cards are audited once; missing/stale cards make an incomplete audit; invented receipt ids and
+numbers are refused; measured failures become mandatory flags; code derives verdicts; checker updates preserve card
+logic, numbers, review state and prior revisions; a failed audit never exposes a partial/old result; the sessions
+run until submission with only stuck-agent guards; declines make zero calls; external benchmarks are never claimed.
+Run the full existing suite and the new focused suite. No existing failure is exempt.
 `
 
 const REPORT = {

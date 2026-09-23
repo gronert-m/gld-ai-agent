@@ -24,11 +24,11 @@ questionnaire page as PDF bytes. The tool descriptions say the current caps.
 
 ## Candidate rules
 
-The task assigns at most 20 target variables to one deterministic batch. Return
-exactly one entry for every assigned target. Use the exact GLD variable names
-supplied in the task. Do not add a variable from another batch or section. Code
-assembles the validated batches and publishes nothing until their union covers
-the section's exact GLD variable set.
+The task assigns every GLD target variable of the section in one packet. Return
+exactly one entry for every assigned target, in one submission. Use the exact
+GLD variable names supplied in the task. Do not add a variable from another
+section. Code validates the complete answer and publishes nothing until it
+covers the section's exact GLD variable set.
 
 Each entry separates a ready survey measure from components:
 
@@ -68,9 +68,9 @@ the final missing-source confirmation.
 
 ## Submission
 
-Call submit_candidate_batch once for the assigned batch with an object that fits
-`section_candidates.schema.json`. The object needs `section` and the assigned
-`entries`. Omit `schema_version`, `survey`, `made_by`, `created_at`,
+Call submit_candidate_batch once for the complete target packet with an object
+that fits `section_candidates.schema.json`. The object needs `section` and the
+assigned `entries`. Omit `schema_version`, `survey`, `made_by`, `created_at`,
 `input_revision` and `question_leftovers`; code adds the version, survey
 identity, author, time, source
 fingerprints and question-leftover list to the complete published file. Code

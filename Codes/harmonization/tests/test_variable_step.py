@@ -103,6 +103,9 @@ class TestVariableStep(unittest.TestCase):
         self.assertIn('candidates', receipt)
         self.assertEqual(receipt['input_revision'], revisions.fingerprint(
             {k: v for k, v in receipt.items() if k != 'input_revision'}))
+        # attempt.json carries the same input revision the card records.
+        current = revisions.current_status(self.paths['cards_dir'], 'wage')
+        self.assertEqual(current['input_revision'], receipt)
         with self.assertRaisesRegex(ValueError, 'requires its execution context'):
             va.VariableSession(self.runners[0].session.brief, self.runners[0].session.reader)
 

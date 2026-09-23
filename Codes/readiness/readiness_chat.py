@@ -1452,8 +1452,8 @@ class ChatRunner:
         self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
 
-    def configure_limits(self, *, max_requests: int, deadline=None,
-                         clock=None, should_stop=None) -> None:
+    def configure_limits(self, *, max_requests: int | None = None,
+                         deadline=None, clock=None, should_stop=None) -> None:
         if self._control is None:
             raise ValueError("this custom runner does not expose per-request limits")
         kwargs = {"max_requests": max_requests, "deadline": deadline,

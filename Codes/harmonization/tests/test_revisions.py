@@ -46,11 +46,38 @@ def test_review_update_has_history_and_tampering_refuses(tmp_path):
     revisions.save_current(card(), cards)
     assert revisions.load_current(cards) == [card()]
     assert revisions.current_status(cards, "coded")["input_revision"] == {"assembly": "same"}
-    with pytest.raises(ValueError, match="changed variable logic"):
+    with pytest.raises(ValueError, match="checker, review"):
         revisions.save_current(card(block="gen coded = 9"), cards)
     (cards / "coded.json").write_text(json.dumps(card(block="gen coded = 9")))
     with pytest.raises(ValueError, match="outside its revision"):
         revisions.load_current(cards)
+
+
+def test_review_update_may_change_only_the_documented_members(tmp_path):
+    cards = tmp_path / "cards"
+    held = card("pending_review")
+    held["checker"] = {"verdict": "not_run", "flags": []}
+    held["numbers"] = {"engine": {"n": 3, "missing": 0, "by_category": {}},
+                       "stata_agrees": None, "prior_year": None,
+                       "benchmark": None}
+    attempt = revisions.begin(cards, "coded", {"assembly": "same"})
+    revisions.succeed(cards, attempt, held)
+
+    # The allow-listed members change: checker, review and the Stata
+    # fidelity stamps.
+    stamped = deepcopy(held)
+    stamped["checker"] = {"verdict": "ok", "flags": []}
+    stamped["review"] = {"state": "approved"}
+    stamped["numbers"]["stata_agrees"] = True
+    revisions.save_current(stamped, cards)
+    assert revisions.load_current(cards) == [stamped]
+
+    # A numbers.engine mutation refuses: the engine numbers are not a
+    # review member.
+    mutated = deepcopy(stamped)
+    mutated["numbers"]["engine"]["n"] = 999
+    with pytest.raises(ValueError, match="checker, review"):
+        revisions.save_current(mutated, cards)
 
 
 def test_legacy_later_failure_does_not_reactivate_old_card(tmp_path):

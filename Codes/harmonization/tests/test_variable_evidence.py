@@ -188,7 +188,31 @@ class OtherDuties(unittest.TestCase):
         frame = engine.execute(raw, block, using=using, inventory=inventory)['frame']
         measured, _ = evidence.measure(answer, 'A', frame, raw, {}, using=using, inventory=inventory)
         counts = measured['transforms'][0]['detail']['unmatched']
-        self.assertEqual(counts, {'codes': 1, 'rows': 2, 'to': '0 missing, 2 nonmissing in target'})
+        # Changed assertion: the unmatched keys are now counted AND
+        # listed (owner ruling), and the disposition is the one word
+        # the approved screen shows.
+        self.assertEqual(counts, {'codes': 1, 'rows': 2, 'to': 'nonmissing',
+                                  'listed': ['2'], 'unlisted': 0})
+
+    def test_lookup_lists_the_unmatched_keys_capped_at_the_enumeration_cap(self):
+        import pandas as pd
+        import enumeration
+        cap = enumeration.MAX_ENUMERATED_VALUES
+        raw = pd.DataFrame({'code': list(range(1, cap + 3))})
+        crosswalk = pd.DataFrame({'code': [1], 'mapped': [10]})
+        block = ('merge m:1 code using "cw.dta", keep(master match)\n'
+                 'gen target = mapped')
+        answer = {'variable': 'target', 'case_evidence': {}, 'logic': {'stata_block': block},
+                  'transforms': [{'type': 'lookup', 'detail': {'crosswalk': 'cw.dta'}}]}
+        using = lambda name: crosswalk
+        frame = engine.execute(raw, block, using=using, inventory=['cw.dta'])['frame']
+        measured, _ = evidence.measure(answer, 'A', frame, raw, {}, using=using, inventory=['cw.dta'])
+        counts = measured['transforms'][0]['detail']['unmatched']
+        self.assertEqual(counts['codes'], cap + 1)
+        self.assertEqual(counts['to'], 'missing')
+        self.assertEqual(len(counts['listed']), cap)
+        self.assertEqual(counts['unlisted'], 1)
+        self.assertIn('2', counts['listed'])
 
 
 if __name__ == '__main__':
