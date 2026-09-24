@@ -20,3 +20,4 @@
 *.docx binary
 *.pptx binary
 *.pyc binary
+*.bat text eol=crlf
