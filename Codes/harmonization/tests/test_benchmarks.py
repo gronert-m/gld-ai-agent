@@ -773,3 +773,31 @@ class TestCachePathConvention(unittest.TestCase):
             wanted = (gld / "Work" / "harmonization"
                       / "benchmarks.json").resolve()
             self.assertEqual(wanted, Path(path).resolve())
+
+
+class TestNumberedCategoryLabels(unittest.TestCase):
+    """ILOSTAT numbers the ICSE-93 categories; the number is noise.
+
+    The labels below are the live feed's own, measured 2026-09-24.
+    """
+
+    def test_a_numbered_label_matches_its_category(self):
+        rows = [
+            {"classif1.label": "Status in employment (ICSE-93): Total",
+             "obs_value": "1821.308", "time": "2024"},
+            {"classif1.label": "Status in employment (ICSE-93): "
+                               "2. Employers",
+             "obs_value": "44.258", "time": "2024"},
+            {"classif1.label": "Status in employment (ICSE-93): "
+                               "3. Own-account workers",
+             "obs_value": "312.583", "time": "2024"},
+            {"classif1.label": "Status in employment (ICSE-93): "
+                               "5. Contributing family workers",
+             "obs_value": "84.633", "time": "2024"},
+        ]
+        self.assertEqual(2.4, benchmarks._counts_share(
+            rows, 2024, "Employers"))
+        self.assertEqual(17.2, benchmarks._counts_share(
+            rows, 2024, "Own-account workers"))
+        self.assertEqual(4.6, benchmarks._counts_share(
+            rows, 2024, "Contributing family workers"))

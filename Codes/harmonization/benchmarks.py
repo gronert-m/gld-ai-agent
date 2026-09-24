@@ -305,9 +305,13 @@ def fetch_ilostat(indicator_id: str, ref_area: str, year: int | str,
 
 def _classif_tail(label: Any) -> str:
     """The category part of a classif1 label: the text after the last
-    colon, stripped and lowercased."""
+    colon, stripped and lowercased, with a leading enumeration
+    removed. ILOSTAT numbers the ICSE-93 categories, for example
+    "Status in employment (ICSE-93): 2. Employers", measured on
+    2026-09-24, and the number is not part of the category."""
     text = str(label or "")
-    return text.rsplit(":", 1)[-1].strip().lower()
+    tail = text.rsplit(":", 1)[-1].strip().lower()
+    return re.sub(r"^\d+\.\s*", "", tail)
 
 
 def _obs_value(row: dict) -> float | None:

@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: A numbered ILOSTAT category now matches its row
+
+What changed: ILOSTAT prints the ICSE-93 status categories with a
+number, for example "2. Employers". The category matcher kept the
+number, so the employer, self-employed and non-paid shares came back
+empty. The matcher now removes a leading enumeration.
+
+Why: the third live fetch fault of the day. The scripted fixtures used
+unnumbered labels, so the tests could not see it.
+
+What you will see: every empstat benchmark share fills. (hash:
+pending)
+
 ## 2026-09-24: Two benchmark fetch faults found by the first live run
 
 What changed: first, the live opener now names itself with a
