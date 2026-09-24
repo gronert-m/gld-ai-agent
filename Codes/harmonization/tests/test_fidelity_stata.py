@@ -39,6 +39,7 @@ ALLOWED_WRITE_PREFIXES = (
     "Work/harmonization-prep/stata_scratch",
     "Work/harmonization/fidelity",
     "Work/harmonization/cards",
+    "Work/harmonization/revisions",
 )
 
 
@@ -130,6 +131,35 @@ class TestTheFidelityRunAgrees(unittest.TestCase):
         for key in ("report", "log"):
             self.assertEqual(short_paths.durable_text(self.result[key]),
                              self.result[key])
+
+
+@unittest.skipUnless(STATA, "Stata is not installed here")
+class TestTheFidelityRunAgreesOnAStringCard(unittest.TestCase):
+    """The string tools round-trip fidelity's real-Stata batch: the
+    engine's counts of a text id equal Stata's, string for string."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.cards = [fx.string_card()]
+        cls.survey = fx.build_survey(Path(cls._tmp.name), cls.cards)
+        cls.result, cls.said = run_once(cls.survey, cls.cards)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_string_card_agrees(self):
+        self.assertEqual("ok", self.result["status"], self.result)
+        self.assertEqual({"hid": True}, self.result["verdicts"])
+        card = json.loads(
+            (fidelity.cards_folder(self.survey) / "hid.json")
+            .read_text(encoding="utf-8"))
+        self.assertIs(True, card["numbers"]["stata_agrees"])
+        self.assertNotIn("stata_diffs", card["numbers"])
+        self.assertEqual("string", card["numbers"]["engine"]["kind"])
+        self.assertEqual(10, len(card["numbers"]["engine"]
+                                 ["by_category"]))
 
 
 @unittest.skipUnless(STATA, "Stata is not installed here")

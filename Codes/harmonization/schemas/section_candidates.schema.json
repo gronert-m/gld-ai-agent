@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "section_candidates",
+  "description": "The section agent's source-candidate opinion. Code validates every dataset, variable, question, quote and approved-assembly mapping before publishing this object for brief.py. The optional receipt fields are added by code when the file is saved.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["section", "entries"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "survey": {"type": "string", "minLength": 1},
+    "section": {"type": "string", "minLength": 1},
+    "made_by": {"const": "section_agent"},
+    "created_at": {"type": "string", "minLength": 1},
+    "input_revision": {
+      "type": "object",
+      "description": "Code-written hashes of the approved assembly, questionnaire index and PDF, survey context, GLD section manifest and any critical-gate input."
+    },
+    "entries": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "One member for every GLD variable assigned to the section. Code checks the exact key set against the GLD Schema folder.",
+      "additionalProperties": {"$ref": "#/definitions/entry"}
+    },
+    "question_leftovers": {
+      "type": "array",
+      "description": "Question ids not cited by any accepted candidate entry. Code derives this list; it does not mean that every listed question should map to GLD.",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["made_by"],
+        "properties": {"made_by": {"const": "section_agent"}}
+      },
+      "then": {
+        "required": ["schema_version", "survey", "created_at", "input_revision", "question_leftovers"]
+      }
+    }
+  ],
+  "definitions": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset", "variable", "question", "variable_quote", "question_quote", "why"],
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A dataset handle from survey_context.json, such as D1."
+        },
+        "variable": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The original source variable name. brief.py keeps this name for attribution and resolves the approved execution column separately."
+        },
+        "question": {
+          "type": ["string", "null"],
+          "description": "A question id from question_index.json, or null for a documented data-only source such as an NSO-derived weight."
+        },
+        "variable_quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The complete current source variable label, normalized only for whitespace and case when code verifies it. When the source has no label, code supplies the exact marker [no variable label], which is absence metadata rather than semantic evidence."
+        },
+        "question_quote": {
+          "type": ["string", "null"],
+          "description": "The complete current English text of the cited question, or null when question is null."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why this source may measure the GLD concept. This remains an opinion that the variable agent may overrule."
+        }
+      }
+    },
+    "rejected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset", "variable", "question", "why"],
+      "properties": {
+        "dataset": {"type": ["string", "null"]},
+        "variable": {"type": ["string", "null"]},
+        "question": {"type": ["string", "null"]},
+        "why": {"type": "string", "minLength": 1}
+      },
+      "description": "A plausible variable or question that the section agent considered and rejected. At least one of dataset/variable or question must be named; code enforces that relation."
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provided", "components", "not_found", "reason", "rejected", "sure", "flags"],
+      "properties": {
+        "provided": {
+          "oneOf": [
+            {"$ref": "#/definitions/source"},
+            {"type": "null"}
+          ],
+          "description": "A ready survey measure of the concept, if one exists."
+        },
+        "components": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/source"},
+          "description": "Questions or variables from which the concept may be constructed."
+        },
+        "not_found": {
+          "type": "boolean",
+          "description": "True only when provided is null and components is empty. Code enforces the equivalence."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A concise explanation of the proposed source geometry or of why nothing was found."
+        },
+        "rejected": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/rejected"},
+          "description": "Plausible alternatives considered during the full-inventory pass. It may be empty only when no plausible alternative exists."
+        },
+        "sure": {"type": "boolean"},
+        "flags": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "Uncertainty that the variable agent and later checker must see."
+        }
+      }
+    }
+  }
+}

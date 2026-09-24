@@ -66,7 +66,9 @@ class TestHappyPathCaseA(AgentCase):
         engine_numbers = card["numbers"]["engine"]
         self.assertEqual(engine_numbers["n"], 60)
         self.assertEqual(engine_numbers["missing"], 0)
-        self.assertEqual(engine_numbers["by_category"],
+        # Raw response counts belong to MAP, not the imputed output.
+        self.assertEqual(engine_numbers["by_category"], {})
+        self.assertEqual(card["numbers"]["source_counts"]["by_category"],
                          {"1": 20, "2": 20, "3": 20})
         self.assertEqual(engine_numbers["min"], 60)
         self.assertEqual(engine_numbers["max"], 750)
@@ -170,7 +172,7 @@ class TestBudgets(AgentCase):
         result, fake, session = self.run_one("wage", fakes.LoopsForever)
         self.assertEqual(result["status"], "agent_failed")
         self.assertEqual(result["reason"],
-                         f"the model request budget of {va.MAX_REQUESTS} "
+                         f"the tool calls per turn budget of {va.MAX_TOOL_CALLS_PER_TURN} "
                          "is spent")
         self.assertEqual(result["card"]["reason"], result["reason"])
 
@@ -370,6 +372,128 @@ class TestSessionGuards(AgentCase):
                                   {"classification": obj})
         self.assertTrue(answer.startswith("fault:"))
         self.assertIn("never carries a transform", answer)
+
+
+class TestUpstreamReceipt(unittest.TestCase):
+    """The option-b ruling: a pending upstream card feeds the session
+    frame, and the accepted card records its revision hash."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.paths = fx.write_survey(self.root)
+        self.survey = self.paths["data_dir"].parent.parent
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write_assembled(self):
+        import pyreadstat
+        assembled = (self.survey / "Work" / "harmonization-prep"
+                     / "assembly" / "assembled.dta")
+        assembled.parent.mkdir(parents=True, exist_ok=True)
+        pyreadstat.write_dta(fx.persons_frame(), str(assembled),
+                             column_labels=fx.COLUMN_LABELS,
+                             variable_value_labels=fx.VALUE_LABELS)
+
+    def _context_with_pending_lstatus(self):
+        import execution_context
+        import execution_fixtures
+        import revisions
+        self._write_assembled()
+        first = execution_fixtures.bind_assembly(
+            self.survey, fx.persons_frame(), "persons.dta", ["hhid"])
+        lstatus = {"variable": "lstatus", "section": "labor",
+                   "logic": {"stata_block":
+                             "gen lstatus = cond(work1 == 1, 1, 2)",
+                             "depends_on": []},
+                   "review": {"state": "pending_review"}}
+        execution_fixtures.bind_card(lstatus, first)
+        cards_dir = self.paths["cards_dir"]
+        revisions.succeed(cards_dir,
+                          revisions.begin(cards_dir, "lstatus"), lstatus)
+        context = execution_context.load(self.survey, cards_dir=cards_dir,
+                                         target="empstat")
+        return context, lstatus
+
+    def test_the_saved_card_records_the_pending_upstream_hash(self):
+        import revisions
+        context, lstatus = self._context_with_pending_lstatus()
+        self.assertEqual(["lstatus"],
+                         [c["variable"] for c in context.upstream_cards])
+        frame = context.reader.frame("assembled.dta")
+        self.assertIn("lstatus", frame.columns)
+        self.paths["execution_context"] = context
+        packet = brief_mod.build_brief("empstat", self.paths)
+
+        block = fakes.EMPSTAT_BLOCK + "replace empstat = 1 if lstatus == 1\n"
+
+        class Fake(fakes.RebuildsB1):
+            def run_turn(self, text: str) -> str:
+                self.turns.append(text)
+                self.requests += 1
+                if self.session.classification is None:
+                    self.classify(fakes.empstat_facts())
+                    self._call("try_block", {"stata_block": block})
+                    found = fakes._as_json(self._call(
+                        "crosstab", {"a": "emp_nso", "b": "empstat"}))
+                    if found:
+                        self.share = found.get("agreement_share")
+                answer = fakes.empstat_answer(self.share)
+                answer["logic"]["stata_block"] = block
+                self.submit(answer)
+                return "done"
+
+        session = va.VariableSession(packet, context.reader,
+                                     execution_context=context,
+                                     question_index=fx.QUESTION_INDEX)
+        result = va.run_variable_agent(packet, context.reader,
+                                       Fake(session), session=session,
+                                       cards_dir=self.paths["cards_dir"])
+        self.assertEqual("pending_review", result["status"], result)
+        card = result["card"]
+        # The block runs against the pending lstatus column, and the
+        # upstream member holds lstatus's current revision hash. The
+        # member is measured from the block; depends_on stayed empty.
+        self.assertEqual([], card["logic"]["depends_on"])
+        self.assertEqual({"lstatus": revisions.fingerprint(lstatus)},
+                         card["upstream"])
+        saved = json.loads((Path(self.paths["cards_dir"])
+                            / "empstat.json").read_text())
+        self.assertEqual(card["upstream"], saved["upstream"])
+        stale = revisions.stale_upstreams(saved, self.paths["cards_dir"])
+        self.assertEqual([], stale)
+
+    def test_a_replay_note_reaches_the_opening_turn(self):
+        import execution_context
+        import execution_fixtures
+        import revisions
+        self._write_assembled()
+        first = execution_fixtures.bind_assembly(
+            self.survey, fx.persons_frame(), "persons.dta", ["hhid"])
+        broken = {"variable": "nlfreason", "section": "labor",
+                  "logic": {"stata_block":
+                            "gen nlfreason = 1 if lstatus == 3",
+                            "depends_on": []},
+                  "review": {"state": "pending_review"}}
+        execution_fixtures.bind_card(broken, first)
+        cards_dir = self.paths["cards_dir"]
+        revisions.succeed(cards_dir,
+                          revisions.begin(cards_dir, "nlfreason"), broken)
+        context = execution_context.load(self.survey, cards_dir=cards_dir,
+                                         target="empstat")
+        self.assertEqual(1, len(context.replay_notes))
+        self.paths["execution_context"] = context
+        packet = brief_mod.build_brief("empstat", self.paths)
+        session = va.VariableSession(packet, context.reader,
+                                     execution_context=context,
+                                     question_index=fx.QUESTION_INDEX)
+        fake = fakes.RebuildsB1(session)
+        va.run_variable_agent(packet, context.reader, fake,
+                              session=session,
+                              cards_dir=self.paths["cards_dir"])
+        self.assertIn("[upstream]", fake.turns[0])
+        self.assertIn("nlfreason", fake.turns[0])
 
 
 if __name__ == "__main__":

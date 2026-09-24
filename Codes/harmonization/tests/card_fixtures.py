@@ -45,7 +45,7 @@ def age_parts() -> dict:
 
 
 def age_card() -> dict:
-    return card_mod.build_card(**age_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **age_parts())
 
 
 AGE_PLACE = {"section": "demography", "n": 2, "of": 9, "card": 2}
@@ -62,7 +62,9 @@ def occup_parts() -> dict:
                             "from": "NCO-68", "to": "ISCO-88",
                             "crosswalk": "India_occup_correspondences.dta",
                             "unmatched": {"codes": 3, "rows": 412,
-                                          "to": "missing"}}}],
+                                          "to": "missing",
+                                          "listed": ["101", "204", "307"],
+                                          "unlisted": 0}}}],
         "mapping": {"sources": [
             {"variable": "B51_q6", "dataset": "D3",
              "question": {"id": "B5.1_q6", "text": "Occupation (NCO-68)",
@@ -89,7 +91,7 @@ def occup_parts() -> dict:
 
 
 def occup_card() -> dict:
-    return card_mod.build_card(**occup_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **occup_parts())
 
 
 OCCUP_PLACE = {"section": "labor", "n": 12, "of": 31, "card": 38}
@@ -130,7 +132,7 @@ def wage_parts() -> dict:
                                   "// bracket 20-100\n"
                                   "gen wage = ..."),
                   "response_map": [], "missing_tokens": [],
-                  "depends_on": [], "feeds": [],
+                  "depends_on": ["lstatus"], "feeds": [],
                   "map_note": ("12 brackets -> midpoints  [full table in "
                                "the card file]")},
         "numbers": {"engine": {"n": 84310, "missing": 2101,
@@ -141,10 +143,11 @@ def wage_parts() -> dict:
 
 
 def wage_card() -> dict:
-    return card_mod.build_card(**wage_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **wage_parts())
 
 
-WAGE_PLACE = {"section": "labor", "n": 19, "of": 31, "card": 45}
+WAGE_PLACE = {"section": "labor", "n": 19, "of": 31, "card": 45,
+              "cards": {"lstatus": 33}}
 
 
 def marital_parts() -> dict:
@@ -181,7 +184,7 @@ def marital_parts() -> dict:
 
 
 def marital_card() -> dict:
-    return card_mod.build_card(**marital_parts())
+    return card_mod.build_card(checker={"verdict": "ok", "flags": []}, **marital_parts())
 
 
 MARITAL_PLACE = {"section": "demography", "n": 3, "of": 9, "card": 3}

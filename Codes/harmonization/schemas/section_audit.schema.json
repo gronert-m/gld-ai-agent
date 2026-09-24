@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "section_audit",
+  "description": "The section agent's adversarial review of all current cards in one section. The model submits grounded flags. Code computes measurements, adds mandatory measured flags, derives each final checker verdict and writes the optional receipt fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["section", "card_reviews", "section_flags", "ranking"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "survey": {"type": "string", "minLength": 1},
+    "section": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "minLength": 1},
+    "status": {"enum": ["complete", "incomplete", "failed"]},
+    "input_revision": {
+      "type": "object",
+      "description": "Code-written hashes of the assembly, candidates file, critical gate, current cards and fidelity report used by the audit."
+    },
+    "output_revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cards"],
+      "properties": {
+        "cards": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "description": "Code-written hashes of the exact checker-stamped cards produced by this audit."
+        }
+      }
+    },
+    "card_reviews": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/card_review"},
+      "description": "Exactly one review for every current finished card in the section. Code rejects missing, duplicate or foreign variables."
+    },
+    "section_flags": {
+      "type": "array",
+      "items": {"$ref": "#/definitions/section_flag"}
+    },
+    "ranking": {
+      "type": "array",
+      "items": {"$ref": "#/definitions/rank"},
+      "description": "Flagged cards in review order. Code rejects unflagged, missing or duplicate variables."
+    },
+    "tool_receipts": {
+      "type": "array",
+      "items": {"type": "object"},
+      "description": "Code-written counts-only tool results. Model-authored measurements never enter this field."
+    },
+    "spend": {
+      "type": "object",
+      "description": "Code-written request, token, turn and elapsed-time accounting."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["status"],
+        "properties": {"status": {"const": "complete"}}
+      },
+      "then": {
+        "required": ["schema_version", "survey", "created_at", "input_revision", "output_revision", "tool_receipts", "spend"],
+        "properties": {
+          "card_reviews": {
+            "items": {
+              "allOf": [
+                {"$ref": "#/definitions/card_review"},
+                {"required": ["checker"]}
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "id", "quote"],
+      "properties": {
+        "source": {"enum": ["card", "question_index", "gld_schema", "agent_flag", "measurement"]},
+        "id": {"type": "string", "minLength": 1},
+        "quote": {
+          "type": "string",
+          "description": "A short exact quote, or a code-issued measurement receipt sentence."
+        }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "basis", "text", "suggestion", "evidence"],
+      "properties": {
+        "kind": {
+          "enum": ["source", "question", "mapping", "universe", "consistency", "comparison", "transform", "dependency", "weight", "fidelity", "agent_doubt", "other"]
+        },
+        "basis": {"enum": ["semantic", "measured"]},
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The issue in plain language. Any number in this text must come from the named measurement receipt."
+        },
+        "suggestion": {"type": ["string", "null"]},
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/definitions/evidence"}
+        },
+        "receipt_ids": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"basis": {"const": "measured"}}},
+          "then": {"required": ["receipt_ids"], "properties": {"receipt_ids": {"minItems": 1}}}
+        }
+      ]
+    },
+    "card_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "flags", "note"],
+      "properties": {
+        "variable": {"type": "string", "minLength": 1},
+        "flags": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/flag"}
+        },
+        "note": {
+          "type": "string",
+          "description": "A short audit note. An empty string is allowed when the card has no issue."
+        },
+        "checker": {
+          "$ref": "#/definitions/checker",
+          "description": "The code-derived checker projected into the card. The model answer omits this member; code adds it to the saved audit artifact."
+        }
+      }
+    },
+    "checker_flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": {"type": "string", "minLength": 1},
+        "text": {"type": "string", "minLength": 1},
+        "suggestion": {"type": ["string", "null"]}
+      }
+    },
+    "checker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "flags"],
+      "properties": {
+        "verdict": {"enum": ["ok", "flag"]},
+        "flags": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/checker_flag"}
+        }
+      }
+    },
+    "section_flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variables", "flag"],
+      "properties": {
+        "variables": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "flag": {"$ref": "#/definitions/flag"}
+      }
+    },
+    "rank": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "priority", "why"],
+      "properties": {
+        "variable": {"type": "string", "minLength": 1},
+        "priority": {"enum": ["red", "yellow", "note"]},
+        "why": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

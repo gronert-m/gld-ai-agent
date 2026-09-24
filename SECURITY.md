@@ -56,6 +56,7 @@ a personal API key. Two checks run before any client is built:
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset metadata for the classification and the key search | harmonization-prep (dataset classification, key agent) | No data value: file names, row counts, variable names and labels, category counts, and the key agent's counts. When the profile and the labels ran, also the proposed variable labels, marked "proposed from the questionnaire, not in the file", and the texts of the value labels (metadata). A label that repeats the variable name and a category text that repeats its code are sent as no label |
 | **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label gate, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label gate name the values before the yes. The owner keeps this path (2026-09-19) |
+| **Harmonization block prompts and tool answers** | harmonization (question index, variable agent, section agent, email draft) | The deployment is sandboxed, so the model may read raw data rows and distinct values in prompts and tool answers. Persisted outputs, the saved cards, the rendered screens, the reports, the logs and the do-files, carry no raw values: every writer passes category enumerations through the allow-list in `Codes/harmonization/enumeration.py`. The current tools send metadata, counts, questionnaire text and pages, and GLD manual text |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
@@ -85,6 +86,16 @@ they are, `preview_rows` included. The prompts tell the model to use
 Only a code change can stop `read_document`, `search_document` and
 `read_file` from opening a dataset. If policy forbids the row preview,
 remove the `preview_rows` tool; everything else keeps working.
+
+For the harmonization block, the owner confirmed with IT (2026-09-23)
+that the data environment is sandboxed. The model may therefore read
+raw data rows and distinct values in prompts and tool answers. The
+boundary sits on the persisted outputs instead: the saved cards, the
+rendered screens, the reports, the logs and the do-files carry no raw
+values. The writers make that true by construction, through the one
+enumeration allow-list in `Codes/harmonization/enumeration.py`, never
+by after-the-fact scanning. The sentinel tests remain only as a
+backstop.
 
 **The escape hatch is closed.** Both tools used to accept a personal-key
 provider that sent the same content to a public API off the Bank network.

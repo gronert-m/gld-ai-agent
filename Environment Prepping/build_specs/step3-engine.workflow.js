@@ -1,3 +1,5 @@
+// Historical build recipe. Current integration contracts: harmonization_block_design.md section 11
+// and harmonization_build_plan.md. Original worktree/commit references below record build context.
 export const meta = {
   name: 'harmz-execution-engine',
   description: 'Build step 3 of the harmonization block: the execution engine, a strict Stata-subset interpreter over pandas with Stata missing-value semantics, and the statistics that fill the variable card',
@@ -41,7 +43,7 @@ THE BUILD, new module Codes/harmonization/engine.py (plus helpers if needed), al
    - expressions: numbers, strings, variable names, + - * / ^, == != > >= < <=, & | !, parentheses,
      missing(x), mi(x), inlist(x, ...), inrange(x, a, b), cond(a, b, c), int(x), floor(x), ceil(x), round(x[, u]),
      abs(x), the dot missing literal and the extended missing literals .a to .z;
-   - merge m:1 KEY using "PATH" (resolved against the crosswalk inventory or a fixtures folder; brings the using
+   - merge m:1 KEY using "PATH", keep(master match) (resolved against the crosswalk inventory or a fixtures folder; brings the using
      columns; refuses when the using side is not unique on KEY, with counts);
    - label var, label define, label values: recorded into a labels map, no data effect;
    - drop NAME and keep NAME only for helper columns the block itself created, never for rows: any row-dropping
@@ -49,8 +51,8 @@ THE BUILD, new module Codes/harmonization/engine.py (plus helpers if needed), al
    STATA SEMANTICS EXACTLY, this is the point of the build:
    - numeric missing sorts HIGH: . compares greater than every number, and .a to .z greater than .; so
      "age > 98" is TRUE for a missing age, which is why real do-files write "if age > 98 & age != .";
-   - any arithmetic on a missing operand yields missing; logical & and | follow Stata (a missing condition in an
-     "if" excludes the row);
+   - any arithmetic on a missing operand yields missing; logical & and | follow Stata: missing is nonzero,
+     so a missing condition in an "if" includes the row;
    - inlist and inrange follow Stata's own missing behavior;
    - == between a string and a number is a type error, refused with the line named;
    - gen creates; replace requires the column to exist; a gen of an existing column is refused (as Stata refuses).
@@ -58,7 +60,9 @@ THE BUILD, new module Codes/harmonization/engine.py (plus helpers if needed), al
 2. THE STATISTICS, engine.stats(frame, variable, weight=None): n, missing (Stata missing and the extended codes),
    by_category for a categorical (code -> count, joined with the labels map), min, max and mean for a numeric,
    each weighted when a weight column is given and unweighted otherwise, and the result says which. The output
-   feeds card.numbers.engine and follows the card schema.
+   is projected through engine_numbers into unweighted card.numbers.engine. card_numbers keeps raw MAP counts
+   separately in numbers.source_counts, preserves explicit output type and missing codes, and adds requested
+   weighted summaries without relabeling weight sums as row counts. Fidelity refuses legacy ambiguous stats.
 3. THE COMPARISONS the duties need:
    - engine.crosstab(frame, a, b): the cross table as counts, the agreement share on the matched codes, and the
      "who differs" cells, for the B1 provided-versus-rebuilt duty and the I twins duty;
@@ -76,7 +80,7 @@ THE BUILD, new module Codes/harmonization/engine.py (plus helpers if needed), al
 5. TESTS, both directions, hand-written fixtures, in Codes/harmonization/tests:
    - semantics goldens computed BY HAND in comments: the missing-sorts-high trap ("age > 98" catches missing; the
      guarded form does not), arithmetic with missing, extended missings, inlist/inrange with missing, cond, string
-     equality, if-qualifiers excluding missing conditions;
+     equality, if-qualifiers including nonzero missing conditions;
    - the subset boundary: every refused construct (drop if, duplicates, bysort, egen, a gen of an existing column,
      replace of a absent column, string==number, an unknown function) refuses with its line named;
    - merge m:1: brings the columns, refuses a non-unique using side with counts, resolves through the crosswalk

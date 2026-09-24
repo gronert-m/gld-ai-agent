@@ -39,6 +39,7 @@ import survey_tools as survey_tools_mod
 import ui
 import usage_ledger
 import wb_auth
+from transport_control import RequestControl, ToolResult, document_message
 from short_paths import (display_path_text, durable_screen, durable_text,
                          shown_as)
 from survey_paths import survey_folder_of
@@ -1138,7 +1139,7 @@ def to_openai_tools(tools) -> list[dict]:
     ]
 
 
-def turn_openai(client, model, messages, tools, dispatch) -> str:
+def turn_openai(client, model, messages, tools, dispatch, *, control=None) -> str:
     """One user turn against the OpenAI protocol (the bank gateway).
 
     ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
@@ -1146,8 +1147,14 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
     """
     oa_tools = to_openai_tools(tools)
     repair_openai(messages)
+    if control is not None and control.pending_documents:
+        messages.append(document_message(control.pending_documents, transport="chat"))
+        control.pending_documents.clear()
     for _ in range(MAX_TOOL_ROUNDS):
-        resp = client.chat.completions.create(
+        if control is not None and not control.begin_request():
+            return "(the session has finished)"
+        request_client = control.client_for_request(client) if control else client
+        resp = request_client.chat.completions.create(
             model=model,
             messages=messages,
             tools=oa_tools,
@@ -1172,8 +1179,11 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
             }
         )
         _tally(getattr(resp, "usage", None))
+        if control is not None:
+            control.observe(getattr(resp, "usage", None))
         if not msg.tool_calls:
             return msg.content or "(the gateway returned an empty reply)"
+        documents = control.pending_documents if control is not None else []
         for call in msg.tool_calls:
             name = getattr(getattr(call, "function", None), "name", None)
             try:
@@ -1188,16 +1198,23 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
                               "cut off; the call was not executed. Make it "
                               "again.")
                 else:
-                    output = _guarded_output(dispatch, name, args)
+                    output = ("the session has finished; this tool was not executed"
+                              if control is not None and control.should_stop()
+                              else _guarded_output(dispatch, name, args))
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
+            if isinstance(output, ToolResult):
+                documents.extend(output.documents)
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": output,
+                    "content": str(output),
                 }
             )
+        if documents:
+            messages.append(document_message(documents, transport="chat"))
+            documents.clear()
     return _tool_limit_reply()
 
 
@@ -1243,7 +1260,7 @@ def _sanitized_replay(items) -> list[dict]:
     return out
 
 
-def turn_responses(client, model, state, tools, dispatch) -> str:
+def turn_responses(client, model, state, tools, dispatch, *, control=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -1260,7 +1277,12 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
     oa_tools = to_responses_tools(tools)
     server_state = state.get("mode", "server") != "client"
     repair_responses(state)
+    if control is not None and control.pending_documents:
+        state["input"].append(document_message(control.pending_documents, transport="responses"))
+        control.pending_documents.clear()
     for _ in range(MAX_TOOL_ROUNDS):
+        if control is not None and not control.begin_request():
+            return "(the session has finished)"
         kwargs = dict(
             model=model,
             instructions=state["instructions"],
@@ -1269,7 +1291,8 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
         )
         if server_state and state.get("previous_id"):
             kwargs["previous_response_id"] = state["previous_id"]
-        resp = client.responses.create(**kwargs)
+        request_client = control.client_for_request(client) if control else client
+        resp = request_client.responses.create(**kwargs)
         items = list(getattr(resp, "output", None) or [])
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         replay = [] if server_state else _sanitized_replay(items)
@@ -1286,6 +1309,8 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
              "name": getattr(call, "name", None)}
             for call in calls]
         _tally(getattr(resp, "usage", None))
+        if control is not None:
+            control.observe(getattr(resp, "usage", None))
 
         if not calls:
             text = getattr(resp, "output_text", None)
@@ -1301,6 +1326,7 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
             return text or "(the gateway returned an empty reply)"
 
         truncated = getattr(resp, "status", None) == "incomplete"
+        documents = control.pending_documents if control is not None else []
         for call in calls:
             output = None
             name = getattr(call, "name", None)
@@ -1315,14 +1341,21 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
                         output = ("the tool call arguments were malformed; "
                                   "the call was not executed. Make it again.")
                     else:
-                        output = _guarded_output(dispatch, name, args)
+                        output = ("the session has finished; this tool was not executed"
+                                  if control is not None and control.should_stop()
+                                  else _guarded_output(dispatch, name, args))
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
+            if isinstance(output, ToolResult):
+                documents.extend(output.documents)
             state["input"].append({
                 "type": "function_call_output",
                 "call_id": call.call_id,
-                "output": output,
+                "output": str(output),
             })
+        if documents:
+            state["input"].append(document_message(documents, transport="responses"))
+            documents.clear()
     return _tool_limit_reply()
 
 
@@ -1395,9 +1428,8 @@ class ChatRunner:
     run_turn(text) appends the user message to the history this runner
     closes over, then runs one full tool-round turn. request_count() and
     usage() report the model requests and tokens spent through this
-    runner, measured as the growth of SESSION_USAGE since construction.
-    The figures are per-stage in a single-threaded run, which is the only
-    way this module runs.
+    runner. Built-in transports count locally, so overlapping sessions do
+    not consume one another's budgets.
 
     ``repair`` answers the tool calls that an interrupted earlier turn
     left open. run_turn calls it before it appends the user message, so
@@ -1406,7 +1438,7 @@ class ChatRunner:
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,
-                 repair=None, refresh=None, recover=None) -> None:
+                 repair=None, refresh=None, recover=None, control=None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
@@ -1414,10 +1446,21 @@ class ChatRunner:
         self._repair = repair
         self._refresh = refresh
         self._recover = recover
+        self._control = control
         self.recovered = 0
         self.refreshed = 0
         self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
+
+    def configure_limits(self, *, max_requests: int | None = None,
+                         deadline=None, clock=None, should_stop=None) -> None:
+        if self._control is None:
+            raise ValueError("this custom runner does not expose per-request limits")
+        kwargs = {"max_requests": max_requests, "deadline": deadline,
+                  "should_stop": should_stop}
+        if clock is not None:
+            kwargs["clock"] = clock
+        self._control.configure(**kwargs)
 
     def run_turn(self, text: str) -> str:
         if self._repair is not None:
@@ -1444,9 +1487,13 @@ class ChatRunner:
             raise
 
     def request_count(self) -> int:
+        if self._control is not None:
+            return self._control.usage["requests"]
         return SESSION_USAGE["requests"] - self._baseline["requests"]
 
     def usage(self) -> dict:
+        if self._control is not None:
+            return dict(self._control.usage)
         return {key: SESSION_USAGE[key] - self._baseline[key]
                 for key in SESSION_USAGE}
 
@@ -1481,11 +1528,12 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         box["client"] = wb_auth.company_client()
 
     model = wb_auth.company_model()
+    control = RequestControl()
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
         run_turn = lambda text: turn_openai(
-            box["client"], model, messages, tools, dispatch
+            box["client"], model, messages, tools, dispatch, control=control
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -1499,7 +1547,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         }
         history = state["input"]  # user turns are appended here
         run_turn = lambda text: turn_responses(
-            box["client"], model, state, tools, dispatch
+            box["client"], model, state, tools, dispatch, control=control
         )
         repair = lambda: repair_responses(state)
 
@@ -1511,7 +1559,8 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
             return True
     return ChatRunner(provider, model, history, run_turn, repair,
                       refresh=refresh,
-                      recover=recover if transport != "chat" else None)
+                      recover=recover if transport != "chat" else None,
+                      control=control)
 
 
 # ---------------------------------------------------------------------------

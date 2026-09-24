@@ -15,14 +15,14 @@ for _folder in (HERE, HERE.parent, CODES / "readiness",
 
 import fidelity  # noqa: E402
 
-ENGINE = {"n": 8, "missing": 2, "by_category": {"0": 6, "1": 2},
+ENGINE = {"statistics_version": 2, "kind": "numeric", "rows": 10, "n": 8, "missing": 2, "by_category": {"0": 6, "1": 2},
           "missing_codes": {".": 1, ".a": 1}}
 
 AGREEING = {"rows": 10.0, "n": 8.0, "missing": 2.0, "miss_dot": 1.0,
             "miss_a": 1.0, "miss_other": 0.0, "cat1": 6.0, "cat2": 2.0,
             "cat_other": 0.0}
 
-NUMERIC = {"n": 8, "missing": 0, "by_category": {}, "min": 100.0,
+NUMERIC = {"statistics_version": 2, "kind": "numeric", "rows": 8, "n": 8, "missing": 0, "by_category": {}, "min": 100.0,
            "max": 1000.0}
 
 

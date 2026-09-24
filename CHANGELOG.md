@@ -17,9 +17,550 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: The pipeline attaches the BENCHMARK block itself
+
+What changed: the BENCHMARK block now attaches by code, in two
+places. First, when a variable's coding is accepted: if the
+variable's GLD page declares benchmark rows, the cache file exists,
+and the needed sibling columns are on the frame, the code computes
+our weighted values and puts the block on the card before it is
+saved. The agent's closing answer states the breach count. When the
+block cannot attach, the card carries a short code-written reason:
+no declaration, no cache, or the missing column names. Second, a
+benchmark sweep (see GLOSSARY.md) runs when the review loop opens a
+section: it fills the holes and recomputes a block whose cache file
+or dependency cards changed. The entry command's D6 line now also
+counts the declared cards, for example "fetched, on 3 of 5 declared
+cards (2 pending sweep)".
+
+Why: the owner's ruling of 2026-09-24. The block attaches by code,
+never by a model, so the numbers on the card are always the engine's
+and a person never has to run a side script.
+
+What you will see: a freshly coded variable with declared benchmarks
+shows its block at once, the review loop prints one line when the
+sweep changes anything, a sweep problem prints one warning and the
+review continues, and the status screen says how many declared cards
+carry a fresh block. No new network call exists: without the cache
+file, nothing is fetched and the card says "no_cache".
+
+One repair rode along. The replay step used to refuse a survey when
+the engine returned an integer row key as a decimal column, even
+though the values were the same. The sweep on GEO 2024 hit this
+refusal. The identity check now compares the key values and not the
+storage type, and it still refuses when any value differs. A key
+value too large for an exact decimal form also refuses, so the
+looser compare cannot hide a change.
+
+(hash: 1fc3c1f)
+
+---
+
+## 2026-09-24: Converted labels stay whole, and a broken one is repaired loudly
+
+What changed: the SPSS conversion now protects every variable label.
+Stata's `import spss` cuts a label at 80 bytes, and when the cut falls
+inside a multi-byte character (a curly apostrophe is 3 bytes) the
+saved file holds broken text that crashes strict readers. Measured on
+GEO 2024: one label in `LFS_ECSTAT_ENG_2024.dta` was cut this way,
+and the old check printed one quiet "names unverified" line and moved
+on. Now the conversion do-file trims every label back to its last
+whole character, re-sets a long label to its first 80 characters, and
+stores the full original sentence as a label note (see GLOSSARY.md)
+on the variable. Nothing is lost.
+
+The check after the conversion also changed. When it finds a file
+whose label bytes are broken, it repairs the file: a small Stata run
+rewrites only the broken labels, the data values are never touched,
+and the report gets a numbered line, "repaired N broken variable
+label(s)", with the variable names. The conversion history records
+the same count and names. If the repair cannot be done, the run now
+fails with a sentence that names the file and the label, instead of
+walking on.
+
+Why: the owner's ruling of 2026-09-24. A label must never be cut
+inside a character, the full original label must be preserved, and a
+broken label must be repaired loudly.
+
+What you will see: converted files always open in strict readers, a
+long label's full text sits in note 1 of the variable, and a repair
+or a failed repair is printed and reported by name.
+
+(hash: 766a2b7)
+
+---
+
+## 2026-09-24: The engine learns the Stata string functions
+
+What changed: the execution engine now runs the Stata string tools.
+A card block can write `gen hhid = string(UID)` or build a person id
+like `string(UID) + "-" + string(MemberNo, "%02.0f")`, cut a piece of
+a text value with `substr`, measure it with `strlen`, and turn a
+numeric column into text with `tostring NAME, replace`. Before this
+change the engine refused every one of these lines, and the GEO 2024
+hhid and pid cards fell back to numeric forms with a template-pass
+flag.
+
+Every rule copies real Stata, measured on this machine in a guarded
+run: `string(.)` gives `"."` and keeps the extended codes, the
+default format holds seven significant digits so `string(12345678)`
+is `"1.23e+07"`, `"%03.0f"` zero-pads, `substr` counts from 1 and a
+negative start counts from the end, and the missing text value is
+the empty string, so `"" + "a"` is `"a"`. The Stata agreement test
+now runs these corners in both engines and asserts they are equal,
+and a string card round-trips the fidelity batch.
+
+The engine stays strict. A date format like `%tdCCYY`, the `tostring`
+force option, an untaught text function like `upper()`, and a
+comparison of a text against a number still refuse with a plain
+sentence that names the line. One deliberate difference: when real
+Stata says a `tostring` "cannot be converted reversibly" it leaves
+the column numeric and walks on; the engine refuses that line
+instead, because it never runs a line as a silent no-op.
+
+Why: the owner's ruling of 2026-09-24. Household and person ids are
+text in many surveys, and the cards must be able to build them the
+way the GLD template writes them.
+
+What you will see: a card block with these string lines now runs and
+gets its numbers; the same block agrees with real Stata in the
+fidelity run.
+
+(hash: 04c625e)
+
+---
+
+## 2026-09-24: Pending cards feed the coding session, with upstream receipts
+
+What changed: before this change, a coding session only saw the
+outputs of approved cards. On a fresh survey every card waits for
+review, so a variable like `empstat` could not use `lstatus` and the
+agent inlined the raw rule instead. Now the session replays every
+current card, pending review included, in the template order. Only a
+failed, retired or skipped card stays out. A card whose block cannot
+run is set aside with a short note, the session still starts, and the
+note tells the agent that the column is absent. Approval still gates
+the template do-file: a pending card's block stays withheld there.
+
+Each saved card now carries an upstream receipt: the hash of every
+upstream card its code used. When an upstream card changes later, the
+review screen shows one yellow FLAG (upstream) line on the dependent
+card, and the opening banner counts the affected cards. The flag does
+not block the approval; the person decides.
+
+Why: the owner's option-b ruling of 2026-09-24. Coding needs the
+current work of the survey, not only the approved slice, and the
+person needs to see when an early change makes a later card stale.
+
+What you will see differently: coding a dependent variable works on a
+fresh survey; the review screen can show a FLAG (upstream) line; the
+banner can say "N cards with a changed upstream input". A load that
+used to refuse with "an approved upstream coding revision changed"
+now starts and surfaces the drift in review instead.
+
+(hash: 5aff3bc)
+
+---
+
+## 2026-09-24: The review loop writes the GLD template do-file
+
+What changed: the review loop stamped approvals but nothing turned
+the approved cards into a do-file. A new writer
+(`template_builder.py`) builds `Work/harmonization/<SURVEY>_ALL.do`
+from the current cards, in the template order. Each approved card's
+Stata block sits inside the GLD markers. A card that is not approved
+keeps its markers with a comment that says the block is withheld. The
+review loop writes the file at the end of a run with at least one
+approval, and the entry command's discovery screen now looks for the
+new file name.
+
+Why: the build plan's step 7 promised the approved blocks assembled
+into the GLD template do-file, and that last step was missing.
+
+What you will see: after a review with approvals, one new line:
+`template: <path> (<approved> of <total> variables)`. The file is the
+deliverable you run in Stata yourself; the pipeline never runs it.
+(hash: 10923a9)
+
+## 2026-09-24: The benchmark block may be attached to a saved card
+
+What changed: the card revision guard allowed a review update to
+change only the checker, the review and the Stata stamps, so nothing
+could attach the BENCHMARK block to a saved card. The benchmark
+member joins the allow-list.
+
+Why: the block is code-derived from the cache and the engine, never
+agent content, so attaching it is a review-time update. The GEO 2024
+run was the first caller and the guard refused it.
+
+What you will see: the benchmark attach saves; a logic edit still
+needs a new attempt. (hash: 7a617ca)
+
+## 2026-09-24: An integer column with missing rows reaches the engine as a number
+
+What changed: the execution loader read an integer column that holds
+missing rows as an object column, and the engine then treated it as a
+string. A comparison such as Employed == 1 was refused. The loader now
+coerces every column whose file storage type is numeric.
+
+Why: the fifth live-run fault of the day, measured on the GEO 2024
+assembled dataset when the lstatus block ran.
+
+What you will see: blocks that compare flag columns run. (hash: 460edb8)
+
+## 2026-09-24: A converted SPSS file keeps its own value labels after a merge
+
+What changed: import spss names every value-label set labels0,
+labels1 and so on, the same names in every converted file. When Stata
+later merges two converted files, the master's definitions override
+the using file's sets of the same name, and variables show another
+file's labels. The GEO 2024 assembly showed the disability status
+labels on the employment columns. The conversion do now renames every
+set with a per-file prefix, so the names never collide.
+
+Why: the fourth live-run fault of the day. The fixture surveys used
+one dataset, so no test could see a merge collision.
+
+What you will see: after a reconversion, the assembled dataset shows
+each variable's own labels. (hash: 8e225b5)
+
+## 2026-09-24: A numbered ILOSTAT category now matches its row
+
+What changed: ILOSTAT prints the ICSE-93 status categories with a
+number, for example "2. Employers". The category matcher kept the
+number, so the employer, self-employed and non-paid shares came back
+empty. The matcher now removes a leading enumeration.
+
+Why: the third live fetch fault of the day. The scripted fixtures used
+unnumbered labels, so the tests could not see it.
+
+What you will see: every empstat benchmark share fills. (hash: 5b54c2b)
+
+## 2026-09-24: Two benchmark fetch faults found by the first live run
+
+What changed: first, the live opener now names itself with a
+User-Agent header. ILOSTAT's server refuses a request with the Python
+default agent, so every ILOSTAT value came back empty. Second, the
+benchmarks.json cache now lands in the survey's durable Work folder
+through the same folder convention every other module uses. It landed
+in a literal Work folder beside the survey before, where the status
+screen never looks.
+
+Why: the scripted tests cannot see a live server's refusal or a real
+folder layout. The first live fetch on GEO 2024 showed both faults.
+
+What you will see: the ILOSTAT column fills, and the status screen
+sees a fetched cache. (hash: 513e5ba)
+
+## 2026-09-23: The discovery screen counts a copied document once
+
+What changed: the GLD folder convention keeps a copy of the Doc
+folder inside the derived folder. The discovery screen listed both
+copies, so a survey with three questionnaires showed six. A file
+whose name and bytes match an earlier find now counts once, and the
+master folder's copy wins. Two different files that share a name
+both stay.
+
+Why: the encode step must ask for each questionnaire one time, and a
+double count doubles the plan and the cost estimate.
+
+What you will see: the GEO 2024 folder shows 3 questionnaires and
+2 technical reports, and each earlier showed twice that.
+(hash: 46230a3)
+
+## 2026-09-23: One entry command shows the chain status of a survey
+
+What changed: the harmonization block has an entry command,
+`python3 Codes/harmonization/harmonize.py <survey folder>` (or
+`python3 -m Codes.harmonization <survey folder>`). It reads the
+folder and shows the chain status: a discovery banner that says what
+the folder holds, one line per chain step that says done, pending, or
+blocked on which step, and the exact command for the first pending
+step, ready to paste. A command that makes paid model calls is
+printed with the word "billable". The entry command itself starts no
+paid step and writes no file. When cards exist, the enter key opens
+the free review loop. The benchmark step shows as optional and never
+blocks the chain. The screen carries the styled theme on a terminal,
+and --plain or GLD_PLAIN keeps the plain form. The section agent's
+early checks also speak plainly now: a missing prep input answers a
+sentence that names the file and the step to run, instead of a raw
+Python error.
+
+Why: before this, a person had to know eight commands and their
+order, and a survey with a missing input answered a refusal or a raw
+error. One front door shows where the survey stands and what to type
+next, without spending money by accident.
+
+What you will see: type the entry command with a survey folder and
+read the chain status. The first pending step's command is on the
+screen, ready to paste. (hash: 9d18295)
+
+## 2026-09-23: The review screens carry a styled theme on a terminal
+
+What changed: the card review loop now draws the styled theme the
+owner approved in the mock. Cyan marks structure only: the box
+header, the section rules, the block labels and the case chip. A
+progress bar shows how much of the section and of the survey is
+left. A flagged line carries the flag glyph, and the rare keys sit
+on a dim second line. The theme is chrome at print time only. A
+pipe, a log file, a saved card, the GLD_PLAIN setting, the new
+--plain flag on review.py, and an old console that refuses modern
+codes all keep the plain form, byte for byte. Yellow, green and red
+keep their judgment meanings and never become decoration. The
+simulator's review stage shows the same themed screens on a
+terminal and stays plain everywhere else.
+
+Why: the plain screens are the approved record, but a person reads
+them for hours. The theme makes the structure visible at a glance
+without changing one word of the content.
+
+What you will see: in a terminal, the review screens carry the box,
+the bar and the colors. With --plain, or in any file, nothing
+changes. (hash: b7374b9)
+
+## 2026-09-23: The section agent's page tool now accepts a document name
+
+What changed: the read_page tool of the section agent said it took a
+page number only. The tool now also takes "<document>:<page>", and its
+description says so.
+
+Why: with several encoded questionnaires, the page tool must name the
+document. The session code already understood the form, but the tool's
+declared input refused a text value, so the model could never send it.
+
+What you will see: with two or more encoded questionnaires, the
+section agent can ask for a page of a named questionnaire. (hash: 818c222)
+
+## 2026-09-23: One question index per questionnaire document
+
+**Commit:** (hash: ad3275d)
+
+**What changed.** A survey often has several questionnaires, and the
+block now keeps one question index per encoded document. The indexes
+live under `Work/harmonization/question_index/`, one file per
+**document slug**, and the **index manifest** beside them lists every
+encoded document. An old single `question_index.json` moves into the
+new layout on the first run, and nothing is deleted. `--replace-index`
+now archives and re-encodes only the document named by `--document`,
+and it refuses when several indexes exist and no document is named.
+The new `--state` flag prints, per questionnaire that doc-review
+filed, whether its index exists, and it exits with 1 when one is
+still pending. The variable agent's question and page tools, the
+review loop's `p` key, and the brief all know which document a
+question lives in. The simulator's demo survey now has two
+questionnaires, so the whole chain proves the behavior.
+
+**Why.** Multi-questionnaire surveys are the common case. GEO 2024
+has a Main and a Demographic PDF. Before this change, encoding the
+second document destroyed the first index.
+
+**What you will see.** Encoding writes
+`question_index/<document-slug>.json` instead of one
+`question_index.json`. The candidate offer marks a document that is
+already encoded with "(encoded)". `python3 question_index.py <survey>
+--state` prints one line per filed questionnaire, `encoded` or
+`pending`, and says "not ready: N filed questionnaires have no
+index" when the survey cannot be harmonized yet. In the review loop,
+`p` opens the page of the right PDF when a card cites a question in
+another questionnaire.
+
+---
+
+## 2026-09-23: The BENCHMARK block on the variable card
+
+**Commit:** (hash: 75631b7)
+
+**What changed.** The variable card gains a BENCHMARK block, between
+its numbers and its transform notes. The block puts our weighted rate
+beside three outside sources: the World Bank's WDI numbers, the ILO's
+ILOSTAT numbers, and the survey's own published report. It appears
+only on the variables whose GLD schema pages declare benchmark rows:
+labor status, employment status, sector of employment and the two
+industry variables. A source with no value shows a dash, never a
+zero. When our value and a source differ by more than the band (1.5
+percentage points for now, a provisional owner decision), the row
+gets a warning sign and the card gets one checker flag that states
+the numbers. The flag changes the approve key wording, but approval
+stays possible. The fetched values live in one file,
+`Work/harmonization/benchmarks.json`, which a person may hand-edit.
+The web fetch is free but asks a plain yes first, and only the
+country code and the year leave the machine. Reading the published
+report uses the model, costs money, and asks a typed yes first, like
+the questionnaire encoding. The new code lives in
+`Codes/harmonization/benchmarks.py`, and the screen's shape is
+recorded in section 7.2 of the design note. The terms **benchmark
+row**, **band** and **breach** are defined in
+[GLOSSARY.md](GLOSSARY.md).
+
+**Why.** The owner approved the block on 2026-09-23 through a mock of
+the Georgia 2024 survey. A reviewer who sees our employment rate next
+to the published rates catches a wrong universe or a wrong weight at
+once, before approving the variable.
+
+**What you will see.** On a card with declared benchmarks, a new
+table under the numbers, with the columns ours, WDI, ILOSTAT and
+report. A disagreeing row starts with a warning sign and prints
+yellow on a terminal. The card then ends with `[a]pprove (this
+overrides the open flag)`.
+
+---
+
+## 2026-09-23: The review loop, the simulator, and the card screen rulings
+
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
+
+**What changed.** Three things, all from the owner's screen rulings of
+2026-09-23. First, the card screen: the code lines of a card always
+print in full, with no line cut. A long code-to-label table still
+shortens, but every unmapped code and every missing code always stays
+on the screen, and the count line says "all mapped" only when that is
+true of the hidden rows. The missing count now shows its share, for
+example `missing 2,101 (2.4%)`. The universe line names the variables
+a card depends on, with their card numbers. A card with an open
+checker flag shows a third approve key, `[a]pprove (this overrides
+the open flag)`, and that wording wins over the imputation wording.
+Color arrives at print time only: red for a contradiction or a stop,
+yellow for a judgment call, green for one line, the section summary.
+Second, the review loop (`review.py`): the person walks the cards
+with five keys (approve, spawn with a note, skip, undo, open the
+questionnaire page), every decision lands in the card file at once,
+a restart resumes from the files, and after a spawn the person
+approves from a short summary instead of a reprinted card. Third,
+the simulator (`simulate.py`): one free command that walks the whole
+block on an invented survey, with scripted model answers, the real
+engine, the real consents and gate, real Stata when the machine has
+one, and the real review loop at the end.
+
+**Why.** The screens hid exactly the rows a reviewer must see, the
+approvals had no workflow, and there was no way to try the block
+without paying for model calls. The owner reviewed a critique of the
+screens, accepted most of it, reversed the summary-versus-card point,
+and added the colors and the simulator.
+
+**What you will see.** The three note screens in section 7.1 of the
+design note carry the new lines, and the tests hold them equal to the
+note letter for letter. `python3 Codes/harmonization/simulate.py`
+walks the whole block in a scratch folder and ends in the live review
+loop. On a terminal, flags and unmapped codes are yellow, a Stata
+disagreement or a gate stop is red, and a finished section is green;
+piped output stays plain.
+
+---
+
+## 2026-09-22: The section agent
+
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
+
+**What changed.** Step 6 adds the section agent's two bounded phases.
+The first reads the complete survey variable inventory and writes the
+source candidates that variable briefs consume. Code checks every
+dataset, variable, question, quote and approved assembly mapping before
+publishing the file. Its first pass also drives the critical gate for
+`weight` and `lstatus`: a missing source needs a person's confirmation,
+then an editable email draft or a reasoned waiver. After the variable
+cards exist, the agent audits every current card with counts-only tools.
+Code adds measured failures, derives the checker verdict and preserves
+the card's logic, numbers, review state and earlier revisions. The two
+new frozen schemas and prompts record these boundaries.
+
+**Why.** Hand-written candidate files made the one-variable agent hard
+to run for a whole section, and a valid card still had no independent
+semantic review. The new step lets the model reason over the whole
+inventory while code keeps source identities, measurements, budgets and
+current-state decisions authoritative. Critical variables cannot vanish
+quietly, and a failed retry cannot make an older candidate or audit look
+current.
+
+**What you will see differently.** Candidate selection and card audit
+each show a separate BILLABLE consent panel. A clean critical pass says
+nothing. A missing weight or labor status prints one red exception and
+waits for a recorded decision; the pipeline can draft an email but
+cannot send it. Candidate files remain compatible with the existing
+variable-agent CLI. Section audit results land under
+`Work/harmonization/audits`, and cards say `ok` or show grounded checker
+flags. The a/s/k approval screen and template builder remain step 7.
+
+**The owner's review rulings (2026-09-23), in the same pull request.**
+The three-way review found faults, and the owner ruled on them. This
+push carries the fixes:
+
+1. Persisted outputs are clean by construction. The data environment
+   is sandboxed, so the model may read raw data rows in prompts and
+   tool answers. Every persisted output, the saved cards, the rendered
+   screens and the audit reports, passes its category counts through
+   one allow-list, `Codes/harmonization/enumeration.py`. A free-text
+   or continuous column persists the distinct count and the reason,
+   never the values; a coded categorical still persists its codes and
+   counts. No scanner cleans an output after the fact; the sentinel
+   tests remain as a backstop.
+2. The unmatched crosswalk keys are counted and listed. A lookup card
+   now stores the unmatched codes themselves, capped at the
+   enumeration cap with a count of the rest, and the screen reads
+   "unmatched: 3 codes, 412 rows -> missing   [listed in the card]".
+3. The section candidate and audit sessions have no budgets. The
+   owner removed the request, turn and time caps, the batch of 20 and
+   the opening-size caps. A session runs until the model submits or
+   fails; the consent panels say so. Hidden SDK retries stay disabled
+   for every gateway session, budget or none.
+4. The gate email is drafted by a model. When the person chooses
+   [d]raft, a spawned session drafts the provider email from the
+   survey's facts, one schema-forced answer behind its own BILLABLE
+   consent. The draft is saved for editing and is never sent. A
+   declined consent drafts nothing, and the gate still resolves by
+   waiver.
+5. The resolved gate summary now really enters later briefs: when a
+   gate resolution exists, the brief's survey-context block carries
+   the summary string, so a missing weight stays visible.
+6. Smaller fixes: a tool answer names the questionnaire document, not
+   its machine path, and persisted receipts go through the
+   durable-path helpers; a review update may change only checker,
+   review and the Stata fidelity stamps; a rejected unlabeled workbook
+   category no longer puts its raw value into the candidate
+   inventory; the AGENT NOTES screen label keeps one space before its
+   content; the consents spell BILLABLE the same way everywhere and
+   name what each tool sends; the design note and the build spec now
+   describe the built behavior.
+
+## 2026-09-22: Consistent inputs and evidence for harmonization cards
+
+**Commit:** [50d1934](https://github.com/gronert-m/gld-ai-agent/commit/50d1934)
+
+**What changed.** Variable coding and Stata verification use the same
+approved assembly and upstream revisions. Cards separate raw response
+counts from output statistics, retain model warnings, and say when the
+checker has not run. Final comparisons and transform statistics are
+recomputed locally. A failed retry retires the old current result while
+preserving earlier cards and approvals. Questionnaire retrieval delivers
+real PDF pages; changed documents or encoding rules require explicit
+index replacement. Each model session enforces its own request limit.
+
+**Why.** A card must describe the data and code actually reviewed, with
+measured numbers and visible uncertainty. Earlier results must not look
+current after a failure, and raw response counts must not be verified as
+if they were harmonized categories.
+
+**What you will see differently.** Stale inputs and ambiguous old cards
+request a fresh run; new cards show "Review has not run" until checked.
+The separate branch targets `harmonization-prep-2`. Section orchestration,
+interactive approval, template generation, downstream change handling
+and the whole-survey evaluation remain planned.
+
+Four behavior changes in this work were not declared at first; they are
+declared here. First, the engine now refuses a bare Stata merge: the
+block must spell `keep(master match)`, because a bare merge would add
+using-only rows in real Stata. Second, weighted statistics now treat a
+zero analytic weight as unusable and refuse a negative one; before, a
+zero weight counted as a weighted row. Third, the fidelity run now
+refuses a legacy card without version-2 output statistics, with the
+sentence "the fidelity run refuses legacy card statistics", because an
+old card's categories may describe raw responses. Fourth, when a
+variable-agent turn spends more tool calls than its per-turn budget,
+the session now ends with that reason; before, the turn got a note and
+the session continued.
+
 ## 2026-09-22: The variable agent
 
-**Commit:** unpushed; the hash lands in the next push.
+**Commit:** [1a9a307](https://github.com/gronert-m/gld-ai-agent/commit/1a9a307) (merged into harmonization-prep-2).
 
 **What changed.** The harmonization block gains its **variable agent**,
 `Codes/harmonization/variable_agent.py`, step 5 of the build plan. It

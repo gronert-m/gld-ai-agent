@@ -62,9 +62,22 @@ class TestTheRunAroundStata(unittest.TestCase):
             shown.extend(lines)
             return False
 
-        fidelity.run_fidelity(self.cards, self.survey,
-                              section=fx.SECTION, confirm=decline,
-                              upstream=[fx.approved_upstream()])
+        import execution_context
+        import execution_fixtures
+        import copy
+        with tempfile.TemporaryDirectory() as temp:
+            survey = fx.build_survey(Path(temp), [])
+            base = execution_context.load(survey)
+            approved = execution_fixtures.bind_card(fx.approved_upstream(), base)
+            fidelity.save_card(approved, fidelity.cards_folder(survey))
+            materialized = execution_context.load(survey)
+            candidates = copy.deepcopy(self.cards)
+            for candidate in candidates:
+                execution_fixtures.bind_card(candidate, materialized)
+                fidelity.save_card(candidate, fidelity.cards_folder(survey))
+            fidelity.run_fidelity(candidates, survey,
+                                  section=fx.SECTION, confirm=decline,
+                                  upstream=[approved])
         text = "\n".join(shown)
         self.assertIn(fx.SURVEY_ID, text)
         self.assertIn(fx.SECTION, text)
@@ -104,7 +117,7 @@ class TestTheRunAroundStata(unittest.TestCase):
             confirm=lambda lines: asked.append(lines) or True,
             stata_exe="/no/stata/here")
         self.assertEqual("refused", result["status"])
-        self.assertIn("no card in the run provides lstatus",
+        self.assertIn("not its current saved revision",
                       result["refusal"])
         self.assertEqual([], asked)
 

@@ -1,8 +1,9 @@
 """Read an auditable label overlay without changing workbooks or raw data.
 
 Exact dataset, variable and typed category identities are required. Model-facing
-lookups expose labels and their provenance, never review notes, data statistics,
-formula expressions, or unlabelled category observations.
+lookups expose labels, their provenance, and an allow-list of aggregate profile
+counts; they never expose review notes, formula expressions, or unlabelled
+category observations.
 """
 from __future__ import annotations
 
@@ -17,6 +18,11 @@ import workbook_labels
 REJECTED = {"rejected", "reject", "excluded", "invalid"}
 APPROVED = {"approved", "accepted", "reviewed", "confirmed"}
 TRUSTED_SOURCES = {"raw", "reviewed", "recovered (exact)"}
+SAFE_PROFILE_FIELDS = {
+    "display_format", "value_label_name", "total_obs", "nonmissing",
+    "missing", "distinct_nonmissing", "rule_based_type",
+    "classification_reason", "review_flag",
+}
 
 
 def _fingerprint(path: Path) -> dict:
@@ -102,6 +108,21 @@ def _label(row: dict, field: str) -> dict:
             "uncertain": uncertain, "rejected": rejected}
 
 
+def _count(value: Any, field: str) -> int | None:
+    """Normalize safe workbook counts without exposing cell-level values."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise ValueError("workbook profile counts must be nonnegative integers")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("workbook profile counts must be nonnegative integers") from None
+    if not number.is_integer() or number < 0:
+        raise ValueError("workbook profile counts must be nonnegative integers")
+    return int(number)
+
+
 def _is_raw_workbook(path: Path) -> bool:
     return (path.is_file() and not path.name.startswith("~$")
             and path.name.endswith(workbook_labels.WORKBOOK_GLOB.lstrip("*"))
@@ -156,17 +177,31 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
             if workbook_labels.PROFILE_SHEET not in book:
                 raise ValueError("raw variable profile sheet is missing from workbook")
             entries = {}
-            optional = {"label_source", "label_review_status", "review_status", "harmonizer_review_status"}
+            optional = ({"label_source", "label_review_status", "review_status",
+                         "harmonizer_review_status"} | SAFE_PROFILE_FIELDS)
             for row in _rows(book[workbook_labels.PROFILE_SHEET],
                              {"source_dataset", "variable", "variable_label", "storage_type"}, optional):
                 key = _identity(row)
                 if key in entries:
                     raise ValueError("duplicate variable identity in workbook")
                 label = _label(row, "variable_label")
+                profile = {
+                    "display_format": str(row.get("display_format") or ""),
+                    "value_label_name": str(row.get("value_label_name") or ""),
+                    "total_obs": _count(row.get("total_obs"), "total_obs"),
+                    "nonmissing": _count(row.get("nonmissing"), "nonmissing"),
+                    "missing": _count(row.get("missing"), "missing"),
+                    "distinct_nonmissing": _count(
+                        row.get("distinct_nonmissing"), "distinct_nonmissing"),
+                    "rule_based_type": str(row.get("rule_based_type") or ""),
+                    "classification_reason": str(
+                        row.get("classification_reason") or ""),
+                    "review_flag": str(row.get("review_flag") or ""),
+                }
                 entries[key] = {"dataset": key[0], "variable": key[1],
                                 "storage_type": str(row["storage_type"] or ""),
                                 "variable_label": label.pop("label"), **label,
-                                "categories": [], "issues": []}
+                                **profile, "categories": [], "issues": []}
             if workbook_labels.VALUES_SHEET in book:
                 seen = set()
                 for row in _rows(book[workbook_labels.VALUES_SHEET],
@@ -184,6 +219,10 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
                     # The profiler echoes string values as labels. An unchanged
                     # echo is not an explanatory label or a safe model payload.
                     if kind == "string" and label["label"] == row["raw_value"]:
+                        continue
+                    # A rejected category loses its label, so keeping it would
+                    # put only its raw value into the candidate inventory.
+                    if label["rejected"] and not label["label"]:
                         continue
                     if label["label"] or label["rejected"]:
                         entries[key]["categories"].append({"code": str(row["raw_value"]),

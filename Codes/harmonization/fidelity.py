@@ -142,14 +142,13 @@ def ordered(cards: list[dict],
 
 
 def _is_string(engine: dict) -> bool:
-    """Whether the card's variable is a string, read from the observed
-    categories: a category that is not a number is a string code."""
-    for key in engine.get("by_category") or {}:
-        try:
-            float(key)
-        except ValueError:
-            return True
-    return False
+    """Read the measured output type, including digit-coded strings."""
+    if engine.get("statistics_version") != 2 or engine.get("kind") not in (
+            "numeric", "string"):
+        raise ValueError("the fidelity run refuses legacy card statistics: "
+                         "recompute this card with output statistics version 2; "
+                         "its categories may describe raw responses")
+    return engine["kind"] == "string"
 
 
 def measurements(engine: dict) -> list[dict]:
@@ -160,21 +159,19 @@ def measurements(engine: dict) -> list[dict]:
     within FLOAT tolerance) and, for a category, ``label`` (the words
     a diff shows) and ``code`` (the code text).
     """
+    string_var = _is_string(engine)
     n = int(engine.get("n") or 0)
     missing = int(engine.get("missing") or 0)
     out: list[dict] = [
-        {"statistic": "rows", "engine": n + missing, "kind": "count",
+        {"statistic": "rows", "engine": int(engine["rows"]), "kind": "count",
          "label": "rows"},
         {"statistic": "n", "engine": n, "kind": "count", "label": "n"},
         {"statistic": "missing", "engine": missing, "kind": "count",
          "label": "missing"},
     ]
-    string_var = _is_string(engine)
     if not string_var:
         codes = dict(engine.get("missing_codes") or {})
-        # A card that never split its missing count expects every
-        # missing row on the dot, and the extended codes at zero.
-        dot = int(codes.get(".", 0) if codes else missing)
+        dot = int(codes.get(".", 0))
         out.append({"statistic": "miss_dot", "engine": dot,
                     "kind": "count", "label": "missing ."})
         for token in sorted(codes):
@@ -200,6 +197,9 @@ def measurements(engine: dict) -> list[dict]:
                     "kind": "real", "label": "min"})
         out.append({"statistic": "max", "engine": float(engine["max"]),
                     "kind": "real", "label": "max"})
+    if not string_var and engine.get("mean") is not None:
+        out.append({"statistic": "mean", "engine": float(engine["mean"]),
+                    "kind": "real", "label": "mean"})
     weighted = engine.get("weighted") or {}
     if engine.get("weight") and weighted:
         out.append({"statistic": "wrows",
@@ -209,6 +209,10 @@ def measurements(engine: dict) -> list[dict]:
             out.append({"statistic": "wmean",
                         "engine": float(weighted["mean"]),
                         "kind": "real", "label": "weighted mean"})
+        if weighted.get("sum_weights") is not None:
+            out.append({"statistic": "sum_weights",
+                        "engine": float(weighted["sum_weights"]),
+                        "kind": "real", "label": "sum of valid weights"})
     return out
 
 
@@ -267,6 +271,9 @@ def measurement_lines(variable: str, engine: dict) -> list[str]:
         lines.append(f"quietly summarize {variable}")
         lines.append(f'display "{MARKER} {variable} min " %20.0g r(min)')
         lines.append(f'display "{MARKER} {variable} max " %20.0g r(max)')
+    if "mean" in marks:
+        lines.append(f"quietly summarize {variable}")
+        lines.append(f'display "{MARKER} {variable} mean " %20.0g r(mean)')
     if "wrows" in marks:
         weight = str(engine.get("weight"))
         lines.append(f"quietly summarize {variable} [aw={weight}]")
@@ -274,6 +281,11 @@ def measurement_lines(variable: str, engine: dict) -> list[str]:
         if "wmean" in marks:
             lines.append(f'display "{MARKER} {variable} wmean " '
                          "%20.0g r(mean)")
+        if "sum_weights" in marks:
+            lines.append(f"quietly summarize {weight} if !mi({variable}) "
+                         f"& !mi({weight}) & {weight} > 0")
+            lines.append(f'display "{MARKER} {variable} sum_weights " '
+                         "%20.0g r(sum)")
     return lines
 
 
@@ -481,32 +493,21 @@ def load_cards(cards_dir: str | Path) -> list[dict]:
     file named, because a fidelity verdict stamped into a broken card
     would hide the break.
     """
-    folder = Path(cards_dir)
-    cards: list[dict] = []
-    for path in sorted(folder.glob("*.json")):
-        try:
-            card = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ValueError(f"the card file {path.name} does not read "
-                             f"as JSON: {exc}") from exc
+    import revisions
+    cards = revisions.load_current(cards_dir)
+    for card in cards:
         try:
             card_mod.check_card(card)
         except ValueError as exc:
-            raise ValueError(f"the card file {path.name} is not a valid "
-                             f"card: {exc}") from exc
-        cards.append(card)
+            raise ValueError(f"the current card {card.get('variable')} is invalid: {exc}") from exc
     return cards
 
 
 def save_card(card: dict, cards_dir: str | Path) -> Path:
-    """Write one card through the card machinery: checked again, then
-    ``<variable>.json`` in the cards folder."""
+    """Publish a checked review update through the revision history."""
+    import revisions
     card_mod.check_card(card)
-    folder = Path(cards_dir)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{card['variable']}.json"
-    path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
-    return path
+    return revisions.save_current(card, cards_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +557,72 @@ def _refused(sentence: str) -> dict[str, Any]:
             "report": None}
 
 
+def _execution_cards(cards, survey_root):
+    """Resolve only recorded lookup handles to their approved local files."""
+    from copy import deepcopy
+    import execution_context
+    raw_dir = execution_context.survey_paths.find_stata_dir(Path(survey_root))
+    result = deepcopy(list(cards))
+    pattern = re.compile(r'(\busing\s+)("[^"\n]+"|[^\s,]+)', re.IGNORECASE)
+    for card in result:
+        receipt = (card.get("provenance") or {}).get("input_revision") or {}
+        allowed = receipt.get("crosswalks") or {}
+        def resolve(match):
+            original = match.group(2).strip('"')
+            name = original.replace("\\", "/").rsplit("/", 1)[-1]
+            if name not in allowed or raw_dir is None:
+                raise ValueError("the coding block uses a file outside its approved crosswalk inventory")
+            path = raw_dir / name
+            if original != name and Path(original).resolve() != path.resolve():
+                raise ValueError("the coding block uses a different crosswalk path")
+            if any(mark in str(path) for mark in ('"', '$', '`', "\n", "\r")):
+                raise ValueError("the crosswalk path cannot be safely represented in Stata")
+            return match.group(1) + '"' + path.resolve().as_posix() + '"'
+        block = str(card["logic"]["stata_block"])
+        # Only commands can reference lookup files; quoted label text is not code.
+        card["logic"]["stata_block"] = "\n".join(
+            pattern.sub(resolve, line) if re.match(r"^\s*merge\s", line, re.I) else line
+            for line in block.splitlines())
+    return result
+
+
+def _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream):
+    import execution_context
+    import revisions
+    current = {card["variable"]: card for card in revisions.load_current(cards_dir)}
+    # A coding receipt replays every current card, pending included
+    # (the option-b ruling, 2026-09-24). A replayed variable that is
+    # itself a candidate of this run needs no separate approval: its
+    # block runs in this do-file.
+    candidates = {str(card["variable"]) for card in cards}
+    needed = {item["variable"] for card in cards
+              for item in ((card.get("provenance") or {}).get("input_revision") or {}).get("upstream") or []}
+    needed -= candidates
+    supplied = {card["variable"]: card for card in upstream}
+    if supplied and set(supplied) != needed:
+        raise ValueError("fidelity upstream blocks differ from the Python coding input")
+    selected = []
+    for variable in needed:
+        held = current.get(variable)
+        if held is None or (held.get("review") or {}).get("state") != "approved":
+            raise ValueError("a required upstream approval is no longer current")
+        if variable in supplied and revisions.fingerprint(supplied[variable]) != revisions.fingerprint(held):
+            raise ValueError("the supplied upstream card is not its current approved revision")
+        selected.append(held)
+    selected = ordered(selected)
+    for card in [*selected, *cards]:
+        state = revisions.current_status(cards_dir, card["variable"])
+        if state and state.get("status") != "succeeded":
+            raise ValueError("a newer coding attempt retired this card before fidelity")
+        receipt = (card.get("provenance") or {}).get("input_revision")
+        saved = current.get(card["variable"])
+        if saved and (saved.get("logic") != card.get("logic")
+                      or (saved.get("provenance") or {}).get("input_revision") != receipt):
+            raise ValueError("the candidate coding block or input is not its current saved revision")
+        execution_context.validate_receipt(receipt, survey_root, upstream=selected, assembled_path=assembled_path)
+    return selected
+
+
 def run_fidelity(cards: list[dict], survey_root: str | Path, *,
                  section: str, upstream: list[dict] | tuple = (),
                  assembled_path: str | Path | None = None,
@@ -597,15 +664,22 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
         cards_dir = cards_folder(survey_root)
 
     try:
-        text = fidelity_do_text(cards, assembled_path, upstream)
-    except ValueError as exc:
+        # Validate code/dependency structure before inspecting saved inputs.
+        if upstream:
+            fidelity_do_text(cards, assembled_path, upstream)
+        upstream = _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream)
+        candidate_names = {card["variable"] for card in cards}
+        replay = [card for card in upstream if card["variable"] not in candidate_names]
+        text = fidelity_do_text(_execution_cards(cards, survey_root), assembled_path,
+                                _execution_cards(replay, survey_root))
+    except (OSError, ValueError) as exc:
         return _refused(str(exc))
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     scratch = stata_exec.scratch_folder(survey_root)
     do_path = scratch / DO_NAME
 
     lines = panel_lines(survey_root.name, section, do_path, sha256,
-                        upstream, cards)
+                        replay, cards)
     asked = confirm if confirm is not None else _keyboard_confirm
     if not asked(lines):
         return {"status": "declined", "refusal": None, "verdicts": {},
@@ -617,6 +691,10 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
     if not exe:
         return _refused("Stata is not installed here, so the fidelity "
                         "run cannot happen")
+    try:
+        _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream)
+    except (OSError, ValueError) as exc:
+        return _refused(str(exc))
     scratch.mkdir(parents=True, exist_ok=True)
     do_path.write_text(text, encoding="utf-8")
     roots = stata_run.data_roots(survey_root, None) \
@@ -658,6 +736,10 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
                         + ", ".join(absent) + ", so the run is not "
                         f"interpreted. Log: {_durable(log)}")
 
+    try:
+        _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream)
+    except (OSError, ValueError) as exc:
+        return _refused(str(exc))
     verdicts: dict[str, bool] = {}
     diffs: dict[str, list[dict]] = {}
     rows = []
@@ -734,9 +816,6 @@ def main() -> None:
         sys.exit(str(exc))
     candidates = [c for c in cards
                   if str(c.get("section")) == args.section]
-    upstream = [c for c in cards
-                if str(c.get("section")) != args.section
-                and (c.get("review") or {}).get("state") == "approved"]
     if not candidates:
         sys.exit(f"the section {args.section} has no cards in {folder}")
 
@@ -749,7 +828,7 @@ def main() -> None:
             return True
 
     result = run_fidelity(candidates, survey, section=args.section,
-                          upstream=upstream, confirm=confirm)
+                          confirm=confirm)
     if result.get("refusal"):
         sys.exit(result["refusal"])
     if result.get("status") == "declined":

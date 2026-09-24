@@ -100,12 +100,20 @@ class TestStats(unittest.TestCase):
 
         found = engine.stats(self.frame, "y", categorical=False)
         shaped = engine.engine_numbers(found)
-        self.assertEqual({"n": 3, "missing": 2, "by_category": {},
-                          "min": 1.0, "max": 2.0}, shaped)
+        self.assertEqual({"statistics_version": 2, "kind": "numeric",
+                          "rows": 5, "scope": "all_assembled_rows",
+                          "n": 3, "missing": 2, "by_category": {},
+                          "missing_codes": {".": 1, ".a": 1},
+                          "min": 1.0, "max": 2.0, "mean": 4 / 3}, shaped)
         schema = card_mod.load_card_schema()
         engine_schema = schema["properties"]["numbers"]["properties"][
             "engine"]
         jsonschema.validate(shaped, engine_schema)
+
+    def test_weight_sums_cannot_be_mislabeled_as_card_row_counts(self):
+        found = engine.stats(self.frame, "y", weight="w")
+        with self.assertRaisesRegex(engine.Refusal, "unweighted statistics"):
+            engine.engine_numbers(found)
 
     def test_a_missing_weight_leaves_the_row_out(self):
         # x: 1, 2, 3 with weights 1, ., 2 -> n = 3, mean = (1+6)/3.
@@ -113,6 +121,11 @@ class TestStats(unittest.TestCase):
         found = engine.stats(frame, "x", weight="w", categorical=False)
         self.assertEqual(3.0, found["n"])
         self.assertAlmostEqual(7 / 3, found["mean"])
+
+    def test_negative_analytic_weights_are_refused(self):
+        frame = pd.DataFrame({"x": [1, 2], "w": [1, -1]})
+        with self.assertRaisesRegex(engine.Refusal, "negative weights"):
+            engine.stats(frame, "x", weight="w", categorical=False)
 
 
 class TestCrosstab(unittest.TestCase):
@@ -298,9 +311,14 @@ class TestTheRunWrapper(unittest.TestCase):
                        "gld": ".", "gld_label": "(missing)"}]}}
         numbers = engine.card_numbers(answer, ran["frame"])
         # marital: 1, 1, 2, . and the raw B4_q6 codes 1, 1, 2, 9.
-        self.assertEqual({"n": 3, "missing": 1,
+        self.assertEqual({"statistics_version": 2, "kind": "numeric",
+                          "rows": 4, "scope": "all_assembled_rows",
+                          "n": 3, "missing": 1,
+                          "by_category": {"1": 2, "2": 1},
+                          "missing_codes": {".": 1}}, numbers["engine"])
+        self.assertEqual({"variable": "B4_q6", "dataset": "D1",
                           "by_category": {"1": 2, "2": 1, "9": 1},
-                          "min": 1.0, "max": 2.0}, numbers["engine"])
+                          "missing_codes": {}}, numbers["source_counts"])
         self.assertIsNone(numbers["stata_agrees"])
 
     def test_the_filled_numbers_build_a_real_card(self):
@@ -316,8 +334,10 @@ class TestTheRunWrapper(unittest.TestCase):
             {"variable": "marital", "mapping": parts["mapping"],
              "logic": parts["logic"]}, ran["frame"])
         card = card_mod.build_card(**parts)
-        self.assertEqual({"1": 2, "2": 1, "9": 1},
+        self.assertEqual({"1": 2, "2": 1},
                          card["numbers"]["engine"]["by_category"])
+        self.assertEqual({"1": 2, "2": 1, "9": 1},
+                         card["numbers"]["source_counts"]["by_category"])
 
 
 class TestTheAggregateBoundary(unittest.TestCase):
@@ -341,6 +361,47 @@ class TestTheAggregateBoundary(unittest.TestCase):
         self.assertEqual({"1": 2, "2": 2}, found["by_category"])
         self.assertEqual(set(found["by_category"]),
                          set(found.get("labels", {})) | {"1", "2"})
+
+    def test_card_numbers_withholds_a_string_outputs_raw_values(self):
+        # The card is a persisted output. A string output enumerates
+        # every distinct raw text in stats, so card_numbers must
+        # persist the withheld form instead: the distinct count and
+        # the reason, never the values.
+        sentinel_text = "SENTINEL_REMARK_93186"
+        frame = pd.DataFrame({"remark": [sentinel_text, "r2", "r3", ""]})
+        ran = engine.execute(frame, ["gen note_copy = remark"])
+        answer = {"variable": "note_copy",
+                  "mapping": {"sources": [{"variable": "remark",
+                                           "dataset": "D1",
+                                           "question": None, "note": ""}]},
+                  "logic": {"response_map": []}}
+        numbers = engine.card_numbers(answer, ran["frame"])
+        text = json.dumps(numbers)
+        self.assertNotIn(sentinel_text, text)
+        self.assertNotIn("by_category", numbers["engine"])
+        withheld = numbers["engine"]["categories_withheld"]
+        self.assertEqual(3, withheld["distinct_values"])
+        self.assertIn("not integer codes", withheld["reason"])
+        # The counts stay: n and missing are aggregates, not values.
+        self.assertEqual(3, numbers["engine"]["n"])
+        self.assertEqual(1, numbers["engine"]["missing"])
+
+    def test_a_dirty_old_card_still_renders_without_its_raw_values(self):
+        # The renderer is a persisted-output path too. A card written
+        # before the allow-list existed may hold raw values; the
+        # screen passes them through the allow-list again.
+        sys.path.insert(0, str(CODES / "harmonization"))
+        import card as card_mod  # noqa: PLC0415
+        import card_fixtures as fx  # noqa: PLC0415
+
+        sentinel_text = "SENTINEL_REMARK_93186"
+        card = card_mod.build_card(**fx.marital_parts())
+        card["numbers"]["source_counts"] = {
+            "variable": "B4_q6", "dataset": "D1",
+            "by_category": {sentinel_text: 3, "free text two": 1},
+            "missing_codes": {}}
+        drawn = card_mod.render_card(card, {}, fx.MARITAL_PLACE)
+        self.assertNotIn(sentinel_text, drawn)
 
     def test_execute_leaves_the_input_frame_alone(self):
         frame = pd.DataFrame({"x": [1.0, np.nan, 3.0]})

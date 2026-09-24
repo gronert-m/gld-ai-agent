@@ -28,15 +28,16 @@ Work/harmonization/briefs/<variable>.json and returns it.
 ``prompt_parts`` renders a brief to the prompt parts, text blocks
 plus input_file references, and sends nothing.
 
-The candidates file is the section agent's future output; today it is
-hand-written. Its shape: {"section", "made_by", "entries":
-{variable: {"provided"?, "components"?, "not_found"?, "reason"}}},
-where provided and each component carry {"variable", "dataset",
-"question"?}.
+The section agent writes the candidates file. The one-variable CLI still
+receives that file explicitly with ``--candidates``. Its brief-facing shape is
+{"section", "made_by", "entries": {variable: {"provided"?, "components"?,
+"not_found"?, "reason"}}}, where provided and each component carry
+{"variable", "dataset", "question"?}.
 """
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,11 +77,20 @@ The rules:
 4. Say what you are unsure about in flag_reasons. An honest doubt is
    cheap; a wrong confident answer costs a review round.
 
-The tools and their caps: read_question(number) and read_page(number)
-pull one question entry or one questionnaire page, at most 3 calls
-together. search_variables, read_manual, read_csd and run_stats are
-counts-and-text tools with the caps their descriptions name. Every
-pull lands in the log.
+The callable tools are submit_classification(facts), try_block(stata_block),
+crosstab(a, b, stata_block?), read_question(id), read_page(page),
+search_variables(query), read_manual(query), and submit_coding(answer).
+The tool schemas define their exact arguments. Questionnaire retrieval is
+capped at 3 calls; coding trials, comparisons and searches have their own
+reported caps. Every pull lands in the log.
+
+Execute against the approved assembled dataset. Candidate dataset/variable
+identities describe provenance; execution_variable gives the exact column
+to use after assembly. Never guess a join-renamed column or switch to a raw
+month/subsample. Approved upstream coding has already been materialized.
+Candidates marked execution_role crosswalk describe reference-table columns;
+their counts describe the lookup table, not the survey population. Read them
+through an approved merge before using their columns in coding.
 """
 
 # The first half of block 6.
@@ -183,15 +193,46 @@ def _profiles():
     return python_profiles
 
 
+class ProfileCache:
+    """One full profile per stable input fingerprint within a brief/run."""
+    def __init__(self):
+        self._datasets = {}
+
+    def seed(self, path, frame, meta, fingerprint):
+        key = (str(Path(path).resolve()), fingerprint)
+        if key not in self._datasets:
+            rows = _profiles()._profile_frame(frame, meta, Path(path), Path(path).name)
+            self._datasets[key] = (frame, meta, {str(row["variable"]): row for row in rows})
+        return key
+
+    def read(self, path):
+        from execution_context import file_fingerprint
+        path = Path(path)
+        stamp = (str(path.resolve()), path.stat().st_size, path.stat().st_mtime_ns)
+        held = getattr(self, "_stat_keys", {}).get(stamp)
+        if held is not None:
+            return held
+        fingerprint = file_fingerprint(path)["sha256"]
+        key = (str(path.resolve()), fingerprint)
+        if key not in self._datasets:
+            frame, meta = _profiles().read_dta(path)
+            if file_fingerprint(path)["sha256"] != fingerprint:
+                raise ValueError("dataset changed while its response profile was built")
+            self.seed(path, frame, meta, fingerprint)
+        if not hasattr(self, "_stat_keys"):
+            self._stat_keys = {}
+        self._stat_keys[stamp] = key
+        return key
+
+
 def response_card_entry(dta_path: Path, dataset: str,
-                        variable: str) -> dict[str, Any]:
-    """One variable's response card: categories, counts and value
-    labels, from the profile. The observed values of a string-coded
-    variable stay in the data; the card carries only their count."""
+                        variable: str, *, cache: ProfileCache | None = None,
+                        cache_key=None) -> dict[str, Any]:
+    """A metadata/aggregate card, retrieved from a cached dataset profile."""
     pp = _profiles()
-    frame, meta = pp.read_dta(dta_path)
-    rows = pp._profile_frame(frame, meta, dta_path, dataset)
-    by_name = {str(row["variable"]): row for row in rows}
+    cache = cache if cache is not None else ProfileCache()
+    key = cache_key if cache_key is not None else cache.read(dta_path)
+    frame, meta, by_name = cache._datasets[key]
     if variable not in by_name:
         raise ValueError(f"the response card names the variable {variable}, "
                          f"which is not in {dataset}")
@@ -238,6 +279,50 @@ def _candidate_rows(entry: dict) -> list[dict]:
     return rows
 
 
+def _gate_summary(paths: dict) -> str | None:
+    """The resolved critical-gate summary for the survey-context block.
+
+    The design note says the resolved gate summary enters every later
+    brief, so a confirmed missing weight stays visible. The summary
+    exists only when the gate file records a decision for a missing
+    critical variable; otherwise the brief carries nothing.
+    """
+    gate_path = paths.get("critical_gate")
+    if not gate_path and paths.get("cards_dir"):
+        gate_path = Path(paths["cards_dir"]).parent / "critical-gate.json"
+    if not gate_path or not Path(gate_path).is_file():
+        return None
+    try:
+        gate = json.loads(Path(gate_path).read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if not isinstance(gate, dict):
+        return None
+    words = {"waive": "waived",
+             "draft_email": "requested from the provider",
+             "confirm_missing": "confirmed missing"}
+    parts = []
+    unweighted = False
+    for row in gate.get("findings") or []:
+        variable = str(row.get("variable") or "")
+        actions = {str(d.get("action")) for d in gate.get("decisions") or []
+                   if str(d.get("variable")) == variable}
+        resolution = next((words[name] for name in
+                           ("waive", "draft_email", "confirm_missing")
+                           if name in actions), None)
+        if resolution:
+            parts.append(f"{variable} is missing and {resolution}")
+            if variable == "weight":
+                unweighted = True
+    if not parts:
+        return None
+    summary = "the critical gate resolved: " + "; ".join(parts) + "."
+    if unweighted:
+        summary += (" Dependent estimates stay unweighted until a "
+                    "weight arrives.")
+    return summary
+
+
 def _upstream_states(cards_dir: Path | str | None) -> list[dict]:
     """The card states of the variables coded before this one."""
     states = []
@@ -246,15 +331,10 @@ def _upstream_states(cards_dir: Path | str | None) -> list[dict]:
     folder = Path(cards_dir)
     if not folder.is_dir():
         return states
-    for path in sorted(folder.glob("*.json")):
-        try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(saved, dict):
-            continue
+    import revisions
+    for saved in revisions.load_current(folder):
         states.append({
-            "variable": saved.get("variable") or path.stem,
+            "variable": saved.get("variable"),
             "case": saved.get("case"),
             "display_case": saved.get("display_case"),
             "state": (saved.get("review") or {}).get("state"),
@@ -270,8 +350,10 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
     """Assemble, save and return one variable's brief.
 
     ``paths`` names the artifacts on disk: "gld_schema" (the GLD
-    Schema folder), "survey_context", "candidates" and
-    "question_index" (three JSON files), "data_dir" (the folder with
+    Schema folder), "survey_context" and "candidates" (two JSON
+    files), "question_index" (a locator the question-index loader
+    accepts: the survey folder, the harmonization folder, or the
+    legacy question_index.json path), "data_dir" (the folder with
     the datasets), "cards_dir" (the finished cards, may be absent)
     and "briefs" (the output folder). A missing artifact raises
     ValueError with a plain sentence naming the file.
@@ -282,34 +364,94 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
                          "the survey context file")
     candidates = _load_json(variable, paths.get("candidates"),
                             "the candidates file")
-    index = _load_json(variable, paths.get("question_index"),
-                       "the question index")
+    # Every reader goes through the one loader, so a survey with several
+    # questionnaires briefs every encoded document.
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import question_index as qindex_mod  # noqa: PLC0415
+    locator = paths.get("question_index")
+    if not locator:
+        raise ValueError(f"the brief for {variable} needs the question "
+                         "index, and the paths name none")
+    indexes = qindex_mod.load_indexes(locator)
+    if not indexes:
+        raise ValueError(f"the brief for {variable} needs the question "
+                         f"index, and {_durable(str(locator))} does not "
+                         "exist")
 
     entries = candidates.get("entries") or {}
     if variable not in entries:
         raise ValueError(f"the brief for {variable} needs the candidates "
                          f"entry for {variable}, and the candidates file "
                          "carries none")
-    entry = entries[variable]
+    entry = deepcopy(entries[variable])
+    gate_summary = _gate_summary(paths)
+    if gate_summary:
+        context = deepcopy(context)
+        context["critical_gate"] = gate_summary
+    execution = paths.get("execution_context")
+    profile_cache = paths.get("profile_cache") or ProfileCache()
+    cache_key = None
+    if execution is not None:
+        execution.assert_unchanged()
+        context = deepcopy(context)
+        context["execution"] = {key: deepcopy(execution.receipt[key])
+                                for key in ("dataset", "input_revision", "row_key", "rows")}
+        profile_frame, profile_meta = execution.reader.profile_inputs()
+        cache_key = profile_cache.seed(execution.assembly_path, profile_frame, profile_meta, execution.receipt["input_revision"])
 
     # The evidence pack. The cited questions come from the index; a
-    # cited question the index does not hold is a real fault.
-    by_id = {str(e.get("id")): e for e in index.get("entries") or []}
+    # cited question the index does not hold is a real fault, and an
+    # ambiguous bare id across documents is one too.
+    def _question_matches(cited_id: str) -> list[tuple[str, dict]]:
+        slug = None
+        bare = cited_id
+        if ":" in cited_id:
+            head, tail = cited_id.split(":", 1)
+            if head in indexes:
+                slug, bare = head, tail
+        found: list[tuple[str, dict]] = []
+        for name in sorted(indexes):
+            if slug is not None and name != slug:
+                continue
+            for row in indexes[name].get("entries") or []:
+                if isinstance(row, dict) and str(row.get("id")) == bare:
+                    found.append((name, row))
+        return found
+
     cited: list[str] = []
     for row in _candidate_rows(entry):
         question = str(row.get("question") or "").strip()
         if question and question not in cited:
             cited.append(question)
+    doc_names = {slug: Path(str(indexes[slug].get("document")
+                               or "")).name or slug for slug in indexes}
     questions = []
+    page_refs: set[tuple[str, int]] = set()
     for question in cited:
-        if question not in by_id:
+        matches = _question_matches(question)
+        if not matches:
             raise ValueError(f"the candidates for {variable} cite the "
                              f"question {question}, which is not in the "
                              "question index")
-        questions.append(by_id[question])
-    document = str(index.get("document") or "")
-    pages = [{"document": document, "page": page} for page in
-             sorted({int(q["page"]) for q in questions if q.get("page")})]
+        if len(matches) > 1:
+            raise ValueError(f"the candidates for {variable} cite the "
+                             f"question {question}, which is in several "
+                             "documents; cite it as <document>:<id>")
+        slug, found = matches[0]
+        held = dict(found)
+        held["document"] = slug
+        questions.append(held)
+        if found.get("page"):
+            page_refs.add((slug, int(found["page"])))
+    pages = [{"document": doc_names[slug], "page": page}
+             for slug, page in sorted(page_refs)]
+    questionnaires = [
+        {"slug": slug,
+         "document": doc_names[slug],
+         "pages": indexes[slug].get("pages"),
+         "entries": len(indexes[slug].get("entries") or [])}
+        for slug in sorted(indexes)]
 
     legend = context.get("datasets") or {}
     response_card = []
@@ -318,10 +460,24 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         name = str(row.get("variable") or "")
         if not dataset or not name:
             continue
-        file_name = str(legend.get(dataset, dataset))
-        dta = Path(paths.get("data_dir") or "") / file_name
-        dta = _need_file(variable, dta, f"the dataset {file_name}")
-        response_card.append(response_card_entry(dta, dataset, name))
+        if execution is not None:
+            execution_name = execution.resolve(dataset, name, legend)
+            execution_dataset, profile_path = execution.profile_source(dataset, legend)
+            row["execution_variable"] = execution_name
+            row["execution_dataset"] = execution_dataset
+            row["execution_role"] = "crosswalk" if execution_dataset != execution.dataset else "assembled"
+            row["source_dataset"] = str(legend.get(dataset, dataset))
+            response = response_card_entry(profile_path, dataset, execution_name,
+                                          cache=profile_cache, cache_key=cache_key if execution_dataset == execution.dataset else None)
+            response.update(variable=name, execution_variable=execution_name,
+                            execution_dataset=execution_dataset, execution_role=row["execution_role"],
+                            source_dataset=row["source_dataset"])
+            response_card.append(response)
+        else:
+            file_name = str(legend.get(dataset, dataset))
+            dta = Path(paths.get("data_dir") or "") / file_name
+            dta = _need_file(variable, dta, f"the dataset {file_name}")
+            response_card.append(response_card_entry(dta, dataset, name, cache=profile_cache))
 
     brief = {
         "variable": variable,
@@ -342,6 +498,7 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
             {"name": "evidence_pack",
              "questions": questions,
              "pages": pages,
+             "questionnaires": questionnaires,
              "response_card": response_card,
              "upstream_cards": _upstream_states(paths.get("cards_dir"))},
             {"name": "task_and_schemas",
@@ -353,6 +510,9 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
         ],
     }
 
+    if execution is not None:
+        execution.assert_unchanged()
+        brief["execution_input"] = deepcopy(execution.receipt)
     out_path = brief_path(paths, variable)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(_durable(json.dumps(brief, indent=2, default=str)),
@@ -390,8 +550,8 @@ def prompt_parts(brief: dict) -> list[dict[str, Any]]:
                           "text": json.dumps(body, indent=2, default=str)})
         elif name == "evidence_pack":
             body = {key: block.get(key)
-                    for key in ("questions", "response_card",
-                                "upstream_cards")}
+                    for key in ("questions", "questionnaires",
+                                "response_card", "upstream_cards")}
             parts.append({"type": "text", "block": name,
                           "text": json.dumps(body, indent=2, default=str)})
             for page in block.get("pages") or []:

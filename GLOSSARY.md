@@ -46,6 +46,11 @@ A variable can carry two kinds of description:
   2 = Female. A variable whose codes are text ("M"/"F") cannot carry
   value labels in Stata; it must first be **encoded** (turned into
   numbers with labels).
+- **Label note.** A note attached to a variable that holds its full
+  original label. Stata cuts a variable label at 80 characters, so
+  when a source label is longer, the conversion stores the whole
+  sentence as note 1 of the variable and keeps the first 80
+  characters as the label.
 
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
@@ -516,16 +521,35 @@ waive it, open the agent, or leave it.
 
 ## The question index
 
-**Question index.** The survey's questionnaire, encoded as one JSON
-file, `Work/harmonization/question_index.json`. The model reads every
+**Question index.** One questionnaire document, encoded as one JSON
+file, `Work/harmonization/question_index/<document-slug>.json`. A
+survey often has several questionnaires, and each encoded document
+gets its own index file. The model reads every
 page of the questionnaire and returns one entry per printed question:
 the id, the block, the number, the page, the wording in English, the
 options, the printed skips, and a sure flag. When the printed language
 is not English, the `_orig` fields keep the wording as printed. Code
 never parses a questionnaire; it splits the pages, batches the calls,
 and stitches a question that runs across a page break. The index is
-built once per survey, then frozen and reused. It is the only output:
-the questionnaire itself is the human version.
+built once per source version, then reused while its fingerprint matches.
+The fingerprint covers PDF bytes, prompt, schema and encoder version.
+Changed sources need explicit --replace-index; the old index is
+archived. --replace-index acts on one document: it needs --document
+when more than one index exists.
+The questionnaire itself remains the human version.
+
+**Document slug.** The short name of one questionnaire document,
+made from its file name: lowercase, letters, digits and hyphens only.
+Example: `GEO_2024_Q-Main.pdf` becomes `geo-2024-q-main`. The slug
+names the document's index file, and it makes a question id unique
+across the survey as `<slug>:<id>`. Two different documents whose
+names give the same slug get `-2`, `-3`.
+
+**Index manifest.** The file
+`Work/harmonization/question_index/manifest.json`. It lists every
+encoded document: the slug, the source path as given, the page count,
+the encode time, and the entry count. The pipeline rebuilds it from
+the index files after every encode, so it never disagrees with them.
 
 **Encoding receipt.** One line in `Work/harmonization/encode/
 receipts.jsonl` for every model call the question index paid for: the
@@ -582,9 +606,12 @@ evidence pack, and the task with the schemas. (The remote-run brief,
 
 **Candidates file.** The section agent's reading of one section: per
 GLD variable, the provided candidate, the component candidates, or
-"nothing here", each with a reason. It is an opinion the variable
-agent may overrule. Today the tests hand-write it; the section agent
-will produce it later.
+"nothing here", each with exact source quotes, rejected alternatives,
+a reason and any doubt. It is an opinion the variable agent may
+overrule. The section agent writes it only after seeing the complete
+inventory, and code checks every named source and question before
+publishing it. Its shape is frozen in
+`section_candidates.schema.json`.
 
 **Response card.** The part of a brief that describes a candidate
 variable from the data: labels, counts, categories and value labels,
@@ -600,6 +627,121 @@ person fills it. Written by a free pass over prep-2's outputs.
 datasets the classification marked as lookups, crosswalks or
 aggregate tables, each with its key columns and its measured key
 status. Written by a free pass over prep-2's outputs.
+
+**Benchmark row.** One line of the card's BENCHMARK block: a labeled
+rate, with our weighted value beside the WDI value, the ILOSTAT value
+and the survey report's value. The fixed table of rows lives in
+`benchmarks.py`. A source with no value shows a dash, which is an
+honest hole and never a zero. The fetched values live in
+`Work/harmonization/benchmarks.json`, and a person may hand-edit that
+file.
+
+**Band.** The tolerance around a benchmark comparison, in percentage
+points. Two values within the band agree. The default is 1.5 and it
+is provisional: the owner has not ruled on it yet. It is stored in
+`benchmarks.json`, so a person can change it there.
+
+**Breach.** A measured benchmark disagreement: our value and a
+source's value differ by more than the band. Only a pair of real
+numbers can breach. A breach marks its row with a warning sign,
+prints it yellow on a terminal, and adds one checker flag that states
+the numbers. It never blocks approval; the approve key overrides the
+open flag.
+
+**Benchmark sweep.** The code pass that runs when the review loop
+opens a section. It walks the section's current cards, gives a
+BENCHMARK block to a card that declares one but has none, and
+recomputes a block whose cache file or dependency cards changed. It
+makes no model call and no network call: it only reads the cache
+file and the cards. When it changes anything, the loop prints one
+line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
+error prints one warning line and never blocks the review.
+
+## The entry command
+
+**Entry command.** The one front door of the harmonization block
+(`harmonize.py`). You type the command and the survey folder, and it
+shows the chain status for that folder. It reads only. It starts no
+billable step: for a paid step it prints the command with the word
+"billable", and you run that command yourself. When cards exist, the
+enter key opens the review loop, which is free and offline.
+
+**Chain status.** The screen the entry command shows. First the
+discovery banner: what the survey folder holds, one handle (D1, D2,
+...) per finding. Then one line per chain step, in order. Each line
+says done, pending, or blocked on which step. The first pending step
+prints the exact command that runs it. The benchmark step is
+optional, so "not fetched" never blocks the chain.
+
+## The review loop and the simulator
+
+**Review loop.** The keyboard session over one survey's current
+cards (`review.py`). It shows each card, reads one key, and stamps
+the decision into the card file at once, through the card revision
+history. It works offline, makes no model call, and adds no billable
+step. Keys: `a` approve, `s` plus a note spawn, `k` skip, `u` undo
+one level, `p` open the cited questionnaire page.
+
+**Review order.** The order inside one section: flagged cards first,
+then cards with transforms, then clean cards. The loop announces it
+once per section.
+
+**Template order.** The stable order of the GLD variables in the
+template do-file: the GLD sections in their fixed order, an unknown
+section after them alphabetically, and the variables alphabetically
+inside a section. The card numbers on the review screens come from
+this same order.
+
+**Template do-file.** The deliverable the review loop writes at the
+end of a run with at least one approval:
+`Work/harmonization/<SURVEY>_ALL.do` (`template_builder.py`). It
+holds each approved card's Stata block inside the GLD markers
+`*<_variable_>` and `*</_variable_>`, in template order. A card that
+is not approved keeps its markers with a withheld comment, so the
+file is honest about holes. The person runs the file in Stata; the
+pipeline itself never runs it.
+
+**Resume banner.** The one line a restarted review prints first, for
+example `demography 9 of 9 approved; labor at card 19 of 31 (18
+approved, 1 skipped)`. It comes only from the card files, so a killed
+session loses nothing.
+
+**Spawn seam.** The injected callable the review loop hands a card
+and a note to when the person presses `s`. The real variable agent
+can be wired in later; the simulator and the tests inject scripted
+fakes. The answer comes back as a summary the person approves from,
+and the note with its outcome lands in `review.history`.
+
+**Missing share.** The percentage next to the missing count in a
+card's NUMBERS block, one decimal: the missing rows over the rows
+with a value plus the missing rows.
+
+**Theme.** The styled look of the review screens (`theme.py`), from
+the mock the owner approved on 2026-09-23. It is chrome at print
+time only: cyan structure, a progress bar, the flag glyph, and a dim
+second key line, added on top of the colorizer's judgment colors. It
+never changes a word of the content, and it appears only on a
+terminal that renders modern codes.
+
+**Plain form.** The unthemed, uncolored text of a review screen,
+exactly as the renderer writes it. The goldens, the log files, the
+saved cards, a piped output, GLD_PLAIN, the --plain flag, and a
+console that refuses modern codes all carry the plain form, byte for
+byte.
+
+**Colorizer.** The one function (`card.colorize`) that adds color at
+print time only: red for a contradiction or a stoppage, yellow for a
+judgment call, green for the section-complete summary line alone.
+The rendered text and the goldens stay plain, and color appears only
+on a real terminal.
+
+**Simulator.** One command (`simulate.py`) that walks the block end
+to end for free: an invented demo survey in a scratch folder,
+scripted answers for every model step, the real engine, the real
+consents and gate, real Stata when present (else an in-process fake
+that says so), and the real review loop. Nothing is billed, nothing
+leaves the machine, and nothing writes outside the scratch folder.
+
 
 ## The variable agent
 
@@ -627,22 +769,116 @@ invents a mapping. The result is a case D or F card whose code is
 `gen <variable> = .` with the searched evidence, and that is a correct
 answer.
 
-**Enumeration boundary.** The rule that a tool answer and a card
-field list a column's distinct values only when the column is a coded
-categorical: at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing
-values, each an integer code, a digit-like text, or a key of the
-column's value-label map. Free text and continuous measurements stay
-behind the wall: `try_block` withholds the enumeration and keeps the
-counts, `crosstab` refuses with the reason named, and `submit_coding`
-refuses a mapping source that would fill the card's category counts
-with raw values.
+**Enumeration boundary.** The rule that a persisted field lists a
+column's distinct values only when the column is a coded categorical:
+at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing values, each
+an integer code, a digit-like text, or a key of the column's
+value-label map. Any other column persists the withheld form: the
+distinct count and the reason. One allow-list module,
+`Codes/harmonization/enumeration.py`, applies the rule in every
+writer: the card numbers, the card file, the audit artifact and the
+screen renderer. The deployment is sandboxed, so a model prompt or a
+tool answer may enumerate freely; the variable agent's own tools stay
+stricter than required: `try_block` withholds the enumeration and
+keeps the counts, `crosstab` refuses with the reason named, and
+`submit_coding` refuses a mapping source that would fill the card's
+category counts with raw values.
 
 **Failed card.** The card a session saves when it ends without an
 accepted card: the review state `agent_failed`, the measured reason
 (the budget, the second fault, or the model failure), and the path of
 attempts. It lands in `Work/harmonization/failed/`, beside the cards
-folder and never inside it, because the fidelity run reads every card
-in the cards folder. A session never saves nothing.
+folder and never inside it. The current revision records the failure, so
+fidelity cannot load an older successful card as the result of that run.
+Previous cards, including approved work, remain in revision history.
+
+## The section agent
+
+**Section agent.** The supervisor that works one GLD section at a
+time. Its candidate phase proposes sources from the full inventory.
+Its later audit phase challenges the finished cards. The two phases
+have separate typed consents because variable coding changes the
+evidence between them. Neither phase has a request, turn or time
+budget; a session runs until the model submits or fails. The agent
+never writes a variable's code and never approves a card.
+
+**Full-inventory pass.** The candidate pass in which every source
+column from every survey dataset reaches the section agent with its
+metadata, approved execution mapping and safe aggregates. The complete
+GLD target list of the section goes in one packet, and code does not
+shortlist source columns by names, labels or keywords. The model makes
+the semantic choice.
+
+**Question leftovers.** The question ids that no accepted candidate
+entry cited. Code derives the list from the complete candidate file.
+An entry on this list is not automatically a missing GLD source; many
+survey questions intentionally have no GLD target.
+
+**Critical variables gate.** The exception check for `weight` and
+`lstatus`, run before section coding. A found source is silent. A
+missing source must be confirmed by a person, then resolved with a
+saved email draft or a typed waiver. Rejecting the missing judgment
+sends the candidates back for another pass. The durable state is
+`Work/harmonization/critical-gate.json`.
+
+**Email draft.** An editable request to the data provider, saved under
+`Work/harmonization/emails` after a person explicitly chooses it. A
+spawned model session drafts the text from the survey's facts, as one
+schema-forced answer behind its own BILLABLE consent. A declined
+consent drafts nothing, and the gate still resolves by waiver. The
+pipeline has no tool that sends the draft.
+
+**Section audit.** The adversarial check of every current finished
+card in a section. The agent cites card, questionnaire and GLD evidence
+and may ask local counts-only tools to test a concern. Code adds
+mandatory measured flags and derives the final checker verdict. The
+shape is frozen in `section_audit.schema.json`; the durable record is
+`Work/harmonization/audits/<section>.json`.
+
+**Measurement receipt.** The id and aggregate result of one local
+section-audit tool call. A measured checker flag must cite its receipt.
+This keeps an agent-authored number from becoming evidence merely
+because it appears in prose.
+
+**Current section result.** The explicit status of the newest
+candidate or audit attempt for one section. Starting a retry retires
+the former result for current consumers. A failed or partial retry
+keeps the older history but cannot make it reviewable.
+
+## Current inputs and revisions
+
+**Approved execution input.** The completed prep assembly and the
+specific upstream cards and crosswalks used by a variable run. Its
+record includes the assembly file hash, approved plan, unique row key
+and source-column mapping. A raw source file supplies attribution;
+it does not replace the approved assembled input for computation.
+
+**Fingerprint.** A recorded hash of a file or structured record. It
+identifies the exact bytes or content a result used, so changing the
+input prevents silent reuse of an old result.
+
+**Current revision.** The explicit status and result of the latest
+attempt for one variable, stored under
+`Work/harmonization/revisions/<variable>/current.json`. A new running
+or failed attempt retires the former result for current consumers.
+The former card and its approvals remain in history.
+
+**Upstream receipt.** The `upstream` member on a variable card: one
+entry per upstream GLD variable the coding session used, with the
+revision hash of that variable's card at coding time. Code measures
+the used set from `logic.depends_on` and from the names the card's
+Stata block references among the replayed cards. When an upstream
+card changes later, the hashes disagree, and the review screen shows
+a yellow FLAG (upstream) line. The flag does not block the approval.
+
+**Source response counts.** `numbers.source_counts` on a card: counts
+of the raw source codes used to populate its MAP table. These are
+separate from `numbers.engine`, which measures the harmonized output.
+
+**Agent notes.** The variable agent's retained doubts, stored in
+`agent_flags` and shown as AGENT NOTES. They are separate from a
+supervisor's checker flags. `checker.verdict = not_run` means the
+supervisor has not reviewed the card; a valid schema is not approval.
 
 ## The execution engine
 
@@ -654,9 +890,10 @@ interpreter of a small Stata subset over pandas, so the block on the
 card is the thing that runs.
 
 **Stata subset.** The commands and expressions the engine accepts:
-`gen`, `replace`, one `merge m:1`, the label commands, `drop` and
-`keep` of helper columns, and plain expressions with the common
-operators and ten functions. A line outside the subset is refused
+`gen`, `replace`, `merge m:1` with explicit `keep(master match)`, the label commands, `drop` and
+`keep` of helper columns, `tostring NAME, replace`, and plain
+expressions with the common operators, ten numeric functions and the
+string functions. A line outside the subset is refused
 with a plain sentence that names the line; nothing is guessed and no
 line is skipped silently. A command that drops rows is always
 refused, because variable coding must never change the row set.
@@ -669,14 +906,28 @@ do-files write `if age > 98 & age != .`.
 
 **Stata agreement test.** The test that runs the same block twice, in
 the engine and in batch Stata behind the existing guard, and asserts
-every measured count and mean is equal. It is the pre-proof of the
-step 4 fidelity run and is skipped on a machine without Stata.
+every measured count and mean is equal. Since 2026-09-24 the shared
+block also exercises the string functions and `tostring`, so the
+text-id corners are proved against real Stata too. It is the
+pre-proof of the step 4 fidelity run and is skipped on a machine
+without Stata.
+
+**String function.** One of the Stata text tools the engine copies:
+`string(x)` and `string(x, "%fmt")` turn a number into text,
+`substr(s, start, length)` cuts a piece of a text value with Stata's
+1-based and negative-start rules, `strlen(s)` measures its length,
+and `+` joins two text values. A missing number turns into its own
+token, `"."` or `".a"`, and the missing text value is the empty
+string `""`. Every corner was measured in real Stata and is locked by
+the Stata agreement test.
 
 **Three-point sensitivity.** The engine's measure for an imputation:
 the mean of the imputed values under the lower bound, the midpoint
 and the upper bound of each bracket, with the top bracket set by the
 "factor x lower bound" rule. The imputation duty on the card shows
-these three numbers before the approval.
+these three numbers before the approval. For an intermediate helper,
+the statistic explicitly names the helper and says "before later
+transforms"; it does not claim to be the final target's statistic.
 
 ## The fidelity run
 

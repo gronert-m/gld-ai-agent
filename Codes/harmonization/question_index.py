@@ -25,17 +25,25 @@ A failed call after the retries stops the step with a plain sentence.
 The partial index is saved with its unread pages, so a rerun continues
 from there instead of paying again.
 
+A survey often has several questionnaires. Each encoded document gets
+its own index under question_index/<document-slug>.json, and the
+manifest beside them lists every encoded document. --state prints,
+per filed questionnaire, whether its index exists.
+
     python3 question_index.py <survey_dir> [--document <path>]
-                              [--encode | --no-encode]
+                              [--encode | --no-encode] [--state]
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import csv
+import hashlib
 import io
 import json
+import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -61,9 +69,13 @@ KIND_PAGES = "pages"
 MODE = "page_pdf"
 
 SCHEMA_VERSION = 1
+ENCODER_VERSION = 2
 HARMONIZATION_DIRNAME = "harmonization"
 ENCODE_DIRNAME = "encode"
 INDEX_NAME = "question_index.json"
+INDEX_DIRNAME = "question_index"
+MANIFEST_NAME = "manifest.json"
+LEGACY_SLUG = "legacy"
 RECEIPTS_NAME = "receipts.jsonl"
 QUESTIONNAIRE_TYPE = "questionnaire"
 
@@ -129,6 +141,21 @@ def load_prompt() -> str:
 
 def load_schema() -> dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def source_fingerprint(document: Path | str) -> dict[str, Any]:
+    """The exact source and encoding contract that a saved index describes."""
+    digest = hashlib.sha256()
+    with Path(document).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {
+        "document_sha256": digest.hexdigest(),
+        "schema_sha256": hashlib.sha256(SCHEMA_PATH.read_bytes()).hexdigest(),
+        "prompt_sha256": hashlib.sha256(
+            (SYSTEM_SENTENCE + "\n" + load_prompt()).encode("utf-8")).hexdigest(),
+        "encoder_version": ENCODER_VERSION,
+    }
 
 
 ANSWER_SCHEMA = load_schema()
@@ -479,6 +506,251 @@ def harmonization_folder(survey: Path | str) -> Path:
     return prep_paths.work_folder(survey) / HARMONIZATION_DIRNAME
 
 
+# ---------------------------------------------------------------------------
+# one index per document: slugs, the manifest and the loader
+# ---------------------------------------------------------------------------
+
+
+def slugify(name: str) -> str:
+    """The document slug: the file name in lowercase, alnum and hyphen
+    only. Runs of other characters become one hyphen."""
+    stem = Path(str(name or "")).stem.casefold()
+    parts: list[str] = []
+    word = ""
+    for char in stem:
+        if char.isalnum() and char.isascii():
+            word += char
+        elif word:
+            parts.append(word)
+            word = ""
+    if word:
+        parts.append(word)
+    return "-".join(parts)
+
+
+def _out_dir(where: Path | str) -> Path:
+    """The harmonization out folder that ``where`` names.
+
+    ``where`` may be the survey folder, the harmonization folder, the
+    question_index folder, or the legacy question_index.json path. The
+    loaders accept all four, so every reader can hand over what it has.
+    """
+    where = Path(where)
+    if where.name == INDEX_DIRNAME and where.suffix == "":
+        return where.parent
+    if where.suffix == ".json":
+        return where.parent
+    if where.name == HARMONIZATION_DIRNAME:
+        return where
+    if (where / INDEX_DIRNAME).is_dir() or (where / INDEX_NAME).is_file():
+        return where
+    return harmonization_folder(where)
+
+
+def index_folder(where: Path | str) -> Path:
+    return _out_dir(where) / INDEX_DIRNAME
+
+
+def index_files(where: Path | str) -> dict[str, Path]:
+    """Every saved index file, as {slug: path}. Reads only.
+
+    The new layout's slug files come first. A legacy single
+    question_index.json still at the old path is included under its
+    derived slug, so a reader works on both layouts.
+    """
+    out_dir = _out_dir(where)
+    found: dict[str, Path] = {}
+    folder = out_dir / INDEX_DIRNAME
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.json")):
+            if path.name == MANIFEST_NAME:
+                continue
+            found[path.stem] = path
+    legacy = out_dir / INDEX_NAME
+    if legacy.is_file():
+        index = load_index(legacy)
+        slug = slugify(Path(str((index or {}).get("document")
+                                or "")).name) or LEGACY_SLUG
+        if slug not in found:
+            found[slug] = legacy
+    return found
+
+
+def load_indexes(where: Path | str) -> dict[str, dict[str, Any]]:
+    """Every saved index, as {slug: index}. The one loader every reader
+    goes through. A damaged file is left out, the same as load_index."""
+    held: dict[str, dict[str, Any]] = {}
+    for slug, path in index_files(where).items():
+        index = load_index(path)
+        if index is not None:
+            held[slug] = index
+    return held
+
+
+def slug_for(out_dir: Path, document: Path) -> str:
+    """The slug this document encodes into.
+
+    An existing index for the same document reuses its slug: the same
+    bytes first (a moved copy is the same source), the same file name
+    second. A different document whose name slugs the same gets -2, -3.
+    """
+    digest = hashlib.sha256()
+    with Path(document).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    existing = load_indexes(out_dir)
+    for slug, index in existing.items():
+        if (index.get("source_fingerprint") or {}).get("document_sha256") \
+                == sha:
+            return slug
+    # The same file path with changed bytes is the same document, and
+    # its stale index must answer, not a fresh slug. A different path
+    # whose name slugs the same is a different document and gets -2.
+    for slug, index in existing.items():
+        recorded = str(index.get("document") or "")
+        if recorded and Path(recorded) == Path(document):
+            return slug
+    base = slugify(Path(document).name) or LEGACY_SLUG
+    slug = base
+    count = 1
+    while slug in existing:
+        count += 1
+        slug = f"{base}-{count}"
+    return slug
+
+
+def update_manifest(where: Path | str) -> Path:
+    """Rebuild manifest.json from the slug files and return its path."""
+    out_dir = _out_dir(where)
+    documents = []
+    folder = out_dir / INDEX_DIRNAME
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.json")):
+            if path.name == MANIFEST_NAME:
+                continue
+            index = load_index(path)
+            if index is None:
+                continue
+            documents.append({
+                "slug": path.stem,
+                "source": str(index.get("document") or ""),
+                "pages": index.get("pages"),
+                "encoded_utc": index.get("encoded_on"),
+                "entries": len(index.get("entries") or []),
+            })
+    manifest_path = folder / MANIFEST_NAME
+    write_index({"documents": documents}, manifest_path)
+    return manifest_path
+
+
+def migrate_legacy(where: Path | str) -> str | None:
+    """Move a legacy single question_index.json into the new layout.
+
+    The file moves to question_index/<slug>.json, the slug comes from
+    its recorded source (or "legacy"), and the manifest is written.
+    Nothing is deleted. Returns the slug, or None when there is no
+    legacy file to move.
+    """
+    out_dir = _out_dir(where)
+    legacy = out_dir / INDEX_NAME
+    if not legacy.is_file():
+        return None
+    index = load_index(legacy)
+    slug = slugify(Path(str((index or {}).get("document")
+                            or "")).name) or LEGACY_SLUG
+    target = out_dir / INDEX_DIRNAME / f"{slug}.json"
+    if target.is_file():
+        # Both layouts hold this document. Keep the slug file, which the
+        # loader prefers, and leave the legacy file alone.
+        update_manifest(out_dir)
+        return slug
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(legacy, target)
+    update_manifest(out_dir)
+    return slug
+
+
+def combined_view(indexes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """One reading over every encoded document.
+
+    ``entries`` concatenates the documents' entries, ``documents``
+    lists each document (slug, name, pages, entries), ``indexes``
+    carries the per-document indexes for a page read, and ``document``
+    joins the names for a one-line display.
+    """
+    entries: list[dict[str, Any]] = []
+    documents: list[dict[str, Any]] = []
+    surveys: list[str | None] = []
+    languages: list[str | None] = []
+    for slug in sorted(indexes):
+        index = indexes[slug]
+        entries.extend(index.get("entries") or [])
+        documents.append({
+            "slug": slug,
+            "document": Path(str(index.get("document") or "")).name,
+            "pages": index.get("pages"),
+            "entries": len(index.get("entries") or []),
+        })
+        surveys.append(index.get("survey"))
+        languages.append(index.get("language"))
+    return {
+        "survey": next((s for s in surveys if s), None),
+        "document": ", ".join(d["document"] for d in documents),
+        "language": header_language(languages),
+        "entries": entries,
+        "documents": documents,
+        "indexes": dict(indexes),
+    }
+
+
+def pick_index(indexes: dict[str, dict[str, Any]],
+               slug: str | None = None) -> tuple[str, dict[str, Any]]:
+    """One document's (slug, index) out of the encoded set.
+
+    With a slug, that document answers, and an unknown slug raises
+    ValueError with the known slugs named. Without a slug, the one
+    encoded document answers, and several documents raise ValueError,
+    because a guess would read the wrong questionnaire.
+    """
+    if not indexes:
+        raise ValueError("no questionnaire index is encoded")
+    if slug:
+        if slug not in indexes:
+            raise ValueError(
+                f"the document {slug} is not encoded; the encoded "
+                f"documents are {', '.join(sorted(indexes))}")
+        return slug, indexes[slug]
+    if len(indexes) == 1:
+        return next(iter(indexes.items()))
+    raise ValueError(
+        f"{len(indexes)} questionnaires are encoded "
+        f"({', '.join(sorted(indexes))}); name the document")
+
+
+def encoded_state(survey_dir: Path | str) -> dict[str, list[str]]:
+    """What is filed, what is encoded, and what is still pending.
+
+    ``filed`` holds the names doc-review filed as questionnaires,
+    ``encoded`` the slugs with a complete index, and ``pending`` the
+    filed names with no complete index. An index with unread pages
+    counts as pending, because a partial index cannot serve coding.
+    """
+    survey = Path(survey_dir)
+    filed = questionnaire_candidates(survey) or []
+    indexes = load_indexes(survey)
+    complete = {slug: index for slug, index in indexes.items()
+                if not index.get("unread_pages")}
+    by_name = {Path(str(index.get("document") or "")).name: slug
+               for slug, index in complete.items()}
+    pending = [path.name for path in filed
+               if path.name not in by_name
+               and slugify(path.name) not in complete]
+    return {"filed": [path.name for path in filed],
+            "encoded": sorted(complete),
+            "pending": pending}
+
+
 def load_index(path: Path) -> dict[str, Any] | None:
     """The saved index, or None. A damaged file is None too: it cannot
     say which pages are unread, so a rerun starts from page one, and
@@ -495,8 +767,19 @@ def load_index(path: Path) -> dict[str, Any] | None:
 def write_index(index: dict[str, Any], path: Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_durable(json.dumps(index, indent=2, default=str)),
-                    encoding="utf-8")
+    # A killed process must leave either the previous checkpoint or the new
+    # checkpoint, never a truncated JSON file that would repay earlier pages.
+    descriptor, name = tempfile.mkstemp(prefix=".question-index-", suffix=".tmp",
+                                       dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(_durable(json.dumps(index, indent=2, default=str)))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
 
 
 def write_receipt(path: Path, record: dict[str, Any]) -> None:
@@ -528,7 +811,8 @@ def _pages_text(pages: list[int]) -> str:
 def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
            pages: list[int], total: int,
            prior: dict[str, Any] | None = None,
-           per_call: int = PAGES_PER_CALL) -> dict[str, Any]:
+           per_call: int = PAGES_PER_CALL,
+           index_path: Path | None = None) -> dict[str, Any]:
     """Send the unread pages, batch by batch, and save the index.
 
     ``pages`` are the pages still to read; a fresh run passes them all.
@@ -539,14 +823,47 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
     from pypdf import PdfReader  # noqa: PLC0415
 
     out_dir = Path(out_dir)
+    if index_path is None:
+        index_path = (out_dir / INDEX_DIRNAME
+                      / f"{slug_for(out_dir, document)}.json")
+    index_path = Path(index_path)
     receipts_path = out_dir / ENCODE_DIRNAME / RECEIPTS_NAME
+    fingerprint = source_fingerprint(document)
+    if prior is not None and prior.get("source_fingerprint") != fingerprint:
+        raise ValueError("the questionnaire index is stale; explicitly replace it before encoding")
     reader = PdfReader(str(document))
 
-    prior_entries = list((prior or {}).get("entries") or [])
+    prior_entries = list((prior or {}).get("source_entries")
+                         or (prior or {}).get("entries") or [])
     languages: list[str | None] = [(prior or {}).get("language")]
     new_entries: list[dict[str, Any]] = []
     read: list[int] = []
     sentence = ""
+
+    def checkpoint():
+        unread = [page for page in pages if page not in set(read)]
+        combined = prior_entries + new_entries
+        kept, duplicates = drop_duplicate_ids(combined)
+        entries, merges = stitch(kept)
+        question_pages = {entry["id"]: [int(entry["page"])] for entry in kept}
+        for target, continuation in merges:
+            question_pages[target] = sorted(set(question_pages[target])
+                                            | set(question_pages.pop(continuation)))
+        index = {
+            "survey": survey_id, "document": _durable(str(document)),
+            "source_fingerprint": fingerprint,
+            "language": header_language(languages), "pages": total,
+            "encoded_on": _now(), "schema": SCHEMA_VERSION,
+            "entries": [canonical_entry(entry) for entry in entries],
+            "source_entries": [canonical_entry(entry) for entry in combined],
+            "question_pages": question_pages,
+            "unread_pages": unread,
+            "doubtful": sum(1 for entry in entries if not entry.get("sure")),
+        }
+        write_index(index, index_path)
+        return index, duplicates
+
+    checkpoint()
 
     for call_number, batch in enumerate(batches(pages, per_call), 1):
         parts = page_parts(reader, batch)
@@ -556,6 +873,7 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
             "call": call_number,
             "pages_sent": list(batch),
             "mode": MODE,
+            "source_fingerprint": fingerprint,
             "request_bytes": sum(part["bytes"] for part in parts),
         }
         try:
@@ -587,12 +905,9 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
         languages.append(obj["language"])
         new_entries.extend(obj["entries"])
         read.extend(batch)
+        checkpoint()
 
-    seen = set(read)
-    unread = [page for page in pages if page not in seen]
-
-    combined = prior_entries + new_entries
-    kept, duplicates = drop_duplicate_ids(combined)
+    index, duplicates = checkpoint()
     for first, second in duplicates:
         write_receipt(receipts_path, {
             "when": _now(),
@@ -600,30 +915,16 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
             "kept_page": first.get("page"),
             "dropped_page": second.get("page"),
         })
-    entries, _merges = stitch(kept)
-    doubtful = sum(1 for entry in entries if not entry.get("sure"))
-
-    index = {
-        "survey": survey_id,
-        "document": _durable(str(document)),
-        "language": header_language(languages),
-        "pages": total,
-        "encoded_on": _now(),
-        "schema": SCHEMA_VERSION,
-        "entries": [canonical_entry(entry) for entry in entries],
-        "unread_pages": unread,
-        "doubtful": doubtful,
-    }
-    index_path = out_dir / INDEX_NAME
-    write_index(index, index_path)
+    update_manifest(out_dir)
+    unread = index["unread_pages"]
 
     return {
         "status": "encoded" if not unread else "stopped",
         "sentence": sentence,
         "pages_read": total - len(unread),
         "pages": total,
-        "entries": len(entries),
-        "doubtful": doubtful,
+        "entries": len(index["entries"]),
+        "doubtful": index["doubtful"],
         "unread_pages": unread,
         "index_path": index_path,
     }
@@ -673,16 +974,20 @@ def questionnaire_candidates(survey: Path) -> list[Path] | None:
     return found
 
 
-def choose_document(candidates: list[Path] | None, ask) -> Path | None:
+def choose_document(candidates: list[Path] | None, ask,
+                    encoded: set[str] | None = None) -> Path | None:
     """Offer the candidates and read the choice. Never guess silently.
 
     With candidates, the person types a number or a path. With none,
-    the person types a path. An empty answer chooses nothing.
+    the person types a path. An empty answer chooses nothing. A
+    candidate that already has an index shows "(encoded)" after its
+    name; ``encoded`` holds those names.
     """
     if candidates:
         print("doc-review's classification filed these as questionnaires:")
         for position, path in enumerate(candidates, 1):
-            print(f"  {position}. {path.name}")
+            mark = " (encoded)" if path.name in (encoded or set()) else ""
+            print(f"  {position}. {path.name}{mark}")
         prompt = "  Type the number, or the path of a different document: "
     else:
         prompt = "  Type the path of the questionnaire PDF: "
@@ -737,7 +1042,8 @@ def consent_lines(document: Path, pages_count: int, total: int, calls: int,
         "for",
         "  one call. A call that still fails stops the step, the partial",
         "  index is saved, and a rerun pays only for the unread pages.", "",
-        "  The output is question_index.json. There is no other render.",
+        "  The output is question_index/<document-slug>.json. There is "
+        "no other render.",
     ]
 
 
@@ -771,7 +1077,8 @@ def _summary(survey_id: str, result: dict[str, Any]) -> str:
 
 def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
              encode_flag: bool | None = None, adapter: Any = None,
-             ask=None, per_call: int = PAGES_PER_CALL) -> dict[str, Any]:
+             ask=None, per_call: int = PAGES_PER_CALL,
+             replace_index: bool = False) -> dict[str, Any]:
     """The whole step for one survey. Returns what happened.
 
     ``encode_flag`` carries the command line: None asks the person for
@@ -782,29 +1089,33 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     survey = Path(survey_dir)
     survey_id = survey.name
     out_dir = harmonization_folder(survey)
-    index_path = out_dir / INDEX_NAME
-    prior = load_index(index_path)
-
-    if prior is not None and not prior.get("unread_pages"):
-        entries = len(prior.get("entries") or [])
-        summary = _durable(
-            f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
-            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
-            f"{index_path}. Nothing was sent. Delete the file to encode "
-            "again.")
-        return {"status": "already_encoded", "summary": summary,
-                "index_path": index_path}
 
     if encode_flag is False:
         return {"status": "refused",
                 "sentence": "--no-encode was given: no model call was made."}
 
+    # The first run in the new layout moves a legacy single index in
+    # place and writes the manifest. Nothing is deleted.
+    migrate_legacy(out_dir)
+    saved = load_indexes(out_dir)
+
+    if replace_index and document is None and len(saved) > 1:
+        return {"status": "needs_document", "sentence": (
+            f"--replace-index needs --document: {len(saved)} question "
+            "indexes exist, and only the named document is archived and "
+            "re-encoded. Nothing was archived and no model call was "
+            "made.")}
+
     # The document. Named, resumed, offered, or asked for; never guessed
     # silently.
+    partial = {slug: index for slug, index in saved.items()
+               if index.get("unread_pages")}
     if document is not None:
         document = Path(document)
-    elif prior is not None and prior.get("document"):
-        document = Path(str(prior["document"]))
+    elif len(partial) == 1:
+        # One partial index resumes; the resume is unambiguous.
+        only = next(iter(partial.values()))
+        document = Path(str(only.get("document") or ""))
         if not document.is_file():
             return {"status": "needs_document", "sentence": (
                 "the saved partial index names "
@@ -812,19 +1123,42 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
                 "more. Name the questionnaire with --document.")}
     else:
         candidates = questionnaire_candidates(survey)
-        if encode_flag is None:
-            document = choose_document(candidates, ask or _ui().ask)
+        encoded_names = {Path(str(index.get("document") or "")).name
+                         for index in saved.values()}
+        if not candidates and len(saved) == 1:
+            # One complete index and no doc-review record: the rerun
+            # reuses it, as before.
+            only = next(iter(saved.values()))
+            document = Path(str(only.get("document") or ""))
+            if not document.is_file():
+                return {"status": "needs_document", "sentence": (
+                    "the saved index names "
+                    f"{_durable(str(document))}, which does not exist "
+                    "any more. Name the questionnaire with --document.")}
+        elif encode_flag is None:
+            document = choose_document(candidates, ask or _ui().ask,
+                                       encoded=encoded_names)
             if document is None:
                 return {"status": "needs_document", "sentence": (
                     "no document was chosen, and no model call was made.")}
         elif candidates and len(candidates) == 1:
             document = candidates[0]
         elif candidates:
-            names = ", ".join(path.name for path in candidates)
-            return {"status": "needs_document", "sentence": (
-                f"doc-review filed {len(candidates)} questionnaires "
-                f"({names}). Name one with --document; nothing was "
-                "guessed and no model call was made.")}
+            pending = [path for path in candidates
+                       if path.name not in encoded_names]
+            if len(pending) == 1:
+                # Every other filed questionnaire is encoded, so the
+                # one pending document is not a guess.
+                document = pending[0]
+            else:
+                names = ", ".join(
+                    path.name + (" (encoded)" if path.name in encoded_names
+                                 else "")
+                    for path in candidates)
+                return {"status": "needs_document", "sentence": (
+                    f"doc-review filed {len(candidates)} questionnaires "
+                    f"({names}). Name one with --document; nothing was "
+                    "guessed and no model call was made.")}
         else:
             return {"status": "needs_document", "sentence": (
                 "no questionnaire is on record for this survey. Name one "
@@ -839,12 +1173,35 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
             f"{document.name} is not a PDF. This step splits a PDF with "
             "pypdf and sends its pages; convert the document first. "
             "No model call was made.")}
-    if prior is not None and prior.get("document") and \
-            Path(str(prior["document"])).name != document.name:
-        return {"status": "needs_document", "sentence": (
-            "the saved partial index is for "
-            f"{Path(str(prior['document'])).name}, not {document.name}. "
-            "Finish or delete it first. No model call was made.")}
+    slug = slug_for(out_dir, document)
+    index_path = out_dir / INDEX_DIRNAME / f"{slug}.json"
+    prior = load_index(index_path)
+    fingerprint = source_fingerprint(document)
+    if prior is not None and prior.get("source_fingerprint") != fingerprint \
+            and not replace_index:
+        return {"status": "stale_index", "index_path": index_path,
+                "sentence": (
+                    "The saved questionnaire index does not match the PDF, "
+                    "encoder prompt, or schema. Run with --replace-index "
+                    "to archive it and encode the current document. "
+                    "No model call was made.")}
+    if prior is not None and not prior.get("unread_pages") and not replace_index:
+        if prior.get("document") != _durable(str(document)):
+            # A moved but byte-identical PDF is still the same source. Keep
+            # later page retrieval pointed at the verified, available copy.
+            prior["document"] = _durable(str(document))
+            write_index(prior, index_path)
+            update_manifest(out_dir)
+        entries = len(prior.get("entries") or [])
+        summary = _durable(
+            f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
+            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
+            f"{index_path}. The PDF and encoding contract match. Nothing was sent.")
+        return {"status": "already_encoded", "summary": summary,
+                "index_path": index_path}
+    replaced = prior if replace_index else None
+    if replace_index:
+        prior = None
 
     total = page_count(document)
     pages = [int(page) for page in (prior or {}).get("unread_pages") or []]
@@ -866,8 +1223,14 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
 
     if adapter is None:
         adapter = build_adapter()
+    if replaced is not None:
+        content = json.dumps(replaced, sort_keys=True, default=str).encode("utf-8")
+        old_id = hashlib.sha256(content).hexdigest()[:16]
+        write_index(replaced, out_dir / ENCODE_DIRNAME / "history"
+                    / f"question-index-{slug}-{old_id}.json")
     result = encode(survey_id, document, out_dir, adapter, pages=pages,
-                    total=total, prior=prior, per_call=per_call)
+                    total=total, prior=prior, per_call=per_call,
+                    index_path=index_path)
     result["consent"] = lines
     result["document"] = _durable(str(document))
     result["summary"] = _summary(survey_id, result)
@@ -882,6 +1245,12 @@ def main() -> None:
     parser.add_argument("--document", type=Path, default=None,
                         help="the questionnaire PDF; without it, the "
                              "candidates doc-review filed are offered")
+    parser.add_argument("--replace-index", action="store_true",
+                        help="archive the named document's saved index and "
+                             "encode the current PDF again")
+    parser.add_argument("--state", action="store_true",
+                        help="print, per filed questionnaire, whether its "
+                             "index exists; no model call is made")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--encode", dest="encode", action="store_true",
                        default=None,
@@ -890,6 +1259,19 @@ def main() -> None:
     group.add_argument("--no-encode", dest="encode", action="store_false",
                        help="refuse and exit; no model call is made")
     args = parser.parse_args()
+
+    if args.state:
+        state = encoded_state(args.survey_dir)
+        for name in state["filed"]:
+            word = "pending" if name in state["pending"] else "encoded"
+            print(f"  {name}: {word}")
+        if not state["filed"]:
+            print("  doc-review filed no questionnaires for this survey.")
+        if state["pending"]:
+            print(f"not ready: {len(state['pending'])} filed "
+                  "questionnaires have no index")
+            sys.exit(1)
+        sys.exit(0)
 
     # Before anything is offered or asked: without the team name the
     # gateway cannot be reached, and there is no other route.
@@ -901,12 +1283,12 @@ def main() -> None:
             sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     result = run_step(args.survey_dir, document=args.document,
-                      encode_flag=args.encode)
+                      encode_flag=args.encode, replace_index=args.replace_index)
     if result.get("summary"):
         print(result["summary"])
     if result.get("sentence"):
         print(result["sentence"])
-    if result.get("status") in ("stopped", "bad_document", "needs_document"):
+    if result.get("status") in ("stopped", "bad_document", "needs_document", "stale_index"):
         sys.exit(1)
 
 

@@ -282,9 +282,17 @@ class TestTheSubsetBoundary(unittest.TestCase):
         self.assertIn("string", sentence)
 
     def test_an_unknown_function_is_refused(self):
+        # This test used strlen() before the engine learned the
+        # string tools. regexm() stays outside the subset.
+        sentence = self.refusal(['gen bad = regexm(age, "1")'])
+        self.assertIn("line 1", sentence)
+        self.assertIn("regexm()", sentence)
+
+    def test_strlen_of_a_number_is_refused(self):
         sentence = self.refusal(["gen bad = strlen(age)"])
         self.assertIn("line 1", sentence)
         self.assertIn("strlen()", sentence)
+        self.assertIn("string", sentence)
 
     def test_an_unknown_variable_is_refused(self):
         sentence = self.refusal(["gen bad = height + 1"])
@@ -324,11 +332,19 @@ class TestMerge(unittest.TestCase):
     MASTER = pd.DataFrame({"code": [1, 2, 2, 4], "wage": [10, 20, 30, 40]})
     USING = pd.DataFrame({"code": [1, 2, 3], "grp": [10, 20, 30]})
 
+    def test_bare_merge_refuses_instead_of_silently_dropping_using_rows(self):
+        for options in ("", ", nogen"):
+            with self.subTest(options=options), self.assertRaises(engine.Refusal) as caught:
+                run(self.MASTER, 'merge m:1 code using "cw.dta"' + options,
+                    using={"cw.dta": self.USING})
+            self.assertIn("keep(master match)", caught.exception.sentence)
+            self.assertIn("using-only", caught.exception.sentence)
+
     def test_the_merge_brings_the_using_columns(self):
         # code 4 has no using row: grp stays missing and _merge is 1.
         # The row set never changes; using-only code 3 adds no row.
         ran = run(self.MASTER.copy(),
-                  ['merge m:1 code using "cw.dta"'],
+                  ['merge m:1 code using "cw.dta", keep(master match)'],
                   using={"cw.dta": self.USING})
         self.assertEqual(4, len(ran["frame"]))
         self.assertEqual([10.0, 20.0, 20.0, "."],
@@ -348,7 +364,7 @@ class TestMerge(unittest.TestCase):
         doubled = pd.DataFrame({"code": [1, 1, 2], "grp": [10, 11, 20]})
         with self.assertRaises(engine.Refusal) as caught:
             run(self.MASTER.copy(),
-                ['merge m:1 code using "cw.dta"'],
+                ['merge m:1 code using "cw.dta", keep(master match)'],
                 using={"cw.dta": doubled})
         sentence = caught.exception.sentence
         self.assertIn("line 1", sentence)
@@ -358,12 +374,12 @@ class TestMerge(unittest.TestCase):
     def test_the_inventory_is_an_allow_list(self):
         with self.assertRaises(engine.Refusal) as caught:
             run(self.MASTER.copy(),
-                ['merge m:1 code using "`path_in_stata\'/other.dta"'],
+                ['merge m:1 code using "`path_in_stata\'/other.dta", keep(master match)'],
                 using={"cw.dta": self.USING}, inventory=["cw.dta"])
         self.assertIn("not in the crosswalk inventory",
                       caught.exception.sentence)
         ran = run(self.MASTER.copy(),
-                  ['merge m:1 code using "`path_in_stata\'/cw.dta"'],
+                  ['merge m:1 code using "`path_in_stata\'/cw.dta", keep(master match)'],
                   using={"cw.dta": self.USING}, inventory=["cw.dta"])
         self.assertIn("grp", ran["frame"].columns)
 

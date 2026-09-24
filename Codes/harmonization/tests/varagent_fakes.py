@@ -53,7 +53,7 @@ def wage_facts(quote: str = "Weekly wage bracket") -> dict:
             "twins": {"answer": False},
             "constant_from_identity": {"answer": False},
         },
-        "expected_transforms": [],
+        "expected_transforms": [{"type": "imputation", "why": "The source gives wage brackets, not exact amounts."}],
         "sure": True,
         "note": "invented test facts",
     }
@@ -73,6 +73,10 @@ BAD_BLOCK = "egen wage = rowtotal(b5_q5)"
 def wage_answer(block: str = WAGE_BLOCK) -> dict:
     return {
         "variable": "wage",
+        "transforms": [{"type": "imputation", "detail": {
+            "source": "b5_q5", "brackets": {"1": [20, 100], "2": [100, 500], "3": [500, None]},
+            "point": "midpoint", "top_factor": 1.5,
+            "assumption": "Use bracket midpoints; the open bracket is 1.5 times its lower bound."}}],
         "mapping": {
             "sources": [
                 {"variable": "b5_q5", "dataset": "D1",

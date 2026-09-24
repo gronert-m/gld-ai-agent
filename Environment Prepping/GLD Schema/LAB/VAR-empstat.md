@@ -65,6 +65,13 @@ source_hints:
     - "Main job"
     - "Primary job"
     - "Labour force"
+
+# --- Benchmarks ---
+benchmarks:
+  - share_paid_employee
+  - share_employer
+  - share_self_employed
+  - share_non_paid
 ---
 
 ## Definition

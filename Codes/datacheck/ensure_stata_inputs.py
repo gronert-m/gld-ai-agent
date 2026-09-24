@@ -630,14 +630,202 @@ def choose_conversion_sources(decisions: list[Decision]) -> None:
 # The do-file
 # ---------------------------------------------------------------------------
 
+
+def _label_prefix(stem: str) -> str:
+    """A short Stata-safe prefix from the file stem, for label names.
+
+    Ten characters leave room for import spss's own names inside
+    Stata's 32-character limit.
+    """
+    clean = "".join(c for c in stem if c.isalnum())[:8] or "src"
+    return f"L{clean}_"
+
+
+_STATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
+
+# Character sequences a variable label cannot carry onto a do-file
+# command line. The backquote and the dollar start a macro expansion,
+# and the quote-apostrophe pair ends a compound-quoted string.
+_LABEL_UNSAFE = ("`", "$", "\n", "\r", "\"'")
+
+# import spss cuts every variable label at 80 bytes, in the middle of a
+# multi-byte character when byte 80 falls inside one (measured in real
+# Stata on 2026-09-24 with a 152-byte label whose curly apostrophe
+# straddles byte 80: the imported label held 80 bytes of which the last
+# two were a dangling partial character, and the saved .dta crashed a
+# strict UTF-8 reader). This Mata walk runs after the import and trims
+# every label back to its last whole character. ustrfix removes the
+# dangling bytes. Mata lines carry no macro expansion, so any label
+# content is safe here.
+_LABEL_SCRUB_LINES = [
+    "mata:",
+    "for (__gld_i=1; __gld_i<=st_nvar(); __gld_i++) {",
+    "    __gld_lab = st_varlabel(__gld_i)",
+    '    __gld_fix = ustrfix(__gld_lab, "")',
+    "    if (__gld_fix != __gld_lab) st_varlabel(__gld_i, __gld_fix)",
+    "}",
+    "end",
+]
+
+
+def _label_is_command_safe(name: str, label: str) -> bool:
+    return bool(_STATA_NAME.fullmatch(name)) and not any(
+        sequence in label for sequence in _LABEL_UNSAFE)
+
+
+def sav_label_fix_lines(source: Path) -> list[str]:
+    """Stata lines that keep every .sav variable label whole and valid.
+
+    Two layers. The Mata scrub trims any label that import spss cut
+    inside a character, so the saved .dta is always valid UTF-8. Then,
+    for every source label longer than 80 bytes, an explicit command
+    re-sets the label to its first 80 characters (label variable cuts
+    at characters, measured in real Stata, so this form is always
+    valid) and a label note stores the full original text. The full
+    label comes from the .sav itself, because import spss has already
+    cut it before any do-file line can read it.
+    """
+    lines = list(_LABEL_SCRUB_LINES)
+    try:
+        import pyreadstat  # noqa: PLC0415
+        _, meta = pyreadstat.read_sav(str(source), metadataonly=True)
+        labels = meta.column_names_to_labels or {}
+        names = list(meta.column_names)
+    except Exception:
+        # The scrub above still keeps the file valid. The source labels
+        # cannot be read here, so no label notes are written.
+        return lines
+    for name in names:
+        label = labels.get(name)
+        if not label or len(label.encode("utf-8")) <= 80:
+            continue
+        if not _label_is_command_safe(name, label):
+            # The scrub keeps this label valid; the full text cannot be
+            # written onto a command line without macro expansion.
+            continue
+        cut = label[:80]
+        lines.append(f"capture confirm variable {name}")
+        lines.append("if !_rc {")
+        lines.append(f'    label variable {name} `"{cut}"\'')
+        if len(label) > 80:
+            lines.append(f"    notes {name}: {label}")
+        lines.append("}")
+    return lines
+
+
+def repair_dta_variable_labels(target: Path) -> dict[str, Any]:
+    """Rewrite the broken variable labels of one .dta, in place.
+
+    A broken label holds bytes that are invalid UTF-8, the state a
+    byte-limit cut leaves behind. The repair reads the exact label
+    bytes through a latin-1 fallback (latin-1 maps every byte to one
+    code point, so the round trip is byte-faithful), finds every label
+    that fails a strict UTF-8 decode, and runs a small Stata do-file
+    that re-sets only those labels to their safely cut form. Data
+    values are never touched. On any obstacle this function raises
+    ValueError with a sentence that names the file and the label.
+    """
+    import pyreadstat  # noqa: PLC0415
+    try:
+        _, meta = pyreadstat.read_dta(str(target), metadataonly=True,
+                                      encoding="latin1")
+    except Exception as exc:
+        raise ValueError(f"cannot repair {target.name}: the fallback read "
+                         f"failed: {exc}") from exc
+    broken: dict[str, str] = {}
+    for name, label in (meta.column_names_to_labels or {}).items():
+        raw = (label or "").encode("latin-1", errors="replace")
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            broken[name] = raw.decode("utf-8", errors="ignore")[:80]
+    if not broken:
+        raise ValueError(f"cannot repair {target.name}: the strict read "
+                         "failed but every variable label decodes as UTF-8")
+    first = sorted(broken)[0]
+    for name in sorted(broken):
+        if not _label_is_command_safe(name, broken[name]):
+            raise ValueError(f"cannot repair {target.name}: the repaired "
+                             f"label of {name} is unsafe on a Stata command "
+                             "line")
+    if any(c in str(target) for c in ('"', "`", "$", "\n", "\r")):
+        raise ValueError(f"cannot repair {target.name}: the file path cannot "
+                         f"be quoted in a do-file; the label of {first} "
+                         "stays cut inside a character")
+    stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
+    if not Path(stata_exe).is_file():
+        raise ValueError(f"cannot repair {target.name}: no Stata at "
+                         f"{stata_exe}; the label of {first} stays cut "
+                         "inside a character")
+    token = uuid.uuid4().hex[:12]
+    dofile = target.parent / f"gld_label_repair_{token}.do"
+    posix = str(target).replace(chr(92), "/")
+    do_lines = ["version 16.0", "clear all", f'use "{posix}", clear']
+    do_lines += [f'label variable {name} `"{broken[name]}"\''
+                 for name in sorted(broken)]
+    do_lines.append(f'save "{posix}", replace')
+    dofile.write_text("\n".join(do_lines) + "\n", encoding="utf-8")
+    try:
+        result = subprocess.run(
+            stata_batch_command(stata_exe, dofile.name),
+            cwd=str(target.parent), text=True, capture_output=True)
+    finally:
+        dofile.unlink(missing_ok=True)
+        (target.parent / f"{dofile.stem}.log").unlink(missing_ok=True)
+    if result.returncode != 0:
+        raise ValueError(f"cannot repair {target.name}: the Stata label "
+                         f"rewrite exited {result.returncode}; the label of "
+                         f"{first} stays cut inside a character")
+    try:
+        pyreadstat.read_dta(str(target), metadataonly=True)
+    except Exception as exc:
+        raise ValueError(f"cannot repair {target.name}: the strict re-read "
+                         f"still fails after the label rewrite: {exc}"
+                         ) from exc
+    return {"count": len(broken), "names": sorted(broken)}
+
+
+def apply_label_repair_outcome(status: str, name_lineage: list[dict]) -> str:
+    """A verifier that cannot repair a broken label fails the run.
+
+    The old behavior printed one quiet "names unverified" line and kept
+    the success status. A .dta that crashes strict readers is not a
+    success.
+    """
+    if any(item.get("label_repair_failed") for item in name_lineage):
+        return "conversion_failed"
+    return status
+
+
 def stata_import_lines(source: Path, inventory: dict | None = None) -> list[str]:
     suffix = source.suffix.lower()
     raw_ref = f'`path_in_other\'/{source.name}'
     dta_ref = f'`path_in_stata\'/{source.stem}.dta'
 
     if suffix == ".sav":
+        # import spss names every value-label set labels0, labels1, and
+        # so on, the same names in every converted file. A later Stata
+        # merge then lets the master's definitions override the using
+        # file's sets of the same name, and variables show another
+        # file's labels (measured on GEO 2024, 2026-09-24). Renaming
+        # every set to a per-file name at conversion removes the
+        # collision. The prefix comes from the file stem, Stata-safe
+        # and short enough for the 32-character label-name limit.
+        prefix = _label_prefix(source.stem)
         return [
             f'import spss using "{raw_ref}", clear',
+            'foreach __gld_v of varlist _all {',
+            '    local __gld_lab : value label `__gld_v\'',
+            '    if "`__gld_lab\'" != "" ' + "{",
+            '        capture label list ' + prefix + '`__gld_lab\'',
+            '        if _rc {',
+            '            label copy `__gld_lab\' ' + prefix
+            + '`__gld_lab\'',
+            '        }',
+            '        label values `__gld_v\' ' + prefix + '`__gld_lab\'',
+            '    }',
+            '}',
+            *sav_label_fix_lines(source),
             f'save "{dta_ref}", replace',
         ]
     if inventory and suffix in {".csv", ".tsv", ".tab", ".txt"}:
@@ -722,7 +910,8 @@ def _observation_lines(source: Path, plan: dict) -> list[str]:
 
 
 def _finish_native_lineage(plans: dict[Path, dict], stata_dir: Path, returncode: int) -> list[dict]:
-    from name_lineage import capture_source_inventory, read_dta_metadata, write_name_lineage
+    from name_lineage import (LineageError, capture_source_inventory,
+                              read_dta_metadata, write_name_lineage)
     reports = []
     for source, plan in plans.items():
         target = stata_dir / f"{source.stem}.dta"
@@ -759,7 +948,20 @@ def _finish_native_lineage(plans: dict[Path, dict], stata_dir: Path, returncode:
                 if observed_inventory["fingerprint"] != inventory["fingerprint"]:
                     raise ValueError("source changed after its pre-conversion inventory")
                 inventory = observed_inventory
-            actual = read_dta_metadata(target)
+            try:
+                actual = read_dta_metadata(target)
+            except LineageError as exc:
+                if "UnicodeDecodeError" not in str(exc):
+                    raise
+                # The GEO 2024 fault: a label cut inside a character.
+                # Repair it loudly or fail the conversion. The quiet
+                # "names unverified" walk-on is gone.
+                try:
+                    report["label_repair"] = repair_dta_variable_labels(target)
+                except ValueError as repair_exc:
+                    report["label_repair_failed"] = str(repair_exc)
+                    raise
+                actual = read_dta_metadata(target)
             if actual["names"] != lines[5:] or len(actual["names"]) != len(inventory["names"]):
                 raise ValueError("source, observed import and reopened DTA column inventories do not agree")
             if inventory["rows"] is None or actual["rows"] != inventory["rows"]:
@@ -879,6 +1081,19 @@ def write_markdown(path: Path, summary: dict[str, Any], rows: list[dict[str, str
             detail = (f"{item['column_count']} columns recorded in `{item['sidecar']}`"
                       if item["status"] == "verified" else item["reason"])
             lines.append(f"- `{Path(item['source']).name}` — {item['status']}: {detail}")
+        repairs = [item["label_repair"] for item in summary["name_lineage"]
+                   if item.get("label_repair")]
+        failures = [item["label_repair_failed"]
+                    for item in summary["name_lineage"]
+                    if item.get("label_repair_failed")]
+        if repairs or failures:
+            lines.extend(["", "## Label repairs", ""])
+            for number, repair in enumerate(repairs, 1):
+                lines.append(
+                    f"{number}. repaired {repair['count']} broken variable "
+                    "label(s): " + ", ".join(repair["names"]))
+            for number, sentence in enumerate(failures, len(repairs) + 1):
+                lines.append(f"{number}. FAILED: {sentence}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -997,6 +1212,13 @@ def append_conversion_history(metadata_dir: Path, summary: dict[str, Any],
             record["target_mtime_utc"] = datetime.fromtimestamp(
                 stat.st_mtime, timezone.utc).isoformat()
         entry["converted"].append(record)
+    label_repairs = [
+        {"target": item.get("target"), "count": item["label_repair"]["count"],
+         "names": item["label_repair"]["names"]}
+        for item in summary.get("name_lineage") or []
+        if item.get("label_repair")]
+    if label_repairs:
+        entry["label_repairs"] = label_repairs
     runs.append(entry)
     path.write_text(
         json.dumps({"runs": runs[-HISTORY_MAX_RUNS:]}, indent=2),
@@ -1219,6 +1441,7 @@ def main() -> None:
         if result.returncode != 0:
             status = "conversion_failed"
         name_lineage = _finish_native_lineage(lineage_plans, stata_dir, result.returncode)
+        status = apply_label_repair_outcome(status, name_lineage)
 
     nesstar_converted: list[dict[str, str]] = []
     nesstar_errors: list[str] = []
@@ -1333,6 +1556,12 @@ def main() -> None:
 
     print_plan(decisions, unsupported_sources)
     for item in name_lineage:
+        repair = item.get("label_repair")
+        if repair:
+            print(f"  repaired {repair['count']} broken variable label(s): "
+                  + ", ".join(repair["names"]))
+        if item.get("label_repair_failed"):
+            print(f"  LABEL REPAIR FAILED: {item['label_repair_failed']}")
         print(f"  names {item['status']}: {Path(item['source']).name}: "
               + (item.get("reason") or f"{item['column_count']} observed columns recorded"))
     for entry in nesstar_converted:

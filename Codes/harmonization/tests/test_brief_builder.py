@@ -41,6 +41,39 @@ class TestBuildBrief(BriefCase):
         self.assertEqual(brief["variable"], "wage")
         self.assertEqual(brief["survey"], fx.SURVEY)
 
+    def test_a_resolved_gate_summary_enters_the_survey_context_block(self):
+        gate_path = Path(self.paths["cards_dir"]).parent / "critical-gate.json"
+        gate_path.write_text(json.dumps({
+            "state": "resolved",
+            "findings": [{"variable": "weight",
+                          "sentence": "the variable weight is not "
+                                      "available in the data"}],
+            "decisions": [
+                {"variable": "weight", "action": "confirm_missing",
+                 "actor": "Angelo"},
+                {"variable": "weight", "action": "waive",
+                 "actor": "Angelo", "note": "no usable weight"}],
+        }), encoding="utf-8")
+        brief = brief_mod.build_brief("wage", self.paths)
+        blocks = {block["name"]: block for block in brief["blocks"]}
+        summary = blocks["survey_context"]["content"]["critical_gate"]
+        self.assertIn("weight is missing and waived", summary)
+        self.assertIn("unweighted", summary)
+        parts = brief_mod.prompt_parts(brief)
+        context_part = next(part for part in parts
+                            if part.get("block") == "survey_context")
+        self.assertIn("weight is missing and waived", context_part["text"])
+
+    def test_a_clear_gate_adds_no_summary_to_the_brief(self):
+        gate_path = Path(self.paths["cards_dir"]).parent / "critical-gate.json"
+        gate_path.write_text(json.dumps({
+            "state": "clear", "findings": [], "decisions": []}),
+            encoding="utf-8")
+        brief = brief_mod.build_brief("wage", self.paths)
+        blocks = {block["name"]: block for block in brief["blocks"]}
+        self.assertNotIn("critical_gate",
+                         blocks["survey_context"]["content"])
+
     def test_the_saved_file_equals_the_returned_brief(self):
         brief = brief_mod.build_brief("wage", self.paths)
         saved_path = brief_mod.brief_path(self.paths, "wage")

@@ -1,3 +1,5 @@
+// Historical build recipe. Current integration contracts: harmonization_block_design.md section 11
+// and harmonization_build_plan.md. Original worktree/commit references below record build context.
 export const meta = {
   name: 'harmz-variable-agent',
   description: 'Build step 5 of the harmonization block: the variable agent, a bounded model session per variable that classifies from facts, iterates its Stata block through the engine, and fills a validated variable card',
@@ -35,6 +37,16 @@ through the engine and submits the coding answer; code runs the block (engine.ru
 fills numbers.engine (engine.card_numbers), builds the card (card.build_card) with the duty tables; a duty refusal
 bounces back with the duty named, bounded; an accepted card is saved pending review. The model reasons; code
 computes, verifies and never pre-selects.
+
+INTEGRATION UPDATE: execution_context.py validates a completed approved assembly, its row key, source-column
+mapping, current upstream approvals and crosswalk inventory. Both Python and fidelity use that same input.
+At final submission evidence.py recomputes comparisons and transform duties from the final block; trial
+statistics and model-authored numbers cannot certify different code. Imputation bounds need printed evidence.
+Keep the original answer, measured receipts and input revision in provenance. Preserve flag_reasons as
+agent_flags; checker defaults to not_run. revisions.py retires the prior current card as soon as a retry
+starts, while retaining historical approvals. Setup/model failures publish a failed attempt. read_page
+attaches actual PDF bytes through the transport. Request/deadline limits are checked before every HTTP send,
+including failed/recovered attempts; hidden SDK retries are disabled for bounded sessions.
 
 THE BUILD, new module Codes/harmonization/variable_agent.py:
 

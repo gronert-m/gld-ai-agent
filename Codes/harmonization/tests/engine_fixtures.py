@@ -98,6 +98,16 @@ gen inl_dot = inlist(wage, 100, .)
 gen inl_ext = inlist(wage, .a)
 gen dz = wage / zero
 gen negw = -wage
+gen hh = string(id) + "_" + string(code)
+gen hhp = string(id, "%03.0f") + substr(name, 1, 1)
+gen sn = substr(name, 2, 2)
+gen sneg = substr(name, -2, 2)
+gen nlen = strlen(name)
+gen wcopy = w
+tostring wcopy, replace
+gen agecopy = age
+tostring agecopy, replace
+gen sd = string(wage, "%9.2f")
 label define ynlab 0 "no" 1 "yes"
 label values lit ynlab
 label var lit "in list one three"
@@ -154,12 +164,30 @@ COUNT_CONDITIONS = (
     ("dz_m", "mi(dz)"),
     ("negw_dot", "negw == ."),
     ("negw_ext", "negw == .a"),
+    # The string tools: the concatenated id, the zero-padded pid form,
+    # substr with a positive and a negative start, strlen, tostring,
+    # and string() under the default and an f format, missing codes
+    # included.
+    ("hh_first", 'hh == "1_1"'),
+    ("hh_m", "mi(hh)"),
+    ("hhp_first", 'hhp == "001a"'),
+    ("hhp_blank", 'hhp == "004"'),
+    ("sn_nn", 'sn == "nn"'),
+    ("sn_empty", 'sn == ""'),
+    ("sneg_ob", 'sneg == "ob"'),
+    ("nlen_three", "nlen == 3"),
+    ("nlen_zero", "nlen == 0"),
+    ("wcopy_one", 'wcopy == "1"'),
+    ("agecopy_dot", 'agecopy == "."'),
+    ("agecopy_98", 'agecopy == "98"'),
+    ("sd_ext", 'sd == ".a"'),
+    ("sd_first", 'sd == "100.00"'),
 )
 
 # The summarized columns. Each runs as "summarize NAME" in Stata (N and
 # mean) and as stats(frame, NAME) in the engine.
 MEAN_COLUMNS = ("total", "rr", "r1", "iv", "fv", "cv", "av", "powneg",
-                "halfpow", "f", "d", "grp")
+                "halfpow", "f", "d", "grp", "nlen")
 
 # The one weighted check: summarize wage [aw=w] against
 # stats(frame, "wage", weight="w").
