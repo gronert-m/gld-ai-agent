@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-24T21:34:11.638982+00:00",
-  "updated_at": "2026-09-24T21:34:11.776740+00:00",
-  "state": "running",
+  "updated_at": "2026-09-24T21:34:24.505041+00:00",
+  "state": "completed",
   "watcher_pid": 15260,
   "push_logs": true,
   "command": [
@@ -14,8 +14,12 @@
     "--diagnose"
   ],
   "pid": 18700,
-  "elapsed_seconds": 0.112,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 12.789,
+  "console_bytes": 686,
+  "last_output_at": "2026-09-24T21:34:24+00:00",
+  "output_scan_truncated": false,
+  "last_output": "request log: none yet under Work/harmonization/request-log",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-09-24T21:34:24.505041+00:00"
 }
