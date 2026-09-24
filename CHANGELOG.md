@@ -168,6 +168,34 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
+## 2026-09-24: Variable pages include the reviewed GLADA guidance
+
+What changed: 149 of the 176 GLD knowledge pages now include compatible
+coding guidance from GLADA, the earlier `GLD-Harmonization` project. The
+new guidance covers source selection, questionnaire universes, category
+mapping, labor-status routes, industry and occupation classifications,
+earnings and hours, migration, education, survey identifiers, weights,
+geography, disability and training. It also records exact formulas for
+closed template variables such as `industrycat4`, `occup_skill` and
+`laborincome`. The repeated generic construction note remains on 22 pages,
+down from 114. The other 27 pages were left unchanged because the review
+found no compatible GLADA rule that added useful information.
+
+The source guide now states that the current GLD manual, dictionary,
+template and newer variable-page decisions take priority. It records the
+older GLADA rules that were rejected, so a later update does not bring those
+conflicts back.
+
+Why: a variable agent receives its one GLD knowledge page. Useful GLADA
+guidance that lived elsewhere could not help the agent code or check that
+variable.
+
+What you will see: the variable pages give more specific construction,
+evidence, consistency and escalation guidance while keeping the current GLD
+definitions and template contracts. (hash: d4a6645)
+
+---
+
 ## 2026-09-24: One command runs the whole chain behind one yes
 
 What changed: `harmonize.py <survey folder>` now starts the
