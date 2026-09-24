@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-24T17:13:09.771181+00:00",
-  "updated_at": "2026-09-24T17:13:09.928299+00:00",
-  "state": "running",
+  "updated_at": "2026-09-24T17:13:22.734769+00:00",
+  "state": "completed",
   "watcher_pid": 29760,
   "push_logs": true,
   "command": [
@@ -13,8 +13,12 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent"
   ],
   "pid": 18804,
-  "elapsed_seconds": 0.129,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 12.891,
+  "console_bytes": 225,
+  "last_output_at": "2026-09-24T17:13:22+00:00",
+  "output_scan_truncated": false,
+  "last_output": "Open a NEW window (PowerShell or cmd); the commands are on the PATH.",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-09-24T17:13:22.734769+00:00"
 }
