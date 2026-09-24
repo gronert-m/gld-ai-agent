@@ -293,6 +293,38 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
+## 2026-09-24: GLD variable pages now bind the agent's output (hash: 28bf6bc)
+
+What changed: every GLD variable page now compiles into a structured
+contract before the variable agent starts. The contract carries the output
+type, allowed values or range, dependencies, and any ordered source and
+imputation rules. The agent receives that contract beside the explanatory
+page text. Code checks the classification, mapping, Stata block and executed
+column against it, and the variable card keeps a receipt tied to the exact
+knowledge page. A changed page or contract blocks approval and template
+generation until the variable is recomputed.
+
+Age has the first ordered source rule. Use exact age in completed years when
+it exists; otherwise use documented birth and interview components; use age
+bands only after both preferred sources are shown to be unavailable or
+unusable. A closed band uses its lower integer median, so 25–34 becomes 29.
+The final open band uses its lower bound, so 85 and above becomes 85. Numeric
+or text band codes must match printed questionnaire evidence, every observed
+band must be declared, and an open lower band is refused. Exact ages stored
+as text may be converted only when ordinary values are preserved exactly;
+declared missing tokens still require human review.
+
+Why: prose guidance alone could tell the model what to do but could not stop
+an answer that ignored the rule. Age also needed one explicit answer for the
+case where the survey reports only ranges.
+
+What you will see: cards with unresolved source judgments show a CONTRACT
+block. Approval confirms that judgment. Stale cards cannot leave an old
+template looking current, while a failed write to an unrelated custom path
+leaves that file untouched. All 176 GLD variable pages compile under the new
+contract. The harmonization suite has 875 passing tests after merging the
+latest target-branch pipeline work.
+
 ## 2026-09-24: Variable pages include the reviewed GLADA guidance
 
 What changed: 149 of the 176 GLD knowledge pages now include compatible
