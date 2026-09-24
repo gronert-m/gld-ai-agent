@@ -30,6 +30,11 @@ rulings:
   the key says so when several documents are encoded. No viewer
   dependency: when opening fails, the loop prints the path.
 
+The --section flag reviews one section's cards only, with the same
+keys, the same stamps, and the same template write at the end when
+approvals exist. The autopilot calls the loop this way, once per
+section. Without the flag the loop reviews every section, as before.
+
 Within a section the order is: flagged cards first, then cards with
 transforms, then clean. Card numbers (the template bearings) come
 from one stable order: the sections in SECTION_ORDER, unknown
@@ -207,8 +212,12 @@ class ReviewLoop:
                  stream: Any = None,
                  plain: bool = False,
                  gld_schema: Path | str | None = None,
-                 sweep: Callable | None = None) -> None:
+                 sweep: Callable | None = None,
+                 section: str | None = None) -> None:
         self.survey = Path(survey_root)
+        # ``section`` filters the session to one section's cards.
+        # Without it the loop reviews every section, as before.
+        self._section = str(section) if section else None
         # The benchmark sweep runs when a section opens. ``gld_schema``
         # is the VAR-page folder; the default is the repository's own
         # GLD Schema. ``sweep`` is the seam the tests inject; the
@@ -294,8 +303,16 @@ class ReviewLoop:
                   file=self._stream)
         if banner:
             self._say(banner)
+        grouped = _grouped(cards)
+        if self._section is not None:
+            grouped = [(name, held) for name, held in grouped
+                       if name == self._section]
+            if not grouped:
+                self._say(f"no cards in section {self._section} "
+                          f"under {self.cards_dir}")
+                return {"approved": 0, "skipped": 0, "stopped": False}
         stopped = False
-        for section, held in _grouped(cards):
+        for section, held in grouped:
             if not any(_is_pending(c) or _state(c) == "skipped"
                        for c in held):
                 continue
@@ -673,8 +690,11 @@ def main() -> None:
                         help="the name the approval stamps record")
     parser.add_argument("--plain", action="store_true",
                         help="show the unthemed, uncolored screens")
+    parser.add_argument("--section", default=None,
+                        help="review only this section's cards")
     args = parser.parse_args()
-    ReviewLoop(args.survey_dir, actor=args.actor, plain=args.plain).run()
+    ReviewLoop(args.survey_dir, actor=args.actor, plain=args.plain,
+               section=args.section).run()
 
 
 if __name__ == "__main__":

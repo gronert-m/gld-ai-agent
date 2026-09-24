@@ -17,6 +17,40 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: One command runs the whole chain behind one yes
+
+What changed: `harmonize.py <survey folder>` now starts the
+autopilot (see GLOSSARY.md). The autopilot shows the plan, asks for
+the run consent (one typed yes), and then runs every chain step as
+a child command. The survey-wide steps come first: prep-2 and the
+questionnaire encoding. Then the sections run one at a time, in the
+review loop's section order: the candidates, every variable the
+candidates file names, the Stata fidelity run, the benchmark sweep,
+and that section's review. The review loop gained a `--section`
+flag for that per-section call; without the flag it behaves exactly
+as before. The old read-only screen moved to `harmonize.py <survey
+folder> --status`, unchanged. A new launcher, `bin/harmonization`,
+starts the entry command from anywhere: put the repository's `bin`
+folder on your PATH, or set the alias `alias
+harmonization='python3 <repository>/Codes/harmonization/harmonize.py'`.
+
+Why: the owner's ask. Type one command and one folder, let the run
+do a whole section, review it, and move to the next section, one
+variable at a time.
+
+What you will see: after the yes, each step's own screen and its
+questions appear as before, because the child commands inherit the
+keyboard. The prep keep rules, the critical gate and the review
+keys still wait for you; the autopilot never answers them. A failed
+step stops the run, prints the command for a by-hand retry, and the
+next run resumes at that step. A failed variable is rerun once. A
+second failure is reported at the end of the section, for example
+"1 of 2 variables carded, 1 failed (marital)".
+
+(hash: pending)
+
+---
+
 ## 2026-09-24: The pipeline attaches the BENCHMARK block itself
 
 What changed: the BENCHMARK block now attaches by code, in two

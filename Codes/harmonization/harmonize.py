@@ -1,15 +1,21 @@
 """The entry command of the harmonization block: one front door.
 
-    python3 Codes/harmonization/harmonize.py <survey folder> [--plain]
-    python3 -m Codes.harmonization <survey folder> [--plain]
+    python3 Codes/harmonization/harmonize.py <survey folder>
+    python3 Codes/harmonization/harmonize.py <survey folder> --status
 
-The command reads the survey folder and shows the chain status: what
-the folder holds, which chain steps are done, which step is next, and
-the exact command that runs it. The command itself starts no billable
-step. A step whose command makes paid model calls is printed with the
-word "billable", and the owner runs it himself.
+The bare command starts the autopilot of pilot.py. The pilot shows
+the plan, asks for one typed yes, and drives the whole chain: each
+step runs as a subprocess whose prompts reach the person. See
+pilot.py for the rules.
 
-The screen has two parts:
+With --status the command only reads the survey folder and shows the
+chain status: what the folder holds, which chain steps are done,
+which step is next, and the exact command that runs it. The status
+screen starts no billable step. A step whose command makes paid
+model calls is printed with the word "billable", and the owner runs
+it himself.
+
+The status screen has two parts:
 
 * The discovery banner. It says what the folder holds, with one D1..
   handle per finding: the raw datasets, the questionnaires, the
@@ -20,9 +26,9 @@ The screen has two parts:
   prints its command, ready to paste. The benchmark step is optional:
   "not fetched" never blocks the chain.
 
-When cards exist, the command offers one key. Enter opens the review
-loop of review.py, which is free and offline. Any other input exits
-after the status.
+When cards exist, the status screen offers one key. Enter opens the
+review loop of review.py, which is free and offline. Any other input
+exits after the status.
 
 Discovery is read-only. No model call, no network call and no file
 write happens in this module. The screen goes through the theme of
@@ -516,18 +522,25 @@ def themed_screen(text: str, survey: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _review_module():
+def _module_by_path(name: str, filename: str):
     import importlib.util  # noqa: PLC0415
 
-    name = "harmonization_review"
     module = sys.modules.get(name)
     if module is None:
         spec = importlib.util.spec_from_file_location(
-            name, HERE / "review.py")
+            name, HERE / filename)
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
     return module
+
+
+def _review_module():
+    return _module_by_path("harmonization_review", "review.py")
+
+
+def _pilot_module():
+    return _module_by_path("harmonization_pilot", "pilot.py")
 
 
 def run(survey_dir: Path | str, *, plain: bool = False,
@@ -574,11 +587,21 @@ def run(survey_dir: Path | str, *, plain: bool = False,
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path,
-                        help="the survey folder the chain status reads")
+                        help="the survey folder the run works on")
+    parser.add_argument("--status", action="store_true",
+                        help="show the read-only chain status and "
+                             "exit; nothing runs")
     parser.add_argument("--plain", action="store_true",
                         help="show the unthemed, uncolored screen")
+    parser.add_argument("--gld-schema", type=Path,
+                        default=ROOT / GLD_SCHEMA,
+                        help="the GLD Schema folder with the VAR "
+                             "pages (default: the repository's own)")
     args = parser.parse_args(argv)
-    sys.exit(run(args.survey_dir, plain=args.plain))
+    if args.status:
+        sys.exit(run(args.survey_dir, plain=args.plain))
+    sys.exit(_pilot_module().run(args.survey_dir,
+                                 gld_schema=args.gld_schema))
 
 
 if __name__ == "__main__":

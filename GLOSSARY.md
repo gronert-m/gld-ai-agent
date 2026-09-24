@@ -660,11 +660,37 @@ error prints one warning line and never blocks the review.
 ## The entry command
 
 **Entry command.** The one front door of the harmonization block
-(`harmonize.py`). You type the command and the survey folder, and it
-shows the chain status for that folder. It reads only. It starts no
-billable step: for a paid step it prints the command with the word
-"billable", and you run that command yourself. When cards exist, the
-enter key opens the review loop, which is free and offline.
+(`harmonize.py`). You type the command and the survey folder, and
+the autopilot starts. With `--status` the command instead shows the
+chain status for that folder and exits. The status screen reads
+only and starts no billable step: for a paid step it prints the
+command with the word "billable", and you run that command
+yourself. When cards exist, the enter key on the status screen
+opens the review loop, which is free and offline. The launcher
+`bin/harmonization` starts the entry command from anywhere.
+
+**Autopilot.** The driver behind the entry command (`pilot.py`). It
+runs the chain steps as child commands, in order, behind one run
+consent. The survey-wide steps come first: prep-2, then the
+questionnaire encoding. Then the sections run one at a time, in the
+review loop's section order: the candidates, every variable the
+candidates file names, the Stata fidelity run, the benchmark sweep,
+and that section's review. Each child inherits the keyboard and the
+screen, so the prep keep rules, the critical gate and the review
+keys stay with the person; the autopilot never answers them. A step
+that fails stops the autopilot. The stop prints the step's command
+for a by-hand retry, and the next run resumes there. A variable
+step gets one rerun; after a second failure the run moves on, and
+the section summary says "N of M variables carded, K failed".
+
+**Run consent.** The one typed yes the autopilot asks for before it
+runs anything: "run <survey> end to end? The billable steps call
+the gateway. Type yes to run:". That yes covers the run's billable
+steps, so the autopilot passes each billable child its own consent
+flag (`--encode`, `--run`, or `--yes`). A declined run consent runs
+nothing: the autopilot prints the chain status and exits. The
+decision prompts are not covered: the prep keep rules, the critical
+gate and the review keys still wait for the person.
 
 **Chain status.** The screen the entry command shows. First the
 discovery banner: what the survey folder holds, one handle (D1, D2,
@@ -680,7 +706,9 @@ cards (`review.py`). It shows each card, reads one key, and stamps
 the decision into the card file at once, through the card revision
 history. It works offline, makes no model call, and adds no billable
 step. Keys: `a` approve, `s` plus a note spawn, `k` skip, `u` undo
-one level, `p` open the cited questionnaire page.
+one level, `p` open the cited questionnaire page. With `--section`
+the loop reviews one section's cards only, with the same keys and
+the same stamps; the autopilot calls it this way, once per section.
 
 **Review order.** The order inside one section: flagged cards first,
 then cards with transforms, then clean cards. The loop announces it

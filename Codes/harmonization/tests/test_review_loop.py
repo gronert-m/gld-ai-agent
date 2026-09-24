@@ -362,5 +362,52 @@ class TestPageOpener(WithCards):
                       lines)
 
 
+class TestSectionFilter(WithCards):
+    """The --section filter the autopilot uses, one section per call."""
+
+    def run_section(self, section: str, answers: list[str]
+                    ) -> tuple[dict, list[str], Keyboard]:
+        keys = Keyboard(answers)
+        lines: list[str] = []
+        loop = review.ReviewLoop(self.cards_dir.parent.parent.parent,
+                                 cards_dir=self.cards_dir, ask=keys,
+                                 say=lines.append,
+                                 actor="the reviewer", legend={},
+                                 section=section)
+        return loop.run(), lines, keys
+
+    def test_only_the_named_sections_cards_show(self):
+        summary, lines, _ = self.run_section("labor", ["a", "a", "a"])
+        text = "\n".join(lines)
+        self.assertIn("reviewing section labor (3 cards)", text)
+        self.assertNotIn("reviewing section demography", text)
+        self.assertEqual(summary["approved"], 3)
+        for variable in ("empstat", "wage", "lstatus"):
+            self.assertEqual(self.state(variable), "approved")
+        for variable in ("age", "marital"):
+            self.assertEqual(self.state(variable), "pending")
+
+    def test_the_same_stamps_and_the_template_write(self):
+        _, lines, _ = self.run_section("labor", ["a", "a", "a"])
+        card = self.card("empstat")
+        self.assertEqual(card["review"]["approved_by"], "the reviewer")
+        self.assertTrue(any(line.startswith("template:")
+                            for line in lines))
+
+    def test_flagged_cards_still_come_first_inside_the_section(self):
+        _, _, keys = self.run_section("labor", [])
+        self.assertEqual(keys.prompts[0], "empstat > ")
+
+    def test_an_unknown_section_says_so_and_reviews_nothing(self):
+        summary, lines, _ = self.run_section("nope", [])
+        self.assertEqual(summary,
+                         {"approved": 0, "skipped": 0,
+                          "stopped": False})
+        self.assertIn(f"no cards in section nope under "
+                      f"{self.cards_dir}", lines)
+        self.assertFalse(any(line.startswith("template:")
+                             for line in lines))
+
+
 if __name__ == "__main__":
     unittest.main()
