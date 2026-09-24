@@ -12,17 +12,37 @@ prep-2 keep rules, and the review keys stay interactive: the child
 process inherits stdin and stdout, so its prompts reach the person.
 The pilot never answers a step's question itself.
 
-After the survey-wide steps, the sections run one at a time, in the
-review loop's section order: the candidates, then every variable the
-candidates file names, then the Stata fidelity run, then the
-benchmark sweep, then that section's review. Only then the next
-section starts.
+After the survey-wide steps, the section work runs in the review
+loop's section order, in three parts:
+
+1. The candidates of every section run first. A section whose
+   candidates file exists is skipped.
+2. The critical gate comes next. Variable coding refuses until the
+   candidates assessed both weight (SUR) and lstatus (LAB), so the
+   gate stands between the candidates and the first variable. When
+   the gate file is not clear, the pilot runs the interactive gate
+   step. The pilot stops when the gate stays unclear after the step.
+3. Then the sections run one at a time: every variable the
+   candidates file names, the Stata fidelity run, the benchmark
+   sweep, and that section's review.
+
+After a section review the pilot reads the cards again. review.py
+exits 0 also when the person stops in the middle of a section. So a
+card that still waits for review stops the pilot cleanly, before the
+next section's paid work. After a finished review the section stop
+asks one question: continue to the next section, yes or no. A no
+stops cleanly, and the same command resumes. The last section prints
+the end summary. A headless run has no review, so it asks nothing.
 
 The failure rule: a step that exits nonzero stops the pilot. The
 stop names the step and prints the same command for a by-hand retry,
 and the next pilot run resumes there. A variable step gets one
 rerun. A second failure moves on, and the section summary reports it
-by exception: "N of M variables carded, K failed".
+by exception: "N of M variables carded, K failed". The pilot cannot
+read the error text of a child. So when two variables in a row both
+fail their rerun, the pilot stops and names the likely cause: the
+connection to the gateway. The row runs across the sections, and any
+zero exit of a section step ends it.
 
 The pilot imports no model adapter and fetches nothing. It only
 launches the proven CLIs and reads the files they write. Everything
@@ -44,6 +64,7 @@ if str(HERE) not in sys.path:
 
 import harmonize  # noqa: E402
 import revisions  # noqa: E402
+import section_state  # noqa: E402
 
 ROOT = harmonize.ROOT
 
@@ -74,6 +95,32 @@ BILLABLE_NOUNS = {"encode questionnaires": "the encoder",
 # The review states that still wait for the person, as review.py
 # defines them, plus the skipped state the review re-offers.
 _WAITING_STATES = {"pending", "pending_review", "skipped"}
+
+# The review states of a card the person has not reached yet, as
+# review.py defines them. A skipped card was seen, so a finished
+# section review can leave skipped cards.
+_UNREVIEWED_STATES = {"pending", "pending_review"}
+
+# The critical gate states that let variable coding start, as
+# section_state defines them. "resolved" means that a person recorded
+# a decision for each missing critical variable.
+GATE_OPEN_STATES = {"clear", "resolved"}
+
+# The plain words for a gate that is not open. The pilot shows the
+# state name only, never the evidence text of the gate.
+_GATE_WORDS = {"absent": "no gate file yet",
+               "unreadable": "the gate file could not be read",
+               "needs_confirmation": "a missing variable needs a "
+                                     "person's decision"}
+
+SECTION_STOP_PROMPT = ("{section} is done: {approved} approved, "
+                       "{skipped} skipped. Continue to {following}? "
+                       "yes or no: ")
+
+OUTAGE_SENTENCE = ("two variables in a row failed twice. This often "
+                   "means the connection to the gateway is down. "
+                   "Check the internet, then run the same command to "
+                   "resume.")
 
 
 def _default_spawn(command: str) -> int:
@@ -133,7 +180,9 @@ def plan_lines(steps: list[dict], survey_name: str) -> list[str]:
         else:
             word = "free"
         lines.append(f"  {n}. {step['name']} ({word})")
-    lines.append("sections run one at a time: candidates, every "
+    lines.append("the candidates of every section run first, then "
+                 "the critical gate for weight and lstatus.")
+    lines.append("then the sections run one at a time: every "
                  "variable, Stata fidelity, then the review.")
     lines.append(TOKEN_SCALE_SENTENCE)
     return lines
@@ -209,34 +258,195 @@ def _targets(candidates: Path) -> list[str]:
     return sorted(entries)
 
 
-def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
-                 cards_dir: Path, say: Callable, spawn: Callable,
-                 sweep: Callable, headless: bool = False,
-                 consent_recorded: bool = False) -> None:
-    """One section, start to review. Raises _Halt on a stop."""
-    candidates = work / f"candidates-{code.casefold()}.json"
+def _section_work_left(schema: Path, found: dict) -> bool:
+    """Whether a section still waits for the pilot.
 
-    # 1. the candidates.
-    if not candidates.is_file():
-        if headless and not consent_recorded:
-            raise _billable_stop("section candidates")
-        command = harmonize._command(
-            harmonize.SECTION_MODULE, survey, "candidates",
-            "--section", code, "--gld-schema", schema) + " --run"
-        say(f"section {code}: candidates")
-        held = spawn(command)
-        if held != 0:
-            raise _failure(f"section {code} candidates", command, held)
+    The chain status counts variable coding as done once any card
+    exists. After a no at the section stop, the next section has no
+    cards yet, but the chain status can say complete. So the pilot
+    also checks each section: its candidates file, a card for each
+    target, the Stata stamp, and the review.
+    """
+    work = Path(found["cards_dir"]).parent
+    cards = {str(card.get("variable")): card
+             for card in found.get("cards") or []}
+    for code in section_order(schema):
+        candidates = work / f"candidates-{code.casefold()}.json"
         if not candidates.is_file():
-            raise _no_progress(f"section {code} candidates", command)
+            return True
+        try:
+            targets = _targets(candidates)
+        except _Halt:
+            return True
+        for variable in targets:
+            card = cards.get(variable)
+            if (card is None
+                    or "stata_agrees" not in (card.get("numbers") or {})
+                    or _card_state(card) in _WAITING_STATES):
+                return True
+    return False
 
+
+def _section_word(code: str) -> str:
+    """The section name a person reads, for a schema section code."""
+    return SECTION_NAMES.get(code.upper(), code)
+
+
+def _run_candidates(code: str, *, survey: Path, schema: Path,
+                    work: Path, say: Callable, spawn: Callable,
+                    headless: bool = False,
+                    consent_recorded: bool = False) -> None:
+    """The candidates of one section, when its file does not exist."""
+    candidates = work / f"candidates-{code.casefold()}.json"
+    if candidates.is_file():
+        return
+    if headless and not consent_recorded:
+        raise _billable_stop("section candidates")
+    command = harmonize._command(
+        harmonize.SECTION_MODULE, survey, "candidates",
+        "--section", code, "--gld-schema", schema) + " --run"
+    say(f"section {code}: candidates")
+    held = spawn(command)
+    if held != 0:
+        raise _failure(f"section {code} candidates", command, held)
+    if not candidates.is_file():
+        raise _no_progress(f"section {code} candidates", command)
+
+
+def _gate_state(survey: Path) -> str:
+    """The state of the critical gate, as section_state reads it.
+
+    The answer is a state name only: clear, resolved,
+    needs_confirmation, absent, or unreadable.
+    """
+    try:
+        gate = section_state.load_critical_gate(survey, required=False)
+    except Exception:  # noqa: BLE001 - an unreadable gate is not open
+        return "unreadable"
+    if gate is None:
+        return "absent"
+    return str(gate.get("state") or "unreadable")
+
+
+def _critical_gate(survey: Path, schema: Path, say: Callable,
+                   spawn: Callable, *, headless: bool = False) -> None:
+    """The gate between the candidates and the first variable.
+
+    variable_agent.py refuses every variable until weight and lstatus
+    were both assessed and the gate is clear or resolved. The gate
+    step is interactive: it asks the person about a missing variable.
+    So it runs with no consent flag, and its prompts reach the person.
+    """
+    state = _gate_state(survey)
+    if state in GATE_OPEN_STATES:
+        return
+    command = harmonize._command(harmonize.SECTION_MODULE, survey,
+                                 "critical", "--gld-schema", schema)
+    word = _GATE_WORDS.get(state, state)
+    if headless:
+        # The gate step can ask a question, and its screen shows the
+        # evidence text of the candidates. A headless run has no
+        # keyboard and keeps its console, so the gate waits for the
+        # laptop.
+        raise _CleanStop([
+            f"the critical gate for weight and lstatus is not clear "
+            f"({word}). It needs a person, so the run stops before "
+            "variable coding.",
+            "run the gate on the laptop:",
+            "  " + command])
+    say(f"step: the critical gate for weight and lstatus ({word})")
+    held = spawn(command)
+    if _gate_state(survey) in GATE_OPEN_STATES:
+        return
+    raise _Halt([
+        "the critical gate for weight and lstatus is still not clear "
+        f"after the gate step (exit {held}). Variable coding cannot "
+        "start. The pilot stops here.",
+        "run the gate step by hand and read its screen:",
+        "  " + command,
+        "the next pilot run resumes at this step."])
+
+
+class _FailedRow:
+    """The variables in a row that failed their rerun.
+
+    Four nonzero exits in a row across two variables often mean that
+    the gateway cannot be reached. One row runs across the sections.
+    A section can end with no cards, or with every card stamped and
+    reviewed, and then no step runs before the next section's first
+    variable. Every section step spawns through ``spawn``, so any zero
+    exit (a variable, the fidelity run, or the review) ends the row.
+    """
+
+    def __init__(self, spawn: Callable) -> None:
+        self._spawn = spawn
+        self.count = 0
+
+    def spawn(self, command: str) -> int:
+        held = self._spawn(command)
+        if held == 0:
+            self.count = 0
+        return held
+
+
+def _section_stop(label: str, targets: list[str], cards_dir: Path, *,
+                  following: str | None, ask: Callable,
+                  say: Callable) -> None:
+    """The check and the one question after a section review.
+
+    review.py exits 0 also when the person stops in the middle of a
+    section. So the pilot reads the cards again. A card the person
+    has not reached stops the run cleanly. A finished review asks
+    whether to continue to the next section. Raises _CleanStop on a
+    stop.
+    """
+    cards = _current_cards(cards_dir)
+    held = [card for name, card in cards.items()
+            if name in targets or str(card.get("section") or "") == label]
+    if any(_card_state(card) in _UNREVIEWED_STATES for card in held):
+        raise _CleanStop([f"the review of {label} is not finished; "
+                          "run the same command to continue."])
+    approved = sum(1 for card in held if _card_state(card) == "approved")
+    skipped = sum(1 for card in held if _card_state(card) == "skipped")
+    name = label[:1].upper() + label[1:]
+    if following is None:
+        say(f"{name} is done: {approved} approved, {skipped} skipped.")
+        return
+    try:
+        answer = str(ask(SECTION_STOP_PROMPT.format(
+            section=name, approved=approved, skipped=skipped,
+            following=following)) or "")
+    except EOFError:
+        answer = ""
+    if answer.strip().casefold() not in ("yes", "y"):
+        raise _CleanStop([f"the run stops before {following}. Run the "
+                          "same command to continue."])
+
+
+def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
+                 cards_dir: Path, say: Callable, row: _FailedRow,
+                 sweep: Callable, ask: Callable,
+                 following: str | None = None, headless: bool = False,
+                 consent_recorded: bool = False) -> None:
+    """One section after its candidates: the variables to the review.
+
+    ``row`` spawns each step and counts the variables in a row that
+    failed their rerun, across the sections. ``following`` names the
+    next section in the order, or None for the last section. Raises
+    _Halt on a stop.
+    """
+    spawn = row.spawn
+    candidates = work / f"candidates-{code.casefold()}.json"
     targets = _targets(candidates)
     if not targets:
         say(f"section {code}: the candidates file names no "
             "variables; nothing to code.")
         return
 
-    # 2. every variable of the section, one rerun each.
+    # 1. every variable of the section, one rerun each. Two variables
+    # in a row that fail their rerun stop the run, also when the two
+    # are in two sections: four failed exits in a row often mean that
+    # the gateway cannot be reached.
     failed: list[str] = []
     for variable in targets:
         if variable in _current_cards(cards_dir):
@@ -253,10 +463,14 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
             say(f"section {code}: {variable} failed (exit {held}); "
                 "one rerun.")
             held = spawn(command)
-        if held != 0:
-            say(f"section {code}: {variable} failed twice; the run "
-                "moves on.")
-            failed.append(variable)
+        if held == 0:
+            continue
+        row.count += 1
+        failed.append(variable)
+        if row.count >= 2:
+            raise _Halt([OUTAGE_SENTENCE])
+        say(f"section {code}: {variable} failed twice; the run "
+            "moves on.")
 
     cards = _current_cards(cards_dir)
     section_cards = [cards[v] for v in targets if v in cards]
@@ -270,7 +484,7 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
         return
     label = str(section_cards[0].get("section") or code)
 
-    # 3. the Stata fidelity run, when a card lacks its stamp.
+    # 2. the Stata fidelity run, when a card lacks its stamp.
     unstamped = [c for c in section_cards
                  if "stata_agrees" not in (c.get("numbers") or {})]
     if unstamped:
@@ -283,7 +497,7 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
             raise _failure(f"section {code} Stata fidelity", command,
                            held)
 
-    # 4. the benchmark sweep, so the cards are complete before the
+    # 3. the benchmark sweep, so the cards are complete before the
     # review. A sweep problem prints one warning and never blocks.
     try:
         report = sweep(survey, schema, label, cards_dir) or {}
@@ -297,7 +511,7 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
     except Exception as exc:  # noqa: BLE001 - the run continues
         say(f"warning: the benchmark sweep failed: {exc}")
 
-    # 5. the per-section review, interactive, with no consent flag.
+    # 4. the per-section review, interactive, with no consent flag.
     waiting = [c for c in section_cards
                if _card_state(c) in _WAITING_STATES]
     if not waiting:
@@ -315,6 +529,10 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
     if held != 0:
         raise _failure(f"section {code} review", command, held)
 
+    # 5. the section stop.
+    _section_stop(label, targets, cards_dir, following=following,
+                  ask=ask, say=say)
+
 
 # ---------------------------------------------------------------------------
 # the pilot
@@ -329,7 +547,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         consent_recorded: bool = False) -> int:
     """Drive the chain of one survey to completion behind one yes.
 
-    ``ask`` reads the one consent line, ``say`` prints one sentence,
+    ``ask`` reads one typed line: the consent, the choice per
+    questionnaire, and the section stop. ``say`` prints one sentence,
     ``spawn`` runs one printed command and returns its exit code, and
     ``sweep`` runs the benchmark sweep. The tests inject all four.
     The return value is the exit code.
@@ -357,7 +576,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
 
     found = harmonize.discover(survey)
     steps = harmonize.chain_status(found, survey_argument=str(survey))
-    if harmonize.next_step(steps) is None:
+    if harmonize.next_step(steps) is None \
+            and not _section_work_left(schema, found):
         say("the chain is complete; there is nothing to run.")
         return 0
 
@@ -383,7 +603,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         found = _run_global(survey, say, spawn, headless=headless,
                             consent_recorded=consent_recorded, ask=ask)
         _run_sections(survey, schema, found, say, spawn, sweep,
-                      headless=headless,
+                      ask=ask, headless=headless,
                       consent_recorded=consent_recorded)
     except _CleanStop as stop:
         for line in stop.lines:
@@ -397,7 +617,10 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     found = harmonize.discover(survey)
     steps = harmonize.chain_status(found, survey_argument=str(survey))
     held = harmonize.next_step(steps)
-    if held is None:
+    if held is None and _section_work_left(schema, found):
+        say("the run ended with section work still pending. Run the "
+            "same command to continue.")
+    elif held is None:
         say("the chain is complete.")
     else:
         say(f"the run ended with the step {held['name']} still "
@@ -537,8 +760,11 @@ def _offer_benchmark_fetch(survey: Path, found: dict, say: Callable,
 
 def _run_sections(survey: Path, schema: Path, found: dict,
                   say: Callable, spawn: Callable,
-                  sweep: Callable, *, headless: bool = False,
+                  sweep: Callable, *, ask: Callable,
+                  headless: bool = False,
                   consent_recorded: bool = False) -> None:
+    """The section work in three parts: the candidates of every
+    section, the critical gate, then each section to its review."""
     cards_dir = Path(found["cards_dir"])
     work = cards_dir.parent
     codes = section_order(schema)
@@ -546,7 +772,18 @@ def _run_sections(survey: Path, schema: Path, found: dict,
         raise _Halt([f"the GLD schema folder {schema} has no section "
                      "folders with VAR pages. The pilot stops here."])
     for code in codes:
+        _run_candidates(code, survey=survey, schema=schema, work=work,
+                        say=say, spawn=spawn, headless=headless,
+                        consent_recorded=consent_recorded)
+    _critical_gate(survey, schema, say, spawn, headless=headless)
+    # One row of failed variables for all the sections, so the outage
+    # stop also sees two failures in two sections.
+    row = _FailedRow(spawn)
+    for position, code in enumerate(codes):
+        following = (_section_word(codes[position + 1])
+                     if position + 1 < len(codes) else None)
         _run_section(code, survey=survey, schema=schema, work=work,
-                     cards_dir=cards_dir, say=say, spawn=spawn,
-                     sweep=sweep, headless=headless,
+                     cards_dir=cards_dir, say=say, row=row,
+                     sweep=sweep, ask=ask, following=following,
+                     headless=headless,
                      consent_recorded=consent_recorded)
