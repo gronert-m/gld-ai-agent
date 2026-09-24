@@ -47,7 +47,7 @@ next run resumes at that step. A failed variable is rerun once. A
 second failure is reported at the end of the section, for example
 "1 of 2 variables carded, 1 failed (marital)".
 
-(hash: pending)
+(hash: 1da7930)
 
 ---
 
