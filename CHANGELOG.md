@@ -17,6 +17,40 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: Converted labels stay whole, and a broken one is repaired loudly
+
+What changed: the SPSS conversion now protects every variable label.
+Stata's `import spss` cuts a label at 80 bytes, and when the cut falls
+inside a multi-byte character (a curly apostrophe is 3 bytes) the
+saved file holds broken text that crashes strict readers. Measured on
+GEO 2024: one label in `LFS_ECSTAT_ENG_2024.dta` was cut this way,
+and the old check printed one quiet "names unverified" line and moved
+on. Now the conversion do-file trims every label back to its last
+whole character, re-sets a long label to its first 80 characters, and
+stores the full original sentence as a label note (see GLOSSARY.md)
+on the variable. Nothing is lost.
+
+The check after the conversion also changed. When it finds a file
+whose label bytes are broken, it repairs the file: a small Stata run
+rewrites only the broken labels, the data values are never touched,
+and the report gets a numbered line, "repaired N broken variable
+label(s)", with the variable names. The conversion history records
+the same count and names. If the repair cannot be done, the run now
+fails with a sentence that names the file and the label, instead of
+walking on.
+
+Why: the owner's ruling of 2026-09-24. A label must never be cut
+inside a character, the full original label must be preserved, and a
+broken label must be repaired loudly.
+
+What you will see: converted files always open in strict readers, a
+long label's full text sits in note 1 of the variable, and a repair
+or a failed repair is printed and reported by name.
+
+(hash: pending)
+
+---
+
 ## 2026-09-24: The engine learns the Stata string functions
 
 What changed: the execution engine now runs the Stata string tools.

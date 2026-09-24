@@ -46,6 +46,11 @@ A variable can carry two kinds of description:
   2 = Female. A variable whose codes are text ("M"/"F") cannot carry
   value labels in Stata; it must first be **encoded** (turned into
   numbers with labels).
+- **Label note.** A note attached to a variable that holds its full
+  original label. Stata cuts a variable label at 80 characters, so
+  when a source label is longer, the conversion stores the whole
+  sentence as note 1 of the variable and keeps the first 80
+  characters as the label.
 
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
