@@ -145,6 +145,11 @@ class ScriptedRunner:
         self._advance(shlex.split(command))
         return 0
 
+    def _plant(self, name: str, payload: dict) -> None:
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / name).write_text(json.dumps(payload),
+                                      encoding="utf-8")
+
     def _value(self, tokens: list[str], flag: str) -> str:
         return tokens[tokens.index(flag) + 1]
 
@@ -168,6 +173,16 @@ class ScriptedRunner:
                  "language": "en"}), encoding="utf-8")
             (folder / "manifest.json").write_text("{}",
                                                   encoding="utf-8")
+        elif module == "survey_context.py":
+            self._plant("survey_context.json",
+                        {"survey": self.survey.name, "country": "GEO",
+                         "year": "2024", "datasets": {"D1": "a.dta"}})
+        elif module == "crosswalk_inventory.py":
+            self._plant("crosswalks.json", {"crosswalks": []})
+        elif module == "benchmarks.py":
+            self._plant("benchmarks.json",
+                        {"survey": self.survey.name, "band": 1.5,
+                         "sources": {}})
         elif module == "section_agent.py":
             code = self._value(tokens, "--section")
             self.work.mkdir(parents=True, exist_ok=True)
@@ -256,6 +271,8 @@ class TestEmptySurvey(WithPilot):
         self.assertEqual(self.modules(runner), [
             "run_harmonization_prep.py",
             "question_index.py", "question_index.py",
+            "survey_context.py", "crosswalk_inventory.py",
+            "benchmarks.py",
             "section_agent.py",
             "variable_agent.py", "variable_agent.py",
             "fidelity.py",
@@ -598,3 +615,48 @@ class TestLauncher(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestContextAndFetch(WithPilot):
+    """The free context files and the optional fetch, by the pilot."""
+
+    stage = "encoded"
+
+    def _remove(self, *names: str) -> None:
+        for name in names:
+            path = (self.survey / "Work" / "harmonization" / name)
+            if path.is_file():
+                path.unlink()
+
+    def test_missing_context_runs_the_free_steps_first(self):
+        self._remove("survey_context.json", "crosswalks.json",
+                     "benchmarks.json")
+        code, _, runner = self.pilot()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.modules(runner)[:3],
+                         ["survey_context.py", "crosswalk_inventory.py",
+                          "benchmarks.py"])
+
+    def test_a_present_cache_skips_the_fetch(self):
+        code, _, runner = self.pilot()
+        self.assertEqual(code, 0)
+        self.assertNotIn("benchmarks.py", self.modules(runner))
+
+    def test_a_failed_fetch_warns_and_the_run_continues(self):
+        self._remove("benchmarks.json")
+        runner = ScriptedRunner(self.survey,
+                                fail={"benchmarks.py": [1]})
+        code, lines, runner = self.pilot(runner=runner)
+        self.assertEqual(code, 0)
+        text = "\n".join(lines)
+        self.assertIn("the benchmark fetch failed", text)
+        self.assertIn("section_agent.py",
+                      " ".join(runner.commands))
+
+    def test_a_failed_context_step_halts(self):
+        self._remove("survey_context.json")
+        runner = ScriptedRunner(self.survey,
+                                fail={"survey_context.py": [3]})
+        code, lines, runner = self.pilot(runner=runner)
+        self.assertEqual(code, 1)
+        self.assertIn("failed (exit 3)", "\n".join(lines))
+

@@ -368,7 +368,9 @@ def _run_global(survey: Path, say: Callable, spawn: Callable) -> dict:
                                        survey_argument=str(survey))
         step = harmonize.next_step(steps)
         if step is None or step["name"] not in GLOBAL_STEPS:
-            return found
+            _ensure_context(survey, found, say, spawn)
+            _offer_benchmark_fetch(survey, found, say, spawn)
+            return harmonize.discover(survey)
         if step["command"] is None:
             raise _Halt([f"the step {step['name']} has no command: "
                          f"{step['detail']}. The pilot stops here."])
@@ -383,6 +385,51 @@ def _run_global(survey: Path, say: Callable, spawn: Callable) -> dict:
         held = spawn(command)
         if held != 0:
             raise _failure(step["name"], command, held)
+
+
+def _ensure_context(survey: Path, found: dict, say: Callable,
+                    spawn: Callable) -> None:
+    """The two free context files the section steps need.
+
+    survey_context.json and crosswalks.json come from free, instant
+    CLIs, and the candidates preflight refuses without them. The GEO
+    2024 run proved a person had to run both by hand; the pilot runs
+    them itself. A failure halts, because candidates cannot follow.
+    """
+    work = Path(found["cards_dir"]).parent
+    here = Path(__file__).resolve().parent
+    for name, module in (("survey_context.json", "survey_context.py"),
+                         ("crosswalks.json", "crosswalk_inventory.py")):
+        if (work / name).is_file():
+            continue
+        command = f'python3 "{here / module}" "{survey}"'
+        say(f"step: {module} (free)")
+        held = spawn(command)
+        if held != 0:
+            raise _failure(module, command, held)
+
+
+def _offer_benchmark_fetch(survey: Path, found: dict, say: Callable,
+                           spawn: Callable) -> None:
+    """The optional free web fetch of the benchmark cache.
+
+    It runs once, after the survey-wide steps, when the survey
+    context exists and the cache does not. The step is optional, so
+    a failure warns and the run continues; the sections then sweep
+    with whatever cache exists.
+    """
+    if found.get("benchmarks_fetched"):
+        return
+    context = Path(found["cards_dir"]).parent / "survey_context.json"
+    if not context.is_file():
+        return
+    module = Path(__file__).resolve().parent / "benchmarks.py"
+    command = (f'python3 "{module}" "{survey}" --yes')
+    say("step: fetch benchmarks (free web fetch)")
+    held = spawn(command)
+    if held != 0:
+        say("warning: the benchmark fetch failed; the sections sweep "
+            "with whatever cache exists.")
 
 
 def _run_sections(survey: Path, schema: Path, found: dict,

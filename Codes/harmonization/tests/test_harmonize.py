@@ -144,6 +144,15 @@ def build_survey(root: Path, stage: str) -> Path:
         "type,proposed_filename,original_filename\n"
         + "".join(f"questionnaire,{name},{name}\n" for name in PDF_NAMES),
         encoding="utf-8")
+    harm_dir = survey / "Work" / "harmonization"
+    (harm_dir / "survey_context.json").write_text(json.dumps(
+        {"survey": "GEO_2024_LFS", "country": "GEO", "year": "2024",
+         "datasets": {"D1": "a.dta"}}), encoding="utf-8")
+    (harm_dir / "crosswalks.json").write_text(json.dumps(
+        {"crosswalks": []}), encoding="utf-8")
+    (harm_dir / "benchmarks.json").write_text(json.dumps(
+        {"survey": "GEO_2024_LFS", "band": 1.5, "sources": {}}),
+        encoding="utf-8")
     if stage == "encoded":
         return survey
 
@@ -362,6 +371,12 @@ class TestBenchmarksStayOptional(unittest.TestCase):
                       "cards"):
             with tempfile.TemporaryDirectory() as tmp:
                 survey = build_survey(Path(tmp), stage)
+                # The encoded fixture plants the cache a prior pilot
+                # run would leave; this test wants the unfetched view.
+                cache = (survey / "Work" / "harmonization"
+                         / "benchmarks.json")
+                if cache.is_file():
+                    cache.unlink()
                 found = harmonize.discover(survey)
                 steps = harmonize.chain_status(found, str(survey))
                 bench = [s for s in steps

@@ -1266,3 +1266,61 @@ def card_states(cache_file: Path | str, cards_dir: Path | str,
                 and not _block_stale(card, cache_sha, cards_dir):
             attached += 1
     return {"declared": declared, "attached": attached}
+
+
+def _context_identity(survey_root: Path | str) -> tuple[str, str]:
+    """The country and the year from the saved survey context."""
+    import question_index  # noqa: PLC0415
+
+    path = (question_index.harmonization_folder(survey_root)
+            / "survey_context.json")
+    try:
+        context = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"the survey context {path} is not readable: {exc}. Run "
+            "survey_context.py first; nothing was fetched.") from exc
+    country = str(context.get("country") or "").strip()
+    year = str(context.get("year") or "").strip()
+    if not country or not year:
+        raise ValueError(
+            f"the survey context {path} names no country or year. "
+            "Fill it before the fetch; nothing was fetched.")
+    return country, year
+
+
+def main(argv: list[str] | None = None, *, opener=None,
+         ask=None) -> int:
+    """The fetch CLI: one consented web fetch into the survey's cache.
+
+    The country and the year come from the saved survey context, so
+    the caller passes only the folder. ``--yes`` is the consent of a
+    run with no person; without it the plain question is asked.
+    """
+    import argparse  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey_dir", type=Path,
+                        help="the survey folder whose benchmark cache "
+                             "is fetched")
+    parser.add_argument("--yes", action="store_true",
+                        help="the consent for a run with no person")
+    args = parser.parse_args(argv)
+    try:
+        country, year = _context_identity(args.survey_dir)
+    except ValueError as exc:
+        print(exc)
+        return 1
+    consent = (lambda prompt: "yes") if args.yes else ask
+    result = build_cache(args.survey_dir, country=country, year=year,
+                         opener=opener, ask=consent)
+    status = str(result.get("status"))
+    if status == "written":
+        print(f"benchmarks fetched: {cache_path(args.survey_dir)}")
+        return 0
+    print(f"benchmark fetch {status}; nothing was written.")
+    return 0 if status == "declined" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

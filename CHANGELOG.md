@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: The pilot runs the free context steps and offers the fetch
+
+What changed: the pilot now runs survey_context.py and
+crosswalk_inventory.py itself when their files are missing, because
+the candidates step refuses without them, and the GEO 2024 run
+needed a person to run both by hand. The benchmark fetch gained a
+command line (benchmarks.py with the survey folder; the country and
+the year come from the saved survey context), and the pilot runs it
+once, after the encoders, when no cache exists. The fetch stays
+optional: a failure warns and the run continues.
+
+Why: without these three steps the one-command run stopped where the
+GEO trial needed hand work.
+
+What you will see: typing the one command carries a fresh survey all
+the way to the first section without any by-hand step. (hash:
+pending)
+
 ## 2026-09-24: One command runs the whole chain behind one yes
 
 What changed: `harmonize.py <survey folder>` now starts the

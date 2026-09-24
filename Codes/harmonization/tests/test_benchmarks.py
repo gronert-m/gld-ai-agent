@@ -801,3 +801,63 @@ class TestNumberedCategoryLabels(unittest.TestCase):
             rows, 2024, "Own-account workers"))
         self.assertEqual(4.6, benchmarks._counts_share(
             rows, 2024, "Contributing family workers"))
+
+
+class TestTheFetchCli(unittest.TestCase):
+    """The fetch CLI reads the survey context and honors the consent."""
+
+    def _survey(self, tmp, with_context=True):
+        survey = Path(tmp) / "TST_2026_LFS"
+        harm = (survey / "TST_2026_LFS_V01_M_V01_A_GLD" / "Work"
+                / "harmonization")
+        harm.mkdir(parents=True)
+        (survey / "TST_2026_LFS_V01_M" / "Data").mkdir(parents=True)
+        if with_context:
+            (harm / "survey_context.json").write_text(json.dumps(
+                {"survey": "TST_2026_LFS", "country": "GEO",
+                 "year": "2024"}), encoding="utf-8")
+        return survey
+
+    def test_a_missing_context_refuses_politely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(tmp, with_context=False)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = benchmarks.main([str(survey), "--yes"])
+            self.assertEqual(code, 1)
+            self.assertIn("Run survey_context.py first", out.getvalue())
+
+    def test_a_declined_consent_fetches_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(tmp)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = benchmarks.main([str(survey)],
+                                       ask=lambda prompt: "no")
+            self.assertEqual(code, 0)
+            self.assertIn("declined", out.getvalue())
+            self.assertFalse(benchmarks.cache_path(survey).is_file())
+
+    def test_yes_fetches_through_the_opener_into_the_cache(self):
+        wdi = json.dumps([{"page": 1}, [
+            {"indicator": {"id": "SL.UEM.TOTL.ZS"}, "date": "2024",
+             "value": 11.557}]])
+        csv_head = ('"ref_area.label","source.label","indicator.label",'
+                    '"sex.label","classif1.label","time","obs_value",'
+                    '"obs_status.label","note_classif.label",'
+                    '"note_indicator.label","note_source.label"\n')
+
+        def opener(url):
+            return wdi if "worldbank" in url else csv_head
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(tmp)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = benchmarks.main([str(survey), "--yes"],
+                                       opener=opener)
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            self.assertIn("benchmarks fetched", text)
+            path = benchmarks.cache_path(survey)
+            self.assertTrue(path.is_file())
+            cache = benchmarks.read_cache(path)
+            self.assertEqual(
+                11.557,
+                cache["sources"]["wdi"]["values"]["SL.UEM.TOTL.ZS"])
