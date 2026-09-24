@@ -32,8 +32,7 @@ Why: without these three steps the one-command run stopped where the
 GEO trial needed hand work.
 
 What you will see: typing the one command carries a fresh survey all
-the way to the first section without any by-hand step. (hash:
-pending)
+the way to the first section without any by-hand step. (hash: ca813e5)
 
 ## 2026-09-24: One command runs the whole chain behind one yes
 
