@@ -1,0 +1,13 @@
+{
+  "id": "20260924-171140-setup-shortcuts",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-09-24T17:12:11.974194+00:00",
+  "updated_at": "2026-09-24T17:12:11.992018+00:00",
+  "state": "failed",
+  "watcher_pid": 23020,
+  "push_logs": true,
+  "exit_code": null,
+  "refused": "no folder at - on this machine",
+  "finished_at": "2026-09-24T17:12:11.992018+00:00"
+}
