@@ -3,8 +3,8 @@
 Section 5.1 of the design note names the six blocks of the prompt,
 stable blocks first for the cache, the schemas last:
 
-1. SYSTEM: the role, the rules, the tools and their caps. One module
-   constant, identical for every variable agent.
+1. SYSTEM: the role, the rules and the tools. One module constant,
+   identical for every variable agent.
 2. GLD KNOWLEDGE: the variable's page from the GLD Schema folder,
    front matter plus the sections, passed through, not parsed.
 3. SURVEY CONTEXT: the survey_context.json that survey_context.py
@@ -80,9 +80,9 @@ The rules:
 The callable tools are submit_classification(facts), try_block(stata_block),
 crosstab(a, b, stata_block?), read_question(id), read_page(page),
 search_variables(query), read_manual(query), and submit_coding(answer).
-The tool schemas define their exact arguments. Questionnaire retrieval is
-capped at 3 calls; coding trials, comparisons and searches have their own
-reported caps. Every pull lands in the log.
+The tool schemas define their exact arguments. The tools have no call
+cap. The same call a second time returns the earlier answer, and the same
+call a third time ends the session. Every pull lands in the log.
 
 Execute against the approved assembled dataset. Candidate dataset/variable
 identities describe provenance; execution_variable gives the exact column

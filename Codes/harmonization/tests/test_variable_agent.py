@@ -25,6 +25,7 @@ sys.path.insert(0, str(CODES / "readiness"))
 
 import brief as brief_mod  # noqa: E402
 import key_tools  # noqa: E402
+import repeat_guard  # noqa: E402
 import short_paths  # noqa: E402
 import varagent_fakes as fakes  # noqa: E402
 import varagent_fixtures as fx  # noqa: E402
@@ -167,22 +168,167 @@ class TestSubsetRefusal(AgentCase):
                             for entry in attempts))
 
 
-class TestBudgets(AgentCase):
-    def test_a_looping_fake_runs_out_and_the_card_says_which_budget(self):
-        result, fake, session = self.run_one("wage", fakes.LoopsForever)
-        self.assertEqual(result["status"], "agent_failed")
-        self.assertEqual(result["reason"],
-                         f"the tool calls per turn budget of {va.MAX_TOOL_CALLS_PER_TURN} "
-                         "is spent")
-        self.assertEqual(result["card"]["reason"], result["reason"])
+class TestNoBudget(AgentCase):
+    """The owner's rule (2026-09-23): a session has no budget. A count
+    cap that normal work reaches is a budget, so normal slow work must
+    finish, and only a stuck agent ends early."""
 
-    def test_the_try_block_cap_answers_without_running(self):
+    def test_ten_blocks_over_eight_turns_then_submit_succeeds(self):
+        result, fake, session = self.run_one("wage", fakes.TriesTenBlocks)
+        self.assertEqual(result["status"], "pending_review", result)
+        self.assertEqual(len(fake.turns), 8)
+        spend = result["card"]["provenance"]["spend"]
+        self.assertEqual(spend["turns"], 8)
+        self.assertEqual(spend["tool_counts"]["try_block"], 10)
+        self.assertEqual(spend["repeated_calls"], 0)
+        ran = [entry for entry in session.attempts
+               if entry["tool"] == "try_block"
+               and entry["outcome"].startswith("ran:")]
+        self.assertEqual(len(ran), 10)
+        for answer in fake.answers:
+            self.assertNotIn("budget", answer)
+            self.assertNotIn("is spent", answer)
+
+    def test_the_runner_is_configured_only_to_stop_when_finished(self):
+        result, fake, session = self.run_one("wage", fakes.RecordsLimits)
+        self.assertEqual(result["status"], "pending_review")
+        self.assertEqual(fake.configured, {"should_stop": session.finished})
+        self.assertTrue(fake.configured["should_stop"]())
+
+    def test_the_tool_schemas_promise_no_call_cap(self):
+        for tool in va.TOOL_SCHEMAS:
+            text = tool["description"]
+            self.assertNotRegex(text, r"(?i)\bcap\b|at most \d+ (calls|tries)"
+                                      r"|budget")
+        search = next(tool for tool in va.TOOL_SCHEMAS
+                      if tool["name"] == "search_variables")
+        # The result-size shape stays: it limits one answer, not calls.
+        self.assertIn(f"At most {va.MAX_SEARCH_RESULTS} rows per call",
+                      search["description"])
+
+    def test_the_system_text_promises_no_call_cap(self):
+        self.assertNotRegex(brief_mod.SYSTEM_TEXT,
+                            r"(?i)capped|reported caps|budget")
+        self.assertIn("no call\ncap", brief_mod.SYSTEM_TEXT)
+
+    def test_the_consent_has_no_budget_line_and_says_so(self):
+        lines = va.consent_lines("wage", "SURVEY_X")
+        text = "\n".join(lines)
+        self.assertNotIn("Budget: at most", text)
+        self.assertIn("The session has no request, turn or time budget. "
+                      "It runs until the model submits or fails.", text)
+
+
+class TestRepeatGuard(AgentCase):
+    """The repeat guard in both directions: a repeat answers from the
+    kept answer, the third identical call ends the session, and
+    different calls never count against each other."""
+
+    def session(self, variable: str = "wage"):
+        brief = brief_mod.build_brief(variable, self.paths)
+        return va.VariableSession(brief, self.reader,
+                                  question_index=fx.QUESTION_INDEX)
+
+    def test_a_repeat_answers_from_the_kept_answer_and_runs_nothing(self):
+        session = self.session()
+        first = session.dispatch("read_question", {"id": "B5_q5"})
+        second = session.dispatch("read_question", {"id": "B5_q5"})
+        self.assertEqual(second,
+                         repeat_guard.REPEAT_SENTENCE + " " + first)
+        self.assertEqual(session.tool_counts["read_question"], 1)
+        self.assertEqual(session.spend()["repeated_calls"], 1)
+        self.assertFalse(session.finished())
+
+    def test_the_third_identical_call_ends_the_session_with_the_reason(self):
         result, fake, session = self.run_one("wage", fakes.LoopsForever)
-        note = f"the try_block budget of {va.MAX_TRY_BLOCKS} is spent."
-        self.assertIn(note, fake.answers)
+        reason = "the agent repeated the same call three times: try_block"
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertEqual(result["reason"], reason)
+        self.assertEqual(result["card"]["reason"], reason)
+        # The engine ran the block once. The second call came from the
+        # kept answer, and the third ended the session.
         ran = [entry for entry in session.attempts
                if entry["outcome"].startswith("ran:")]
-        self.assertEqual(len(ran), va.MAX_TRY_BLOCKS)
+        self.assertEqual(len(ran), 1)
+        self.assertTrue(fake.answers[2].startswith(
+            repeat_guard.REPEAT_SENTENCE))
+        self.assertEqual(fake.answers[3], reason)
+        self.assertTrue(fake.answers[4].startswith("the session has ended"))
+
+    def test_different_calls_never_trip_the_guard(self):
+        session = self.session()
+        for number in range(20):
+            session.dispatch("read_question", {"id": f"Q{number}"})
+            session.dispatch("search_variables",
+                             {"words": [f"word{number}"]})
+        # Two calls of each of two ids, interleaved, stay under three.
+        for _ in range(2):
+            session.dispatch("read_manual", {"section": "A"})
+            session.dispatch("read_manual", {"section": "B"})
+        self.assertFalse(session.finished())
+        self.assertEqual(session.failed_reason, "")
+        self.assertEqual(session.tool_counts["read_question"], 20)
+        self.assertEqual(session.tool_counts["search_variables"], 20)
+
+    def test_the_same_arguments_against_a_changed_frame_are_new_calls(self):
+        session = self.session("empstat")
+        before = session.dispatch("try_block",
+                                  {"stata_block": fakes.EMPSTAT_BLOCK})
+        self.assertIn("classify first", before)
+        session.dispatch("submit_classification",
+                         {"classification": fakes.empstat_facts()})
+        # After the classification the same block is a new call: it runs.
+        ran = json.loads(session.dispatch(
+            "try_block", {"stata_block": fakes.EMPSTAT_BLOCK}))
+        self.assertIn("empstat", ran["columns_created"])
+        pair = {"a": "emp_nso", "b": "empstat"}
+        on_rebuild = session.dispatch("crosstab", pair)
+        other = "gen empstat = 1\n"
+        session.dispatch("try_block", {"stata_block": other})
+        on_other = session.dispatch("crosstab", pair)
+        # A changed frame makes a new measurement, never a kept answer.
+        self.assertFalse(on_other.startswith(repeat_guard.REPEAT_SENTENCE))
+        self.assertNotEqual(json.loads(on_other)["agreement_share"],
+                            json.loads(on_rebuild)["agreement_share"])
+        # A repeated block answers from the kept answer and restores the
+        # frame that block makes, exactly as a new run would.
+        again = session.dispatch("try_block",
+                                 {"stata_block": fakes.EMPSTAT_BLOCK})
+        self.assertTrue(again.startswith(repeat_guard.REPEAT_SENTENCE))
+        self.assertEqual(session.crosstab("emp_nso", "empstat"), on_rebuild)
+        self.assertTrue(any(entry["outcome"].startswith("repeated:")
+                            for entry in session.attempts))
+        self.assertFalse(session.finished())
+
+    def test_an_identical_refused_submission_reruns_then_ends_on_the_third(self):
+        session = self.session()
+        answer = {"answer": fakes.wage_answer()}
+        first = session.dispatch("submit_coding", answer)
+        second = session.dispatch("submit_coding", answer)
+        self.assertIn("classify first", first)
+        # A submit tool never answers from a kept answer.
+        self.assertEqual(second, first)
+        self.assertFalse(second.startswith(repeat_guard.REPEAT_SENTENCE))
+        self.assertFalse(session.finished())
+        third = session.dispatch("submit_coding", answer)
+        reason = "the agent repeated the same call three times: submit_coding"
+        self.assertEqual(third, reason)
+        self.assertEqual(session.failed_reason, reason)
+
+    def test_an_accepted_submission_is_not_a_repeat(self):
+        result, fake, session = self.run_one("wage", fakes.WrongQuote,
+                                             fix=True)
+        self.assertEqual(result["status"], "pending_review")
+        self.assertEqual(result["card"]["provenance"]["spend"]
+                         ["repeated_calls"], 0)
+
+
+class TestSessionEnds(AgentCase):
+    def test_the_idle_turn_guard_still_ends_a_silent_session(self):
+        result, fake, session = self.run_one("wage", fakes.Silent)
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertEqual(result["reason"], "the agent stopped calling tools")
+        self.assertEqual(len(fake.turns), va.MAX_IDLE_TURNS)
 
     def test_a_model_failure_saves_the_measured_reason(self):
         result, fake, session = self.run_one("wage", fakes.Boom)

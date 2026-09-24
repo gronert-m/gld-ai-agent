@@ -43,6 +43,7 @@ import enumeration  # noqa: E402
 import execution_context  # noqa: E402
 import fidelity  # noqa: E402
 import question_index as question_index_mod  # noqa: E402
+import repeat_guard  # noqa: E402
 import revisions  # noqa: E402
 import workbook_metadata  # noqa: E402
 
@@ -56,14 +57,13 @@ AUDIT_PROMPT_PATH = HERE / "prompts" / "section_audit.md"
 
 # The owner removed the session budgets (2026-09-23): no request cap,
 # no turn cap, no time cap, no batch split and no opening-size cap. A
-# candidate or audit session runs until the model submits or fails.
-# The per-turn and per-tool caps below are stuck-agent guards, not
-# session budgets.
-MAX_TOOL_CALLS_PER_TURN = 8
+# count cap that normal work reaches is also a budget, so the sessions
+# keep no per-turn, per-session or per-tool call cap. A candidate or
+# audit session runs until the model submits or fails. Two rules end a
+# stuck session: two turns in a row with no tool call, and the repeat
+# guard (repeat_guard.py), which ends a session on the third identical
+# call.
 MAX_IDLE_TURNS = 2
-MAX_PAGE_PULLS = 6
-MAX_MANUAL_PULLS = 8
-MAX_AUDIT_TOOL_CALLS = 24
 
 _STATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 _SECTION = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
@@ -662,12 +662,13 @@ class CandidateSession:
         self.batch_index = 0
         self.entries: dict[str, dict] = {}
         self.failed_reason = ""
+        # Measurements, never caps: the tools always answer.
         self.page_pulls = 0
         self.manual_pulls = 0
         self.turns = 0
         self.tool_calls = 0
-        self.tool_calls_turn = 0
         self.turn_submitted = False
+        self.repeats = repeat_guard.RepeatGuard({"submit_candidate_batch"})
         self.started = clock()
         self._clock = clock
 
@@ -678,7 +679,6 @@ class CandidateSession:
         return bool(self.failed_reason) or self.batch_index >= len(self.batches)
 
     def begin_turn(self) -> None:
-        self.tool_calls_turn = 0
         self.turn_submitted = False
 
     def end_turn(self) -> None:
@@ -728,14 +728,10 @@ class CandidateSession:
                            "instruction": "stop this turn"})
 
     def read_page(self, page: Any):
-        if self.page_pulls >= MAX_PAGE_PULLS:
-            return f"the read_page cap of {MAX_PAGE_PULLS} is spent"
         self.page_pulls += 1
         return _session_page_result(self.question_index, page)
 
     def read_gld_variable(self, variable: Any) -> str:
-        if self.manual_pulls >= MAX_MANUAL_PULLS:
-            return f"the read_gld_variable cap of {MAX_MANUAL_PULLS} is spent"
         self.manual_pulls += 1
         variable = str(variable or "")
         found = [target for target in self.targets
@@ -744,17 +740,8 @@ class CandidateSession:
             return f"no target GLD page named {variable!r} is in this section"
         return found[0]["text"]
 
-    def dispatch(self, name: str, args: dict):
-        if self.failed_reason:
-            return "the session has ended: " + self.failed_reason
-        self.tool_calls += 1
-        self.tool_calls_turn += 1
-        if self.tool_calls_turn > MAX_TOOL_CALLS_PER_TURN:
-            self.failed_reason = ("the tool calls per turn budget of "
-                                  f"{MAX_TOOL_CALLS_PER_TURN} is spent")
-            return self.failed_reason
+    def _run_tool(self, name: str, args: dict):
         try:
-            args = args or {}
             if name == "submit_candidate_batch":
                 return self.submit(args.get("answer", args))
             if name == "read_page":
@@ -764,6 +751,26 @@ class CandidateSession:
             return f"unknown tool: {name}"
         except Exception as exc:  # model gets a measured refusal
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
+
+    def dispatch(self, name: str, args: dict):
+        """Answer one tool call. No count cap applies; the repeat guard
+        answers a repeated call from its kept answer and ends the
+        session on the third identical call."""
+        if self.failed_reason:
+            return "the session has ended: " + self.failed_reason
+        self.tool_calls += 1
+        args = args or {}
+        seen = self.repeats.check(name, args)
+        if seen.stop:
+            self.failed_reason = seen.stop
+            return seen.stop
+        if seen.cached is not None:
+            return seen.cached
+        accepted_before = self.batch_index
+        answer = self._run_tool(name, args)
+        self.repeats.remember(seen, answer,
+                              refused=self.batch_index == accepted_before)
+        return answer
 
     def result(self) -> dict[str, Any]:
         expected = [target["variable"] for target in self.targets]
@@ -776,6 +783,7 @@ class CandidateSession:
         return {"turns": self.turns, "tool_calls": self.tool_calls,
                 "page_pulls": self.page_pulls,
                 "manual_pulls": self.manual_pulls,
+                "repeated_calls": self.repeats.repeats,
                 "seconds": round(self.elapsed(), 2)}
 
 
@@ -805,14 +813,11 @@ CANDIDATE_TOOLS = [
      "description": (
          "Attach one original questionnaire page when the encoded entry needs "
          "visual checking; with several encoded questionnaires, name the "
-         'document as "<document>:<page>"; at most '
-         f"{MAX_PAGE_PULLS} page calls per session."),
+         'document as "<document>:<page>".'),
      "input_schema": {"type": "object", "properties": {
          "page": {"type": ["integer", "string"], "description": "a page number, or \"<document>:<page>\" when several questionnaires are encoded"}}, "required": ["page"]}},
     {"name": "read_gld_variable",
-     "description": (
-         "Read one target's complete GLD schema page again; at most "
-         f"{MAX_MANUAL_PULLS} manual calls per session."),
+     "description": "Read one target's complete GLD schema page again.",
      "input_schema": {"type": "object", "properties": {
          "variable": {"type": "string"}}, "required": ["variable"]}},
 ]
@@ -842,10 +847,11 @@ def run_candidate_agent(session: CandidateSession, runner: Any
                         ) -> dict[str, Any]:
     """Drive the session until the model submits or fails.
 
-    The session has no request, turn or time budget (the owner's
-    decision, 2026-09-23). The runner still disables hidden SDK
+    The session has no request, turn, time or tool-call budget (the
+    owner's decision, 2026-09-23). The runner still disables hidden SDK
     retries, and ``should_stop`` stops further requests once the
-    session is finished.
+    session is finished. Two idle turns or the repeat guard end a stuck
+    session.
     """
     base = _requests_of(runner)
     if hasattr(runner, "configure_limits"):
@@ -858,8 +864,8 @@ def run_candidate_agent(session: CandidateSession, runner: Any
         try:
             runner.run_turn(session.opening(first))
         except Exception as exc:
-            session.failed_reason = (str(exc) if type(exc).__name__ == "BudgetExceeded"
-                                     else f"the model call failed: {type(exc).__name__}: {exc}")
+            session.failed_reason = (
+                f"the model call failed: {type(exc).__name__}: {exc}")
         session.end_turn()
         first = False
         if session.tool_calls == before:
@@ -1534,10 +1540,11 @@ class AuditSession:
         self.receipts: list[dict] = []
         self.answer: dict | None = None
         self.failed_reason = ""
+        # Measurements, never caps: the tools always answer.
         self.tool_calls = 0
-        self.tool_calls_turn = 0
         self.turns = 0
         self.page_pulls = 0
+        self.repeats = repeat_guard.RepeatGuard({"submit_audit"})
         self.started = clock()
         self._clock = clock
 
@@ -1546,9 +1553,6 @@ class AuditSession:
 
     def finished(self) -> bool:
         return self.answer is not None or bool(self.failed_reason)
-
-    def begin_turn(self):
-        self.tool_calls_turn = 0
 
     def end_turn(self):
         self.turns += 1
@@ -1630,8 +1634,6 @@ class AuditSession:
                           else {"not_found": identity}, ensure_ascii=False)
 
     def read_page(self, page: Any):
-        if self.page_pulls >= MAX_PAGE_PULLS:
-            return f"the read_page cap of {MAX_PAGE_PULLS} is spent"
         self.page_pulls += 1
         return _session_page_result(self.question_index, page)
 
@@ -1664,18 +1666,27 @@ class AuditSession:
         return "audit accepted; stop the session"
 
     def dispatch(self, name: str, args: dict):
+        """Answer one tool call. No count cap applies; the repeat guard
+        answers a repeated call from its kept answer and ends the
+        session on the third identical call. The frame and the cards
+        are fixed for the session, so every audit tool answer depends
+        on its arguments only."""
         if self.failed_reason:
             return "the session has ended: " + self.failed_reason
         self.tool_calls += 1
-        self.tool_calls_turn += 1
-        if self.tool_calls > MAX_AUDIT_TOOL_CALLS:
-            self.failed_reason = f"the audit tool-call budget of {MAX_AUDIT_TOOL_CALLS} is spent"
-            return self.failed_reason
-        if self.tool_calls_turn > MAX_TOOL_CALLS_PER_TURN:
-            self.failed_reason = f"the tool calls per turn budget of {MAX_TOOL_CALLS_PER_TURN} is spent"
-            return self.failed_reason
+        args = args or {}
+        seen = self.repeats.check(name, args)
+        if seen.stop:
+            self.failed_reason = seen.stop
+            return seen.stop
+        if seen.cached is not None:
+            return seen.cached
+        answer = self._run_tool(name, args)
+        self.repeats.remember(seen, answer, refused=self.answer is None)
+        return answer
+
+    def _run_tool(self, name: str, args: dict):
         try:
-            args = args or {}
             if name == "variable_stats":
                 return self.variable_stats(args.get("variable"))
             if name == "crosstab":
@@ -1703,32 +1714,25 @@ class AuditSession:
 
 AUDIT_TOOLS = [
     {"name": "variable_stats", "description": (
-         "Return code-measured aggregate statistics for one card output. All "
-         f"audit tools share a {MAX_AUDIT_TOOL_CALLS}-call session cap."),
+         "Return code-measured aggregate statistics for one card output."),
      "input_schema": {"type": "object", "properties": {"variable": {"type": "string"}}, "required": ["variable"]}},
     {"name": "crosstab", "description": (
          "Compare a card output with another card or its grounded source; "
-         "return counts and agreement only. All audit tools share a "
-         f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
+         "return counts and agreement only."),
      "input_schema": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "required": ["a", "b"]}},
     {"name": "universe_check", "description": (
          "Split one card output's missingness inside and outside a safe "
-         "Stata-subset condition. All audit tools share a "
-         f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
+         "Stata-subset condition."),
      "input_schema": {"type": "object", "properties": {"variable": {"type": "string"}, "condition": {"type": "string"}}, "required": ["variable", "condition"]}},
     {"name": "read_question", "description": (
-         "Read one current encoded question entry. All audit tools share a "
-         f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
+         "Read one current encoded question entry."),
      "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "read_page", "description": (
          "Attach one current original questionnaire page; with several "
-         'encoded questionnaires, name the document as "<document>:<page>"; '
-         f"at most {MAX_PAGE_PULLS} page calls and {MAX_AUDIT_TOOL_CALLS} "
-         "total audit calls per session."),
+         'encoded questionnaires, name the document as "<document>:<page>".'),
      "input_schema": {"type": "object", "properties": {"page": {"type": ["integer", "string"], "description": "a page number, or \"<document>:<page>\" when several questionnaires are encoded"}}, "required": ["page"]}},
     {"name": "read_manual", "description": (
-         "Read a target's GLD page or named section. All audit tools share a "
-         f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
+         "Read a target's GLD page or named section."),
      "input_schema": {"type": "object", "properties": {"variable": {"type": "string"}, "section": {"type": "string"}}, "required": ["variable"]}},
     {"name": "submit_audit", "description": "Submit one review for every current card; code derives verdicts.",
      "input_schema": _submit_tool_schema("audit", AUDIT_SCHEMA_PATH)},
@@ -1738,10 +1742,11 @@ AUDIT_TOOLS = [
 def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
     """Drive the audit until the model submits or fails.
 
-    The session has no request, turn or time budget (the owner's
-    decision, 2026-09-23). The runner still disables hidden SDK
+    The session has no request, turn, time or tool-call budget (the
+    owner's decision, 2026-09-23). The runner still disables hidden SDK
     retries, and ``should_stop`` stops further requests once the
-    session is finished.
+    session is finished. Two idle turns or the repeat guard end a stuck
+    session.
     """
     base = _requests_of(runner)
     if hasattr(runner, "configure_limits"):
@@ -1750,15 +1755,14 @@ def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
     first = True
     while not session.finished():
         before = session.tool_calls
-        session.begin_turn()
         prompt = session.opening() if first else (
             "Continue the adversarial audit. Use counts tools when a count "
             "can decide the issue, then submit_audit.")
         try:
             runner.run_turn(prompt)
         except Exception as exc:
-            session.failed_reason = (str(exc) if type(exc).__name__ == "BudgetExceeded"
-                                     else f"the model call failed: {type(exc).__name__}: {exc}")
+            session.failed_reason = (
+                f"the model call failed: {type(exc).__name__}: {exc}")
         session.end_turn()
         first = False
         if session.tool_calls == before:
@@ -1768,6 +1772,7 @@ def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
         else:
             idle = 0
     spend = {"turns": session.turns, "tool_calls": session.tool_calls,
+             "repeated_calls": session.repeats.repeats,
              "seconds": round(session.elapsed(), 2),
              "transport": _usage_of(runner)}
     return {"status": "succeeded" if session.answer is not None else "failed",

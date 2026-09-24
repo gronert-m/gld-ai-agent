@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+import repeat_guard  # noqa: E402
 import section_agent  # noqa: E402
 import section_fixtures as fx  # noqa: E402
 
@@ -47,6 +48,7 @@ class _Runner:
         self.requests = 0
         self.openings = []
         self.configured = None
+        self.answers = []
 
     def request_count(self):
         return self.requests
@@ -63,18 +65,32 @@ class Completes(_Runner):
         self.session.dispatch("submit_audit", {"audit": fx.audit_answer()})
 
 
-class TooManyTools(_Runner):
+class ManyDifferentCallsThenSubmits(_Runner):
+    """Normal thorough work past the old caps (8 calls per turn, 24 per
+    session, 6 pages): 30 different calls over three turns, then the
+    submission on the fourth turn."""
+
     def run_turn(self, text):
         self.requests += 1
-        for _ in range(section_agent.MAX_TOOL_CALLS_PER_TURN + 1):
-            self.session.dispatch("variable_stats", {"variable": "age"})
+        self.openings.append(text)
+        turn = len(self.openings)
+        if turn <= 3:
+            for number in range(10):
+                self.answers.append(self.session.dispatch(
+                    "read_question", {"id": f"T{turn}_Q{number}"}))
+            return
+        self.answers.append(self.session.dispatch(
+            "submit_audit", {"audit": fx.audit_answer()}))
 
 
-class SpendsGlobalToolBudget(_Runner):
+class RepeatsOneCount(_Runner):
+    """A stuck model: it asks for the same count again and again."""
+
     def run_turn(self, text):
         self.requests += 1
-        for _ in range(section_agent.MAX_TOOL_CALLS_PER_TURN):
-            self.session.dispatch("variable_stats", {"variable": "age"})
+        for _ in range(5):
+            self.answers.append(self.session.dispatch(
+                "variable_stats", {"variable": "age"}))
 
 
 class NeverSubmits(_Runner):
@@ -314,11 +330,14 @@ def test_the_audit_runs_past_the_old_turn_budget_until_it_submits():
     held = session()
 
     class CompletesOnTurnFifteen(_Runner):
+        # One different read per turn, so the repeat guard never
+        # counts the reads against each other.
         def run_turn(self, text):
             self.requests += 1
             self.openings.append(text)
             if len(self.openings) < 15:
-                self.session.dispatch("read_question", {"id": "B5_q1"})
+                self.session.dispatch(
+                    "read_question", {"id": f"B5_q{len(self.openings)}"})
                 return
             self.session.dispatch("submit_audit", {"audit": fx.audit_answer()})
 
@@ -327,21 +346,108 @@ def test_the_audit_runs_past_the_old_turn_budget_until_it_submits():
     assert result["spend"]["turns"] == 15
 
 
-def test_per_turn_tool_cap_fails_without_an_audit_payload():
+def test_thirty_different_calls_past_the_old_caps_then_submit_succeeds():
     held = session()
-    result = section_agent.run_audit_agent(held, TooManyTools(held))
-    assert result["status"] == "failed"
-    assert "tool calls per turn" in result["reason"]
-    assert result["audit"] is None
+    runner = ManyDifferentCallsThenSubmits(held)
+    result = section_agent.run_audit_agent(held, runner)
+    assert result["status"] == "succeeded", result
+    assert result["spend"]["tool_calls"] == 31
+    assert result["spend"]["repeated_calls"] == 0
+    for answer in runner.answers[:30]:
+        assert "budget" not in answer and "cap" not in answer
 
 
-def test_whole_audit_tool_cap_cannot_be_evaded_across_turns():
+def test_a_repeat_answers_from_the_kept_answer_and_measures_nothing_new():
     held = session()
-    result = section_agent.run_audit_agent(held, SpendsGlobalToolBudget(held))
+    first = held.dispatch("variable_stats", {"variable": "age"})
+    second = held.dispatch("variable_stats", {"variable": "age"})
+    assert second == repeat_guard.REPEAT_SENTENCE + " " + first
+    # The kept answer names the same receipt; no second receipt exists.
+    assert len(held.receipts) == 1
+    assert not held.finished()
+
+
+def test_the_third_identical_call_ends_the_audit_with_the_reason():
+    held = session()
+    runner = RepeatsOneCount(held)
+    result = section_agent.run_audit_agent(held, runner)
+    reason = "the agent repeated the same call three times: variable_stats"
     assert result["status"] == "failed"
-    assert "audit tool-call budget" in result["reason"]
+    assert result["reason"] == reason
     assert result["audit"] is None
-    assert result["spend"]["tool_calls"] == section_agent.MAX_AUDIT_TOOL_CALLS + 1
+    assert runner.answers[1].startswith(repeat_guard.REPEAT_SENTENCE)
+    assert runner.answers[2] == reason
+    assert len(held.receipts) == 1
+
+
+def test_different_audit_calls_never_trip_the_guard():
+    held = session()
+    for number in range(30):
+        held.dispatch("read_question", {"id": f"Q{number}"})
+    for _ in range(2):
+        held.dispatch("variable_stats", {"variable": "age"})
+        held.dispatch("variable_stats", {"variable": "marital"})
+        held.dispatch("crosstab", {"a": "age", "b": "marital"})
+    assert held.failed_reason == ""
+    assert not held.finished()
+    assert len(held.receipts) == 3
+
+
+def test_the_call_identity_is_canonical_json_of_the_arguments():
+    held = session()
+    first = held.dispatch("crosstab", {"a": "age", "b": "marital"})
+    # The same arguments in another key order are the same call.
+    same = held.dispatch("crosstab", {"b": "marital", "a": "age"})
+    assert same == repeat_guard.REPEAT_SENTENCE + " " + first
+    # Swapped values are different arguments, so a different call.
+    swapped = held.dispatch("crosstab", {"a": "marital", "b": "age"})
+    assert not swapped.startswith(repeat_guard.REPEAT_SENTENCE)
+    assert len(held.receipts) == 2
+
+
+def test_an_identical_refused_audit_reruns_then_ends_on_the_third():
+    held = session()
+    wrong = fx.audit_answer()
+    wrong["card_reviews"] = wrong["card_reviews"][:1]
+    first = held.dispatch("submit_audit", {"audit": wrong})
+    second = held.dispatch("submit_audit", {"audit": wrong})
+    assert first.startswith("audit refused")
+    assert second == first
+    assert not held.finished()
+    third = held.dispatch("submit_audit", {"audit": wrong})
+    reason = "the agent repeated the same call three times: submit_audit"
+    assert third == reason
+    assert held.failed_reason == reason
+
+
+def test_the_audit_tools_and_prompt_promise_no_call_cap():
+    for tool in section_agent.AUDIT_TOOLS:
+        assert "cap" not in tool["description"]
+        assert "at most" not in tool["description"]
+    prompt = section_agent.AUDIT_PROMPT_PATH.read_text(encoding="utf-8")
+    assert "hard total tool-call cap" not in prompt
+    assert "The tools have no call cap." in prompt
+
+
+def test_the_audit_consent_says_there_is_no_budget(monkeypatch, tmp_path):
+    survey = tmp_path / fx.SURVEY
+    survey.mkdir()
+    monkeypatch.setattr(section_agent, "_audit_inputs",
+                        lambda *_args, **_kwargs: {"cards": fx.audit_cards()})
+    shown = []
+
+    def decline(title, lines, run_flag, ask):
+        shown.extend(lines)
+        return False
+
+    monkeypatch.setattr(section_agent, "_confirm", decline)
+    result = section_agent.run_audit_step(
+        survey, "demography", gld_schema=tmp_path / "schema")
+    assert result["status"] == "declined"
+    text = "\n".join(shown)
+    assert "Budget: at most" not in text
+    assert ("The session has no request, turn or time budget. It runs "
+            "until the model submits or fails.") in text
 
 
 def test_an_idle_agent_and_a_transport_failure_fail_closed():

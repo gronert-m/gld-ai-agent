@@ -19,8 +19,9 @@ variables for you.
 
 The callable tools are read_page(page), read_gld_variable(variable) and
 submit_candidate_batch(answer). The complete question index is already in the
-opening packet. Retrieval is bounded. read_page returns the original
-questionnaire page as PDF bytes. The tool descriptions say the current caps.
+opening packet. read_page returns the original questionnaire page as PDF bytes.
+The tools have no call cap. The same call a second time returns the earlier
+answer, and the same call a third time ends the session.
 
 ## Candidate rules
 

@@ -1,4 +1,4 @@
-"""The bounded agent session that codes one GLD variable. Step 5.
+"""The agent session that codes one GLD variable. Step 5.
 
 One fresh model session per variable, in the key-agent idiom: the model
 reasons, and code computes, verifies and never pre-selects. The input is
@@ -19,12 +19,14 @@ with the duty tables. A duty refusal bounces back with the duty named,
 bounded by the same fault rule. An accepted card is saved with the
 review state ``pending_review``.
 
-The session is bounded by named budgets: model requests, turns, tool
-calls per turn, seconds, and one cap per tool. A variable is small, so
-the budgets are modest. The runner comes from the existing
-``build_runner`` convention (provider "company" only); the tests inject
-scripted fakes that drive ``dispatch`` directly, in the pattern of
-Codes/assembly/tests/agent_fakes.py.
+The session has no budget (the owner's rule, 2026-09-23): no request,
+turn, time, per-turn or per-tool cap. A count cap that normal work
+reaches is a budget, so the tools always answer. Two rules end a stuck
+session. Two turns in a row with no tool call end it, and the repeat
+guard (repeat_guard.py) ends it on the third identical call. The runner
+comes from the existing ``build_runner`` convention (provider "company"
+only); the tests inject scripted fakes that drive ``dispatch``
+directly, in the pattern of Codes/assembly/tests/agent_fakes.py.
 
 Every tool answers counts and metadata only. The statistics come from
 the engine's own allow-listed measures, and no raw data value enters a
@@ -41,8 +43,9 @@ accepted card carries the facts object under ``provenance`` and the
 path of attempts, every ``try_block`` with its outcome in counts, so
 the review can show the whole argument. A session that ends without an
 accepted card saves a card with the state ``agent_failed`` and the
-measured reason: the budget, the second fault, or the model failure. It
-never saves nothing. The failed card lands in its own folder, beside
+measured reason: the second fault, the repeat guard, two idle turns,
+or the model failure. It never saves nothing. The failed card lands in
+its own folder, beside
 the cards folder, because ``fidelity.load_cards`` reads every card in
 the cards folder and a failed card is not a finished card.
 
@@ -53,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import re
 import sys
@@ -73,27 +77,23 @@ import classification  # noqa: E402
 import engine  # noqa: E402
 import enumeration  # noqa: E402
 import evidence  # noqa: E402
+import repeat_guard  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
 CODING_SCHEMA_PATH = HERE / "schemas" / "coding-answer.schema.json"
 
-# The budgets of one session. A variable is small, so they are modest.
-MAX_REQUESTS = 12
-MAX_TURNS = 6
-MAX_TOOL_CALLS_PER_TURN = 8
-MAX_SECONDS = 300.0
-# Two turns in a row with no tool call end the session: the next turn
-# buys the same silence at the same price.
+# The session has no request, turn, time, per-turn or per-tool cap
+# (the owner's rule, 2026-09-23). Two turns in a row with no tool call
+# end the session: the next turn buys the same silence at the same
+# price. The repeat guard is the other stuck-agent rule.
 MAX_IDLE_TURNS = 2
 
-# The caps of the tools. read_question and read_page share one cap, as
-# the brief's system text promises the model.
-MAX_QUESTION_PULLS = 3
-MAX_TRY_BLOCKS = 6
-MAX_CROSSTABS = 4
-MAX_SEARCHES = 4
-MAX_MANUAL_READS = 2
+# The shape of one search_variables answer: at most this many rows.
+# It limits the size of one answer, not the number of calls.
 MAX_SEARCH_RESULTS = 10
+
+# The tools whose answers the repeat guard never keeps.
+SUBMIT_TOOLS = ("submit_classification", "submit_coding")
 
 # A fault bounces back this many times. The next fault ends the session.
 FAULT_BOUNCES = 1
@@ -247,8 +247,7 @@ TOOL_SCHEMAS = [
             "Run one candidate Stata block through the engine on a "
             "scratch copy of the frame. Returns the created and changed "
             "columns with their counts, or the refusal with its line "
-            "named. Never a raw value. At most "
-            f"{MAX_TRY_BLOCKS} tries."),
+            "named. Never a raw value."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -264,8 +263,7 @@ TOOL_SCHEMAS = [
             "Cross two codings on the frame as the last try_block left "
             "it, for the B1 provided-versus-rebuilt comparison and the I "
             "twins duty. Returns counts, the agreement share and the "
-            "disagreeing cells, never a raw value. At most "
-            f"{MAX_CROSSTABS} calls."),
+            "disagreeing cells, never a raw value."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -281,8 +279,7 @@ TOOL_SCHEMAS = [
             "One entry of the question index, by its id. A survey with "
             "several questionnaires addresses one as <document>:<id>; a "
             "bare id answers when one document holds it, and an "
-            "ambiguous bare id returns the candidates. Shares a cap of "
-            f"{MAX_QUESTION_PULLS} calls with read_page."),
+            "ambiguous bare id returns the candidates."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -298,8 +295,7 @@ TOOL_SCHEMAS = [
         "description": (
             "The original questionnaire page as a one-page PDF, with its "
             "question entries. A survey with several questionnaires "
-            "names the document slug beside the page number. Shares a "
-            f"cap of {MAX_QUESTION_PULLS} calls with read_question."),
+            "names the document slug beside the page number."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -316,9 +312,8 @@ TOOL_SCHEMAS = [
     {
         "name": "search_variables",
         "description": (
-            "A bounded lookup over the inventory's names and labels, "
-            f"metadata only. At most {MAX_SEARCH_RESULTS} rows per call "
-            f"and {MAX_SEARCHES} calls."),
+            "A lookup over the inventory's names and labels, metadata "
+            f"only. At most {MAX_SEARCH_RESULTS} rows per call."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -331,8 +326,7 @@ TOOL_SCHEMAS = [
     {
         "name": "read_manual",
         "description": (
-            "The variable's GLD schema page, or one named section of it. "
-            f"At most {MAX_MANUAL_READS} calls."),
+            "The variable's GLD schema page, or one named section of it."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -373,13 +367,15 @@ TOOL_SCHEMAS = [
 
 
 class VariableSession:
-    """One variable's work: the brief, the reader, the frame, the caps.
+    """One variable's work: the brief, the reader, the frame.
 
     The session owns every rule the agent cannot be trusted with. It
     verifies the classification's groundings, derives the case itself,
-    runs every block itself, measures every cross table itself, builds
-    the card through the duty tables, and counts every call against its
-    cap. It keeps the path of attempts, refused ones included.
+    runs every block itself, measures every cross table itself, and
+    builds the card through the duty tables. It counts every call as a
+    measurement, never against a cap, and the repeat guard answers a
+    repeated call from its kept answer. It keeps the path of attempts,
+    refused ones included.
     """
 
     def __init__(self, brief: dict, reader: Any, *,
@@ -389,12 +385,6 @@ class VariableSession:
                  using: Any = None,
                  execution_context: Any = None,
                  clock=time.monotonic,
-                 max_try_blocks: int = MAX_TRY_BLOCKS,
-                 max_crosstabs: int = MAX_CROSSTABS,
-                 max_question_pulls: int = MAX_QUESTION_PULLS,
-                 max_searches: int = MAX_SEARCHES,
-                 max_manual_reads: int = MAX_MANUAL_READS,
-                 max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN,
                  survey_dir: Path | str | None = None,
                  benchmark_cards_dir: Path | str | None = None
                  ) -> None:
@@ -494,17 +484,22 @@ class VariableSession:
                 except ValueError:
                     row["execution_variable"] = None
 
-        # The caps and the spend bookkeeping.
-        self.caps = {"try_block": int(max_try_blocks),
-                     "crosstab": int(max_crosstabs),
-                     "question_pulls": int(max_question_pulls),
-                     "search_variables": int(max_searches),
-                     "read_manual": int(max_manual_reads)}
-        self.max_tool_calls_per_turn = int(max_tool_calls_per_turn)
-        self.tool_counts = {name: 0 for name in self.caps}
+        # The spend bookkeeping. These are measurements, never caps: the
+        # tools always answer. A call the repeat guard answers from its
+        # kept answer runs nothing, so it adds to no tool count.
+        self.tool_counts = {name: 0 for name in (
+            "try_block", "crosstab", "read_question", "read_page",
+            "search_variables", "read_manual")}
         self.tool_calls = 0
-        self.tool_calls_turn = 0
         self.turns_used = 0
+        self.repeats = repeat_guard.RepeatGuard(SUBMIT_TOOLS)
+        # The successful runs by block text, so a repeated try_block
+        # answered from the kept answer restores the frame that block
+        # makes, exactly as a new run would.
+        self._runs: dict[str, tuple[Any, Any]] = {}
+        # The block whose run the frame shows now; crosstab answers
+        # depend on it, so it is part of a crosstab call's identity.
+        self._frame_block: str | None = None
 
         # The stages. classification and case fill at the end of stage
         # one; card fills at the end of stage two; failed_reason ends
@@ -536,9 +531,6 @@ class VariableSession:
     def finished(self) -> bool:
         return self.card is not None or bool(self.failed_reason)
 
-    def begin_turn(self) -> None:
-        self.tool_calls_turn = 0
-
     def end_turn(self) -> None:
         self.turns_used += 1
 
@@ -546,6 +538,7 @@ class VariableSession:
         return {"turns": self.turns_used, "tool_calls": self.tool_calls,
                 "seconds": round(self.elapsed(), 2),
                 "tool_counts": dict(self.tool_counts),
+                "repeated_calls": self.repeats.repeats,
                 "classify_faults": self.classify_faults,
                 "coding_faults": self.coding_faults}
 
@@ -593,16 +586,11 @@ class VariableSession:
         return ("fault: " + sentence + " You may correct it once; a "
                 "second fault ends the session.")
 
-    def _budget_note(self, what: str, cap: int) -> str:
-        return f"the {what} budget of {cap} is spent"
-
-    def _capped(self, name: str, what: str) -> str | None:
-        """The budget answer when a tool's cap is spent, else None. A
-        call under the cap is counted here."""
-        if self.tool_counts[name] >= self.caps[name]:
-            return self._budget_note(what, self.caps[name]) + "."
-        self.tool_counts[name] += 1
-        return None
+    def _set_frame(self, block: str, run: dict) -> None:
+        """Make the frame show one successful run of ``block``."""
+        self.last_columns = run["columns"]
+        self.last_labels = run["labels"]
+        self._frame_block = block
 
     # -- stage one -----------------------------------------------------------
 
@@ -721,11 +709,7 @@ class VariableSession:
             return ("classify first: submit the classification facts "
                     "object before any code runs.")
         block = str(block or "")
-        note = self._capped("try_block", "try_block")
-        if note:
-            self._record("try_block", "not run: " + note,
-                         self._count_lines(block))
-            return note
+        self.tool_counts["try_block"] += 1
         try:
             run = self._run_block(block)
         except engine.Refusal as refusal:
@@ -735,8 +719,8 @@ class VariableSession:
         if run["refusal"]:
             self._record("try_block", "refused: " + run["refusal"], lines)
             return json.dumps({"refusal": run["refusal"]})
-        self.last_columns = run["columns"]
-        self.last_labels = run["labels"]
+        self._set_frame(block, run)
+        self._runs[block] = (run["columns"], run["labels"])
         made = run["stats"].get(self.variable) \
             or next(iter(run["stats"].values()), {})
         outcome = ("ran: created " + ", ".join(run["columns_created"])
@@ -765,10 +749,7 @@ class VariableSession:
         if self.case is None:
             return ("classify first: submit the classification facts "
                     "object before any code runs.")
-        note = self._capped("crosstab", "crosstab")
-        if note:
-            self._record("crosstab", "not run: " + note)
-            return note
+        self.tool_counts["crosstab"] += 1
         frame = self._measure_frame()
         for name in (str(a), str(b)):
             why = self._column_fault(frame, name)
@@ -815,9 +796,7 @@ class VariableSession:
         return found
 
     def read_question(self, question_id: Any) -> str:
-        note = self._capped("question_pulls", "read_question and read_page")
-        if note:
-            return note
+        self.tool_counts["read_question"] += 1
         wanted = str(question_id or "")
         found = self._find_question(wanted)
         if len(found) == 1:
@@ -837,9 +816,7 @@ class VariableSession:
         return f"the question {wanted} is not in the question index."
 
     def read_page(self, page: Any, document: Any = None) -> str:
-        note = self._capped("question_pulls", "read_question and read_page")
-        if note:
-            return note
+        self.tool_counts["read_page"] += 1
         try:
             number = int(page)
         except (TypeError, ValueError):
@@ -854,9 +831,7 @@ class VariableSession:
         return page_result(index, number)
 
     def search_variables(self, words: Any) -> str:
-        note = self._capped("search_variables", "search_variables")
-        if note:
-            return note
+        self.tool_counts["search_variables"] += 1
         if isinstance(words, str):
             words = words.split()
         terms = [str(word).casefold() for word in words or [] if str(word)]
@@ -872,9 +847,7 @@ class VariableSession:
         return json.dumps({"matches": hits, "shown": len(hits)})
 
     def read_manual(self, section: Any = None) -> str:
-        note = self._capped("read_manual", "read_manual")
-        if note:
-            return note
+        self.tool_counts["read_manual"] += 1
         text = str((self.blocks.get("gld_knowledge") or {}).get("text")
                    or "")
         wanted = str(section or "").strip()
@@ -959,8 +932,7 @@ class VariableSession:
         if changed_inputs:
             return self._fault("code", "variable coding must preserve input and upstream columns; "
                                "create helpers instead of replacing " + ", ".join(sorted(changed_inputs)))
-        self.last_columns = run["columns"]
-        self.last_labels = run["labels"]
+        self._set_frame(block, run)
         frame = self._measure_frame()
         fault = self._mapping_fault(answer, frame)
         if fault:
@@ -1181,16 +1153,65 @@ class VariableSession:
 
     # -- the dispatch --------------------------------------------------------
 
+    def _call_state(self, name: str) -> Any:
+        """The session state a tool answer depends on, for the repeat
+        guard. try_block answers differently before and after the
+        classification, and crosstab also reads the frame the last run
+        left. The other tools read fixed files only."""
+        if name == "try_block":
+            return {"case": self.case}
+        if name == "crosstab":
+            stamp = (hashlib.sha256(self._frame_block.encode("utf-8"))
+                     .hexdigest() if self._frame_block is not None
+                     else None)
+            return {"case": self.case, "frame": stamp}
+        return None
+
+    def _replay(self, name: str, args: dict) -> None:
+        """What a repeated call answered from the kept answer still owes
+        the session: a repeated try_block restores the frame its block
+        makes, and the path of attempts records the repeat. Before the
+        classification these tools only turn the call back, so there is
+        nothing to replay."""
+        if self.case is None:
+            return
+        if name == "try_block":
+            block = str((args.get("stata_block")
+                         if isinstance(args, dict) else "") or "")
+            if block in self._runs:
+                columns, labels = self._runs[block]
+                self._set_frame(block, {"columns": columns,
+                                        "labels": labels})
+            self._record("try_block", "repeated: the answer of the "
+                         "earlier identical call", self._count_lines(block))
+        elif name == "crosstab":
+            self._record("crosstab", "repeated: the answer of the "
+                         "earlier identical call")
+
     def dispatch(self, name: str, args: dict) -> str:
+        """Answer one tool call. No count cap applies; the repeat guard
+        answers a repeated call from its kept answer and ends the
+        session on the third identical call."""
         self.tool_calls += 1
-        self.tool_calls_turn += 1
         if self.failed_reason:
             return ("the session has ended: " + self.failed_reason)
-        if self.tool_calls_turn > self.max_tool_calls_per_turn:
-            self.failed_reason = self._budget_note("tool calls per turn", self.max_tool_calls_per_turn)
-            return self.failed_reason + "."
+        args = args or {}
+        seen = self.repeats.check(name, args, state=self._call_state(name))
+        if seen.stop:
+            self.failed_reason = seen.stop
+            return seen.stop
+        if seen.cached is not None:
+            self._replay(name, args)
+            return seen.cached
+        before = (self.classification, self.card)
+        answer = self._run_tool(name, args)
+        refused = (self.classification is before[0]
+                   and self.card is before[1])
+        self.repeats.remember(seen, answer, refused=refused)
+        return answer
+
+    def _run_tool(self, name: str, args: dict) -> str:
         try:
-            args = args or {}
             if name == "submit_classification":
                 return self.submit_classification(
                     args.get("classification", args))
@@ -1292,12 +1313,9 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
                        session: VariableSession | None = None,
                        cards_dir: Path | str | None = None,
                        failed_dir: Path | str | None = None,
-                       max_requests: int = MAX_REQUESTS,
-                       max_turns: int = MAX_TURNS,
-                       max_seconds: float = MAX_SECONDS,
                        attempt: dict | None = None
                        ) -> dict[str, Any]:
-    """One bounded session for one variable. Returns and saves the card.
+    """One session for one variable. Returns and saves the card.
 
     ``session`` exists for the tests, which build it first so a scripted
     fake can drive its dispatch; the default builds a fresh one from the
@@ -1306,9 +1324,12 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
     default is the folder ``failed`` beside ``cards_dir``. With no
     ``cards_dir`` nothing is written and the result says so.
 
-    A model failure, a spent budget, two idle turns and a second fault
-    all end the session the same way: a card with the state agent_failed
-    and the measured reason.
+    The session has no request, turn or time budget (the owner's rule,
+    2026-09-23). The runner still disables hidden SDK retries, and
+    ``should_stop`` stops further requests once the session is
+    finished. A model failure, two idle turns, the repeat guard and a
+    second fault all end the session the same way: a card with the
+    state agent_failed and the measured reason.
     """
     if session is None:
         session = VariableSession(brief, reader)
@@ -1318,29 +1339,12 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
                                   getattr(session, "input_revision", None))
     base_requests = _requests_of(runner)
     if hasattr(runner, "configure_limits"):
-        runner.configure_limits(max_requests=max_requests,
-                                deadline=session.started + max_seconds,
-                                clock=session._clock,
-                                should_stop=session.finished)
-
-    def budget_spent() -> str:
-        if session.turns_used >= max_turns:
-            return session._budget_note("turn", max_turns)
-        if _requests_of(runner) - base_requests >= max_requests:
-            return session._budget_note("model request", max_requests)
-        if session.elapsed() >= max_seconds:
-            return (f"the time budget of {int(max_seconds)} seconds is "
-                    "spent")
-        return ""
+        runner.configure_limits(should_stop=session.finished)
 
     reason = ""
     idle = 0
     first = True
     while not session.finished():
-        why = budget_spent()
-        if why:
-            reason = why
-            break
         if first:
             text = opening_text(brief)
             notes = getattr(getattr(session, "execution_context", None),
@@ -1351,13 +1355,11 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
             text = stage_note(session)
         first = False
         before = session.tool_calls
-        session.begin_turn()
         try:
             runner.run_turn(text)
         except Exception as exc:  # noqa: BLE001 - measured, never a crash
             session.end_turn()
-            reason = (str(exc) if type(exc).__name__ == "BudgetExceeded" else
-                      f"the model call failed: {type(exc).__name__}: {exc}")
+            reason = f"the model call failed: {type(exc).__name__}: {exc}"
             break
         session.end_turn()
         if session.tool_calls == before:
@@ -1433,8 +1435,8 @@ def consent_lines(variable: str, survey_id: str) -> list[str]:
         "and the calls are BILLABLE.", "",
         f"  Survey: {survey_id}",
         f"  Variable: {variable}",
-        f"  Budget: at most {MAX_REQUESTS} model requests, {MAX_TURNS} "
-        f"turns, {int(MAX_SECONDS)} seconds.",
+        "  The session has no request, turn or time budget. It runs "
+        "until the model submits or fails.",
         "  The model reads the brief: metadata, counts and the cited "
         "question entries, and requested questionnaire PDF pages.",
         "  This deployment is sandboxed: the model may read raw data "

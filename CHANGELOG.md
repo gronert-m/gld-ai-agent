@@ -17,6 +17,44 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: No hidden budgets in the agent sessions
+
+What changed: the section agent and the variable agent lose every
+count cap. The section agent had caps of 8 tool calls per turn, 24
+tool calls per audit, 6 page reads and 8 GLD page reads. The variable
+agent had caps of 12 model requests, 6 turns, 300 seconds and 8 tool
+calls per turn. It also had a cap for each tool: 6 block tries, 4
+cross tables, 3 question or page reads, 4 searches and 2 manual reads.
+All of these caps are gone, and so are the tool texts that told the
+model about them.
+
+The variable agent's consent no longer shows a "Budget: at most" line.
+It now says that the session has no request, turn or time budget. The
+section agent's consents already say this. A search still shows at
+most 10 rows, and a coding fault still bounces back only once.
+
+A new rule, the **repeat guard**, ends a stuck session. The same call
+a second time gets the earlier answer at no new cost. The same call a
+third time ends the session with the reason "the agent repeated the
+same call three times: <tool name>". Two turns with no tool call still
+end a silent session.
+
+Why: on the owner's laptop, the real run of THA_2003_LFS-Q1 stopped
+with "the tool calls per turn budget of 8 is spent". It stopped in the
+SUR candidates session, which has 23 targets, 63 variables and 179
+question entries. The model did normal work: it read more than 8 GLD
+target pages in one turn. The owner ruled on 2026-09-23 that a session
+has no budget. A count cap that normal work reaches is a budget, even
+when the code calls it a stuck-agent guard.
+
+What you will see: a section or a variable that needs many reads
+finishes. A model that asks the same thing three times stops with a
+reason that names the tool. The tests that checked the old caps now
+check the repeat guard. A new test reads 30 GLD target pages in one
+turn and then submits. (hash: pending)
+
+---
+
 ## 2026-09-25: Harmonization runs through the mailbox (hash: fa6e254)
 
 What changed: "harmonization" joins the mailbox commands. You request

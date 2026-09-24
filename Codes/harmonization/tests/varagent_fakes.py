@@ -3,8 +3,8 @@
 Each fake stands where ``variable_agent.build_runner`` stands: it has
 ``run_turn(text)`` and ``request_count()``, and it drives the real tools
 through the real session. Every test exercises the real verifications,
-the real engine runs, the real duty tables and the real caps; only the
-thing that would cost money is replaced. This is the pattern of
+the real engine runs, the real duty tables and the real repeat guard;
+only the thing that would cost money is replaced. This is the pattern of
 Codes/assembly/tests/agent_fakes.py.
 
 The facts objects and the coding answers below are TEST DATA that
@@ -345,7 +345,8 @@ class SubsetTrip(FakeRunner):
 
 class LoopsForever(FakeRunner):
     """Classifies, then iterates the same block and never submits. The
-    budgets are the only thing that can end it."""
+    repeat guard is the only thing that can end it: the second identical
+    block answers from the kept answer, and the third ends the session."""
 
     def __init__(self, session, per_turn: int = 12):
         super().__init__(session)
@@ -359,6 +360,57 @@ class LoopsForever(FakeRunner):
         for _ in range(self.per_turn):
             self._call("try_block", {"stata_block": WAGE_BLOCK})
         return "still looking"
+
+
+def wage_block_variant(number: int) -> str:
+    """One valid wage block that differs from the others only in its
+    label text, so every try is a different call."""
+    return WAGE_BLOCK.replace('label var wage "Wage, main job"',
+                              f'label var wage "Wage, main job, try {number}"')
+
+
+class TriesTenBlocks(FakeRunner):
+    """Normal slow work past the old caps (6 turns, 6 try_block calls,
+    12 requests): ten different blocks over eight turns, then the
+    submission on the eighth turn."""
+
+    PLAN = {1: (1, 2, 3), 2: (4,), 3: (5,), 4: (6,), 5: (7,), 6: (8,),
+            7: (9,), 8: (10,)}
+
+    def run_turn(self, text: str) -> str:
+        self.turns.append(text)
+        self.requests += 1
+        turn = len(self.turns)
+        if self.session.classification is None:
+            self.classify(wage_facts())
+        for number in self.PLAN.get(turn, ()):
+            self._call("try_block",
+                       {"stata_block": wage_block_variant(number)})
+        if turn == 8:
+            self.submit(wage_answer())
+        return "done" if turn == 8 else "still trying"
+
+
+class Silent(FakeRunner):
+    """A model that answers every turn with text and never calls a
+    tool. The idle-turn guard ends it."""
+
+    def run_turn(self, text: str) -> str:
+        self.turns.append(text)
+        self.requests += 1
+        return "I am thinking."
+
+
+class RecordsLimits(HappyA):
+    """The happy path, and a record of what the session configures on
+    the runner."""
+
+    def __init__(self, session):
+        super().__init__(session)
+        self.configured = None
+
+    def configure_limits(self, **kwargs):
+        self.configured = kwargs
 
 
 class GivesUpD(FakeRunner):

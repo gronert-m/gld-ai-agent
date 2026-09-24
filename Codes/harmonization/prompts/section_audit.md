@@ -23,8 +23,9 @@ The callable tools are variable_stats(variable), crosstab(a, b),
 universe_check(variable, condition), read_question(id), read_page(page),
 read_manual(variable, section) and submit_audit(audit). The statistics tools
 run locally on the current approved assembled input and return aggregates only.
-The session has a hard total tool-call cap and a separate questionnaire-page
-cap. A tool result has a receipt id.
+The tools have no call cap. The same call a second time returns the earlier
+answer, and the same call a third time ends the session. A tool result has a
+receipt id.
 
 ## What to check
 

@@ -788,17 +788,36 @@ leaves the machine, and nothing writes outside the scratch folder.
 
 ## The variable agent
 
-**Variable agent.** One fresh, bounded model session per GLD variable
+**Variable agent.** One fresh model session per GLD variable
 (`Codes/harmonization/variable_agent.py`). Its input is one brief. It
 runs in two stages: it classifies first, then it codes. The model
 reasons; code verifies every grounding, derives the case, runs every
 block, and builds the card. An accepted card waits for the person with
-the review state `pending_review`.
+the review state `pending_review`. The session has no request, turn,
+time or tool-call budget, but two idle turns or the **repeat guard**
+end a stuck session.
 
 **Fault bounce.** What happens when the session refuses an agent's
 answer: the answer comes back once with the fault named, and the agent
 may correct it. A second fault in the same stage ends the session and
 flags the variable for the person.
+
+**Repeat guard.** The stuck-agent rule of the section agent and the
+variable agent (`Codes/harmonization/repeat_guard.py`). It replaced the
+count caps on 2026-09-25, because a count cap that normal work reaches
+is a budget. The session remembers each tool call as the tool name and
+the canonical JSON of its arguments. The same call a second time runs
+nothing new. It gets the earlier answer after the sentence "You asked
+this before; the answer is the same." The same call a third time ends
+the session with the reason "the agent repeated the same call three
+times: <tool name>".
+
+A submit tool always runs again, because a resubmission after a fault
+is legitimate work. But a byte-identical resubmission of an answer
+that code refused counts toward the guard. Different calls never count
+against each other. When a tool answer depends on session state, the
+state is part of the call. For example, a `crosstab` in the variable
+agent after a changed block is a new call.
 
 **Path of attempts.** The record of everything the agent tried, in
 order: every block run with its outcome in counts, refused tries
@@ -828,11 +847,12 @@ keeps the counts, `crosstab` refuses with the reason named, and
 category counts with raw values.
 
 **Failed card.** The card a session saves when it ends without an
-accepted card: the review state `agent_failed`, the measured reason
-(the budget, the second fault, or the model failure), and the path of
-attempts. It lands in `Work/harmonization/failed/`, beside the cards
-folder and never inside it. The current revision records the failure, so
-fidelity cannot load an older successful card as the result of that run.
+accepted card. It holds the review state `agent_failed`, the measured
+reason and the path of attempts. The measured reason is the second
+fault, the **repeat guard**, two idle turns, or the model failure. It
+lands in `Work/harmonization/failed/`, beside the cards folder and
+never inside it. The current revision records the failure, so fidelity
+cannot load an older successful card as the result of that run.
 Previous cards, including approved work, remain in revision history.
 
 ## The section agent
@@ -841,9 +861,10 @@ Previous cards, including approved work, remain in revision history.
 time. Its candidate phase proposes sources from the full inventory.
 Its later audit phase challenges the finished cards. The two phases
 have separate typed consents because variable coding changes the
-evidence between them. Neither phase has a request, turn or time
-budget; a session runs until the model submits or fails. The agent
-never writes a variable's code and never approves a card.
+evidence between them. Neither phase has a request, turn, time or
+tool-call budget, but two idle turns or the **repeat guard** end a
+stuck session. The agent never writes a variable's code and never
+approves a card.
 
 **Full-inventory pass.** The candidate pass in which every source
 column from every survey dataset reaches the section agent with its
