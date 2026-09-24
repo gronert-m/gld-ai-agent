@@ -17,6 +17,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: The engine learns the Stata string functions
+
+What changed: the execution engine now runs the Stata string tools.
+A card block can write `gen hhid = string(UID)` or build a person id
+like `string(UID) + "-" + string(MemberNo, "%02.0f")`, cut a piece of
+a text value with `substr`, measure it with `strlen`, and turn a
+numeric column into text with `tostring NAME, replace`. Before this
+change the engine refused every one of these lines, and the GEO 2024
+hhid and pid cards fell back to numeric forms with a template-pass
+flag.
+
+Every rule copies real Stata, measured on this machine in a guarded
+run: `string(.)` gives `"."` and keeps the extended codes, the
+default format holds seven significant digits so `string(12345678)`
+is `"1.23e+07"`, `"%03.0f"` zero-pads, `substr` counts from 1 and a
+negative start counts from the end, and the missing text value is
+the empty string, so `"" + "a"` is `"a"`. The Stata agreement test
+now runs these corners in both engines and asserts they are equal,
+and a string card round-trips the fidelity batch.
+
+The engine stays strict. A date format like `%tdCCYY`, the `tostring`
+force option, an untaught text function like `upper()`, and a
+comparison of a text against a number still refuse with a plain
+sentence that names the line. One deliberate difference: when real
+Stata says a `tostring` "cannot be converted reversibly" it leaves
+the column numeric and walks on; the engine refuses that line
+instead, because it never runs a line as a silent no-op.
+
+Why: the owner's ruling of 2026-09-24. Household and person ids are
+text in many surveys, and the cards must be able to build them the
+way the GLD template writes them.
+
+What you will see: a card block with these string lines now runs and
+gets its numbers; the same block agrees with real Stata in the
+fidelity run.
+
+(hash: pending)
+
+---
+
 ## 2026-09-24: Pending cards feed the coding session, with upstream receipts
 
 What changed: before this change, a coding session only saw the

@@ -877,8 +877,9 @@ card is the thing that runs.
 
 **Stata subset.** The commands and expressions the engine accepts:
 `gen`, `replace`, `merge m:1` with explicit `keep(master match)`, the label commands, `drop` and
-`keep` of helper columns, and plain expressions with the common
-operators and ten functions. A line outside the subset is refused
+`keep` of helper columns, `tostring NAME, replace`, and plain
+expressions with the common operators, ten numeric functions and the
+string functions. A line outside the subset is refused
 with a plain sentence that names the line; nothing is guessed and no
 line is skipped silently. A command that drops rows is always
 refused, because variable coding must never change the row set.
@@ -891,8 +892,20 @@ do-files write `if age > 98 & age != .`.
 
 **Stata agreement test.** The test that runs the same block twice, in
 the engine and in batch Stata behind the existing guard, and asserts
-every measured count and mean is equal. It is the pre-proof of the
-step 4 fidelity run and is skipped on a machine without Stata.
+every measured count and mean is equal. Since 2026-09-24 the shared
+block also exercises the string functions and `tostring`, so the
+text-id corners are proved against real Stata too. It is the
+pre-proof of the step 4 fidelity run and is skipped on a machine
+without Stata.
+
+**String function.** One of the Stata text tools the engine copies:
+`string(x)` and `string(x, "%fmt")` turn a number into text,
+`substr(s, start, length)` cuts a piece of a text value with Stata's
+1-based and negative-start rules, `strlen(s)` measures its length,
+and `+` joins two text values. A missing number turns into its own
+token, `"."` or `".a"`, and the missing text value is the empty
+string `""`. Every corner was measured in real Stata and is locked by
+the Stata agreement test.
 
 **Three-point sensitivity.** The engine's measure for an imputation:
 the mean of the imputed values under the lower bound, the midpoint

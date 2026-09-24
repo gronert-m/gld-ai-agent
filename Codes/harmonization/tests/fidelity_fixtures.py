@@ -58,6 +58,14 @@ CHILD_BLOCK = ("gen child = age < 15\n"
 
 WAGE_BLOCK = "gen wage = wage_raw"
 
+# The string card: a text id built with the string tools, so the
+# fidelity batch proves the engine's string subset against real
+# Stata. hhid 1 becomes "011": the zero-padded id plus the first
+# character of the plain id text. Every value is a digit text, so the
+# card keeps its category enumeration.
+HID_BLOCK = ('gen hid = string(hhid, "%02.0f") '
+             '+ substr(string(hhid), 1, 1)')
+
 
 class _Reader:
     """The smallest reader ``engine.run_coding`` needs."""
@@ -127,6 +135,20 @@ def three_cards(numbers: dict[str, dict] | None = None) -> list[dict]:
             "wage", "Wage  (fixture: weighted numeric)", WAGE_BLOCK,
             [], numbers["wage"])),
     ]
+
+
+def string_card() -> dict:
+    """One string-output card, numbers computed by the engine."""
+    frame = assembled_frame()
+    ran = engine.execute(frame, HID_BLOCK)
+    answer = {"variable": "hid", "mapping": {"sources": []},
+              "logic": {"response_map": []}}
+    numbers = engine.card_numbers(answer, ran["frame"],
+                                  labels=ran["labels"],
+                                  source_frame=frame)
+    return card_mod.build_card(**_parts(
+        "hid", "Household id text  (fixture: string)", HID_BLOCK,
+        [], numbers))
 
 
 def build_survey(root: Path, cards: list[dict] | None = None) -> Path:

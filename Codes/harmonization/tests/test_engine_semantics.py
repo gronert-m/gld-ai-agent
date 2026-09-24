@@ -282,9 +282,17 @@ class TestTheSubsetBoundary(unittest.TestCase):
         self.assertIn("string", sentence)
 
     def test_an_unknown_function_is_refused(self):
+        # This test used strlen() before the engine learned the
+        # string tools. regexm() stays outside the subset.
+        sentence = self.refusal(['gen bad = regexm(age, "1")'])
+        self.assertIn("line 1", sentence)
+        self.assertIn("regexm()", sentence)
+
+    def test_strlen_of_a_number_is_refused(self):
         sentence = self.refusal(["gen bad = strlen(age)"])
         self.assertIn("line 1", sentence)
         self.assertIn("strlen()", sentence)
+        self.assertIn("string", sentence)
 
     def test_an_unknown_variable_is_refused(self):
         sentence = self.refusal(["gen bad = height + 1"])

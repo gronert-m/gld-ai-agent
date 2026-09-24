@@ -16,6 +16,17 @@ The subset, and nothing more:
   ``inlist``, ``inrange``, ``cond``, ``int``, ``floor``, ``ceil``,
   ``round``, ``abs``, the dot missing literal and the extended missing
   literals ``.a`` to ``.z``;
+* the string tools: ``string(x)`` and ``string(x, "%fmt")`` for the
+  plain numeric formats (``%9.0f``, ``%02.0f`` zero padding, ``%9.2f``
+  and the ``%9.0g`` family; any other format refuses), ``+`` between
+  two string values as concatenation, ``substr(s, start, length)``
+  with Stata's 1-based and negative-start rules, ``strlen(s)``, and
+  ``gen str NAME = <string expression>`` (``gen NAME = <string
+  expression>`` stores a string too, as Stata infers the type);
+* ``tostring NAME, replace`` with Stata's default format. Stata
+  leaves the variable numeric when the conversion is not reversible;
+  the engine refuses that line instead of running a silent no-op.
+  The ``force`` option and the other tostring options refuse;
 * ``merge m:1 KEY using "PATH", keep(master match)``, resolved against
   a fixtures folder, a mapping, or the reader's own folder, with the
   crosswalk inventory as an optional allow-list;
@@ -197,7 +208,8 @@ _INFIX_POWER = {"|": 10, "&": 20,
 _PREFIX_POWER = {"-": 60, "!": 80}
 
 _FUNCTIONS = ("missing", "mi", "inlist", "inrange", "cond", "int",
-              "floor", "ceil", "round", "abs")
+              "floor", "ceil", "round", "abs", "string", "substr",
+              "strlen")
 
 
 class _Parser:
@@ -299,6 +311,114 @@ def _numeric(value: _Value, line_no: int, what: str) -> np.ndarray:
     if value.kind != "num":
         raise _refuse(line_no, f"{what} needs a number, not a string")
     return value.arr
+
+
+def _string(value: _Value, line_no: int, what: str) -> np.ndarray:
+    if value.kind != "str":
+        raise _refuse(line_no, f"{what} needs a string, not a number")
+    return value.arr
+
+
+# The string() and tostring rendering. Real Stata measured every rule
+# here (guarded run, 2026-09-24); the agreement test locks them.
+
+
+def _g_text(v: float, width: int) -> str:
+    """One value in Stata's %{width}.0g form.
+
+    Measured in real Stata: string(5) is "5", string(2.5) is "2.5",
+    string(0.1) is ".1" (the leading zero drops), string(1/3) is
+    ".3333333" (seven digits under width 9), string(1234567) is
+    "1234567" but string(12345678) is "1.23e+07" (over width - 2
+    digits goes scientific, with width - 7 decimals), string(.) is "."
+    and string(.a) is ".a".
+    """
+    if np.isnan(v):
+        return "."
+    if _is_missing(np.float64(v)):
+        return missing_token(v)
+    if v == 0:
+        return "0"
+    sig_cap = width - 2
+    body_cap = width - 1
+    sign = "-" if v < 0 else ""
+    a = abs(float(v))
+    if float(v).is_integer() and a < 10.0 ** sig_cap:
+        return sign + str(int(a))
+    if a >= 10.0 ** sig_cap:
+        # More integer digits than the significant capacity holds:
+        # string(12345678) measured "1.23e+07", never "12345680".
+        return format(float(v), f".{width - 7}e")
+    for sig in range(sig_cap, 0, -1):
+        text = np.format_float_positional(a, precision=sig,
+                                          unique=False,
+                                          fractional=False, trim="-")
+        body = text[1:] if text.startswith("0.") else text
+        if len(body) > body_cap:
+            continue
+        # A short fixed form must either carry enough digits or be
+        # exact; string(1.234e-7) measured "1.23e-07", not ".0000001".
+        if sig >= 3 or float(text) == a:
+            return sign + body
+        break
+    return format(float(v), f".{width - 7}e")
+
+
+_F_FORMAT = re.compile(r"%(?P<zero>0?)(?P<width>\d+)\.(?P<decimals>\d+)f")
+_G_FORMAT = re.compile(r"%(?P<width>\d+)\.0g")
+
+
+def _format_text(v: float, fmt: str, line_no: int) -> str:
+    """One value under one string() format, as real Stata renders it.
+
+    A missing value renders as its own token under every format, as
+    measured: string(., "%03.0f") is "." and string(.a, "%03.0f") is
+    ".a". The f formats round a half to even, as measured:
+    string(2.5, "%9.0f") is "2" and string(3.5, "%9.0f") is "4".
+    string() strips the blank padding, so "%9.0f" of 5 is "5"; the
+    zero padding stays, so "%03.0f" of 5 is "005" and of -5 is "-05".
+    """
+    if np.isnan(v):
+        return "."
+    if _is_missing(np.float64(v)):
+        return missing_token(v)
+    matched = _F_FORMAT.fullmatch(fmt)
+    if matched:
+        decimals = int(matched.group("decimals"))
+        if matched.group("zero"):
+            width = int(matched.group("width"))
+            return format(float(v), f"0{width}.{decimals}f")
+        return format(float(v), f".{decimals}f")
+    matched = _G_FORMAT.fullmatch(fmt)
+    if matched:
+        return _g_text(float(v), int(matched.group("width")))
+    raise _refuse(line_no, f"the format {fmt!r} is outside the "
+                           "engine's Stata subset")
+
+
+def _substr_one(s: str, start: float, length: float) -> str:
+    """Stata's substr on one value, every measured corner included.
+
+    1-based; a negative start counts from the end; start 0, a start
+    past either end, and a zero or negative length give ""; a length
+    past the end clips; a missing start gives "" and a missing length
+    reads to the end.
+    """
+    if _is_missing(np.float64(start)):
+        return ""
+    n = len(s)
+    at = int(np.trunc(start))
+    if at == 0:
+        return ""
+    begin = n + at if at < 0 else at - 1
+    if begin < 0 or begin >= n:
+        return ""
+    if _is_missing(np.float64(length)):
+        return s[begin:]
+    count = int(np.trunc(length))
+    if count <= 0:
+        return ""
+    return s[begin:begin + count]
 
 
 def _truth(arr: np.ndarray) -> np.ndarray:
@@ -433,6 +553,13 @@ class _Evaluator:
     def binary(self, op: str, left_node, right_node) -> _Value:
         left = self.eval(left_node)
         right = self.eval(right_node)
+        if op == "+" and left.kind == "str" and right.kind == "str":
+            # Concatenation. The missing string is "", so "" + "a" is
+            # "a", as real Stata measured.
+            out = np.empty(self.nrows, dtype=object)
+            for at in range(self.nrows):
+                out[at] = left.arr[at] + right.arr[at]
+            return _Value("str", out)
         if op in ("+", "-", "*", "/", "^"):
             a = _numeric(left, self.line_no, f"the operator {op}")
             b = _numeric(right, self.line_no, f"the operator {op}")
@@ -447,6 +574,37 @@ class _Evaluator:
     def call(self, name: str, arg_nodes: list) -> _Value:
         args = [self.eval(node) for node in arg_nodes]
         line = self.line_no
+        if name == "string":
+            if len(args) not in (1, 2):
+                raise _refuse(line, "string() takes a value and an "
+                                    "optional format")
+            x = _numeric(args[0], line, "string()")
+            if len(args) == 2 and arg_nodes[1][0] != "text":
+                raise _refuse(line, "the format of string() must be a "
+                                    "quoted literal")
+            fmt = arg_nodes[1][1] if len(args) == 2 else None
+            out = np.empty(self.nrows, dtype=object)
+            for at in range(self.nrows):
+                out[at] = (_g_text(x[at], 9) if fmt is None
+                           else _format_text(x[at], fmt, line))
+            return _Value("str", out)
+        if name == "substr":
+            if len(args) != 3:
+                raise _refuse(line, "substr() takes a string, a start "
+                                    "and a length")
+            s = _string(args[0], line, "substr()")
+            start = _numeric(args[1], line, "substr()")
+            length = _numeric(args[2], line, "substr()")
+            out = np.empty(self.nrows, dtype=object)
+            for at in range(self.nrows):
+                out[at] = _substr_one(s[at], start[at], length[at])
+            return _Value("str", out)
+        if name == "strlen":
+            _one_argument("strlen", args, line)
+            s = _string(args[0], line, "strlen()")
+            return _Value("num", np.array([float(len(text))
+                                           for text in s],
+                                          dtype=np.float64))
         if name in ("missing", "mi"):
             if not args:
                 raise _refuse(line, f"{name}() takes at least one argument")
@@ -607,6 +765,8 @@ _MERGE = re.compile(r"^merge\s+m:1\s+(?P<keys>.+?)\s+using\s+"
 _ASSIGN = re.compile(r"^(?P<word>\S+)(?:\s+(?P<type>byte|int|long|float|"
                      r"double|str\d*|strL))?\s+(?P<name>[A-Za-z_]"
                      r"[A-Za-z0-9_]*)\s*=(?P<rest>.*)$")
+_TOSTRING = re.compile(r"^tostring\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+                       r"\s*,(?P<options>.*)$")
 _LABEL_VAR = re.compile(r"^label\s+var(?:i|ia|iab|iabl|iable)?\s+"
                         r"(?P<name>\S+)\s+\"(?P<text>[^\"]*)\"\s*$")
 _LABEL_DEFINE = re.compile(r"^label\s+def(?:i|in|ine)?\s+(?P<name>\S+)\s+"
@@ -750,6 +910,8 @@ class Interpreter:
             self._assign(state, line_no, code, replace=True)
         elif word == "merge":
             self._merge(state, line_no, code)
+        elif word == "tostring":
+            self._tostring(state, line_no, code)
         elif word == "label":
             self._label(state, line_no, code)
         elif word in ("drop", "keep"):
@@ -843,6 +1005,61 @@ class Interpreter:
                                                           dtype=bool)
             out[where] = value.arr[where]
         state.columns[name] = _Value(value.kind, out)
+        if name not in state.changed:
+            state.changed.append(name)
+
+    # -- tostring -----------------------------------------------------------
+
+    def _tostring(self, state: _State, line_no: int, code: str) -> None:
+        """``tostring NAME, replace`` with Stata's default format.
+
+        Real Stata converts a value with its default tostring format
+        and refuses the whole variable, with "cannot be converted
+        reversibly; no replace", when reading the text back does not
+        give the stored value. Stata then continues past the line as a
+        no-op. The engine never runs a line as a silent no-op, so it
+        refuses that line instead. The measured default rendering is
+        the %12.0g family: "5", "-5", "2.5", and a missing value as
+        its own token, "." or ".b".
+        """
+        matched = _TOSTRING.match(code)
+        if not matched:
+            raise _refuse(line_no, f"{code!r} is not a tostring the "
+                          "engine can read: the form is "
+                          "tostring NAME, replace")
+        name = matched.group("name")
+        options = matched.group("options").split()
+        if options != ["replace"]:
+            for option in options:
+                if option == "replace":
+                    continue
+                if option == "force":
+                    raise _refuse(line_no, "the tostring force option "
+                                  "discards information, and the "
+                                  "engine's Stata subset refuses it")
+                raise _refuse(line_no, f"the tostring option "
+                              f"{option!r} is outside the engine's "
+                              "Stata subset")
+            raise _refuse(line_no, "tostring needs the replace option "
+                          "in the engine's Stata subset")
+        found = state.columns.get(name)
+        if found is None:
+            raise _refuse(line_no, f"the variable {name} does not "
+                          "exist")
+        if found.kind == "str":
+            raise _refuse(line_no, f"the variable {name} already "
+                          "holds strings, so tostring changes nothing")
+        out = np.empty(state.nrows, dtype=object)
+        for at in range(state.nrows):
+            v = float(found.arr[at])
+            text = _g_text(v, 12)
+            if not _is_missing(np.float64(v)) and float(text) != v:
+                raise _refuse(line_no, f"tostring cannot convert "
+                              f"{name} reversibly, as Stata refuses "
+                              "without force")
+            out[at] = text
+        state.columns[name] = _Value("str", out)
+        state.types[name] = "str"
         if name not in state.changed:
             state.changed.append(name)
 
