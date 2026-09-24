@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Lowest level of Subnational ID"
 variable_name: subnatidsurvey
 module_id: MOD-GEO
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -49,17 +49,19 @@ source_hints:
 
 ## Definition
 
-`subnatidsurvey` is the GLD variable for lowest level of subnational id.
-
-subnatidsurvey is a string variable that refers to the lowest level of the administrative level at which the survey is representative. In most cases this will be equal to “subnatid1” or “subnatid2”. However, in some cases the lowest level is classified in terms of urban, rural or any other regional categorization cannot be mapped to subnatids. The variable would contain survey representation at lowest level irrespective of its mapping to subnatids.
+`subnatidsurvey` records each person's area at the lowest subnational level for which the survey design supports representative estimates.
 
 ## Conceptual intent
 
-This variable standardizes lowest level of subnational id for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable separates statistical representativeness from the finer geography that the data happen to identify. It can use an administrative area, an urban or rural domain, or another documented reporting domain.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Establish the lowest representative level from an official survey report, sampling document, explicit design statement, or official estimate table. An official results or annex table that publishes survey estimates for named reporting domains is strong evidence for those domains. It can govern when broad methodology prose conflicts with the survey's explicit reporting practice. A sample-allocation table or counts of sampled units do not prove representativeness by themselves. The presence of `subnatid1`, `subnatid2`, `subnatid3`, or strata also does not prove it.
+
+When the survey is representative at the first administrative level, copy each record's `subnatid1` value. Use the same pattern for another supported subnational level. Do not store the literal text `"subnatid1"` or `"subnatid2"`. When representativeness uses urban or rural domains or a separate regional grouping, construct the documented domain as a string and retain its labels. If the survey is representative only nationally, leave `subnatidsurvey` blank and document that fact.
+
+Use the most conservative level that the design and official-results evidence support. Do not infer a finer level from sample size, sample-allocation tables, record counts, or available geography alone.
 
 Template implementation:
 
@@ -71,22 +73,29 @@ label var subnatidsurvey "Administrative level at which survey is representative
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- Every populated value must correspond to the record's area or domain at the documented representative level.
+- If `subnatidsurvey` copies a `subnatid*` variable, the two values must match record by record.
+- The claimed level must agree with the survey design and with any published representativeness statement.
+- Official estimate tables used as evidence must publish estimates for the claimed reporting domains, not only sample counts.
+- When `hhid` is available, the value should be invariant within each household-wave.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- No survey-design evidence states a subnational representative level.
+- Official sources disagree about the lowest representative level.
+- The documented reporting domain cannot be reproduced from available variables.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Treating available or identifiable geography as proof of representativeness.
+- Treating a sample-allocation or observation-count table as an official estimate table.
+- Copying the finest available `subnatid*` variable without checking the survey design.
+- Storing a variable name as literal text instead of its record-level value.
+- Claiming representativeness from sample counts or large cells alone.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added design-evidence and record-level construction rules | GLADA knowledge audit |

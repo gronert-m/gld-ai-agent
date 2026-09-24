@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Total number of jobs"
 variable_name: njobs
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -53,7 +53,7 @@ source_hints:
 
 `njobs` is the GLD variable for total number of jobs.
 
-This and the following three variable in GMD codify the so called "Total Labor Income". The note in the guidelines states: Total Labor income will be created based on either the 7 days or 12 months reference period variables or a combination of both. Harmonizers should make sure that all jobs are included and none of them are double counted.
+This count supports total labour measures. The reference window must be documented, all jobs must be included, and the same job must not be counted in both the seven-day and 12-month modules.
 
 ## Conceptual intent
 
@@ -61,7 +61,9 @@ This variable standardizes total number of jobs for comparable use across GLD su
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use a direct count of distinct jobs when the source provides one for the intended reference window. Otherwise, count distinct job records or job indicators only after matching job identities across the seven-day and 12-month modules.
+
+Count each job once. A primary-job record, a secondary-job record, and an other-jobs aggregate can overlap across modules. Do not add seven-day and annual counts. Use questionnaire routing to distinguish no job from a missing count.
 
 Template implementation:
 
@@ -72,24 +74,31 @@ label var njobs "Total number of jobs"
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be nonnegative integers and must exclude source placeholder codes.
+- A populated secondary-job block should usually imply at least two jobs in the matching reference window.
+- A populated other-jobs block should usually imply at least three jobs in the matching reference window.
+- Compare the count with primary, secondary, and other-job routing.
+- Confirm that the reference window used for the count is documented.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- Job identities cannot be matched across seven-day and annual modules.
+- The source gives activities, employers, or work spells but does not identify distinct jobs.
+- A direct job count conflicts with the detailed job blocks.
+- The reference window for the count is not clear.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Adding seven-day and annual job counts.
+- Counting the same job once in each module.
+- Treating every work spell or income source as a separate job.
+- Setting missing counts to zero without routing evidence.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

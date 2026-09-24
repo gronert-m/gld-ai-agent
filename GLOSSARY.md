@@ -559,6 +559,17 @@ are the money trail of the encoding, and they survive a stopped run.
 
 ## The variable card and the brief
 
+**GLD knowledge page.** One Markdown file in
+`Environment Prepping/GLD Schema`, named `VAR-<variable>.md`. It is the
+current per-variable rulebook that a variable agent receives: the target
+meaning and values, construction rules, checks, escalation conditions and
+common mistakes.
+
+**GLADA knowledge.** Reviewed variable-coding guidance from the earlier
+`GLD-Harmonization` repository. It is a secondary source for filling gaps in
+a GLD knowledge page. It never overrides the current GLD manual, dictionary,
+harmonization template or a newer explicit decision in that page.
+
 **Variable card.** One record per harmonized variable: what it is,
 where its value comes from, the code, the numbers, the checker's
 verdict and the review state. Code builds it, the screen renders it,

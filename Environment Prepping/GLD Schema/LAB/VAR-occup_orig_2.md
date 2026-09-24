@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Original occupational classification, secondary job (7-day ref
 variable_name: occup_orig_2
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -69,6 +69,10 @@ secondary job (7-day ref period) for comparable use across GLD surveys while pre
 
 Preserve the original source occupation classification without recoding it into a GLD category. Record the source classification, coding scheme, and labels in the harmonization documentation.
 
+Inspect the most detailed secondary-job occupation variable before any broad, major-group, or derived variable. Produce a digit census after excluding missing and nonresponse codes. Record the source storage type, declared width, observed string lengths, distinct codes, labels, and case counts. If a numeric source has lost leading zeros, restore only the width supported by the codebook or questionnaire before storing the original code as a string.
+
+Use broad secondary-job occupation variables and the main-job code shape only as checks. Do not assume that the secondary job uses the same classification or formatting as the main job. Document whether the systems match.
+
 Use `occup_orig_2` to assess the construction hierarchy: first determine whether it supports a defensible mapping to at least two-digit ISCO and therefore to `occup_isco_2`; when it does not, determine whether it can instead be mapped defensibly to the ten GLD categories in `occup_2`. Do not force an ISCO mapping from a classification that lacks sufficient detail.
 
 Template implementation:
@@ -81,6 +85,8 @@ label var occup_orig_2 "Original occupation record secondary job 7 day recall"
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
+- The digit census must cover the full observed nonmissing code set in the secondary-job, seven-day universe.
+- The classification system and code format must be checked separately from the main-job variables.
 - The original codes and labels must be sufficient to document the mapping route used for `occup_isco_2` or `occup_2`.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
@@ -89,12 +95,16 @@ label var occup_orig_2 "Original occupation record secondary job 7 day recall"
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The declared code width and the observed numeric storage imply different leading-zero or trailing-zero treatments.
+- The secondary-job system or format cannot be distinguished from the main-job system.
 - The original classification lacks sufficient detail for both a two-digit ISCO mapping and a defensible mapping to the ten GLD occupational categories.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Selecting a broad or derived occupation variable before inspecting the most detailed secondary-job source.
+- Assuming that main-job formatting also applies to the secondary job without checking the source.
 - Replacing original occupation codes with harmonized codes in `occup_orig_2`.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
@@ -105,3 +115,4 @@ label var occup_orig_2 "Original occupation record secondary job 7 day recall"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added detailed-source, digit-census, and secondary-job comparison rules | GLADA knowledge audit |

@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Potential labour force (12-mon ref period)"
 variable_name: potential_lf_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -37,6 +37,8 @@ country_parameters: []
 prerequisites:
   - variable_id: VAR-minlaborage
     condition: "Apply the labour-module age universe before constructing this variable."
+  - variable_id: VAR-lstatus_year
+    condition: "Construct potential_lf_year after lstatus_year and populate it only when lstatus_year = 3."
 
 # --- Cross-references ---
 rules: []
@@ -68,7 +70,13 @@ This variable standardizes potential labour force
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `potential_lf_year` only when the questionnaire has explicit annual job-search and availability questions that match the annual labour-status concept. Do not copy the seven-day search or availability values into this variable.
+
+Populate `potential_lf_year` only for people with `lstatus_year = 3` and within the labour-module age universe. Code 1 when exactly one of the annual conditions is true: the person searched for work but was not available, or the person was available but did not search. Code 0 only when both annual components are observed and neither condition is true. Leave the value missing when either component cannot be established.
+
+Use a direct annual availability question when the questionnaire also asks willingness to work. A willingness question does not by itself prove availability. A documented annual skip path may establish that a person was unavailable. Record that inference in the harmonization note.
+
+Do not use `potential_lf_year` to assign or revise `lstatus_year`. Its universe depends on `lstatus_year`, so using it as an input creates a circular derivation.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -87,18 +95,27 @@ label values potential_lf_year lblpotential_lf_year
 
 - Every populated value must be one of: 0, 1.
 - Apply the labour-module age universe before constructing this variable.
+- Every populated value must have `lstatus_year = 3`.
+- Code 1 only when exactly one of annual job search and annual availability is true.
+- Code 0 only when both annual components are observed.
+- Leave the variable missing when the source has no explicit annual search-and-availability concept.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The questionnaire has no explicit annual job-search and availability questions.
+- The annual skip pattern gives conflicting evidence about availability.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Carrying the seven-day `potential_lf` value into the annual variable.
+- Coding all people who searched or were available as 1 without checking that the other condition is false.
+- Using `potential_lf_year` to construct `lstatus_year`.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mixing seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -106,3 +123,4 @@ label values potential_lf_year lblpotential_lf_year
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added the annual evidence, exclusive-or, universe, and non-circular construction rules | GLADA knowledge audit |

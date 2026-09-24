@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "1 digit industry classification, primary job (7-day ref period
 variable_name: industrycat10
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -97,7 +97,9 @@ Follow this hierarchy when constructing `industrycat10`:
 1. When `industrycat_isic` is available, derive `industrycat10` from its ISIC section or division using the deterministic crosswalk below for the declared ISIC version.
 2. When `industry_orig` can be mapped defensibly to at least a two-digit ISIC code, or to an ISIC section letter, construct `industrycat_isic` first and then derive `industrycat10` from it. Do not derive `industrycat10` directly by bypassing an available ISIC mapping.
 3. When the original classification cannot be mapped to a two-digit ISIC code or section letter, leave `industrycat_isic` missing. Map `industry_orig` directly to the ten GLD industry categories only when all ten categories can be identified defensibly from the documented source classification.
-4. When `industry_orig` cannot support either an ISIC mapping or a defensible mapping to all ten GLD categories, leave `industrycat10` missing and proceed to construct `industrycat4`. Do not use code 10 as a substitute for an unmappable source classification.
+4. When `industry_orig` cannot support either an ISIC mapping or a defensible mapping to all ten GLD categories, leave both `industrycat10` and its derived `industrycat4` missing and escalate the unsupported classification. Do not use code 10 as a substitute for an unmappable source classification.
+
+When `industrycat_isic` is populated, derive `industrycat10` from that same chosen and formatted source. Use a separate broad source variable only to check the result. Replace the detailed source only when it is unavailable, remains invalid after all supported formats, or conflicts with explicit source documentation. Document the reason and affected cases.
 
 Use code 10 for a genuine populated source category representing other services or an explicitly unspecified industry item. Preserve the documented universe and do not infer values from unrelated variables.
 
@@ -134,6 +136,7 @@ label values industrycat10 lblindustrycat10
 
 - Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.
 - When `industrycat_isic` is populated, `industrycat10` must agree with the crosswalk for the declared ISIC version.
+- When `industrycat_isic` is populated, `industrycat10` must use the same chosen classification source.
 - When `industrycat_isic` is missing because the original classification cannot support the required ISIC mapping, retain documentation of the direct mapping from `industry_orig` to `industrycat10`.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
@@ -149,6 +152,7 @@ label values industrycat10 lblindustrycat10
 
 - Treating source placeholder codes as valid harmonized values.
 - Deriving `industrycat10` directly from `industry_orig` when an ISIC mapping is available.
+- Deriving `industrycat10` from a separate broad source that disagrees with a usable `industrycat_isic` source.
 - Using code 10 for an industry classification that cannot be mapped to the GLD categories.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
@@ -159,3 +163,4 @@ label values industrycat10 lblindustrycat10
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added the same-source broad-classification rule | GLADA knowledge audit |

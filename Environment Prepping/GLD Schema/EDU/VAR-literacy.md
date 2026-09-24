@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Individual can read and write"
 variable_name: literacy
 module_id: MOD-EDU
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -55,15 +55,17 @@ source_hints:
 
 ## Definition
 
-`literacy` is the GLD variable for individual can read and write.
+`literacy` indicates whether the person can both read and write under the source survey's literacy question.
 
 ## Conceptual intent
 
-This variable standardizes individual can read and write for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable records the survey's direct literacy concept. It does not infer literacy from school attendance or education level.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use a direct question or test that establishes both reading and writing ability. If reading and writing are separate binary questions, code 1 only when both are positive and code 0 when either is explicitly negative. Keep the result missing when one required component is unknown or was not asked.
+
+Preserve the source universe and the type of evidence, such as self-report or assessment. Do not treat a generic language, school-attendance, or education-level variable as literacy evidence.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -80,18 +82,22 @@ label values literacy lblliteracy
 
 - Every populated value must be one of: 0, 1.
 - Apply the education-module age universe before constructing this variable.
+- Code 1 requires evidence for both reading and writing.
+- When separate source questions are used, no person with one negative component may have `literacy = 1`.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source measures only reading or only writing, or the response scale cannot support the binary concept.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Assuming literacy from years of education, attainment, age, or school attendance.
+- Coding 1 when only one of reading and writing is observed.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -99,3 +105,4 @@ label values literacy lblliteracy
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added direct read-and-write evidence and component checks | GLADA knowledge audit |

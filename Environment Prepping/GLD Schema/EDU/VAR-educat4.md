@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Highest education level, 4 categories"
 variable_name: educat4
 module_id: MOD-EDU
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -108,6 +108,13 @@ When neither `educat7` nor `educat5` is feasible, construct `educat4` directly
 from the raw survey categories if all four distinctions are defensible. Document
 the path used.
 
+Direct construction must start from highest completed attainment and the full
+ordered source ladder. Current attendance does not usually prove completion of
+that level. Apply the established `educat4` boundary for upper secondary:
+confirmed entry into upper secondary maps to category 3 even without graduation.
+If attendees and non-attendees use separate source variables, their universes
+must cover every eligible person exactly once.
+
 The operational threshold for category 3, "Secondary," is entry into upper
 secondary education. Attendance in at least one year of upper secondary
 qualifies even without formal completion; lower-secondary or junior-high
@@ -126,6 +133,10 @@ Apply the education-module age universe consistently. Individuals below
 - Individuals below `ed_mod_age` must not have a populated `educat4` value.
 - `educat4 = 1` should be consistent with zero completed years of education
   when `educy` is available.
+- Direct source mappings must distinguish completed attainment from current
+  attendance, while preserving the category 3 threshold at entry into upper
+  secondary.
+- Split attendee and non-attendee sources must be exhaustive and nonoverlapping.
 
 ## Escalation triggers
 
@@ -137,6 +148,9 @@ Apply the education-module age universe consistently. Individuals below
   imposing an unsupported completion boundary.
 - The survey does not distinguish no education from some schooling and its
   documentation does not resolve the ambiguity.
+- A direct source mapping depends on current attendance with no evidence for the
+  completed equivalent.
+- Split source universes overlap or leave an eligible group uncovered.
 
 ## Common mistakes
 
@@ -146,9 +160,13 @@ Apply the education-module age universe consistently. Individuals below
   constructed.
 - Applying different age universes across `educat7`, `educat5`, and `educat4`.
 - Treating missing or unknown education as no education.
+- Mapping a current-attendance level as completed without evidence, except for
+  the established category 3 threshold at entry into upper secondary.
+- Combining split education sources without testing their universes.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added attainment and split-source rules for direct fallback | GLADA knowledge audit |

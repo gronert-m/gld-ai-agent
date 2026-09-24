@@ -142,10 +142,12 @@ retain that context.
 
 ## Pending small passes (no model, any time)
 
-- Review the 149 empty derivation graphs and 114 boilerplate construction
-  notes recorded at the initial inventory of "Environment Prepping/GLD
-  Schema" (DEM first). Direct variables may legitimately have no
-  dependencies; do not invent them merely to fill an empty field.
+- Review the 146 empty `derived_from` lists and 146 empty `derives_to`
+  lists in "Environment Prepping/GLD Schema". The reviewed GLADA pass
+  on 2026-09-24 enriched 149 of the 176 pages and reduced the exact
+  boilerplate construction notes from 114 to 22. Direct variables may
+  legitimately have no dependencies; do not invent them merely to fill
+  an empty field.
 - Replace the encoder's invented token-estimate constants with
   measured numbers after the first real run.
 

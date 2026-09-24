@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Employment status, secondary job (12-mon ref period)"
 variable_name: empstat_2_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -21,9 +21,9 @@ data_type: categorical_unordered
 # --- Allowed output values ---
 value_codes:
   - value: 1
-    label: "Paid Employee"
+    label: "Paid employee"
   - value: 2
-    label: "Non-Paid Employee"
+    label: "Non-paid employee"
   - value: 3
     label: "Employer"
   - value: 4
@@ -54,37 +54,58 @@ external_standards: []
 # --- Discovery hints ---
 source_hints:
   question_keywords:
-    - "employment"
-    - "status"
-    - "secondary"
-    - "period"
+    - "employment status"
+    - "status in employment"
+    - "second job"
+    - "secondary job"
+    - "additional job"
+    - "past 12 months"
+    - "last year"
+    - "employee"
+    - "employer"
+    - "self-employed"
+    - "unpaid family worker"
   typical_section_names:
-    - "Labour"
+    - "Employment"
+    - "Secondary job"
+    - "Annual employment"
+    - "Labour force"
 ---
 
 ## Definition
 
-`empstat_2_year` is the GLD variable for employment status,
-secondary job
-(12-mon ref period).
+`empstat_2_year` records status in employment for the individual's secondary job under the 12-month reference-period framework. It is populated only for people in the annual employed universe who meet an annual secondary-job trigger and receive an annual secondary-job status question.
 
 ## Conceptual intent
 
-This variable standardizes employment status,
-secondary job
-(12-mon ref period) for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+The variable distinguishes paid employees, non-paid employees, employers, self-employed workers, and workers who cannot be classified by status. It describes the annual secondary job. It does not describe the annual primary job or a seven-day job.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Require both an explicit annual secondary-job or additional-job trigger and a status-in-employment question tied to that job during the 12-month reference period. `lstatus_year = 1` alone is not a secondary-job trigger. If the annual trigger or the annual secondary-job status source is absent, leave `empstat_2_year` missing. Do not copy or carry forward `empstat_2`.
 
-Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
+Confirm the source variable name, question ID, wording, routing, raw variable label, value labels, observed categories, category counts when supplied, and respondent universe. Preserve original-language labels and record an available English translation. Treat supplied counts as unweighted unless the documentation says otherwise. Use the category meanings supported by the questionnaire and labels. Do not infer a mapping from raw numeric codes. If labels and questionnaire wording conflict, use the meaning supported by the questionnaire or codebook, document the conflict, and check the affected cases.
+
+Map the source categories to these five codes:
+
+- 1 `Paid employee`: a source category that identifies a paid employee or another employee relationship that is consistent with the target definition. Map interns and trainees only when the questionnaire or source labels establish that relationship.
+- 2 `Non-paid employee`: a documented non-paid employee arrangement. This can include contributing family workers when the questionnaire or source labels treat them as part of that category.
+- 3 `Employer`: a self-employed person who employs at least one other worker, when the source evidence identifies hired employees.
+- 4 `Self-employed`: an own-account worker who does not employ other workers.
+- 5 `Other, workers not classifiable by status`: a genuine populated work arrangement that cannot be assigned to codes 1 through 4.
+
+Apply a conditional correction only when the supporting variable covers the same annual secondary job. Use a job-specific count of hired employees to distinguish code 3 from code 4. Do not treat establishment size, household workers, partners, or people supervised as hired employees without source support. Use incorporation status only when the questionnaire or codebook explains how it changes status. Use payment and family-worker evidence according to the questionnaire and source status labels. A paid, unpaid, unknown-pay, or family-worker response does not establish code 1 or code 2 by itself.
+
+When the source category needs a correction but the supporting evidence is absent, keep the mapping best supported by the status question and flag the decision for review. Do not invent a correction. Do not use a primary job or seven-day job to fill the annual secondary-job value.
+
+Keep nonresponse, unknown, refused, not stated, out-of-universe, and not-applicable responses missing. Use code 5 only for a real work-status category. Review every observed source category so that excluded and missing categories are not silently omitted.
 
 Template implementation:
 
 ```stata
 gen byte empstat_2_year = .
 label var empstat_2_year "Employment status during past week secondary job 12 month recall"
+label define lblempstat_year 1 "Paid employee" 2 "Non-paid employee" 3 "Employer" 4 "Self-employed" 5 "Other, workers not classifiable by status"
 label values empstat_2_year lblempstat_year
 ```
 
@@ -92,23 +113,31 @@ label values empstat_2_year lblempstat_year
 
 - Every populated value must be one of: 1, 2, 3, 4, 5.
 - Apply the labour-module age universe before constructing this variable.
-- Populate this job variable only in the employed universe defined by lstatus_year = 1.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- A populated value requires `lstatus_year = 1`, a positive annual secondary-job trigger, and an annual secondary-job status response.
+- The population and missingness must follow the annual secondary-job questionnaire universe and skip pattern.
+- Conditional evidence must refer to the same annual secondary job.
+- Each observed source category must have a documented mapping or a documented reason for remaining missing.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- Annual employment is identified, but the survey provides no annual secondary-job trigger.
+- An annual trigger identifies a secondary job, but no annual secondary-job status question is available.
+- Raw labels, value labels, and questionnaire wording conflict.
+- The source does not distinguish the annual primary job from the annual secondary job or the annual family from the seven-day family.
+- An employer, self-employed, paid-employee, or family-worker correction depends on evidence that is absent or has a different job scope.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Treating `lstatus_year = 1` as proof that the person has an annual secondary job.
+- Filling `empstat_2_year` from a primary job or seven-day job.
+- Inferring category meanings from raw numeric codes.
+- Using incorporation, payment, family-worker, or worker-count evidence from another job or reference period.
+- Using code 5 for unknown, refused, or not-applicable responses.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added annual secondary-job evidence, mapping, correction, and missing-value rules | GLADA knowledge audit |

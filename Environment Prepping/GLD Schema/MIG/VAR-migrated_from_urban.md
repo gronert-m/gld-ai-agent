@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Migrated from area"
 variable_name: migrated_from_urban
 module_id: MOD-MIG
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -65,7 +65,9 @@ This variable standardizes migrated from area for comparable use across GLD surv
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Map an explicit urban or rural classification for the person's previous usual residence. Use the source labels to identify urban and rural. Do not use the urban status of the current residence, birthplace, workplace, or a former household member's destination.
+
+Populate the variable only for people with `migrated_binary = 1`. Leave other settlement types missing unless the documentation gives a defensible urban or rural mapping.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -82,18 +84,22 @@ label var migrated_from_urban "Migrated from area"
 
 - Every populated value must be one of: 0, 1.
 - Migration follow-up information applies only to migrants.
+- Populated values must come from previous-residence information, not current `urban`.
+- When the source asks both current and previous urban or rural status, compare the harmonized value with the previous-residence field.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source settlement categories do not support a binary urban or rural mapping.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Copying the current `urban` value into `migrated_from_urban`.
+- Using birthplace or workplace settlement type instead of previous usual residence.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -101,3 +107,4 @@ label var migrated_from_urban "Migrated from area"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added previous-residence evidence and urban-source checks | GLADA knowledge audit |

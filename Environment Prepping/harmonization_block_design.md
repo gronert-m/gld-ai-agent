@@ -279,9 +279,11 @@ Approved upstream card summaries are part of the evidence pack.
 Retrieval sources, where the blocks come from: (1) the question index
 with its page images; (2) the variable inventory; (3) GLD knowledge:
 the Environment Prepping/GLD Schema folder (176 pages, one per
-template variable, verified complete on 2026-09-21; two filling passes
-pending: the 149 empty derivation graphs and the 114 boilerplate
-construction notes) plus the manual rule links; (4) the crosswalk
+template variable, verified complete on 2026-09-21; the reviewed GLADA
+pass on 2026-09-24 enriched 149 of the 176 pages and reduced the exact
+boilerplate construction notes from 114 to 22; a derivation pass
+remains, with 146 empty `derived_from` and 146 empty `derives_to`
+lists) plus the manual rule links; (4) the crosswalk
 inventory exported from prep-2's classification. Dropped by Angelo,
 2026-09-21: the adjacent-year exemplars, the CSD slice, and the
 benchmark cache (ILOSTAT/WDI deferred; the card's benchmark and

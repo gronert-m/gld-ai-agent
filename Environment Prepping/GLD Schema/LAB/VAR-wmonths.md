@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Months worked in the last 12 months, primary job (7-day ref pe
 variable_name: wmonths
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -59,7 +59,7 @@ source_hints:
 
 `wmonths` is the GLD variable for months worked in the last 12 months, primary job (7-day ref period).
 
-This definition may appear confusing since it is months out of the past 12 months of work for the 7 day recall and there is a wmonths_year variable for the 12 month recall. It is not clearly defined in the guidelines, yet I would read it as the number of months in the main job for the 7 day recall job, which would be fewer than the wmonths_year number if the person switched jobs say 2 months ago, had the previous one since over a year.
+The variable follows the primary job identified in the seven-day module. It does not describe months worked across all jobs.
 
 ## Conceptual intent
 
@@ -67,9 +67,13 @@ This variable standardizes months worked in the last 12 months, primary job (7-d
 
 ## Construction notes
 
-Record the number of months worked during the preceding 12 months in the primary job identified for the seven-day reference period. Count only work in that job; do not combine months worked in earlier or different jobs.
+Record the number of months worked during the preceding 12 months in the primary job identified for the seven-day reference family. Count only time in that job. Do not combine months from earlier or different jobs.
 
-Values may range from 0 through 12. `wmonths` is continuous so fractional months, such as 0.5 or 2.5, may be retained when the source information supports that precision. Do not round a reported fraction to a whole month without a documented reason.
+Use a direct month count when available. Convert weeks, days, or dated spells only with a documented survey-specific rule. Retain valid fractional months and do not round them without a documented reason. Values may range from 0 through 12.
+
+For a 12-month job page, use the job selected by the annual module. Do not copy the seven-day job's duration, even when the respondent also appears in the current employed universe.
+
+Do not copy or inherit the matching 12-month value.
 
 Template implementation:
 
@@ -81,28 +85,32 @@ label var wmonths "Months of work in past 12 months primary job 7 day recall"
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
-- Populated values must fall between 0 and 12, inclusive; fractional months are valid.
 - Apply the labour-module age universe before constructing this variable.
-- Populate this job variable only in the employed universe defined by lstatus = 1.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be numeric and must exclude source placeholder codes.
+- Populated values must fall between 0 and 12, inclusive. Fractional months are valid.
+- Any conversion from weeks, days, or dates must use the documented rule and preserve the 12-month window.
+- Populate `wmonths` only in the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.
+- For the primary job, compare coverage with the applicable job-holder routing.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source reports tenure rather than months worked within the preceding 12 months.
+- Weeks, days, or dated spells cannot be converted without an unsupported calendar rule.
+- The source combines time from several jobs.
+- The source does not identify the primary job or the seven-day reference family.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Combining time worked in different jobs rather than counting only the primary job identified for the seven-day reference period.
-- Rounding fractional months to whole months when the source supports greater precision.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Using total job tenure without limiting it to the preceding 12 months.
+- Combining time worked in different jobs.
+- Rounding valid fractional months to whole months.
+- Converting weeks or days with an undocumented factor.
+- Filling a primary-job or seven-day value from another job or reference family.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

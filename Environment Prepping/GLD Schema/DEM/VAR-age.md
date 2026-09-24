@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Age in years"
 variable_name: age
 module_id: MOD-DEM
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -55,7 +55,9 @@ This variable standardizes age in years for comparable use across GLD surveys wh
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use a source variable that records age in years. Confirm whether the source is an exact age or an age group and whether special values represent infants, unknown age, or nonresponse. Preserve an exact reported age in years. Do not turn an age group into an exact age.
+
+Use an age calculated from dates only when the source documentation or retained date fields support the calculation and its interview reference date. Keep source placeholder and unknown values missing. Do not infer age from school level, marital status, labour-force routing, household relationship, or another proxy.
 
 Template implementation:
 
@@ -67,18 +69,23 @@ label var age "Individual age"
 ## Consistency checks
 
 - Populated values must be numeric and must exclude source placeholder codes.
+- Populated values must be whole years and must be nonnegative.
+- A date-based construction must use the documented interview reference date and must agree with a retained reported age when both exist.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The source provides only age groups or an age unit that cannot be converted to years without an unsupported assumption.
+- Reported age and a supported date-based age conflict and the source documentation does not identify which is authoritative.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Replacing an age group with a midpoint and presenting it as exact age.
+- Inferring age from education, work, marital status, or household relationship.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -86,3 +93,4 @@ label var age "Individual age"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added exact-age evidence, unit, and proxy safeguards | GLADA knowledge audit |
