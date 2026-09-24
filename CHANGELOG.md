@@ -29,7 +29,7 @@ agent content, so attaching it is a review-time update. The GEO 2024
 run was the first caller and the guard refused it.
 
 What you will see: the benchmark attach saves; a logic edit still
-needs a new attempt. (hash: pending)
+needs a new attempt. (hash: 7a617ca)
 
 ## 2026-09-24: An integer column with missing rows reaches the engine as a number
 
