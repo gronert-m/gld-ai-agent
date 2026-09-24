@@ -53,8 +53,8 @@ correct, because it embeds the full interpreter path.
 Why: the owner's laptop keeps Python at a custom path and hit the
 error on the first try.
 
-What you will see: the command works from either launcher. (hash:
-pending)
+What you will see: the command works from either launcher.
+(hash: 11bc502)
 
 ## 2026-09-25: The one-word command works on Windows
 
