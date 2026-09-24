@@ -56,7 +56,7 @@ Why: the owner wants to choose per questionnaire (a refusal sheet
 needs no encoding), and the old result line read as machine output.
 
 What you will see: one question per questionnaire, then two plain
-result lines. (hash: pending)
+result lines. (hash: 210898b)
 
 ## 2026-09-25: A shorter encoder screen with a start line
 
