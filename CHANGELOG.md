@@ -27,8 +27,7 @@ empty. The matcher now removes a leading enumeration.
 Why: the third live fetch fault of the day. The scripted fixtures used
 unnumbered labels, so the tests could not see it.
 
-What you will see: every empstat benchmark share fills. (hash:
-pending)
+What you will see: every empstat benchmark share fills. (hash: 5b54c2b)
 
 ## 2026-09-24: Two benchmark fetch faults found by the first live run
 
