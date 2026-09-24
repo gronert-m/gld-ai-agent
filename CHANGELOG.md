@@ -184,7 +184,8 @@ found no compatible GLADA rule that added useful information.
 The source guide now states that the current GLD manual, dictionary,
 template and newer variable-page decisions take priority. It records the
 older GLADA rules that were rejected, so a later update does not bring those
-conflicts back.
+conflicts back. The age page treats a point assigned from an age band as an
+approved, documented imputation rather than as observed exact age.
 
 Why: a variable agent receives its one GLD knowledge page. Useful GLADA
 guidance that lived elsewhere could not help the agent code or check that
@@ -192,7 +193,7 @@ variable.
 
 What you will see: the variable pages give more specific construction,
 evidence, consistency and escalation guidance while keeping the current GLD
-definitions and template contracts. (hash: d4a6645)
+definitions and template contracts. (hashes: d4a6645, b59faa4)
 
 ---
 
