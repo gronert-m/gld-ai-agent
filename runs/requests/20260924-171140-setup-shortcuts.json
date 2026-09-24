@@ -1,0 +1,11 @@
+{
+  "id": "20260924-171140-setup-shortcuts",
+  "command": "setup-shortcuts",
+  "survey": "-",
+  "args": [],
+  "note": "install the harmonization command on the laptop (requested by Angelo in chat)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-24T17:11:40.507738+00:00"
+}
