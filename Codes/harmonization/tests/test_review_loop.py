@@ -295,6 +295,49 @@ class TestSpawn(WithCards):
                       "s exclude unpaid family work", lines)
 
 
+class TestStaleUpstream(WithCards):
+    """The option-b staleness surface: the yellow FLAG (upstream) line
+    on the card screen and the count in the resume banner."""
+
+    def make_stale(self) -> None:
+        lst = self.card("lstatus")
+        wage = deepcopy(self.card("wage"))
+        wage["upstream"] = {"lstatus": revisions.fingerprint(lst)}
+        revisions.succeed(self.cards_dir,
+                          revisions.begin(self.cards_dir, "wage"), wage)
+        changed = deepcopy(lst)
+        changed["logic"]["stata_block"] = "gen lstatus = 2"
+        revisions.succeed(self.cards_dir,
+                          revisions.begin(self.cards_dir, "lstatus"),
+                          changed)
+
+    def test_a_matching_upstream_receipt_shows_no_flag(self):
+        lst = self.card("lstatus")
+        wage = deepcopy(self.card("wage"))
+        wage["upstream"] = {"lstatus": revisions.fingerprint(lst)}
+        revisions.succeed(self.cards_dir,
+                          revisions.begin(self.cards_dir, "wage"), wage)
+        _, lines, _ = run_loop(self.cards_dir, [])
+        text = "\n".join(lines)
+        self.assertNotIn("changed upstream", text)
+        self.assertNotIn("FLAG (upstream)", text)
+
+    def test_the_stale_card_shows_the_flag_and_the_banner_counts_it(self):
+        self.make_stale()
+        result, lines, _ = run_loop(self.cards_dir, ["a"] * 5)
+        text = "\n".join(lines)
+        self.assertIn("1 card with a changed upstream input", lines[0])
+        self.assertIn("FLAG (upstream): lstatus changed after this "
+                      "card was coded", text)
+        # The flag row appears through the checker machinery, and the
+        # approve key still overrides it: the stale card is approved.
+        self.assertIn("overrides the open flag", text)
+        self.assertEqual(5, result["approved"])
+        self.assertEqual("approved", self.state("wage"))
+        # The flag is display only; the saved card keeps its checker.
+        self.assertEqual([], self.card("wage")["checker"]["flags"])
+
+
 class TestPageOpener(WithCards):
     def test_p_calls_the_opener_with_the_right_page_file(self):
         pages = self.cards_dir.parent / "pages"

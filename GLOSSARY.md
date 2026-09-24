@@ -849,6 +849,14 @@ attempt for one variable, stored under
 or failed attempt retires the former result for current consumers.
 The former card and its approvals remain in history.
 
+**Upstream receipt.** The `upstream` member on a variable card: one
+entry per upstream GLD variable the coding session used, with the
+revision hash of that variable's card at coding time. Code measures
+the used set from `logic.depends_on` and from the names the card's
+Stata block references among the replayed cards. When an upstream
+card changes later, the hashes disagree, and the review screen shows
+a yellow FLAG (upstream) line. The flag does not block the approval.
+
 **Source response counts.** `numbers.source_counts` on a card: counts
 of the raw source codes used to populate its MAP table. These are
 separate from `numbers.engine`, which measures the harmonized output.

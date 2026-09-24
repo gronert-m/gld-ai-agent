@@ -47,8 +47,14 @@ def test_upstream_approval_replayed_in_dependency_order_and_failed_retry_retires
     with pytest.raises(ValueError, match="superseded"):
         ctx.assert_unchanged()
     revisions.fail(paths["cards_dir"], attempt, {"variable": "age", "review": {"state": "agent_failed"}})
-    with pytest.raises(ValueError):
-        ec.load(survey, target="coded")
+    # The option-b ruling: the failed retry retires age, so adult's
+    # block refuses at replay. The session still starts, the note
+    # names adult, and nothing of the old age reaches the frame.
+    after = ec.load(survey, target="coded")
+    assert after.upstream_cards == []
+    assert len(after.replay_notes) == 1
+    assert "adult" in after.replay_notes[0]
+    assert "age" not in after.reader.frame("assembled.dta").columns
 
 
 def test_legacy_or_changed_input_approval_never_executes(tmp_path):
@@ -182,3 +188,47 @@ def test_an_object_int_column_reaches_the_engine_numeric(tmp_path):
     loaded, _meta = ec._execution_frame(path)
     assert pd.api.types.is_numeric_dtype(loaded["Employed"])
     assert str(loaded["name"].dtype) == "object"
+
+
+def test_pending_cards_feed_the_frame_and_only_approved_feed_the_template(tmp_path):
+    """The option-b ruling: the session frame carries a pending card's
+    output, and the template do-file still withholds it."""
+    import template_builder
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    first = ec.load(survey)
+    lstatus = fx.approval("lstatus", "gen lstatus = cond(raw <= 2, 1, 2)", first)
+    lstatus["review"] = {"state": "pending_review"}
+    lstatus["section"] = "labor"
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "lstatus"), lstatus)
+    ctx = ec.load(survey, target="empstat")
+    assert [c["variable"] for c in ctx.upstream_cards] == ["lstatus"]
+    assert ctx.reader.frame("assembled.dta")["lstatus"].tolist() == [1, 1, 2, 2]
+    assert ctx.replay_notes == ()
+    recorded = {row["variable"]: row["card_sha256"] for row in ctx.receipt["upstream"]}
+    assert recorded == {"lstatus": revisions.fingerprint(lstatus)}
+    text = template_builder.build_do(survey, cards_dir=paths["cards_dir"])
+    assert "lstatus is not approved yet" in text
+    assert "gen lstatus" not in text
+    approved = fx.approval("age", "gen age = raw + 10", ec.load(survey, target="empstat"))
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), approved)
+    text = template_builder.build_do(survey, cards_dir=paths["cards_dir"])
+    assert "gen age = raw + 10" in text
+    keep_lines = [line for line in text.splitlines()
+                  if line.startswith("keep ")]
+    assert keep_lines == ["keep age"]
+
+
+def test_a_refused_replay_block_skips_the_card_and_names_it(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    first = ec.load(survey)
+    broken = fx.approval("empstat", "gen empstat = 1 if lstatus == 1", first)
+    broken["review"] = {"state": "pending_review"}
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "empstat"), broken)
+    ctx = ec.load(survey, target="wage")
+    assert ctx.upstream_cards == []
+    assert len(ctx.replay_notes) == 1
+    assert "empstat" in ctx.replay_notes[0]
+    assert "lstatus" in ctx.replay_notes[0]
+    assert "empstat" not in ctx.reader.frame("assembled.dta").columns
+    assert ctx.receipt["upstream"] == []
+    ctx.assert_unchanged()

@@ -1,8 +1,10 @@
 """One approved assembled input shared by Python coding and Stata fidelity.
 
 Raw files supply attribution metadata only. Execution reads the completed
-assembly and explicitly allow-listed crosswalks, then applies approved upstream
-cards in dependency order. No candidate can select a raw respondent subset.
+assembly and explicitly allow-listed crosswalks, then applies the current
+upstream cards, pending review included, in the stable template order (the
+option-b ruling, 2026-09-24). Approval still gates the template do-file.
+No candidate can select a raw respondent subset.
 """
 from __future__ import annotations
 
@@ -168,12 +170,11 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
     current_crosswalks = {name: file_fingerprint(raw_dir / name) for name in allowed}
     if current_crosswalks != receipt.get("crosswalks"):
         raise ValueError("the approved crosswalk inputs changed since coding")
-    current = {card["variable"]: card for card in upstream}
-    for dependency in receipt.get("upstream") or []:
-        held = current.get(dependency["variable"])
-        if (held is None or (held.get("review") or {}).get("state") != "approved"
-                or revisions.fingerprint(held) != dependency.get("card_sha256")):
-            raise ValueError("an approved upstream coding revision changed; recompute the dependent card")
+    # The option-b ruling (2026-09-24): a changed or absent upstream
+    # card no longer refuses here. revisions.stale_upstreams surfaces
+    # a changed upstream in review, and the session replay skips an
+    # absent upstream with a note. Fidelity keeps its own approval
+    # gate in fidelity._current_inputs.
     return True
 
 
@@ -228,10 +229,31 @@ def _column_mapping(report, headers, columns):
     return mapping
 
 
+# The review states whose cards never replay into a coding session.
+# The option-b ruling (2026-09-24): every other current card replays,
+# pending included. Approval still gates the template do-file.
+NON_REPLAY_STATES = {"agent_failed", "skipped", "retired"}
+
+
+def _review_module():
+    """The review module under its unique name. The plain name
+    "review" belongs to Codes/docreview in a shared test process, so
+    the loader imports by file path, as template_builder does."""
+    import importlib.util  # noqa: PLC0415
+    name = "harmonization_review"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, HERE / "review.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
 def _upstream(cards_dir, target):
-    import fidelity
-    approved = [card for card in revisions.load_current(cards_dir)
-                if (card.get("review") or {}).get("state") == "approved"]
+    live = [card for card in revisions.load_current(cards_dir)
+            if str((card.get("review") or {}).get("state") or "pending")
+            not in NON_REPLAY_STATES]
     if target is None:
         excluded = set()
     elif isinstance(target, str):
@@ -239,11 +261,23 @@ def _upstream(cards_dir, target):
     else:
         excluded = {str(variable) for variable in target}
     while True:
-        found = {card["variable"] for card in approved if set((card.get("logic") or {}).get("depends_on") or []) & excluded}
+        found = {card["variable"] for card in live if set((card.get("logic") or {}).get("depends_on") or []) & excluded}
         if found <= excluded:
             break
         excluded |= found
-    return fidelity.ordered([card for card in approved if card["variable"] not in excluded])
+    import fidelity
+    kept = [card for card in live if card["variable"] not in excluded]
+    places = _review_module().template_places(kept)
+    base = sorted(kept, key=lambda card: places[card["variable"]]["card"])
+    # The stable template order is the base. fidelity.ordered keeps
+    # that order and only moves a card whose depends_on requires it.
+    # A dependency no kept card provides counts as satisfied here: its
+    # block refuses at replay and the replay skips it with a note.
+    provided = {str(card["variable"]) for card in base}
+    absent = {str(dep) for card in base
+              for dep in (card.get("logic") or {}).get("depends_on") or []
+              if str(dep) not in provided}
+    return fidelity.ordered(base, satisfied=absent)
 
 
 class ExecutionReader:
@@ -339,6 +373,9 @@ class ExecutionContext:
     _fingerprints: dict
     _source_metadata: dict
     dataset: str = DATASET
+    # One sentence per current card whose block the engine refused
+    # during replay. The card is skipped; the session still starts.
+    replay_notes: tuple = ()
 
     def using(self, name):
         if name not in self.crosswalks:
@@ -427,20 +464,30 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
         before[str(path)] = file_fingerprint(path)
     reader = ExecutionReader(frame, meta, headers, crosswalk_paths)
     cards_dir = Path(cards_dir) if cards_dir else paths["cards_dir"]
-    upstream = _upstream(cards_dir, target)
-    for card in upstream:
-        validate_receipt((card.get("provenance") or {}).get("input_revision"), survey, upstream=upstream)
+    candidates = _upstream(cards_dir, target)
+    upstream = []
+    replay_notes = []
+    for card in candidates:
+        validate_receipt((card.get("provenance") or {}).get("input_revision"), survey, upstream=candidates)
         card_path = cards_dir / (card["variable"] + ".json")
         before[str(card_path)] = file_fingerprint(card_path)
         if revisions.fingerprint(_json(card_path)) != revisions.fingerprint(card):
-            raise ValueError("an approved upstream card changed while preparing execution")
-        ran = engine.execute(reader._frame, card["logic"]["stata_block"], using=reader.frame, inventory=allowed)
+            raise ValueError("a current upstream card changed while preparing execution")
+        try:
+            ran = engine.execute(reader._frame, card["logic"]["stata_block"], using=reader.frame, inventory=allowed)
+        except engine.Refusal as refusal:
+            before.pop(str(card_path), None)
+            replay_notes.append(
+                f"the upstream card for {card['variable']} was skipped "
+                f"during replay, so its column is absent: {refusal.sentence}")
+            continue
         if len(ran["frame"]) != len(frame) or not ran["frame"][row_key].equals(frame[row_key]):
             raise ValueError("an upstream coding block changed the approved row identity")
         reader._frame = ran["frame"]
         reader._derived_labels.update(ran["labels"].get("variables") or {})
         for column, labelset in (ran["labels"].get("values") or {}).items():
             reader._derived_values[column] = deepcopy((ran["labels"].get("definitions") or {}).get(labelset) or {})
+        upstream.append(card)
     receipt = {"schema_version": 1, "dataset": DATASET,
         "path": _durable_text(assembled.resolve()),
         "plan_fingerprint": plan_digest, "assembly_fingerprint": before[str(assembled)], "row_key": row_key,
@@ -453,6 +500,7 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
     source_inventory = [{"dataset": name, "variable": column, "label": label}
                         for name in sorted(headers) for column, label in reader.columns(name)]
     context = ExecutionContext(assembled, reader, receipt, upstream, source_inventory, allowed, plan_path, before,
-                               {str(raw_dir / name): digest for name, digest in source_metadata.items()})
+                               {str(raw_dir / name): digest for name, digest in source_metadata.items()},
+                               replay_notes=tuple(replay_notes))
     context.assert_unchanged()
     return context

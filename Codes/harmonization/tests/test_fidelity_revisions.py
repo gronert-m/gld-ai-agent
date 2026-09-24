@@ -65,3 +65,27 @@ def test_approval_during_confirmation_cannot_revive_failed_retry(tmp_path):
         result = fidelity.run_fidelity(cards, survey, section="demo", confirm=confirm, stata_exe="fixture")
     assert result["status"] == "refused" and "retired" in result["refusal"]
     run.assert_not_called()
+
+
+def test_a_pending_same_run_candidate_needs_no_separate_approval(tmp_path):
+    """The option-b ruling: a coding receipt may name a pending card
+    that is itself a candidate of this fidelity run. Its block runs in
+    the same do-file, so no separate approval is required."""
+    cards = fx.three_cards()
+    survey = fx.build_survey(tmp_path, cards)
+    folder = fidelity.cards_folder(survey)
+    current = {c["variable"]: c for c in revisions.load_current(folder)}
+    child = deepcopy(current["child"])
+    receipt = child["provenance"]["input_revision"]
+    receipt["upstream"] = [{"variable": "age",
+                            "card_sha256": revisions.fingerprint(current["age"])}]
+    receipt["input_revision"] = revisions.fingerprint(
+        {k: v for k, v in receipt.items() if k != "input_revision"})
+    revisions.succeed(folder, revisions.begin(folder, "child"), child)
+    held = revisions.load_current(folder)
+    selected = fidelity._current_inputs(held, survey, folder, None, ())
+    assert selected == []
+    # The variables not in the run still need their approval.
+    others = [c for c in held if c["variable"] != "age"]
+    with pytest.raises(ValueError, match="upstream approval"):
+        fidelity._current_inputs(others, survey, folder, None, ())

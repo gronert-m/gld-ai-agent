@@ -145,8 +145,11 @@ def _grouped(cards: list[dict]) -> list[tuple[str, list[dict]]]:
     return list(sections.items())
 
 
-def resume_banner(cards: list[dict], places: dict[str, dict]) -> str | None:
-    """The one-line resume state, or None when nothing was reviewed."""
+def resume_banner(cards: list[dict], places: dict[str, dict],
+                  stale: int = 0) -> str | None:
+    """The one-line resume state, or None when there is nothing to
+    say. ``stale`` counts the cards whose upstream receipt no longer
+    matches a current upstream card."""
     parts = []
     for section, held in _grouped(cards):
         approved = sum(1 for c in held if _state(c) == "approved")
@@ -165,6 +168,9 @@ def resume_banner(cards: list[dict], places: dict[str, dict]) -> str | None:
             at = places[first["variable"]]["n"]
             parts.append(f"{section} at card {at} of {of} "
                          f"({approved} approved, {skipped} skipped)")
+    if stale:
+        word = "card" if stale == 1 else "cards"
+        parts.append(f"{stale} {word} with a changed upstream input")
     return "; ".join(parts) if parts else None
 
 
@@ -268,7 +274,9 @@ class ReviewLoop:
         self._cards = {card["variable"]: card for card in cards}
         self._places = template_places(cards)
         self.total = len(cards)
-        banner = resume_banner(cards, self._places)
+        stale = sum(1 for card in cards
+                    if self._stale_upstreams(card))
+        banner = resume_banner(cards, self._places, stale)
         if self._themed:
             state = "resuming" if banner else "starting"
             print(theme.box("GLD HARMONIZATION · "
@@ -367,9 +375,35 @@ class ReviewLoop:
     def _place(self, card: dict) -> dict:
         return self._places[card["variable"]]
 
+    def _stale_upstreams(self, card: dict) -> list[str]:
+        try:
+            return revisions.stale_upstreams(card, self.cards_dir)
+        except (OSError, ValueError):
+            return []
+
+    def _shown_card(self, card: dict) -> dict:
+        """The card as the screen shows it. A stale upstream receipt
+        adds one flag line through the checker flag machinery, so the
+        FLAG key row appears. The flag is display only; the stamps
+        write the card itself, never this copy."""
+        stale = self._stale_upstreams(card)
+        if not stale:
+            return card
+        shown = deepcopy(card)
+        checker = shown.setdefault("checker", {})
+        checker["verdict"] = "flag"
+        flags = checker.setdefault("flags", [])
+        for variable in stale:
+            flags.append({"kind": "upstream",
+                          "text": f"{variable} changed after this "
+                                  "card was coded",
+                          "suggestion": None})
+        return shown
+
     def _review_card(self, card: dict) -> str:
         self._say("")
-        self._say(card_mod.render_card(card, self.legend(),
+        self._say(card_mod.render_card(self._shown_card(card),
+                                       self.legend(),
                                        self._place(card)))
         while True:
             try:

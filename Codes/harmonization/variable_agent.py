@@ -1009,11 +1009,41 @@ class VariableSession:
                               "spend": self.spend(),
                               "evidence": measured,
                               "submitted_answer": submitted_answer}
+        upstream = self._upstream_used(answer)
+        if upstream:
+            card["upstream"] = upstream
         self.card = card
         return json.dumps({"accepted": True, "case": self.case,
                            "n": made["n"], "missing": made["missing"],
                            "sentence": "the card is accepted and waits "
                                        "for the person's review."})
+
+    def _upstream_used(self, answer: dict) -> dict[str, str]:
+        """The upstream receipt of the accepted answer.
+
+        One entry per replayed upstream GLD variable the answer uses:
+        every name in ``logic.depends_on``, plus every replayed name
+        the ``stata_block`` references. The block is measured; the
+        member never trusts ``depends_on`` alone. The value is the
+        upstream card's revision hash from the execution receipt.
+        """
+        replayed = {str(row.get("variable")): str(row.get("card_sha256"))
+                    for row in (getattr(self, "input_revision", {}) or {})
+                    .get("upstream") or []}
+        if not replayed:
+            return {}
+        named = {str(name) for name in
+                 (answer.get("logic") or {}).get("depends_on") or []}
+        block = str((answer.get("logic") or {}).get("stata_block") or "")
+        try:
+            lines = [line for _, line in engine.code_lines(block)]
+        except engine.Refusal:
+            lines = block.splitlines()
+        words: set[str] = set()
+        for line in lines:
+            words.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", line))
+        used = (named | words) & set(replayed)
+        return {name: replayed[name] for name in sorted(used)}
 
     def _ground_mapping(self, answer: dict) -> None:
         lookups = set()
@@ -1267,7 +1297,14 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
         if why:
             reason = why
             break
-        text = opening_text(brief) if first else stage_note(session)
+        if first:
+            text = opening_text(brief)
+            notes = getattr(getattr(session, "execution_context", None),
+                            "replay_notes", ()) or ()
+            if notes:
+                text += "\n\n[upstream]\n" + "\n".join(notes)
+        else:
+            text = stage_note(session)
         first = False
         before = session.tool_calls
         session.begin_turn()

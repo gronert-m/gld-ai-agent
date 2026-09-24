@@ -590,8 +590,14 @@ def _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream):
     import execution_context
     import revisions
     current = {card["variable"]: card for card in revisions.load_current(cards_dir)}
+    # A coding receipt replays every current card, pending included
+    # (the option-b ruling, 2026-09-24). A replayed variable that is
+    # itself a candidate of this run needs no separate approval: its
+    # block runs in this do-file.
+    candidates = {str(card["variable"]) for card in cards}
     needed = {item["variable"] for card in cards
               for item in ((card.get("provenance") or {}).get("input_revision") or {}).get("upstream") or []}
+    needed -= candidates
     supplied = {card["variable"]: card for card in upstream}
     if supplied and set(supplied) != needed:
         raise ValueError("fidelity upstream blocks differ from the Python coding input")

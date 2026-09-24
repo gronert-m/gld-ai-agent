@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: Pending cards feed the coding session, with upstream receipts
+
+What changed: before this change, a coding session only saw the
+outputs of approved cards. On a fresh survey every card waits for
+review, so a variable like `empstat` could not use `lstatus` and the
+agent inlined the raw rule instead. Now the session replays every
+current card, pending review included, in the template order. Only a
+failed, retired or skipped card stays out. A card whose block cannot
+run is set aside with a short note, the session still starts, and the
+note tells the agent that the column is absent. Approval still gates
+the template do-file: a pending card's block stays withheld there.
+
+Each saved card now carries an upstream receipt: the hash of every
+upstream card its code used. When an upstream card changes later, the
+review screen shows one yellow FLAG (upstream) line on the dependent
+card, and the opening banner counts the affected cards. The flag does
+not block the approval; the person decides.
+
+Why: the owner's option-b ruling of 2026-09-24. Coding needs the
+current work of the survey, not only the approved slice, and the
+person needs to see when an early change makes a later card stale.
+
+What you will see differently: coding a dependent variable works on a
+fresh survey; the review screen can show a FLAG (upstream) line; the
+banner can say "N cards with a changed upstream input". A load that
+used to refuse with "an approved upstream coding revision changed"
+now starts and surfaces the drift in review instead.
+
+(hash: pending)
+
+---
+
 ## 2026-09-24: The review loop writes the GLD template do-file
 
 What changed: the review loop stamped approvals but nothing turned

@@ -139,6 +139,29 @@ def load_current(cards_dir) -> list[dict]:
     return result
 
 
+def stale_upstreams(card: dict, cards_dir) -> list[str]:
+    """The upstream variables whose current card no longer matches
+    the receipt on ``card``.
+
+    The card's ``upstream`` member is the upstream receipt: one
+    revision hash per upstream variable the coding session used. A
+    variable is stale when its current card hash differs, when its
+    card is gone, or when a newer attempt retired it. A card without
+    the member answers an empty list.
+    """
+    recorded = card.get("upstream") or {}
+    stale = []
+    for variable in sorted(recorded):
+        path, _ = _paths(cards_dir, variable)
+        current = current_status(cards_dir, variable)
+        if not path.exists() or (current and current.get("status") != "succeeded"):
+            stale.append(variable)
+            continue
+        if fingerprint(_read(path)) != recorded[variable]:
+            stale.append(variable)
+    return stale
+
+
 # The members a review/fidelity update may change on a current card:
 # the checker verdict, the review state, and the numbers the Stata
 # fidelity run stamps. Everything else needs an explicit new attempt.

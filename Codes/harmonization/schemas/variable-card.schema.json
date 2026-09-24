@@ -474,6 +474,12 @@
         }
       }
     },
+    "upstream": {
+      "type": "object",
+      "description": "The upstream receipt: one entry per upstream GLD variable the coding session used, named by logic.depends_on or referenced by the stata_block from the replayed cards. The value is the sha256 revision hash of that variable's card at coding time. Code writes it; the agent never does.",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"},
+      "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    },
     "provenance": {
       "type": "object",
       "description": "How the agent session argued the card: the verified classification facts object, the derived case, the path of attempts with each outcome in counts, and what the session spent. Code writes it; the agent never does.",

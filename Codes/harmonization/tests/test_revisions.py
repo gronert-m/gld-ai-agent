@@ -110,3 +110,28 @@ def test_a_benchmark_attach_saves_and_a_logic_edit_refuses(tmp_path):
     edited["logic"] = {"stata_block": "y"}
     with pytest.raises(ValueError):
         revisions.save_current(edited, tmp_path)
+
+
+def test_stale_upstreams_names_the_changed_and_the_retired_upstream(tmp_path):
+    lstatus = {"variable": "lstatus", "logic": {"stata_block": "gen lstatus = 1"},
+               "review": {"state": "pending_review"}}
+    revisions.succeed(tmp_path, revisions.begin(tmp_path, "lstatus"), lstatus)
+    age = {"variable": "age", "logic": {"stata_block": "gen age = 1"},
+           "review": {"state": "pending_review"}}
+    revisions.succeed(tmp_path, revisions.begin(tmp_path, "age"), age)
+    empstat = {"variable": "empstat",
+               "logic": {"stata_block": "replace empstat = 1 if lstatus == 1"},
+               "review": {"state": "pending_review"},
+               "upstream": {"lstatus": revisions.fingerprint(lstatus),
+                            "age": revisions.fingerprint(age)}}
+    revisions.succeed(tmp_path, revisions.begin(tmp_path, "empstat"), empstat)
+    assert revisions.stale_upstreams(empstat, tmp_path) == []
+    # A card without the member answers an empty list.
+    assert revisions.stale_upstreams(lstatus, tmp_path) == []
+    changed = dict(lstatus)
+    changed["logic"] = {"stata_block": "gen lstatus = 2"}
+    revisions.succeed(tmp_path, revisions.begin(tmp_path, "lstatus"), changed)
+    assert revisions.stale_upstreams(empstat, tmp_path) == ["lstatus"]
+    # A running retry retires age, so age is stale too.
+    revisions.begin(tmp_path, "age")
+    assert revisions.stale_upstreams(empstat, tmp_path) == ["age", "lstatus"]
