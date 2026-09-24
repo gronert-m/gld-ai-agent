@@ -669,19 +669,39 @@ yourself. When cards exist, the enter key on the status screen
 opens the review loop, which is free and offline. The launcher
 `bin/harmonization` starts the entry command from anywhere.
 
-**Autopilot.** The driver behind the entry command (`pilot.py`). It
-runs the chain steps as child commands, in order, behind one run
-consent. The survey-wide steps come first: prep-2, then the
-questionnaire encoding. Then the sections run one at a time, in the
-review loop's section order: the candidates, every variable the
-candidates file names, the Stata fidelity run, the benchmark sweep,
-and that section's review. Each child inherits the keyboard and the
-screen, so the prep keep rules, the critical gate and the review
-keys stay with the person; the autopilot never answers them. A step
-that fails stops the autopilot. The stop prints the step's command
-for a by-hand retry, and the next run resumes there. A variable
-step gets one rerun; after a second failure the run moves on, and
-the section summary says "N of M variables carded, K failed".
+**Autopilot.** The driver behind the entry command (`pilot.py`). It runs
+the chain steps as child commands, in order, behind one run consent. The
+survey-wide steps come first: prep-2, then the questionnaire encoding.
+Then the section work runs in the review loop's section order, in three
+parts. First, the candidates of every section run. Second, the autopilot
+runs the **critical variables gate** step when the gate file is not
+clear or resolved. Third, the sections run one at a time: every variable
+the candidates file names, the Stata fidelity run, the benchmark sweep,
+that section's review, and the **section stop**.
+Each child inherits the keyboard and the screen, so the prep keep rules,
+the critical gate and the review keys stay with the person; the
+autopilot never answers them. A step that fails stops the autopilot. The
+stop prints the step's command for a by-hand retry, and the next run
+resumes there. A variable step gets one rerun. After a second failure
+the run moves on, and the section summary says "N of M variables carded,
+K failed". Two such variables in a row start the **outage stop**.
+
+**Section stop.** The one question the autopilot asks after a finished
+section review: "<Section> is done: <n> approved, <k> skipped. Continue
+to <next section>? yes or no:". A yes starts the next section. A no, or
+no answer, stops the run cleanly, and the same command resumes at the
+next section. The last section prints the end summary instead. A
+headless run has no review, so it never asks. When a card of the section
+still waits for review, the autopilot asks nothing. It stops with "the
+review of <section> is not finished; run the same command to continue."
+
+**Outage stop.** The autopilot's stop when two variables in a row both
+fail their rerun, which is four nonzero exits in a row. The autopilot
+cannot read the error text of a child, so it decides from the exit
+codes. The stop says to check the internet and run the same command to
+resume. The row runs across the sections. Any section step that exits 0
+ends the row: a variable, the Stata fidelity run or the review. If only
+one variable fails twice, the run moves on.
 
 **Run consent.** The one typed yes the autopilot asks for before it
 runs anything: "run <survey> end to end? The billable steps call
@@ -916,6 +936,9 @@ missing source must be confirmed by a person, then resolved with a
 saved email draft or a typed waiver. Rejecting the missing judgment
 sends the candidates back for another pass. The durable state is
 `Work/harmonization/critical-gate.json`.
+The autopilot runs the gate step once, after the candidates of every
+section and before the first variable, when the gate file is not clear
+or resolved.
 
 **Email draft.** An editable request to the data provider, saved under
 `Work/harmonization/emails` after a person explicitly chooses it. A

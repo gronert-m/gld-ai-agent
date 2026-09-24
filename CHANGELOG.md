@@ -17,7 +17,47 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-25: Cut-off replies, partial submissions and the request log (hash: pending)
+## 2026-09-25: The autopilot codes variables after the critical gate (hash: 1f5f821)
+
+What changed: the autopilot runs the section work in a new order. First
+it runs the candidates of every section, in the section order. It skips
+a section whose candidates file exists. Then it checks the critical
+gate. When the gate file is not clear or resolved, the autopilot runs
+the gate step, `section_agent.py <survey> critical --gld-schema
+<schema>`. The gate step asks its own questions and gets no consent
+flag. Then the sections run one at a time: the variables, the Stata
+fidelity run, the benchmark sweep and the review.
+
+After each section review, the autopilot reads the cards again. If a
+card still waits for review, the run stops cleanly with "the review of
+<section> is not finished; run the same command to continue." After a
+finished review, the autopilot asks the section stop question:
+"<Section> is done: <n> approved, <k> skipped. Continue to <next
+section>? yes or no: ". A no stops the run cleanly. The last section
+prints the end summary. A headless run never asks.
+
+The autopilot also has an outage stop. When two variables in a row both
+fail their rerun, the run stops with "two variables in a row failed
+twice. This often means the connection to the gateway is down. Check the
+internet, then run the same command to resume." The row runs across the
+sections. Any step that exits 0 ends the row. If only one variable fails
+twice, the run still moves on.
+
+Why: variable coding refuses until the candidates of SUR and LAB
+assessed both weight and lstatus. The old autopilot coded the SUR
+variables right after the SUR candidates. So every variable of SUR, GEO,
+DEM, EDU and TRN failed with "weight and lstatus must both be assessed
+before variable coding". The review exits 0 also when the person stops
+in the middle of a section, so the old autopilot then started the next
+section's paid work.
+
+What you will see: the plan says that the candidates of every section
+run first, then the critical gate for weight and lstatus. If the gate is
+not clear, the gate step runs once, before the first variable. If the
+gate stays unclear, the run stops and prints the gate command. After
+each section, you answer one yes or no question.
+
+## 2026-09-25: Cut-off replies, partial submissions and the request log (hash: 37b6ce8)
 
 What changed: this entry has five parts.
 
