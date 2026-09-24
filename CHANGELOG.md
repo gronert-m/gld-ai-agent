@@ -29,7 +29,7 @@ type harmonization with the folder path.
 What you will see: add the repository's bin folder to PATH once
 (System Properties, Environment Variables, Path, add the bin
 folder), open a new terminal, then type: harmonization
-"C:\path\to\survey". (hash: pending)
+"C:\path\to\survey". (hash: 03cb6c3)
 
 ## 2026-09-25: The pilot runs the free context steps and offers the fetch
 
