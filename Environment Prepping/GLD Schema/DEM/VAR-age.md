@@ -55,7 +55,9 @@ This variable standardizes age in years for comparable use across GLD surveys wh
 
 ## Construction notes
 
-Use a source variable that records age in years. Confirm whether the source is an exact age or an age group and whether special values represent infants, unknown age, or nonresponse. Preserve an exact reported age in years. Do not turn an age group into an exact age.
+Use a source variable that records age in completed years when one is available. Confirm whether the source is an exact age or an age group and whether special values represent infants, unknown age, or nonresponse. Preserve an exact reported age in years.
+
+An age group does not identify one exact age. Do not copy its category code or midpoint into `age` as though it were observed age. If age groups are the only source, use a point value only under an approved and documented imputation rule. Declare the imputation and its assumptions in the variable card; otherwise leave `age` missing and flag the gap.
 
 Use an age calculated from dates only when the source documentation or retained date fields support the calculation and its interview reference date. Keep source placeholder and unknown values missing. Do not infer age from school level, marital status, labour-force routing, household relationship, or another proxy.
 
@@ -93,4 +95,4 @@ label var age "Individual age"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
-| 2026-09-24 | 0.2     | Added exact-age evidence, unit, and proxy safeguards | GLADA knowledge audit |
+| 2026-09-24 | 0.2     | Added exact-age evidence, declared-imputation, unit, and proxy safeguards | GLADA knowledge audit |
