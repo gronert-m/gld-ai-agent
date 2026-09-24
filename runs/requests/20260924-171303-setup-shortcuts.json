@@ -1,0 +1,11 @@
+{
+  "id": "20260924-171303-setup-shortcuts",
+  "command": "setup-shortcuts",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [],
+  "note": "install the harmonization command on the laptop (requested by Angelo in chat, second try with the real repo path)",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-24T17:13:03.222269+00:00"
+}
