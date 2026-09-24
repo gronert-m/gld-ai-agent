@@ -26,10 +26,13 @@ answer, and the same call a third time ends the session.
 ## Candidate rules
 
 The task assigns every GLD target variable of the section in one packet. Return
-exactly one entry for every assigned target, in one submission. Use the exact
-GLD variable names supplied in the task. Do not add a variable from another
-section. Code validates the complete answer and publishes nothing until it
-covers the section's exact GLD variable set.
+exactly one entry for every assigned target. You may submit the entries in
+parts, for example 5 entries per call. Each accepted call adds its entries, and
+its answer names the targets that remain. Use the exact GLD variable names
+supplied in the task. Do not add a variable from another section, and do not
+submit a target again after a call accepted it. Code validates every entry of
+every call, and it publishes nothing until the accepted entries cover the
+section's exact GLD variable set.
 
 Each entry separates a ready survey measure from components:
 
@@ -69,13 +72,16 @@ the final missing-source confirmation.
 
 ## Submission
 
-Call submit_candidate_batch once for the complete target packet with an object
-that fits `section_candidates.schema.json`. The object needs `section` and the
-assigned `entries`. Omit `schema_version`, `survey`, `made_by`, `created_at`,
-`input_revision` and `question_leftovers`; code adds the version, survey
-identity, author, time, source
-fingerprints and question-leftover list to the complete published file. Code
-rejects missing or extra assigned variables, invented dataset handles,
-variables or questions, quote mismatches, unresolved assembly mappings and
-contradictory `not_found` values. Fix a named refusal. Never work around one by
-weakening the evidence.
+Call submit_candidate_batch with an object that fits
+`section_candidates.schema.json`. The object needs `section` and `entries`.
+One call may hold all remaining targets or a part of them. You may submit in
+parts, for example 5 entries per call. A long reply can hit the output limit;
+a call that the limit cuts off does not run, and its answer tells you to submit
+fewer entries per call. Omit `schema_version`, `survey`, `made_by`,
+`created_at`, `input_revision` and `question_leftovers`; code adds the version,
+survey identity, author, time, source fingerprints and question-leftover list
+to the complete published file. Code rejects a key that is not an assigned
+target, a target that an earlier call already accepted, invented dataset
+handles, variables or questions, quote mismatches, unresolved assembly
+mappings and contradictory `not_found` values. Fix a named refusal. Never work
+around one by weakening the evidence.

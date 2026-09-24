@@ -21,9 +21,13 @@ review state ``pending_review``.
 
 The session has no budget (the owner's rule, 2026-09-23): no request,
 turn, time, per-turn or per-tool cap. A count cap that normal work
-reaches is a budget, so the tools always answer. Two rules end a stuck
-session. Two turns in a row with no tool call end it, and the repeat
-guard (repeat_guard.py) ends it on the third identical call. The runner
+reaches is a budget, so the tools always answer. Three rules end a
+stuck session. Two idle turns (a text or empty reply and no tool call)
+end it, and so do three cut-off turns (every call cut off at the output
+limit or malformed), each counted since the last tool call ran
+(request_log.TurnWatch). The repeat guard (repeat_guard.py) ends it on
+the third identical call. The session writes one value-free line per
+model request to the survey's request log. The runner
 comes from the existing ``build_runner`` convention (provider "company"
 only); the tests inject scripted fakes that drive ``dispatch``
 directly, in the pattern of Codes/assembly/tests/agent_fakes.py.
@@ -44,7 +48,9 @@ path of attempts, every ``try_block`` with its outcome in counts, so
 the review can show the whole argument. A session that ends without an
 accepted card saves a card with the state ``agent_failed`` and the
 measured reason: the second fault, the repeat guard, two idle turns,
-or the model failure. It never saves nothing. The failed card lands in
+three cut-off turns, or the model failure. The card also holds the
+final runner records as ``last_requests``, value-free. It never saves
+nothing. The failed card lands in
 its own folder, beside
 the cards folder, because ``fidelity.load_cards`` reads every card in
 the cards folder and a failed card is not a finished card.
@@ -78,15 +84,20 @@ import engine  # noqa: E402
 import enumeration  # noqa: E402
 import evidence  # noqa: E402
 import repeat_guard  # noqa: E402
+import request_log  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
 CODING_SCHEMA_PATH = HERE / "schemas" / "coding-answer.schema.json"
 
 # The session has no request, turn, time, per-turn or per-tool cap
-# (the owner's rule, 2026-09-23). Two turns in a row with no tool call
-# end the session: the next turn buys the same silence at the same
-# price. The repeat guard is the other stuck-agent rule.
-MAX_IDLE_TURNS = 2
+# (the owner's rule, 2026-09-23). Two idle turns (a text or empty reply
+# and no tool call) with no tool call run between them end the
+# session: the next turn buys the same silence at the same price.
+# Three cut-off turns (every call cut off at the output limit or
+# malformed) end it too (request_log.TurnWatch). The repeat guard is
+# the other stuck-agent rule.
+MAX_IDLE_TURNS = request_log.MAX_IDLE_TURNS
+MAX_CUT_OFF_TURNS = request_log.MAX_CUT_OFF_TURNS
 
 # The shape of one search_variables answer: at most this many rows.
 # It limits the size of one answer, not the number of calls.
@@ -493,6 +504,11 @@ class VariableSession:
         self.tool_calls = 0
         self.turns_used = 0
         self.repeats = repeat_guard.RepeatGuard(SUBMIT_TOOLS)
+        # The turn guards, fed by the runner's request observer.
+        self.watch = request_log.TurnWatch(
+            silent_reason="the agent stopped calling tools",
+            cut_hint="Keep each call shorter.",
+            ready_hint="Submit what is ready.")
         # The successful runs by block text, so a repeated try_block
         # answered from the kept answer restores the frame that block
         # makes, exactly as a new run would.
@@ -529,7 +545,14 @@ class VariableSession:
         return self._clock() - self.started
 
     def finished(self) -> bool:
-        return self.card is not None or bool(self.failed_reason)
+        """True when the session is done, and also for the rest of a
+        turn whose reply was cut off, so the runner sends no further
+        request in that turn."""
+        return (self.card is not None or bool(self.failed_reason)
+                or self.watch.turn_break)
+
+    def begin_turn(self) -> None:
+        self.watch.begin_turn()
 
     def end_turn(self) -> None:
         self.turns_used += 1
@@ -1273,11 +1296,13 @@ def stage_note(session: VariableSession) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_runner(provider: str, tools, dispatch):
+def build_runner(provider: str, tools, dispatch, *, observer=None):
     """The chat runner, from the readiness chat's own builder.
 
     Imported here so the tests, which inject a fake runner, never import
-    an SDK or reach a network.
+    an SDK or reach a network. ``observer`` gets one value-free record
+    per model request; the session attaches its own through
+    request_log.attach.
     """
     readiness = str(CODES / "readiness")
     if readiness not in sys.path:
@@ -1285,7 +1310,8 @@ def build_runner(provider: str, tools, dispatch):
     import readiness_chat  # noqa: PLC0415
 
     readiness_chat.assert_no_gated_tools(tools)
-    return readiness_chat.build_runner(provider, SYSTEM, tools, dispatch)
+    return readiness_chat.build_runner(provider, SYSTEM, tools, dispatch,
+                                       observer=observer)
 
 
 def _requests_of(runner) -> int:
@@ -1297,12 +1323,15 @@ def _requests_of(runner) -> int:
 
 def failed_card(session: VariableSession, reason: str) -> dict[str, Any]:
     """The card of a session that ends without an accepted card: the
-    state agent_failed and the measured reason, never nothing."""
+    state agent_failed and the measured reason, never nothing.
+    ``last_requests`` holds the final runner records, value-free."""
+    watch = getattr(session, "watch", None)
     return {"survey": session.survey, "section": session.section,
             "variable": session.variable,
             "review": {"state": STATE_FAILED, "history": [],
                        "approved_by": None, "approved_at": None},
             "reason": reason,
+            "last_requests": watch.last_requests() if watch else [],
             "provenance": {"facts": session.classification,
                            "case_derived": session.case,
                            "attempts": list(session.attempts),
@@ -1327,9 +1356,10 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
     The session has no request, turn or time budget (the owner's rule,
     2026-09-23). The runner still disables hidden SDK retries, and
     ``should_stop`` stops further requests once the session is
-    finished. A model failure, two idle turns, the repeat guard and a
-    second fault all end the session the same way: a card with the
-    state agent_failed and the measured reason.
+    finished or the turn's reply was cut off. A model failure, two
+    idle turns, three cut-off turns, the repeat guard and a second
+    fault all end the session the same way: a card with the state
+    agent_failed and the measured reason.
     """
     if session is None:
         session = VariableSession(brief, reader)
@@ -1338,11 +1368,11 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
         attempt = revisions.begin(cards_dir, session.variable,
                                   getattr(session, "input_revision", None))
     base_requests = _requests_of(runner)
+    request_log.attach(runner, session.watch)
     if hasattr(runner, "configure_limits"):
         runner.configure_limits(should_stop=session.finished)
 
     reason = ""
-    idle = 0
     first = True
     while not session.finished():
         if first:
@@ -1352,23 +1382,23 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
             if notes:
                 text += "\n\n[upstream]\n" + "\n".join(notes)
         else:
-            text = stage_note(session)
+            note = session.watch.note()
+            text = ((note + "\n\n") if note else "") + stage_note(session)
         first = False
         before = session.tool_calls
+        session.begin_turn()
         try:
             runner.run_turn(text)
         except Exception as exc:  # noqa: BLE001 - measured, never a crash
             session.end_turn()
+            session.watch.end_turn(session.tool_calls != before)
             reason = f"the model call failed: {type(exc).__name__}: {exc}"
             break
         session.end_turn()
-        if session.tool_calls == before:
-            idle += 1
-            if idle >= MAX_IDLE_TURNS:
-                reason = "the agent stopped calling tools"
-                break
-        else:
-            idle = 0
+        stuck = session.watch.end_turn(session.tool_calls != before)
+        if stuck:
+            reason = stuck
+            break
 
     result: dict[str, Any] = {
         "variable": session.variable,
@@ -1377,6 +1407,7 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
         "spend": session.spend(),
     }
     if session.card is not None:
+        session.watch.finish("succeeded", None)
         card = session.card
         card['provenance']['spend'] = session.spend()
         result["status"] = STATE_PENDING
@@ -1395,6 +1426,7 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
 
     reason = session.failed_reason or reason or "the session ended " \
         "without an accepted card"
+    session.watch.finish(STATE_FAILED, reason)
     card = failed_card(session, reason)
     result["status"] = STATE_FAILED
     result["reason"] = reason
@@ -1561,6 +1593,9 @@ def run_step(survey_dir: Path | str, variable: str, *,
                                   benchmark_cards_dir=paths["cards_dir"])
         attempt = revisions.begin(paths["cards_dir"], variable,
                                   session.input_revision)
+        session.watch.log = request_log.RequestLog(
+            survey, step="variable", section=session.section or None,
+            variable=variable, attempt_id=attempt["attempt_id"])
         if runner is None:
             runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
         result = run_variable_agent(brief, context.reader, runner, session=session,

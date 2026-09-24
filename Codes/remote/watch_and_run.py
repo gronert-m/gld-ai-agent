@@ -128,6 +128,9 @@ def _launchers() -> dict[str, list[str]]:
         "harmonization":
             [sys.executable,
              str(codes / "harmonization" / "harmonize.py")],
+        "harmonization-diagnose":
+            [sys.executable,
+             str(codes / "harmonization" / "request_log.py")],
         "survey-board":
             [sys.executable,
              str(codes / "readiness" / "survey_board.py")],
@@ -155,7 +158,8 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setu
 # argument and an instant error.
 NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
                             "profile-identity-check",
-                            "harmonization"}) | MAINTENANCE_COMMANDS
+                            "harmonization",
+                            "harmonization-diagnose"}) | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
@@ -171,7 +175,10 @@ LOCAL_REPORTS = "local_reports"
 # contributor root holding many surveys, so that sweep would push
 # every survey's reports and collapse same-named files onto one
 # target path. The board carries back only its own --out files.
-NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check"})
+# The diagnosis prints everything it reads, so its console is the whole
+# result.
+NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check",
+                                                     "harmonization-diagnose"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -191,6 +198,9 @@ ALLOWED_REQUEST_FLAGS = {
                                      "--profiles-only", "--no-labels",
                                      "--no-profile"}),
     "harmonization": frozenset({"--plain"}),
+    # The diagnosis reads and prints. It needs no consent and takes no
+    # flag; the watcher adds --diagnose itself.
+    "harmonization-diagnose": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -1209,6 +1219,11 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             if "harmonization" in _recorded_consents(request,
                                                      "billable_ok"):
                 command.append("--consent-recorded")
+        if name == "harmonization-diagnose":
+            # The free, read-only diagnosis: the chain status, the
+            # failed attempts and the request log, printed to the
+            # console that rides back through git. No consent flag.
+            command.append("--diagnose")
         subdir = OUT_SUBDIR.get(name)
         reports: Path | None = None
         if subdir and "--out" not in extra:

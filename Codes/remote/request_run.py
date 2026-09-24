@@ -18,6 +18,12 @@ labels admits --profile and --labels-live, and --allow-file-change admits
 --allow-billable labels admits send the model up to 40 distinct observed
 values of each variable that needs a label, with its name and its current
 label.
+
+harmonization-diagnose is free and reads only. It prints the chain status,
+every failed section attempt with its last requests, every failed variable
+card's reason, and the last 40 request-log lines. It needs no consent:
+
+    python3 request_run.py "C:/path/to/THA_2003_LFS" --command harmonization-diagnose
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ REQUESTS = REPO / "runs" / "requests"
 # The only commands a request may name. The watcher enforces the same
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
-            "harmonization",
+            "harmonization", "harmonization-diagnose",
             "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "verify-folder-alias", "profile-identity-check")

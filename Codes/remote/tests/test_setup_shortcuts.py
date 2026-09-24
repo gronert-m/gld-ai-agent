@@ -22,11 +22,16 @@ class ShortcutCase(unittest.TestCase):
     def test_one_bat_per_pipeline_command(self):
         written = setup_shortcuts.write_launchers(self.target)
         # 2026-09-25: harmonization joins the launchers because the
-        # front door is now a mailbox command.
+        # front door is now a mailbox command. The free diagnosis
+        # joins them too; its module diagnoses with no flag.
         self.assertEqual(["harmonization.bat",
+                          "harmonization-diagnose.bat",
                           "harmonization-prep.bat",
                           "harmonization-readiness.bat",
                           "survey-board.bat"], written)
+        self.assertIn("request_log.py",
+                      (self.target / "harmonization-diagnose.bat")
+                      .read_text())
         text = (self.target / "harmonization-readiness.bat").read_text()
         self.assertIn("run_readiness.py", text)
         self.assertIn("%*", text, "arguments are forwarded")
