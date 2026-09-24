@@ -35,7 +35,7 @@ into the GLD template do-file, and that last step was missing.
 What you will see: after a review with approvals, one new line:
 `template: <path> (<approved> of <total> variables)`. The file is the
 deliverable you run in Stata yourself; the pipeline never runs it.
-(hash: pending)
+(hash: 10923a9)
 
 ## 2026-09-24: The benchmark block may be attached to a saved card
 
