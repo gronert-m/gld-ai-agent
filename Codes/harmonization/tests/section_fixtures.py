@@ -171,6 +171,15 @@ def audit_cards() -> list[dict]:
     for held in (age, marital):
         held["checker"] = {"verdict": "not_run", "flags": []}
         held["review"]["state"] = "pending_review"
+        held["contract_validation"] = {
+            "contract_version": 1,
+            "variable": held["variable"],
+            "contract_sha256": "a" * 64,
+            "source_name": f"DEM/VAR-{held['variable']}.md",
+            "source_sha256": "b" * 64,
+            "status": "pass",
+            "checks": [],
+        }
     age["agent_flags"] = [{"about": "universe", "reason": "Verify the age universe."}]
     return [age, marital]
 

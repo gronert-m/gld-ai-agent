@@ -237,10 +237,10 @@ class TestVerifyFacts(unittest.TestCase):
 
 
 class TestFrozenSchemas(unittest.TestCase):
-    """The three schema files compile, and the note's example object
+    """The four schema files compile, and the note's example object
     fits the classification schema."""
 
-    def test_the_three_schemas_compile(self):
+    def test_the_four_schemas_compile(self):
         import json
 
         import jsonschema
@@ -248,7 +248,8 @@ class TestFrozenSchemas(unittest.TestCase):
         schemas = HERE.parent / "schemas"
         for name in ("variable-card.schema.json",
                      "classification.schema.json",
-                     "coding-answer.schema.json"):
+                     "coding-answer.schema.json",
+                     "variable-contract.schema.json"):
             schema = json.loads((schemas / name).read_text(
                 encoding="utf-8"))
             jsonschema.Draft7Validator.check_schema(schema)
@@ -280,6 +281,30 @@ class TestFrozenSchemas(unittest.TestCase):
         facts["twins"]["case"] = "I"
         obj = {"variable": "wage", "facts": facts,
                "expected_transforms": [], "sure": True, "note": ""}
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(obj, schema)
+
+    def test_contract_source_has_a_strict_auditable_shape(self):
+        import json
+
+        import jsonschema
+
+        schema = json.loads(
+            (HERE.parent / "schemas" / "classification.schema.json"
+             ).read_text(encoding="utf-8"))
+        obj = {"variable": "wage", "facts": WAGE_FACTS,
+               "expected_transforms": [], "sure": True, "note": "",
+               "contract_source": {
+                   "option": "age_band_years",
+                   "variables": ["wage_band"],
+                   "higher_priority": [{
+                       "option": "exact_age_years",
+                       "status": "unavailable",
+                       "searched": ["inventory labels", "question index"],
+                       "why": "No exact-age item was found.",
+                   }]}}
+        jsonschema.validate(obj, schema)
+        obj["contract_source"]["higher_priority"][0]["searched"] = []
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(obj, schema)
 

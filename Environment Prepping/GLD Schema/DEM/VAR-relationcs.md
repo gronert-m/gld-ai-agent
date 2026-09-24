@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.3
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Relationship to head of household country/region specific"
 variable_name: relationcs
 module_id: MOD-DEM
 gld_version: "1.0"
-schema_version: "0.2"
+schema_version: "0.3"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -17,6 +17,7 @@ tier: "TO BE DEFINED"
 unit_of_analysis: individual
 mapping_role: atomic
 data_type: categorical_unordered
+storage_kind: numeric
 
 # --- Allowed output values ---
 value_codes: null
@@ -102,3 +103,4 @@ label var relationcs "Relationship to the head of household - Country original"
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Clarified categorical source role for relationharm | GLD Team |
 | 2026-09-24 | 0.2     | Added literal-copy and source-label preservation rules | GLADA knowledge audit |
+| 2026-09-24 | 0.3     | Declared numeric storage for the binding variable contract | GLD Team decision |

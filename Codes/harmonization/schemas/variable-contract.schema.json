@@ -1,0 +1,410 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "variable_contract",
+  "description": "The deterministic, machine-readable contract compiled from one GLD variable knowledge page. Markdown guidance remains explanatory; this object is the part code may enforce.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "identity",
+    "output",
+    "construction",
+    "dependencies",
+    "source_policy",
+    "imputation_policy",
+    "benchmarks",
+    "provenance"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variable_id",
+        "variable_name",
+        "canonical_label",
+        "module_id",
+        "gld_version",
+        "page_schema_version",
+        "status",
+        "tier"
+      ],
+      "properties": {
+        "variable_id": {
+          "type": "string",
+          "pattern": "^VAR-[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "variable_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 32
+        },
+        "canonical_label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "module_id": {
+          "enum": [
+            "MOD-DEM",
+            "MOD-EDU",
+            "MOD-GEO",
+            "MOD-LAB",
+            "MOD-MIG",
+            "MOD-SUR",
+            "MOD-TRN"
+          ]
+        },
+        "gld_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page_schema_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit_of_analysis",
+        "data_type",
+        "storage_kind",
+        "value_codes",
+        "allowed_range"
+      ],
+      "properties": {
+        "unit_of_analysis": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_type": {
+          "enum": [
+            "numeric_integer",
+            "numeric_continuous",
+            "categorical_unordered",
+            "categorical_ordered",
+            "binary",
+            "string"
+          ]
+        },
+        "storage_kind": {
+          "enum": [
+            "numeric",
+            "string",
+            "unspecified"
+          ],
+          "description": "The enforceable physical kind. It is inferred from numeric/string data types or canonical value codes, and may be declared explicitly when those fields do not settle it."
+        },
+        "value_codes": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "label"
+                ],
+                "properties": {
+                  "value": {
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "allowed_range": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "construction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mapping_role"
+      ],
+      "properties": {
+        "mapping_role": {
+          "enum": [
+            "atomic",
+            "derived_preferred"
+          ]
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "derived_from",
+        "derives_to",
+        "prerequisites"
+      ],
+      "properties": {
+        "derived_from": {
+          "$ref": "#/definitions/variable_ids"
+        },
+        "derives_to": {
+          "$ref": "#/definitions/variable_ids"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "variable_id",
+              "condition"
+            ],
+            "properties": {
+              "variable_id": {
+                "$ref": "#/definitions/variable_id"
+              },
+              "condition": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "source_policy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "options"
+          ],
+          "properties": {
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "source_kind",
+                  "allowed_transforms",
+                  "required_transforms",
+                  "fallback_after",
+                  "evidence_requirements"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  "source_kind": {
+                    "enum": [
+                      "exact",
+                      "interval",
+                      "components",
+                      "constant",
+                      "lookup",
+                      "none"
+                    ]
+                  },
+                  "allowed_transforms": {
+                    "$ref": "#/definitions/transform_types"
+                  },
+                  "required_transforms": {
+                    "$ref": "#/definitions/transform_types"
+                  },
+                  "fallback_after": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    }
+                  },
+                  "evidence_requirements": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "imputation_policy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_options",
+            "declaration_required",
+            "bounds_evidence",
+            "closed_interval",
+            "open_upper_interval",
+            "open_lower_interval"
+          ],
+          "properties": {
+            "source_options": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
+            },
+            "declaration_required": {
+              "type": "boolean"
+            },
+            "bounds_evidence": {
+              "enum": [
+                "value_label_or_question_option"
+              ]
+            },
+            "closed_interval": {
+              "enum": [
+                "lower",
+                "midpoint",
+                "lower_integer_median",
+                "upper"
+              ]
+            },
+            "open_upper_interval": {
+              "enum": [
+                "lower_bound",
+                "factor"
+              ]
+            },
+            "open_lower_interval": {
+              "enum": [
+                "forbidden",
+                "upper_bound"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "benchmarks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_name",
+        "source_sha256",
+        "compiler_version"
+      ],
+      "properties": {
+        "source_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compiler_version": {
+          "const": "1"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "variable_id": {
+      "type": "string",
+      "pattern": "^VAR-[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "variable_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/variable_id"
+      }
+    },
+    "transform_types": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "arithmetic",
+          "lookup",
+          "imputation"
+        ]
+      }
+    }
+  }
+}

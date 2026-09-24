@@ -329,6 +329,7 @@ class ReviewSweepCase(SweepCase):
                                  actor="the reviewer", legend={},
                                  gld_schema=schema or self.schema.parent,
                                  sweep=sweep)
+        loop._validate_binding_inputs = lambda *_args, **_kwargs: None
         return loop.run(), lines
 
     def test_the_loop_prints_the_sweep_line_and_shows_the_block(self):

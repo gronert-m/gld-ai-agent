@@ -322,22 +322,37 @@ class ReviewLoop:
         approved = sum(1 for c in self._cards.values()
                        if _state(c) == "approved")
         if approved:
-            self._write_template(approved)
+            if not self._write_template(approved):
+                stopped = True
         return {"approved": approved,
                 "skipped": sum(1 for c in self._cards.values()
                                if _state(c) == "skipped"),
                 "stopped": stopped}
 
-    def _write_template(self, approved: int) -> None:
+    def _write_template(self, approved: int) -> bool:
         """The run's end writes the GLD template do-file from the
         approved cards. The person runs the file in Stata; the loop
         never runs Stata."""
         import template_builder  # noqa: PLC0415
 
+        try:
+            current = revisions.load_current(self.cards_dir)
+            for card in current:
+                if _state(card) == "approved":
+                    self._validate_binding_inputs(card, current=current)
+        except (OSError, ValueError) as exc:
+            stale = self.cards_dir.parent / f"{self.survey.name}_ALL.do"
+            stale.unlink(missing_ok=True)
+            self._say("template not written: an approved card no longer "
+                      f"matches its coding inputs ({exc}). Recompute the "
+                      "named variable with the current inputs, then review "
+                      "it again.")
+            return False
         path = template_builder.write_do(self.survey,
                                          cards_dir=self.cards_dir)
         self._say(f"template: {template_builder._durable(path)} "
                   f"({approved} of {self.total} variables)")
+        return True
 
     def _sweep_benchmarks(self, section: str, held: list[dict]) -> None:
         """The code sweep at section opening: fill the benchmark holes
@@ -479,7 +494,8 @@ class ReviewLoop:
                 continue
             key = answer[0].casefold()
             if key == "a":
-                self._approve(card)
+                if not self._approve(card):
+                    return "stop"
                 return "done"
             if key == "k":
                 self._skip(card)
@@ -514,7 +530,42 @@ class ReviewLoop:
         card.update(fresh)
         self._cards[card["variable"]] = card
 
-    def _approve(self, card: dict) -> None:
+    def _validate_binding_inputs(self, card: dict, *,
+                                 current: list[dict] | None = None) -> None:
+        """Refuse a card whose versioned coding inputs are absent or stale.
+
+        This is the same execution-context gate used by fidelity and the
+        section audit. Cards carrying binding fields must have a complete,
+        current page-and-contract pair; older cards retain their existing
+        versioned-receipt compatibility.
+        """
+
+        import execution_context  # noqa: PLC0415
+
+        held = current if current is not None \
+            else revisions.load_current(self.cards_dir)
+        by_variable = {str(item.get("variable")): item for item in held}
+        saved = by_variable.get(str(card.get("variable")))
+        if saved is None:
+            raise ValueError(f"{card.get('variable')} has no current card")
+        if revisions.fingerprint(saved) != revisions.fingerprint(card):
+            raise ValueError(f"{card.get('variable')} changed after this "
+                             "review screen was opened")
+        card_mod.check_card(saved)
+        approved = [item for item in held if _state(item) == "approved"]
+        execution_context.validate_receipt(
+            (saved.get("provenance") or {}).get("input_revision"),
+            self.survey, upstream=approved,
+            contract_validation=saved.get("contract_validation"))
+
+    def _approve(self, card: dict) -> bool:
+        try:
+            self._validate_binding_inputs(card)
+        except (OSError, ValueError) as exc:
+            self._say(f"approval refused for {card.get('variable')}: {exc}. "
+                      f"Recompute {card.get('variable')} with the current "
+                      "inputs, then review it again.")
+            return False
         self._stamp(card, state="approved", approved_by=self.actor,
                     approved_at=_utc())
         self._last = (card["variable"], "approved")
@@ -522,6 +573,7 @@ class ReviewLoop:
         self._say(f"approved -> template  ({place['section']} "
                   f"{place['n']} of {place['of']}; survey "
                   f"{place['card']} of {self.total})")
+        return True
 
     def _skip(self, card: dict) -> None:
         self._stamp(card, state="skipped")

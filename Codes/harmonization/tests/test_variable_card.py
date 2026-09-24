@@ -152,6 +152,76 @@ class TestGoldenScreens(unittest.TestCase):
         drawn = card_mod.render_card(fx.age_card(), {}, fx.AGE_PLACE)
         self.assertEqual(drawn, GOLDEN_AGE)
 
+    def test_a_semantic_contract_judgment_is_visible_at_review(self):
+        receipt = {
+            "contract_version": 1,
+            "variable": "age",
+            "contract_sha256": "a" * 64,
+            "source_name": "DEM/VAR-age.md",
+            "source_sha256": "b" * 64,
+            "status": "review_required",
+            "checks": [{
+                "check": "source_precedence",
+                "status": "review_required",
+                "message": ("the agent says exact_age_years is unavailable; "
+                            "a person must review that semantic absence claim"),
+            }, {
+                "check": "component_output_semantics",
+                "status": "review_required",
+                "message": ("code verified dependencies but a person must "
+                            "confirm: birth_component_role, "
+                            "interview_component_role, date_units_and_formats, "
+                            "interview_reference_date, "
+                            "completed_years_calendar_logic"),
+            }],
+        }
+        card = card_mod.build_card(
+            checker={"verdict": "ok", "flags": []},
+            contract_validation=receipt, **fx.age_parts())
+        drawn = card_mod.render_card(card, {}, fx.AGE_PLACE)
+        self.assertIn("CONTRACT", drawn)
+        self.assertIn("a person", drawn)
+        self.assertIn("must review", drawn)
+        self.assertIn("birth_component_role", drawn)
+        self.assertIn("completed_years_calendar_logic", drawn)
+        self.assertIn("confirms the source judgment", drawn)
+
+    def test_contract_receipt_must_name_the_card_variable(self):
+        receipt = {
+            "contract_version": 1,
+            "variable": "not_age",
+            "contract_sha256": "a" * 64,
+            "source_name": "DEM/VAR-age.md",
+            "source_sha256": "b" * 64,
+            "status": "pass",
+            "checks": [],
+        }
+        with self.assertRaisesRegex(ValueError, "different variable"):
+            card_mod.build_card(
+                checker={"verdict": "ok", "flags": []},
+                contract_validation=receipt, **fx.age_parts())
+
+    def test_contract_receipt_must_match_the_recorded_coding_input(self):
+        receipt = {
+            "contract_version": 1,
+            "variable": "age",
+            "contract_sha256": "a" * 64,
+            "source_name": "DEM/VAR-age.md",
+            "source_sha256": "b" * 64,
+            "status": "pass",
+            "checks": [],
+        }
+        card = card_mod.build_card(
+            checker={"verdict": "ok", "flags": []},
+            contract_validation=receipt, **fx.age_parts())
+        card["provenance"] = {"facts": {}, "case_derived": "A",
+                              "attempts": [], "spend": {},
+                              "input_revision": {"gld_knowledge": {
+                                  "contract_sha256": "c" * 64,
+                                  "sha256": "b" * 64}}}
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            card_mod.check_card(card)
+
     def test_occup_screen(self):
         drawn = card_mod.render_card(fx.occup_card(), {}, fx.OCCUP_PLACE)
         self.assertEqual(drawn, GOLDEN_OCCUP)

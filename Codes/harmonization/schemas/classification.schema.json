@@ -32,6 +32,39 @@
         }
       }
     },
+    "contract_source": {
+      "type": "object",
+      "description": "The source option selected from the compiled variable contract. Code requires this member when that contract defines source precedence. A fallback option must account for every higher-priority option; the human reviews the semantic unavailable/unusable judgment.",
+      "additionalProperties": false,
+      "required": ["option", "variables", "higher_priority"],
+      "properties": {
+        "option": {"type": "string", "minLength": 1},
+        "variables": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "The source names used by the verified classification facts. With an approved assembly these are materialized execution-column names; the coding map retains the original raw citation and resolves both spellings to one execution column. Empty only for a no-source option. An exact source must name these same variables explicitly in facts.captured_exactly.",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "higher_priority": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["option", "status", "searched", "why"],
+            "properties": {
+              "option": {"type": "string", "minLength": 1},
+              "status": {"enum": ["unavailable", "unusable"]},
+              "searched": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "minLength": 1}
+              },
+              "why": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
     "sure": {"type": "boolean"},
     "note": {"type": "string"}
   },

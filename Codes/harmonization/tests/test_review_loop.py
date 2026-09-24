@@ -19,8 +19,11 @@ sys.path.insert(0, str(HERE.parent))
 
 import card as card_mod  # noqa: E402
 import card_fixtures as fx  # noqa: E402
+import execution_context as ec  # noqa: E402
+import execution_fixtures as execution_fx  # noqa: E402
 import revisions  # noqa: E402
 import simulate  # noqa: E402
+import variable_contract as vc  # noqa: E402
 
 # The plain module name "review" belongs to Codes/docreview when the
 # whole suite shares one process, so the loop loads by its file path.
@@ -81,7 +84,44 @@ def run_loop(cards_dir: Path, answers: list[str], *,
                              say=lines.append, spawn=spawn,
                              opener=opener, actor="the reviewer",
                              legend={})
+    # These screen-behavior fixtures predate execution receipts. Focused gate
+    # tests below use the real validator and a complete survey context.
+    loop._validate_binding_inputs = lambda *_args, **_kwargs: None
     return loop.run(), lines, keys
+
+
+def binding_age_survey(root: Path) -> tuple[Path, Path, Path]:
+    """One real execution receipt bound to a copied age knowledge page."""
+    survey, _data, paths, _plan = execution_fx.write_survey(root)
+    context = ec.load(survey)
+    source = (HERE.parents[2] / "Environment Prepping" / "GLD Schema"
+              / "DEM" / "VAR-age.md")
+    page = root / "schema" / "DEM" / "VAR-age.md"
+    page.parent.mkdir(parents=True)
+    page.write_bytes(source.read_bytes())
+    contract = vc.compile_page(page, source_name="DEM/VAR-age.md")
+    validation = vc.make_receipt(contract, [{
+        "check": "fixture", "status": "pass",
+        "message": "the fixture contract was checked",
+    }])
+    receipt = deepcopy(context.receipt)
+    receipt["gld_knowledge"] = {
+        "path": str(page), **ec.file_fingerprint(page),
+        "contract_sha256": vc.contract_hash(contract),
+    }
+    receipt["input_revision"] = revisions.fingerprint({
+        key: value for key, value in receipt.items()
+        if key != "input_revision"})
+
+    card = fx.age_card()
+    card["contract_validation"] = validation
+    card["provenance"] = {
+        "facts": {}, "case_derived": card["case"], "attempts": [],
+        "spend": {}, "input_revision": receipt,
+    }
+    card_mod.check_card(card)
+    plant(paths["cards_dir"], [card])
+    return survey, paths["cards_dir"], page
 
 
 class WithCards(unittest.TestCase):
@@ -167,6 +207,95 @@ class TestApprove(WithCards):
         _, lines, _ = run_loop(self.cards_dir, ["a", "a"])
         self.assertIn("section demography complete: 2 approved, "
                       "0 skipped", lines)
+
+
+class TestBindingReceiptGate(unittest.TestCase):
+    """Approval and template writing recheck the durable GLD contract."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.survey, self.cards_dir, self.page = binding_age_survey(root)
+        self.template = (self.cards_dir.parent
+                         / f"{self.survey.name}_ALL.do")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_review(self, answers: list[str]) -> tuple[dict, list[str]]:
+        lines: list[str] = []
+        loop = review.ReviewLoop(
+            self.survey, cards_dir=self.cards_dir,
+            ask=Keyboard(answers), say=lines.append,
+            actor="the reviewer", legend={},
+            sweep=lambda _section: {"attached": [], "refreshed": []})
+        return loop.run(), lines
+
+    def test_current_page_and_contract_allow_approval_and_template(self):
+        result, lines = self.run_review(["a"])
+        self.assertEqual(result,
+                         {"approved": 1, "skipped": 0,
+                          "stopped": False})
+        saved = revisions.load_current(self.cards_dir)[0]
+        self.assertEqual(saved["review"]["state"], "approved")
+        self.assertTrue(self.template.is_file())
+        self.assertTrue(any(line.startswith("template:")
+                            for line in lines))
+
+    def test_page_changed_after_card_creation_refuses_approval(self):
+        self.page.write_text(
+            self.page.read_text(encoding="utf-8") + "\nchanged after coding\n",
+            encoding="utf-8")
+        result, lines = self.run_review(["a"])
+        saved = revisions.load_current(self.cards_dir)[0]
+        self.assertEqual(saved["review"]["state"], "pending")
+        self.assertEqual(result["approved"], 0)
+        self.assertTrue(result["stopped"])
+        self.assertFalse(self.template.exists())
+        text = "\n".join(lines)
+        self.assertIn("approval refused for age", text)
+        self.assertIn("GLD knowledge page changed", text)
+        self.assertIn("Recompute age", text)
+
+    def test_precontract_card_must_be_recomputed_before_approval(self):
+        card = revisions.load_current(self.cards_dir)[0]
+        card.pop("contract_validation")
+        card.pop("provenance")
+        revisions.succeed(
+            self.cards_dir,
+            revisions.begin(self.cards_dir, card["variable"]), card)
+
+        result, lines = self.run_review(["a"])
+        saved = revisions.load_current(self.cards_dir)[0]
+        self.assertEqual(saved["review"]["state"], "pending")
+        self.assertEqual(result["approved"], 0)
+        self.assertTrue(result["stopped"])
+        self.assertIn("no versioned input receipt", "\n".join(lines))
+
+    def test_stale_preapproved_card_cannot_emit_a_template(self):
+        card = revisions.load_current(self.cards_dir)[0]
+        card["review"] = {
+            **card["review"], "state": "approved",
+            "approved_by": "earlier reviewer",
+            "approved_at": "2026-09-24T12:00:00+00:00",
+        }
+        revisions.save_current(card, self.cards_dir)
+        import template_builder  # noqa: PLC0415
+        template_builder.write_do(
+            self.survey, cards_dir=self.cards_dir)
+        self.assertTrue(self.template.is_file())
+        self.page.write_text(
+            self.page.read_text(encoding="utf-8") + "\nchanged later\n",
+            encoding="utf-8")
+
+        result, lines = self.run_review([])
+        self.assertEqual(result["approved"], 1)
+        self.assertTrue(result["stopped"])
+        self.assertFalse(self.template.exists())
+        text = "\n".join(lines)
+        self.assertIn("template not written", text)
+        self.assertIn("GLD knowledge page changed", text)
+        self.assertIn("Recompute", text)
 
 
 class TestSkip(WithCards):
@@ -374,6 +503,7 @@ class TestSectionFilter(WithCards):
                                  say=lines.append,
                                  actor="the reviewer", legend={},
                                  section=section)
+        loop._validate_binding_inputs = lambda *_args, **_kwargs: None
         return loop.run(), lines, keys
 
     def test_only_the_named_sections_cards_show(self):

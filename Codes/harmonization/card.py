@@ -17,7 +17,9 @@ The renderer facts the approved screens pin down (with the owner's
 2026-09-23 rulings):
 
 * The blocks run WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS,
-  BENCHMARK, TRANSFORM, CHECKER, then the key row. The TRANSFORM
+  BENCHMARK, TRANSFORM, CONTRACT, CHECKER, then the key row. CONTRACT
+  appears only when a compiled rule leaves a semantic source judgment
+  for the person. The TRANSFORM
   block prints only when the transform list is non-empty, above the
   CHECKER block and the key row, as the approved lookup screen shows.
   The BENCHMARK block prints only on a card that carries one, after
@@ -93,6 +95,8 @@ KEY_ROW_IMPUTATION = ("  [a]pprove (this accepts the stated assumption)"
                       "   [s]pawn   [k]skip")
 KEY_ROW_FLAG = ("  [a]pprove (this overrides the open flag)"
                 "   [s]pawn   [k]skip")
+KEY_ROW_CONTRACT = ("  [a]pprove (this confirms the source judgment)"
+                    "   [s]pawn   [k]skip")
 
 # A template marker line inside a stata_block, like *<_age_> or
 # *</_age_>. The screen skips it; the card file keeps it.
@@ -254,6 +258,22 @@ def check_card(card: dict) -> None:
                          f"at {where}: {exc.message}") from exc
     classification.check_transforms_allowed(card["case"],
                                             card.get("transforms"))
+    contract = card.get("contract_validation")
+    if contract is not None:
+        if contract.get("variable") != card.get("variable"):
+            raise ValueError("the contract validation receipt names a "
+                             "different variable")
+        knowledge = (((card.get("provenance") or {})
+                      .get("input_revision") or {})
+                     .get("gld_knowledge") or {})
+        if knowledge:
+            if contract.get("contract_sha256") != knowledge.get(
+                    "contract_sha256"):
+                raise ValueError("the card's contract receipt does not match "
+                                 "the coding input contract")
+            if contract.get("source_sha256") != knowledge.get("sha256"):
+                raise ValueError("the card's contract source does not match "
+                                 "the coding input GLD knowledge page")
     check_source_duty(card)
     check_transform_duties(card)
     check_code_agrees(card)
@@ -285,7 +305,8 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
                case_evidence: dict, logic: dict, numbers: dict,
                checker: dict | None = None,
                review: dict | None = None,
-               agent_flags: list[dict] | None = None) -> dict:
+               agent_flags: list[dict] | None = None,
+               contract_validation: dict | None = None) -> dict:
     """Assemble one card from its parts, check it, and return it.
 
     ``display_case`` is written here, by the fixed function, never
@@ -314,6 +335,8 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
         else {"state": "pending", "history": [],
               "approved_by": None, "approved_at": None},
     }
+    if contract_validation is not None:
+        card["contract_validation"] = contract_validation
     card["display_case"] = display_case(card)
     check_card(card)
     return card
@@ -669,6 +692,19 @@ def _checker_lines(card: dict) -> list[str]:
     return lines
 
 
+def _contract_lines(card: dict) -> list[str] | None:
+    """The semantic contract duties that code cannot settle alone."""
+    receipt = card.get("contract_validation") or {}
+    if receipt.get("status") != "review_required":
+        return None
+    lines = []
+    for check in receipt.get("checks") or []:
+        if check.get("status") == "review_required":
+            lines += textwrap.wrap(str(check.get("message") or ""),
+                                   WIDTH - BODY)
+    return lines or ["review required"]
+
+
 def render_card(card: dict, legend: dict, place: dict) -> str:
     """The card as the terminal shows it, one text.
 
@@ -697,6 +733,8 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     blocks.append(("TRANSFORM", transform_lines or None))
     notes = [f"{f['about']}: {f['reason']}" for f in card.get("agent_flags") or []]
     blocks.append(("AGENT NOTES", notes or None))
+    contract_lines = _contract_lines(card)
+    blocks.append(("CONTRACT", contract_lines))
     blocks.append(("CHECKER", _checker_lines(card)))
 
     lines = [_header(card, place)]
@@ -709,11 +747,15 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     imputed = any(t.get("type") == "imputation"
                   for t in card.get("transforms") or [])
     flagged = (card.get("checker") or {}).get("verdict") == "flag"
+    contract_review = ((card.get("contract_validation") or {})
+                       .get("status") == "review_required")
     # When both variants apply, the flag wording wins, because an
     # unresolved objection outranks a stated assumption (the owner,
     # 2026-09-23).
     if flagged:
         lines.append(KEY_ROW_FLAG)
+    elif contract_review:
+        lines.append(KEY_ROW_CONTRACT)
     elif imputed:
         lines.append(KEY_ROW_IMPUTATION)
     else:

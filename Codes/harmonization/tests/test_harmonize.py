@@ -241,10 +241,11 @@ class TestEmptySurvey(WithSurvey):
     def test_the_first_and_only_command_is_the_prep2_one(self):
         _, text = self.screen()
         commands = [line for line in text.split("\n")
-                    if "python3" in line]
+                    if line.startswith("next:")]
         self.assertEqual(len(commands), 1)
         self.assertIn(str(harmonize.PREP_MODULE), commands[0])
-        self.assertTrue(commands[0].startswith("next:"))
+        argv = shlex.split(commands[0].removeprefix("next: "))
+        self.assertEqual(argv[0], sys.executable)
 
     def test_the_banner_holds_the_folder_contents_with_handles(self):
         _, text = self.screen()
@@ -337,7 +338,10 @@ class TestCardsSurvey(WithSurvey):
         self.assertNotIn("reviewing section", text)
 
     def test_enter_opens_the_review_loop_and_a_key_approves(self):
-        code, text = self.screen(answers=["", "a"])
+        with mock.patch.object(review.ReviewLoop,
+                               "_validate_binding_inputs",
+                               return_value=None):
+            code, text = self.screen(answers=["", "a"])
         self.assertEqual(code, 0)
         self.assertIn("reviewing section demography", text)
         current = {c["variable"]: c

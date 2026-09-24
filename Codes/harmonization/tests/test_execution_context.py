@@ -16,6 +16,32 @@ import revisions
 import execution_fixtures as fx
 
 
+def _with_gld_knowledge(receipt, tmp_path):
+    """Attach one real compiled page to a fixture coding receipt."""
+    import variable_contract
+
+    source = (HERE.parents[2] / "Environment Prepping" / "GLD Schema"
+              / "DEM" / "VAR-age.md")
+    page = tmp_path / "schema" / "DEM" / "VAR-age.md"
+    page.parent.mkdir(parents=True)
+    page.write_bytes(source.read_bytes())
+    name = "DEM/VAR-age.md"
+    contract = variable_contract.compile_page(page, source_name=name)
+    validation = variable_contract.make_receipt(contract, [{
+        "check": "fixture", "status": "pass",
+        "message": "the fixture contract was checked",
+    }])
+    held = deepcopy(receipt)
+    held["gld_knowledge"] = {
+        "path": str(page), **ec.file_fingerprint(page),
+        "contract_sha256": variable_contract.contract_hash(contract),
+    }
+    held["input_revision"] = revisions.fingerprint({
+        key: value for key, value in held.items()
+        if key != "input_revision"})
+    return held, validation, page
+
+
 def test_full_assembly_replaces_candidate_subsample_and_uses_canonical_work(tmp_path):
     survey, data, paths, plan = fx.write_survey(tmp_path, versioned=True)
     ctx = ec.load(survey)
@@ -82,6 +108,39 @@ def test_metadata_or_assembly_changes_invalidate_existing_context(tmp_path):
         ctx.assert_unchanged()
     with pytest.raises(ValueError, match="metadata changed"):
         ec.validate_receipt(ctx.receipt, survey)
+
+
+def test_changed_gld_knowledge_invalidates_saved_card_receipt(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    ctx = ec.load(survey)
+    receipt, validation, page = _with_gld_knowledge(ctx.receipt, tmp_path)
+    assert ec.validate_receipt(
+        receipt, survey, contract_validation=validation)
+
+    page.write_text(page.read_text(encoding="utf-8") + "\n",
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="GLD knowledge page changed"):
+        ec.validate_receipt(
+            receipt, survey, contract_validation=validation)
+
+
+@pytest.mark.parametrize(
+    "field", ["source_sha256", "contract_sha256", "input_contract_sha256"])
+def test_mismatched_knowledge_or_card_contract_receipt_is_refused(
+        tmp_path, field):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    ctx = ec.load(survey)
+    receipt, validation, page = _with_gld_knowledge(ctx.receipt, tmp_path)
+    if field == "input_contract_sha256":
+        receipt["gld_knowledge"]["contract_sha256"] = "0" * 64
+        receipt["input_revision"] = revisions.fingerprint({
+            key: value for key, value in receipt.items()
+            if key != "input_revision"})
+    else:
+        validation[field] = "0" * 64
+    with pytest.raises(ValueError, match="binding-contract .* (stale|mismatched)"):
+        ec.validate_receipt(
+            receipt, survey, contract_validation=validation)
 
 
 def test_incomplete_or_stale_assembly_refused_before_reading_rows(tmp_path):

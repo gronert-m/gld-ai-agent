@@ -60,6 +60,26 @@ def _durable(path: Path) -> str:
     return execution_context._durable_text(path)
 
 
+def _is_generated_template(path: Path, survey_name: str) -> bool:
+    """Whether an explicit output is recognizably owned by this writer.
+
+    A failed validation may retire an earlier generated template, but an
+    arbitrary ``--out`` path can already hold a person's code.  Only the
+    writer's exact opening marker, survey-specific header and stage marker
+    establish ownership of an explicit target.
+    """
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            first = [stream.readline().rstrip("\r\n") for _ in range(4)]
+    except (OSError, UnicodeError):
+        return False
+    return (first[0] == "*" + "-" * 68
+            and first[1] == f"* GLD template do-file: {survey_name}"
+            and first[2] == "* stage: harmonization")
+
+
 def _note_lines(card: dict) -> list[str]:
     """The note comment texts: the agent flags and the checker flags.
     They are prose, value-free."""
@@ -90,14 +110,29 @@ def _block_lines(card: dict) -> list[str]:
     return lines
 
 
-def build_do(survey_dir: Path | str, *,
-             cards_dir: Path | str | None = None) -> str:
-    """The whole GLD template do-file as one deterministic text."""
-    survey = Path(survey_dir)
+def _validate_binding_cards(survey: Path, cards: list[dict]) -> None:
+    """Recheck each approved card that was made under a binding contract.
+
+    Cards made before contracts existed remain renderable.  Once either half
+    of the binding receipt exists, however, the pair must be complete and the
+    current GLD page must still compile to the recorded contract.
+    """
+    approved = [card for card in cards if _state(card) == "approved"]
+    for card in approved:
+        receipt = (card.get("provenance") or {}).get("input_revision")
+        knowledge = (receipt.get("gld_knowledge")
+                     if isinstance(receipt, dict) else None)
+        validation = card.get("contract_validation")
+        if knowledge is None and validation is None:
+            continue
+        execution_context.validate_receipt(
+            receipt, survey, upstream=approved,
+            contract_validation=validation)
+
+
+def _render_do(survey: Path, cards_dir: Path, cards: list[dict]) -> str:
+    """Render one already loaded and validated card set."""
     paths = execution_context.default_paths(survey)
-    if cards_dir is None:
-        cards_dir = paths["cards_dir"]
-    cards = revisions.load_current(cards_dir)
     review = _review()
     places = review.template_places(cards)
     ordered = sorted(cards,
@@ -148,18 +183,42 @@ def build_do(survey_dir: Path | str, *,
     return "\n".join(lines)
 
 
+def build_do(survey_dir: Path | str, *,
+             cards_dir: Path | str | None = None) -> str:
+    """The whole GLD template do-file as one deterministic text."""
+    survey = Path(survey_dir)
+    paths = execution_context.default_paths(survey)
+    if cards_dir is None:
+        cards_dir = paths["cards_dir"]
+    cards_dir = Path(cards_dir)
+    cards = revisions.load_current(cards_dir)
+    _validate_binding_cards(survey, cards)
+    return _render_do(survey, cards_dir, cards)
+
+
 def write_do(survey_dir: Path | str, out_path: Path | str | None = None,
              *, cards_dir: Path | str | None = None) -> Path:
     """Write the do-file atomically. The default place is the durable
     Work/harmonization/<SURVEY>_ALL.do of the survey."""
     survey = Path(survey_dir)
-    text = build_do(survey, cards_dir=cards_dir)
-    if out_path is None:
-        if cards_dir is None:
-            cards_dir = execution_context \
-                .default_paths(survey)["cards_dir"]
-        out_path = Path(cards_dir).parent / f"{survey.name}_ALL.do"
+    if cards_dir is None:
+        cards_dir = execution_context.default_paths(survey)["cards_dir"]
+    cards_dir = Path(cards_dir)
+    managed_output = cards_dir.parent / f"{survey.name}_ALL.do"
+    is_managed = out_path is None
+    if is_managed:
+        out_path = managed_output
     out_path = Path(out_path)
+    try:
+        text = build_do(survey, cards_dir=cards_dir)
+    except (OSError, ValueError):
+        # A previously generated file would otherwise look current in the
+        # harmonization discovery screen after its binding inputs went stale.
+        # An explicit path may contain hand-written code, so retire it only
+        # when its header proves this writer created it for this survey.
+        if is_managed or _is_generated_template(out_path, survey.name):
+            out_path.unlink(missing_ok=True)
+        raise
     out_path.parent.mkdir(parents=True, exist_ok=True)
     temp = None
     try:

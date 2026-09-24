@@ -619,7 +619,10 @@ def _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream):
         if saved and (saved.get("logic") != card.get("logic")
                       or (saved.get("provenance") or {}).get("input_revision") != receipt):
             raise ValueError("the candidate coding block or input is not its current saved revision")
-        execution_context.validate_receipt(receipt, survey_root, upstream=selected, assembled_path=assembled_path)
+        execution_context.validate_receipt(
+            receipt, survey_root, upstream=selected,
+            assembled_path=assembled_path,
+            contract_validation=card.get("contract_validation"))
     return selected
 
 

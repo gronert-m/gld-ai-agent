@@ -7,6 +7,7 @@ builds.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 import subprocess
 import sys
@@ -21,8 +22,11 @@ sys.path.insert(0, str(HERE.parents[2] / "Codes" / "readiness"))
 
 import card as card_mod  # noqa: E402
 import card_fixtures as fx  # noqa: E402
+import execution_context as ec  # noqa: E402
+import execution_fixtures as execution_fx  # noqa: E402
 import revisions  # noqa: E402
 import template_builder  # noqa: E402
+import variable_contract as vc  # noqa: E402
 
 APPROVED = {"state": "approved", "history": [],
             "approved_by": "the reviewer",
@@ -65,6 +69,41 @@ def plant(cards_dir: Path, cards: list[dict]) -> None:
         attempt = revisions.begin(cards_dir, card["variable"],
                                   {"input_revision": "template-test"})
         revisions.succeed(cards_dir, attempt, card)
+
+
+def binding_survey(root: Path) -> tuple[Path, Path, Path]:
+    """One approved card with a complete current binding receipt."""
+    survey, _data, paths, _plan = execution_fx.write_survey(root)
+    context = ec.load(survey)
+    source = (HERE.parents[2] / "Environment Prepping" / "GLD Schema"
+              / "DEM" / "VAR-age.md")
+    page = root / "schema" / "DEM" / "VAR-age.md"
+    page.parent.mkdir(parents=True)
+    page.write_bytes(source.read_bytes())
+    contract = vc.compile_page(page, source_name="DEM/VAR-age.md")
+    validation = vc.make_receipt(contract, [{
+        "check": "fixture", "status": "pass",
+        "message": "the fixture contract was checked",
+    }])
+    receipt = deepcopy(context.receipt)
+    receipt["gld_knowledge"] = {
+        "path": str(page), **ec.file_fingerprint(page),
+        "contract_sha256": vc.contract_hash(contract),
+    }
+    receipt["input_revision"] = revisions.fingerprint({
+        key: value for key, value in receipt.items()
+        if key != "input_revision"})
+
+    card = fx.age_card()
+    card["review"] = APPROVED
+    card["contract_validation"] = validation
+    card["provenance"] = {
+        "facts": {}, "case_derived": card["case"], "attempts": [],
+        "spend": {}, "input_revision": receipt,
+    }
+    card_mod.check_card(card)
+    plant(paths["cards_dir"], [card])
+    return survey, paths["cards_dir"], page
 
 
 class WithSurvey(unittest.TestCase):
@@ -221,6 +260,85 @@ class TestWriteAndCli(WithSurvey):
         self.assertIn(str(out), done.stdout)
 
 
+class TestBindingGate(unittest.TestCase):
+    """The public writer and its CLI cannot bypass a stale GLD page."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.survey, self.cards_dir, self.page = binding_survey(self.root)
+        self.output = (self.cards_dir.parent
+                       / f"{self.survey.name}_ALL.do")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run_cli(self):
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        return subprocess.run(
+            [sys.executable, str(HERE.parent / "template_builder.py"),
+             str(self.survey)],
+            capture_output=True, text=True, env=env)
+
+    def test_current_binding_card_writes_directly_and_through_cli(self):
+        path = template_builder.write_do(
+            self.survey, cards_dir=self.cards_dir)
+        self.assertEqual(path, self.output)
+        self.assertTrue(path.is_file())
+        path.unlink()
+
+        done = self._run_cli()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.output.is_file())
+
+    def test_changed_page_refuses_direct_writer_and_cli(self):
+        template_builder.write_do(
+            self.survey, cards_dir=self.cards_dir)
+        self.assertTrue(self.output.is_file())
+        self.page.write_text(
+            self.page.read_text(encoding="utf-8") + "\nchanged later\n",
+            encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,
+                                    "GLD knowledge page changed"):
+            template_builder.write_do(
+                self.survey, cards_dir=self.cards_dir)
+        self.assertFalse(self.output.exists())
+
+        self.output.write_text("stale template\n", encoding="utf-8")
+        done = self._run_cli()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("GLD knowledge page changed", done.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_changed_page_removes_a_stale_explicit_output(self):
+        out = self.root / "elsewhere" / "custom.do"
+        template_builder.write_do(
+            self.survey, out, cards_dir=self.cards_dir)
+        self.assertTrue(out.is_file())
+        self.page.write_text(
+            self.page.read_text(encoding="utf-8") + "\nchanged later\n",
+            encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,
+                                    "GLD knowledge page changed"):
+            template_builder.write_do(
+                self.survey, out, cards_dir=self.cards_dir)
+        self.assertFalse(out.exists())
+
+    def test_changed_page_preserves_an_unrelated_explicit_output(self):
+        out = self.root / "elsewhere" / "analyst.do"
+        out.parent.mkdir(parents=True)
+        original = "* hand-written analyst program\ngen keep_me = 1\n"
+        out.write_text(original, encoding="utf-8")
+        self.page.write_text(
+            self.page.read_text(encoding="utf-8") + "\nchanged later\n",
+            encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,
+                                    "GLD knowledge page changed"):
+            template_builder.write_do(
+                self.survey, out, cards_dir=self.cards_dir)
+        self.assertEqual(out.read_text(encoding="utf-8"), original)
+
+
 class TestReviewWiring(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -249,9 +367,11 @@ class TestReviewWiring(unittest.TestCase):
                 raise EOFError from None
 
         lines: list[str] = []
-        review.ReviewLoop(self.survey, cards_dir=self.cards_dir,
-                          ask=ask, say=lines.append,
-                          actor="the reviewer", legend={}).run()
+        loop = review.ReviewLoop(self.survey, cards_dir=self.cards_dir,
+                                 ask=ask, say=lines.append,
+                                 actor="the reviewer", legend={})
+        loop._validate_binding_inputs = lambda *_args, **_kwargs: None
+        loop.run()
         return lines
 
     def test_approving_everything_writes_the_template(self):

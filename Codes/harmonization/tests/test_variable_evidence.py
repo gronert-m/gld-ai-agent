@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pandas as pd
+
 HERE = Path(__file__).resolve().parent
 for part in (HERE, HERE.parent, HERE.parents[1] / 'assembly', HERE.parents[1] / 'readiness'):
     sys.path.insert(0, str(part))
@@ -16,8 +18,376 @@ import engine
 import key_tools
 import revisions
 import variable_agent as va
+import variable_contract as vc
 import varagent_fakes as fakes
 import varagent_fixtures as fx
+
+
+class AgeBandEvidence(unittest.TestCase):
+    def transform(self):
+        return {"type": "imputation", "detail": {
+            "source": "age_band",
+            "brackets": {"1": [0, 4], "2": [25, 34],
+                         "3": [85, None]},
+            "point": "midpoint", "rounding": "floor_if_fractional",
+            "top_factor": 1,
+            "assumption": "lower integer median and open lower bound",
+        }}
+
+    def test_final_age_values_match_the_declared_band_rule(self):
+        frame = pd.DataFrame({"age_band": [1, 2, 3],
+                              "age": [2.0, 29.0, 85.0]})
+        measured = evidence._imputation(
+            self.transform(),
+            {"variable": "age", "logic": {"stata_block": ""},
+             "mapping": {"sources": [{"variable": "age_band"}]}},
+            frame,
+            {"age_band": {1: "0-4", 2: "25-34",
+                          3: "85 years and older"}}, {})
+        self.assertAlmostEqual(measured["midpoint"], (2 + 29 + 85) / 3)
+        self.assertEqual(measured["top_bracket"]["factor"], 1)
+
+    def test_an_observed_declared_band_cannot_be_left_missing(self):
+        frame = pd.DataFrame({"age_band": [1, 2, 3],
+                              "age": [2.0, 29.0, float("nan")]})
+        with self.assertRaisesRegex(ValueError, "leaves an observed"):
+            evidence._imputation(
+                self.transform(),
+                {"variable": "age", "logic": {"stata_block": ""},
+                 "mapping": {"sources": [{"variable": "age_band"}]}},
+                frame,
+                {"age_band": {1: "0-4", 2: "25-34", 3: "85+"}}, {})
+
+    def test_an_observed_open_band_cannot_be_omitted_from_the_declaration(self):
+        transform = self.transform()
+        del transform["detail"]["brackets"]["3"]
+        frame = pd.DataFrame({"age_band": [1, 2, 3],
+                              "age": [2.0, 29.0, float("nan")]})
+        with self.assertRaisesRegex(ValueError,
+                                    "observed source interval.*3"):
+            evidence._imputation(
+                transform,
+                {"variable": "age", "logic": {"stata_block": "",
+                                                "missing_tokens": []},
+                 "mapping": {"sources": [{"variable": "age_band"}]}},
+                frame,
+                {"age_band": {1: "0-4", 2: "25-34",
+                              3: "85 years and older"}}, {})
+
+    def test_a_true_missing_token_need_not_be_declared_as_a_band(self):
+        frame = pd.DataFrame({"age_band": [1, 2, 3, 99],
+                              "age": [2.0, 29.0, 85.0, float("nan")]})
+        measured = evidence._imputation(
+            self.transform(),
+            {"variable": "age", "logic": {"stata_block": "",
+                                            "missing_tokens": [99]},
+             "mapping": {"sources": [{"variable": "age_band"}]}},
+            frame,
+            {"age_band": {1: "0-4", 2: "25-34",
+                          3: "85 years and older", 99: "No response"}}, {})
+        self.assertEqual(measured["rows"], 3)
+
+    def test_imputation_source_must_be_a_grounded_mapping_source(self):
+        frame = pd.DataFrame({"age_band": [1], "age": [2.0]})
+        with self.assertRaisesRegex(ValueError, "grounded mapping"):
+            evidence._imputation(
+                self.transform(),
+                {"variable": "age", "logic": {"stata_block": ""},
+                 "mapping": {"sources": [{"variable": "other"}]}},
+                frame, {"age_band": {1: "0-4"}}, {})
+
+    @staticmethod
+    def string_transform():
+        return {"type": "imputation", "detail": {
+            "source": "age_band",
+            "brackets": {"0-4": [0, 4], "25-34": [25, 34],
+                         "85+": [85, None]},
+            "point": "midpoint", "rounding": "floor_if_fractional",
+            "top_factor": 1,
+            "assumption": "lower integer median and open upper lower bound",
+        }}
+
+    @staticmethod
+    def string_options():
+        return {"age_band": [
+            {"code": "0-4", "label": "0 to 4 years"},
+            {"code": "25-34", "label": "25 to 34 years"},
+            {"code": "85+", "label": "85 years and older"},
+            {"code": "DK", "label": "Don't know"},
+        ]}
+
+    def test_string_coded_age_bands_use_the_binding_values(self):
+        source = pd.DataFrame({
+            "age_band": ["0-4", "25-34", "85+", "DK"],
+            "weight": [1.0, 1.0, 2.0, 5.0],
+        })
+        block = ("gen age = .\n"
+                 'replace age = 2 if age_band == "0-4"\n'
+                 'replace age = 29 if age_band == "25-34"\n'
+                 'replace age = 85 if age_band == "85+"')
+        frame = engine.execute(source, block)["frame"]
+        transform = self.string_transform()
+        transform["detail"]["weight"] = "weight"
+        measured = evidence._imputation(
+            transform,
+            {"variable": "age", "logic": {"stata_block": block},
+             "mapping": {"sources": [{"variable": "age_band"}]}},
+            frame, {}, self.string_options())
+        self.assertEqual(measured["rows"], 3)
+        self.assertAlmostEqual(measured["midpoint"], (2 + 29 + 2 * 85) / 4)
+        self.assertAlmostEqual(measured["top_bracket"]["share"], 0.5)
+        self.assertEqual(measured["top_bracket"]["factor"], 1)
+
+    def test_string_band_requires_external_printed_grounding(self):
+        frame = pd.DataFrame({"age_band": ["25-34"], "age": [29.0]})
+        transform = self.string_transform()
+        transform["detail"]["brackets"] = {"25-34": [25, 34]}
+        with self.assertRaisesRegex(ValueError, "cannot verify bracket"):
+            evidence._imputation(
+                transform,
+                {"variable": "age", "logic": {"stata_block": ""},
+                 "mapping": {"sources": [{"variable": "age_band"}]}},
+                frame, {}, {})
+
+    def test_undeclared_observed_string_band_is_refused(self):
+        frame = pd.DataFrame({
+            "age_band": ["0-4", "25-34", "85+"],
+            "age": [2.0, 29.0, float("nan")],
+        })
+        transform = self.string_transform()
+        del transform["detail"]["brackets"]["85+"]
+        with self.assertRaisesRegex(ValueError, "observed source interval.*85"):
+            evidence._imputation(
+                transform,
+                {"variable": "age", "logic": {"stata_block": ""},
+                 "mapping": {"sources": [{"variable": "age_band"}]}},
+                frame, {}, self.string_options())
+
+
+class BindingSourceOutput(unittest.TestCase):
+    """The final values must honor the selected source, not just cite it."""
+
+    @classmethod
+    def setUpClass(cls):
+        page = HERE.parents[2] / "Environment Prepping" / "GLD Schema" \
+            / "DEM" / "VAR-age.md"
+        cls.contract = vc.compile_page(page, source_name="DEM/VAR-age.md")
+
+    @staticmethod
+    def classification(option, variable, *, captured):
+        earlier = {
+            "exact_age_years": [],
+            "age_band_years": [
+                {"option": "exact_age_years", "status": "unavailable",
+                 "searched": ["inventory"], "why": "No exact age."},
+                {"option": "age_from_dates", "status": "unavailable",
+                 "searched": ["inventory"], "why": "No usable dates."},
+            ],
+        }[option]
+        return {
+            "variable": "age",
+            "facts": {
+                "provided_in_data": {"answer": False,
+                                     "searched": ["inventory"]},
+                "components_in_data": {"answer": True,
+                                       "variables": [variable]},
+                "asked_in_questionnaire": {"answer": True,
+                                             "question": "AGE_Q"},
+                "captured_exactly": {"answer": captured,
+                                     **({"variable": variable} if captured else
+                                        {"why": "Only bands exist."})},
+                "twins": {"answer": False},
+                "constant_from_identity": {"answer": False},
+            },
+            "expected_transforms": ([] if captured else
+                                      [{"type": "imputation",
+                                        "why": "Only bands exist."}]),
+            "contract_source": {"option": option,
+                                "variables": [variable],
+                                "higher_priority": earlier},
+        }
+
+    def test_exact_source_cannot_be_changed_after_it_is_cited(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": "gen age = raw_age + 10",
+                      "missing_tokens": []},
+        }
+        frame = pd.DataFrame({"raw_age": [20.0, float("nan")],
+                              "age": [30.0, float("nan")]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "exact-source output.*differs on 1 row"):
+            vc.validate_source_output(
+                self.contract, classification, answer, frame)
+
+    def test_exact_source_missingness_is_preserved(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": "gen age = raw_age",
+                      "missing_tokens": []},
+        }
+        frame = pd.DataFrame({"raw_age": [20.0, float("nan")],
+                              "age": [float("nan"), 99.0]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "exact-source output.*differs on 2 row"):
+            vc.validate_source_output(
+                self.contract, classification, answer, frame)
+
+    def test_declared_numeric_missing_code_must_become_missing(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": (
+                "gen age = raw_age\nreplace age = . if raw_age == 99"),
+                "missing_tokens": [99]},
+        }
+        frame = pd.DataFrame({"raw_age": [20.0, 99.0, float("nan")],
+                              "age": [20.0, float("nan"), float("nan")]})
+        checks = vc.validate_source_output(
+            self.contract, classification, answer, frame)
+        self.assertEqual(checks[0]["recoded_missing_rows"], 1)
+        missing_review = next(
+            row for row in checks
+            if row["check"] == "exact_source_missing_tokens")
+        self.assertEqual(missing_review["status"], "review_required")
+        self.assertEqual(missing_review["declared_tokens"], 1)
+        self.assertEqual(missing_review["recoded_missing_rows"], 1)
+        self.assertEqual(
+            vc.make_receipt(self.contract, checks)["status"],
+            "review_required")
+
+        frame["age"] = [20.0, 99.0, float("nan")]
+        with self.assertRaisesRegex(
+                vc.ContractError, "after applying declared missing tokens"):
+            vc.validate_source_output(
+                self.contract, classification, answer, frame)
+
+    def test_declared_string_missing_code_is_allowed_but_other_changes_fail(self):
+        contract = copy.deepcopy(self.contract)
+        contract["output"].update({
+            "data_type": "string", "storage_kind": "string",
+            "allowed_range": None,
+        })
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": (
+                'gen age = raw_age\nreplace age = "" if raw_age == "DK"'),
+                "missing_tokens": ["DK"]},
+        }
+        frame = pd.DataFrame({"raw_age": ["20", "DK", None],
+                              "age": ["20", "", None]})
+        checks = vc.validate_source_output(
+            contract, classification, answer, frame)
+        self.assertEqual(checks[0]["recoded_missing_rows"], 1)
+
+        frame.loc[0, "age"] = "21"
+        with self.assertRaisesRegex(
+                vc.ContractError, "after applying declared missing tokens"):
+            vc.validate_source_output(
+                contract, classification, answer, frame)
+
+    def test_digit_string_exact_age_may_be_normalized_to_numeric(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": "gen double age = real(raw_age)",
+                      "missing_tokens": ["DK"]},
+        }
+        frame = pd.DataFrame({
+            "raw_age": ["42", " 042 ", "42.0", "4.2e1", "DK", None],
+            "age": [42.0, 42.0, 42.0, 42.0, float("nan"),
+                    float("nan")],
+        })
+        checks = vc.validate_source_output(
+            self.contract, classification, answer, frame)
+        exact = checks[0]
+        self.assertEqual(exact["status"], "pass")
+        self.assertEqual(exact["representation_normalized_rows"], 4)
+        self.assertEqual(exact["recoded_missing_rows"], 1)
+        self.assertEqual(checks[1]["status"], "review_required")
+
+    def test_digit_string_normalization_refuses_double_rounding(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": "gen double age = real(raw_age)",
+                      "missing_tokens": []},
+        }
+        text = "9007199254740993"
+        frame = pd.DataFrame({"raw_age": [text],
+                              "age": [float(text)]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "cannot be represented losslessly"):
+            vc.validate_source_output(
+                self.contract, classification, answer, frame)
+
+    def test_undeclared_or_changed_digit_string_exact_age_is_refused(self):
+        classification = self.classification(
+            "exact_age_years", "raw_age", captured=True)
+        answer = {
+            "variable": "age", "transforms": [],
+            "mapping": {"sources": [{"variable": "raw_age"}]},
+            "logic": {"stata_block": "gen double age = real(raw_age)",
+                      "missing_tokens": []},
+        }
+        invalid = pd.DataFrame({"raw_age": ["42", "DK"],
+                                "age": [42.0, float("nan")]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "1 undeclared nonnumeric row"):
+            vc.validate_source_output(
+                self.contract, classification, answer, invalid)
+
+        changed = pd.DataFrame({"raw_age": ["42", "17"],
+                                "age": [43.0, 17.0]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "exact-source output.*differs on 1 row"):
+            vc.validate_source_output(
+                self.contract, classification, answer, changed)
+
+    def test_interval_helper_cannot_hide_a_changed_final_age(self):
+        classification = self.classification(
+            "age_band_years", "age_band", captured=False)
+        answer = {
+            "variable": "age",
+            "transforms": [{"type": "imputation", "detail": {
+                "source": "age_band", "output": "age_imp",
+                "brackets": {"1": [0, 4]}, "point": "midpoint",
+                "rounding": "floor_if_fractional", "top_factor": 1,
+                "assumption": "Use the declared age-band rule."}}],
+            "mapping": {"sources": [{"variable": "age_band"}]},
+            "logic": {"stata_block": (
+                "gen age_imp = .\n"
+                "replace age_imp = 2 if age_band == 1\n"
+                "gen age = age_imp\n"
+                "replace age = 99 if age_band == 98")},
+        }
+        frame = pd.DataFrame({"age_band": [1.0, 98.0],
+                              "age_imp": [2.0, float("nan")],
+                              "age": [2.0, 99.0]})
+        with self.assertRaisesRegex(
+                vc.ContractError, "interval-only output.*differs on 1 row"):
+            vc.validate_source_output(
+                self.contract, classification, answer, frame)
+        frame["age"] = frame["age_imp"]
+        checks = vc.validate_source_output(
+            self.contract, classification, answer, frame)
+        self.assertEqual(checks[0]["check"], "interval_output_identity")
+        self.assertEqual(checks[0]["status"], "pass")
 
 
 class MeasuredEvidence(unittest.TestCase):
