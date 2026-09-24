@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: Harmonization runs through the mailbox (hash: pending)
+
+What changed: "harmonization" joins the mailbox commands. You request
+from the chat machine with request_run.py, the laptop runs the whole
+chain headless, and the cards wait for review. The front door gains
+--headless and --consent-recorded. In a headless run the plan prints,
+no question is asked, and the per-section review is skipped: each
+section reports how many cards wait, and the closing lines print the
+exact review command for the laptop. Billable steps run only when the
+request recorded --allow-billable harmonization. Without that consent
+the free steps run, and the run stops before the first billable step
+with a clean exit. The watcher also copies the chain-status screen
+into the result folder as status.txt.
+
+Why: the owner wants to request from anywhere, let the laptop drive
+the chain, and review the cards himself. A requested run has no
+keyboard, so the request file must carry the consents, and the review
+keys stay a person's act.
+
+What you will see: request from the chat machine, the laptop runs,
+the cards wait for review. The result folder holds the console output
+and status.txt, which shows where the chain stands.
+
+---
+
 ## 2026-09-25: The one-word command works on Windows
 
 What changed: bin/harmonization.bat joins the Mac and Linux

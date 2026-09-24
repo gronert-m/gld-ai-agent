@@ -597,11 +597,23 @@ def main(argv: list[str] | None = None) -> None:
                         default=ROOT / GLD_SCHEMA,
                         help="the GLD Schema folder with the VAR "
                              "pages (default: the repository's own)")
+    parser.add_argument("--headless", action="store_true",
+                        help="a requested run with no keyboard: the "
+                             "plan prints, no question is asked, and "
+                             "the per-section review is skipped")
+    parser.add_argument("--consent-recorded", action="store_true",
+                        help="the request file recorded the billable "
+                             "consent (--allow-billable "
+                             "harmonization); without it a headless "
+                             "run stops before the first billable "
+                             "step")
     args = parser.parse_args(argv)
     if args.status:
         sys.exit(run(args.survey_dir, plain=args.plain))
     sys.exit(_pilot_module().run(args.survey_dir,
-                                 gld_schema=args.gld_schema))
+                                 gld_schema=args.gld_schema,
+                                 headless=args.headless,
+                                 consent_recorded=args.consent_recorded))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,10 @@ class ShortcutCase(unittest.TestCase):
 
     def test_one_bat_per_pipeline_command(self):
         written = setup_shortcuts.write_launchers(self.target)
-        self.assertEqual(["harmonization-prep.bat",
+        # 2026-09-25: harmonization joins the launchers because the
+        # front door is now a mailbox command.
+        self.assertEqual(["harmonization.bat",
+                          "harmonization-prep.bat",
                           "harmonization-readiness.bat",
                           "survey-board.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()

@@ -692,6 +692,21 @@ nothing: the autopilot prints the chain status and exits. The
 decision prompts are not covered: the prep keep rules, the critical
 gate and the review keys still wait for the person.
 
+**Headless run.** A run of the autopilot with no keyboard, started
+by a mailbox request. The plan prints and no question is asked: the
+request file carries the consents, and the watcher passes them on as
+flags. The per-section review is skipped, so the cards wait on the
+laptop, and the closing lines print the review command. Without the
+recorded billable consent only the free steps run, and the run stops
+before the first billable step with a clean exit.
+
+**Remote harmonization.** The harmonization chain run through the git
+mailbox: request_run.py writes the request with --command
+harmonization, the laptop's watcher runs the front door as a headless
+run, and the result folder carries the console output plus status.txt,
+the chain-status screen. The review keys never run remotely; the
+person reviews the cards on the laptop.
+
 **Chain status.** The screen the entry command shows. First the
 discovery banner: what the survey folder holds, one handle (D1, D2,
 ...) per finding. Then one line per chain step, in order. Each line

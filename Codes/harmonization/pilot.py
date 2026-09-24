@@ -65,6 +65,12 @@ TOKEN_SCALE_SENTENCE = ("Token numbers are a scale, not a bill. Each "
                         "billable step prints its own estimate before "
                         "it runs.")
 
+# What a headless stop calls each billable step. The sentence names
+# the step a person would recognize, not the module file.
+BILLABLE_NOUNS = {"encode questionnaires": "the encoder",
+                  "section candidates": "the candidates step",
+                  "variable coding": "the variable coder"}
+
 # The review states that still wait for the person, as review.py
 # defines them, plus the skipped state the review re-offers.
 _WAITING_STATES = {"pending", "pending_review", "skipped"}
@@ -141,6 +147,17 @@ class _Halt(Exception):
         self.lines = lines
 
 
+class _CleanStop(_Halt):
+    """A headless stop that is not a failure. The run exits 0."""
+
+
+def _billable_stop(step_name: str) -> _CleanStop:
+    noun = BILLABLE_NOUNS.get(step_name, "the step " + step_name)
+    return _CleanStop([
+        f"the request recorded no billable consent; {noun} is "
+        "billable. Nothing billable was run."])
+
+
 def _failure(name: str, command: str, code: int) -> _Halt:
     return _Halt([
         f"the step {name} failed (exit {code}). The pilot stops here.",
@@ -194,12 +211,15 @@ def _targets(candidates: Path) -> list[str]:
 
 def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
                  cards_dir: Path, say: Callable, spawn: Callable,
-                 sweep: Callable) -> None:
+                 sweep: Callable, headless: bool = False,
+                 consent_recorded: bool = False) -> None:
     """One section, start to review. Raises _Halt on a stop."""
     candidates = work / f"candidates-{code.casefold()}.json"
 
     # 1. the candidates.
     if not candidates.is_file():
+        if headless and not consent_recorded:
+            raise _billable_stop("section candidates")
         command = harmonize._command(
             harmonize.SECTION_MODULE, survey, "candidates",
             "--section", code, "--gld-schema", schema) + " --run"
@@ -221,6 +241,8 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
     for variable in targets:
         if variable in _current_cards(cards_dir):
             continue
+        if headless and not consent_recorded:
+            raise _billable_stop("variable coding")
         command = harmonize._command(
             harmonize.VARIABLE_MODULE, survey, variable,
             "--gld-schema", schema, "--candidates", candidates) \
@@ -281,6 +303,11 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
     if not waiting:
         say(f"section {code}: every card is reviewed.")
         return
+    if headless:
+        # A headless run has no keyboard. The review keys are a
+        # person's act, so the cards wait on the laptop.
+        say(f"section {code}: {len(waiting)} cards pending review")
+        return
     command = harmonize._command(harmonize.REVIEW_MODULE, survey,
                                  "--section", label)
     say(f"section {code}: review ({label})")
@@ -297,13 +324,23 @@ def _run_section(code: str, *, survey: Path, schema: Path, work: Path,
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         spawn: Callable | None = None,
-        sweep: Callable | None = None) -> int:
+        sweep: Callable | None = None,
+        headless: bool = False,
+        consent_recorded: bool = False) -> int:
     """Drive the chain of one survey to completion behind one yes.
 
     ``ask`` reads the one consent line, ``say`` prints one sentence,
     ``spawn`` runs one printed command and returns its exit code, and
     ``sweep`` runs the benchmark sweep. The tests inject all four.
     The return value is the exit code.
+
+    ``headless`` means a requested run with no keyboard. The plan
+    prints and no question is asked. With ``consent_recorded`` True
+    the run proceeds as after a typed yes, but the per-section review
+    is skipped: the cards wait, and the closing lines print the exact
+    review command for the laptop. With ``consent_recorded`` False
+    only the free steps run, and the run stops before the first
+    billable step with a clean exit 0.
     """
     ask = ask or input
     say = say or print
@@ -324,22 +361,34 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         say("the chain is complete; there is nothing to run.")
         return 0
 
-    # The plan and the one typed yes: the run consent.
+    # The plan and the one typed yes: the run consent. A headless
+    # run has no keyboard; the request file carries the consent.
     for line in plan_lines(steps, survey.name):
         say(line)
-    try:
-        answer = str(ask(CONSENT_PROMPT.format(name=survey.name))
-                     or "")
-    except EOFError:
-        answer = ""
-    if answer.strip().casefold() != "yes":
-        say("not confirmed. Nothing was run. The chain status:")
-        say(harmonize.render(found, steps))
-        return 0
+    if headless:
+        say("headless run: the request file carries the consents; "
+            "no question is asked.")
+    else:
+        try:
+            answer = str(ask(CONSENT_PROMPT.format(name=survey.name))
+                         or "")
+        except EOFError:
+            answer = ""
+        if answer.strip().casefold() != "yes":
+            say("not confirmed. Nothing was run. The chain status:")
+            say(harmonize.render(found, steps))
+            return 0
 
     try:
-        found = _run_global(survey, say, spawn)
-        _run_sections(survey, schema, found, say, spawn, sweep)
+        found = _run_global(survey, say, spawn, headless=headless,
+                            consent_recorded=consent_recorded)
+        _run_sections(survey, schema, found, say, spawn, sweep,
+                      headless=headless,
+                      consent_recorded=consent_recorded)
+    except _CleanStop as stop:
+        for line in stop.lines:
+            say(line)
+        return 0
     except _Halt as halt:
         for line in halt.lines:
             say(line)
@@ -355,10 +404,20 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
             "pending.")
         if held["command"]:
             say("  " + held["command"])
+    if headless:
+        waiting = [c for c in found["cards"]
+                   if _card_state(c) in _WAITING_STATES]
+        if waiting:
+            say(f"{len(waiting)} cards wait for review. Review them "
+                "on the laptop:")
+            say("  " + harmonize._command(harmonize.REVIEW_MODULE,
+                                          survey))
     return 0
 
 
-def _run_global(survey: Path, say: Callable, spawn: Callable) -> dict:
+def _run_global(survey: Path, say: Callable, spawn: Callable, *,
+                headless: bool = False,
+                consent_recorded: bool = False) -> dict:
     """The survey-wide steps before the sections: prep-2 and the
     questionnaire encoding. Returns the last discovery."""
     last: tuple[str, str] | None = None
@@ -371,6 +430,12 @@ def _run_global(survey: Path, say: Callable, spawn: Callable) -> dict:
             _ensure_context(survey, found, say, spawn)
             _offer_benchmark_fetch(survey, found, say, spawn)
             return harmonize.discover(survey)
+        if headless and not consent_recorded and step["billable"]:
+            # The free context CLIs and the fetch still run, so the
+            # result carries everything a free run can give.
+            _ensure_context(survey, found, say, spawn)
+            _offer_benchmark_fetch(survey, found, say, spawn)
+            raise _billable_stop(step["name"])
         if step["command"] is None:
             raise _Halt([f"the step {step['name']} has no command: "
                          f"{step['detail']}. The pilot stops here."])
@@ -434,7 +499,8 @@ def _offer_benchmark_fetch(survey: Path, found: dict, say: Callable,
 
 def _run_sections(survey: Path, schema: Path, found: dict,
                   say: Callable, spawn: Callable,
-                  sweep: Callable) -> None:
+                  sweep: Callable, *, headless: bool = False,
+                  consent_recorded: bool = False) -> None:
     cards_dir = Path(found["cards_dir"])
     work = cards_dir.parent
     codes = section_order(schema)
@@ -444,4 +510,5 @@ def _run_sections(survey: Path, schema: Path, found: dict,
     for code in codes:
         _run_section(code, survey=survey, schema=schema, work=work,
                      cards_dir=cards_dir, say=say, spawn=spawn,
-                     sweep=sweep)
+                     sweep=sweep, headless=headless,
+                     consent_recorded=consent_recorded)

@@ -35,6 +35,7 @@ REQUESTS = REPO / "runs" / "requests"
 # The only commands a request may name. The watcher enforces the same
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
+            "harmonization",
             "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "verify-folder-alias", "profile-identity-check")
@@ -54,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
                              "e.g. --arg=--no-docs or --arg=--profiles-only.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels"],
+                        choices=["labels", "harmonization"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
@@ -62,7 +63,11 @@ def main(argv: list[str] | None = None) -> int:
                              "--labels-live and --profile. The label "
                              "proposals send the model up to 40 distinct "
                              "observed values of each variable that needs "
-                             "a label, with its name and its current label.")
+                             "a label, with its name and its current label. "
+                             "'harmonization' admits the billable steps of "
+                             "the harmonization chain: the encoder pages "
+                             "to the gateway, and the section and variable "
+                             "model calls.")
     parser.add_argument("--allow-file-change", action="append", default=[],
                         choices=["fresh-workbook", "apply-proposed-labels"],
                         help="record consent for the matching prep workbook flag. "

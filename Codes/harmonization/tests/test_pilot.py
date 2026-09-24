@@ -673,3 +673,107 @@ class TestWindowsLauncher(unittest.TestCase):
         self.assertIn("%*", text)
         self.assertIn("\r\n", text)
         self.assertIn("%ERRORLEVEL%", text)
+
+
+class TestHeadless(WithPilot):
+    """The requested run: no keyboard, the request carries the
+    consents (2026-09-25)."""
+
+    stage = "encoded"
+
+    def no_keyboard(self, prompt):
+        raise AssertionError("a headless run asked a question: "
+                             + prompt)
+
+    def headless(self, *, consent: bool, stage_runner=None):
+        runner = stage_runner or ScriptedRunner(self.survey)
+        lines: list[str] = []
+        code = pilot.run(self.survey, gld_schema=self.schema,
+                         ask=self.no_keyboard, say=lines.append,
+                         spawn=runner,
+                         sweep=lambda *a, **k: {},
+                         headless=True, consent_recorded=consent)
+        return code, lines, runner
+
+    def test_with_consent_no_question_and_no_review_spawn(self):
+        code, lines, runner = self.headless(consent=True)
+        self.assertEqual(code, 0)
+        self.assertNotIn("review.py", self.modules(runner))
+
+    def test_with_consent_the_pending_counts_and_the_instruction(self):
+        code, lines, _ = self.headless(consent=True)
+        self.assertEqual(code, 0)
+        self.assertIn("section DEM: 2 cards pending review", lines)
+        self.assertIn("2 cards wait for review. Review them on the "
+                      "laptop:", lines)
+        review = [line for line in lines if "review.py" in line]
+        self.assertTrue(review, "the closing lines must print the "
+                                "review command")
+
+    def test_without_consent_stops_at_the_first_billable_step(self):
+        code, lines, runner = self.headless(consent=False)
+        self.assertEqual(code, 0, "a clean stop, not a crash")
+        self.assertIn("the request recorded no billable consent; "
+                      "the candidates step is billable. "
+                      "Nothing billable was run.", lines)
+        billable = {"section_agent.py", "variable_agent.py",
+                    "question_index.py"}
+        self.assertFalse(billable & set(self.modules(runner)))
+
+
+class TestHeadlessEmptySurvey(WithPilot):
+    stage = "empty"
+
+    def test_without_consent_the_free_steps_run_then_the_stop(self):
+        runner = ScriptedRunner(self.survey)
+        lines: list[str] = []
+        code = pilot.run(self.survey, gld_schema=self.schema,
+                         ask=lambda p: self.fail("asked: " + p),
+                         say=lines.append, spawn=runner,
+                         sweep=lambda *a, **k: {},
+                         headless=True, consent_recorded=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.modules(runner), [
+            "run_harmonization_prep.py",
+            "survey_context.py", "crosswalk_inventory.py",
+            "benchmarks.py"])
+        self.assertIn("the request recorded no billable consent; "
+                      "the encoder is billable. "
+                      "Nothing billable was run.", lines)
+
+
+class TestHeadlessFrontDoor(WithPilot):
+    stage = "encoded"
+
+    def test_the_headless_flags_reach_the_pilot(self):
+        seen = {}
+
+        def fake_run(survey_dir, **kwargs):
+            seen.update(kwargs)
+            seen["survey"] = survey_dir
+            return 0
+
+        module = types.SimpleNamespace(run=fake_run)
+        with mock.patch.object(harmonize, "_pilot_module",
+                               lambda: module), \
+                self.assertRaises(SystemExit) as held:
+            harmonize.main([str(self.survey), "--headless",
+                            "--consent-recorded"])
+        self.assertEqual(held.exception.code, 0)
+        self.assertTrue(seen["headless"])
+        self.assertTrue(seen["consent_recorded"])
+
+    def test_without_the_flags_the_pilot_stays_interactive(self):
+        seen = {}
+
+        def fake_run(survey_dir, **kwargs):
+            seen.update(kwargs)
+            return 0
+
+        module = types.SimpleNamespace(run=fake_run)
+        with mock.patch.object(harmonize, "_pilot_module",
+                               lambda: module), \
+                self.assertRaises(SystemExit):
+            harmonize.main([str(self.survey)])
+        self.assertFalse(seen["headless"])
+        self.assertFalse(seen["consent_recorded"])
