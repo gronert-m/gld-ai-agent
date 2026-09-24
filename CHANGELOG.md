@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-25: The diagnosis shows the token totals of an old failure (hash: pending)
+## 2026-09-25: The diagnosis shows the token totals of an old failure (hash: 4ec32bc)
 
 What changed: the harmonization diagnosis now prints the spend line of
 each failed section attempt: the requests, the input tokens and the
