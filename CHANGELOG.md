@@ -53,7 +53,7 @@ What you will see: a card block with these string lines now runs and
 gets its numbers; the same block agrees with real Stata in the
 fidelity run.
 
-(hash: pending)
+(hash: 04c625e)
 
 ---
 
