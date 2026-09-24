@@ -1012,7 +1012,8 @@ def choose_document(candidates: list[Path] | None, ask,
 
 def consent_lines(document: Path, pages_count: int, total: int, calls: int,
                   per_call: int, backend: str,
-                  resumed: bool = False) -> list[str]:
+                  resumed: bool = False,
+                  output_path: Path | None = None) -> list[str]:
     """What the person reads before the step spends anything."""
     tokens = calls * CALL_TOKENS_ESTIMATE + pages_count * PAGE_TOKENS_ESTIMATE
     if resumed:
@@ -1023,28 +1024,41 @@ def consent_lines(document: Path, pages_count: int, total: int, calls: int,
     else:
         page_line = (f"  Pages: {total}, sent in {calls} call(s) of at most "
                      f"{per_call} page(s).")
+    # The owner trimmed this text on 2026-09-25: the lines on how the
+    # model reads the pages and on the repair calls went, and the output
+    # line names the real file.
+    output = (_durable(str(output_path)) if output_path is not None
+              else "question_index/<document-slug>.json")
     return [
-        f"This step sends the questionnaire to {backend} and the calls "
-        "are BILLABLE.", "",
+        "This step sends the questionnaire to the World Bank gateway, "
+        "and the calls are BILLABLE.", "",
         f"  Document: {document.name}",
         page_line,
         f"  Estimated tokens: about {tokens:,}. The number is a scale, "
         "not a bill.", "",
-        "  The model reads every page and encodes its questions as JSON.",
-        "  Each page is sent as a one-page PDF, split from the document.",
-        "  Code extracts no text from any page.",
-        "  The pages of the questionnaire are sent to the World Bank "
-        "gateway.",
-        "  No survey data is sent, and this step never opens a dataset.", "",
-        "  An answer the schema refuses costs a repair call, and a call "
-        "that",
-        "  fails on the way is sent again. The worst case is six sends "
-        "for",
-        "  one call. A call that still fails stops the step, the partial",
-        "  index is saved, and a rerun pays only for the unread pages.", "",
-        "  The output is question_index/<document-slug>.json. There is "
-        "no other render.",
+        f"  The output is saved at: {output}",
     ]
+
+
+# The start line of the encoding, in cyan on a terminal. Cyan is the
+# structure color of the approved theme, so the line reads as a step
+# heading and never as a judgment.
+_CYAN = "\x1b[36m"
+_RESET = "\x1b[0m"
+
+
+def running_line(name: str, stream: Any = None) -> str:
+    """The line that says the encoding starts now, and on which file."""
+    text = f'Now running questionnaire text encoding for "{name}"...'
+    stream = stream if stream is not None else sys.stdout
+    if os.environ.get("GLD_PLAIN", "").strip():
+        return text
+    try:
+        if not stream.isatty():
+            return text
+    except Exception:  # noqa: BLE001 - a stream without isatty stays plain
+        return text
+    return _CYAN + text + _RESET
 
 
 def ask_consent(lines: list[str], ask=None) -> bool:
@@ -1211,7 +1225,8 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     calls = len(batches(pages, per_call))
 
     lines = consent_lines(document, len(pages), total, calls, per_call,
-                          backend="wb_gateway", resumed=resumed)
+                          backend="wb_gateway", resumed=resumed,
+                          output_path=index_path)
     if encode_flag is None:
         if not ask_consent(lines, ask):
             return {"status": "declined", "consent": lines, "sentence":
@@ -1219,7 +1234,7 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     else:
         for line in lines:
             print("   " + line)
-        print("   --encode was given, and that is the consent.")
+    print(running_line(document.name))
 
     if adapter is None:
         adapter = build_adapter()

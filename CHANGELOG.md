@@ -42,6 +42,20 @@ and status.txt, which shows where the chain stands.
 
 ---
 
+## 2026-09-25: A shorter encoder screen with a start line
+
+What changed: the encoder's screen drops the lines on how the model
+reads the pages and on the repair calls. The output line now names
+the real file. The developer line "--encode was given, and that is
+the consent" is gone, and a cyan line says the encoding starts now
+and on which questionnaire.
+
+Why: the owner read the screen and found it too long, with no sign
+of what runs.
+
+What you will see: Now running questionnaire text encoding for
+"<file name>"... (hash: pending)
+
 ## 2026-09-25: Every child command runs on the same Python
 
 What changed: the front door and the pilot built their child

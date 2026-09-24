@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import json
 import subprocess
 import sys
@@ -174,11 +175,47 @@ class TestTheConsent(SurveyCase):
         self.assertIn("Pages: 3", text)
         self.assertIn("Estimated tokens", text)
         self.assertIn("World Bank", text)
-        self.assertIn("No survey data is sent, and this step never opens "
-                      "a dataset.", text)
+        # CHANGED (2026-09-25): the owner removed the lines on how the
+        # model reads the pages and on the repair calls, the survey-data
+        # sentence among them, so the test now proves they are gone.
+        self.assertNotIn("No survey data is sent", text)
+        self.assertNotIn("repair call", text)
+        self.assertNotIn("no other render", text)
         # The output line names the per-document slug file, so the
         # assertion changed with the one-index-per-document layout.
         self.assertIn("question_index/<document-slug>.json", text)
+
+
+class TestTheRunningLine(unittest.TestCase):
+    """The start line names the file, colored only on a terminal."""
+
+    class _Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    def test_the_output_line_names_the_real_file(self):
+        lines = qi.consent_lines(Path("/x/Main.pdf"), 3, 3, 1,
+                                 qi.PAGES_PER_CALL, backend="wb_gateway",
+                                 output_path=Path("/w/question_index/main.json"))
+        text = "\n".join(lines)
+        self.assertIn("The output is saved at: /w/question_index/main.json",
+                      text)
+
+    def test_a_pipe_gets_plain_text(self):
+        line = qi.running_line("Main.pdf", io.StringIO())
+        self.assertEqual(
+            'Now running questionnaire text encoding for "Main.pdf"...', line)
+
+    def test_a_terminal_gets_cyan(self):
+        with mock.patch.dict(os.environ, {"GLD_PLAIN": ""}):
+            line = qi.running_line("Main.pdf", self._Tty())
+        self.assertTrue(line.startswith("\x1b[36m"))
+        self.assertIn('"Main.pdf"', line)
+
+    def test_gld_plain_keeps_a_terminal_plain(self):
+        with mock.patch.dict(os.environ, {"GLD_PLAIN": "1"}):
+            line = qi.running_line("Main.pdf", self._Tty())
+        self.assertNotIn("\x1b[", line)
 
 
 class TestTheAnswer(SurveyCase):
