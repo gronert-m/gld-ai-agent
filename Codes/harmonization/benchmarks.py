@@ -508,6 +508,13 @@ def page_rows(path: Path | str) -> list[str]:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         return []
+    return page_rows_text(text)
+
+
+def page_rows_text(text: str) -> list[str]:
+    """The declared row ids from a page's text. The variable session
+    reads the page text from its brief, so the parser also works on
+    text."""
     found: list[str] = []
     inside = False
     for line in text.splitlines():
@@ -1016,3 +1023,246 @@ def attach_benchmark(card: dict, cache: dict,
                    "verdict": "flag"}
         out["checker"] = checker
     return out
+
+
+# ---------------------------------------------------------------------------
+# the pipeline attach: the save hook and the benchmark sweep
+# ---------------------------------------------------------------------------
+
+# The one weight column of the harmonized frame. The weight card
+# creates it; a frame without it cannot compute a weighted "ours".
+WEIGHT_COLUMN = "weight"
+
+# The harmonized variables every block's measures can depend on. The
+# dependency map on a block records these plus the card's own
+# variable, and the sweep refreshes a block when any of them changes.
+DEPENDENCY_VARIABLES = ("age", "lstatus", "male", "weight")
+
+# The columns each row's measure needs beyond age, lstatus and the
+# weight. "sector" stands for industrycat4 or industrycat10.
+_ROW_COLUMNS: dict[str, tuple[str, ...]] = {
+    "employment_rate": (),
+    "employment_rate_male": ("male",),
+    "employment_rate_female": ("male",),
+    "unemployment_rate": (),
+    "unemployment_rate_male": ("male",),
+    "unemployment_rate_female": ("male",),
+    "share_agriculture": ("sector",),
+    "share_industry": ("sector",),
+    "share_services": ("sector",),
+    "share_paid_employee": ("empstat",),
+    "share_employer": ("empstat",),
+    "share_self_employed": ("empstat",),
+    "share_non_paid": ("empstat",),
+    "share_public_sector": ("ocusec",),
+}
+
+
+def file_sha256(path: Path | str) -> str:
+    """The hex digest of the file's bytes. The block records it as
+    the cache fingerprint."""
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def declared_rows(variable: str, gld_schema: Path | str | None
+                  ) -> list[str]:
+    """The declared row ids of the variable's VAR page under the GLD
+    schema folder. A missing folder or page declares nothing."""
+    if not gld_schema or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",
+                                          str(variable or "")):
+        return []
+    root = Path(gld_schema)
+    if not root.is_dir():
+        return []
+    hits = sorted(root.rglob(f"VAR-{variable}.md"))
+    return page_rows(hits[0]) if hits else []
+
+
+def _missing_columns(rows: list[str], columns: set[str]) -> list[str]:
+    missing = {name for name in ("age", "lstatus", WEIGHT_COLUMN)
+               if name not in columns}
+    sector = False
+    for row_id in rows:
+        for need in _ROW_COLUMNS.get(row_id, ()):
+            if need == "sector":
+                sector = True
+            elif need not in columns:
+                missing.add(need)
+    if sector and "industrycat4" not in columns \
+            and "industrycat10" not in columns:
+        missing.add("industrycat10 or industrycat4")
+    return sorted(missing)
+
+
+def _dependency_map(card: dict, cards_dir: Path | str) -> dict[str, str]:
+    """{variable: coding fingerprint} for the card's own variable and
+    every dependency variable that has a card file. The fingerprint
+    covers the coding members only, so a review stamp or a benchmark
+    refresh on a dependency never makes a block stale."""
+    import revisions  # noqa: PLC0415
+
+    variable = str(card.get("variable") or "")
+    held: dict[str, str] = {}
+    for name in sorted({*DEPENDENCY_VARIABLES, variable}):
+        if name == variable:
+            held[name] = revisions.coding_fingerprint(card)
+            continue
+        path = Path(cards_dir) / (name + ".json")
+        if not path.is_file():
+            continue
+        try:
+            sibling = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(sibling, dict):
+            held[name] = revisions.coding_fingerprint(sibling)
+    return held
+
+
+def _without_benchmark_flags(card: dict) -> dict:
+    """The card with its prior benchmark flags removed, on a copy, so
+    a refresh never stacks a second copy of the same flag."""
+    out = deepcopy(card)
+    checker = out.get("checker")
+    if not isinstance(checker, dict):
+        return out
+    flags = [flag for flag in checker.get("flags") or []
+             if not (isinstance(flag, dict)
+                     and flag.get("kind") == "benchmark")]
+    checker["flags"] = flags
+    if not flags and checker.get("verdict") == "flag":
+        checker["verdict"] = "ok"
+    return out
+
+
+def _block_stale(card: dict, cache_sha: str,
+                 cards_dir: Path | str) -> bool:
+    block = card.get("benchmark")
+    if not isinstance(block, dict):
+        return True
+    if block.get("cache_sha256") != cache_sha:
+        return True
+    return block.get("upstream") != _dependency_map(card, cards_dir)
+
+
+def attach_if_declared(card: dict, survey_dir: Path | str,
+                       cards_dir: Path | str, frame, *,
+                       gld_schema: Path | str | None = None,
+                       rows: list[str] | None = None,
+                       cache: dict[str, Any] | None = None
+                       ) -> tuple[dict, str]:
+    """The card with its block attached by code, and the status.
+
+    The status is "attached", "no_declaration", "no_cache", or
+    "missing_columns: <names>". ``rows`` overrides the page lookup
+    when the caller already holds the declaration, as the variable
+    session does through its brief. ``frame`` is the execution frame
+    that carries the replayed harmonized columns. No network call
+    happens here; a missing cache file is the status "no_cache". An
+    unreadable cache raises ValueError, so the caller can warn.
+    """
+    if rows is None:
+        rows = declared_rows(str(card.get("variable") or ""), gld_schema)
+    rows = [row_id for row_id in rows if row_id in ROW_DEFINITIONS]
+    if not rows:
+        return card, "no_declaration"
+    file = cache_path(survey_dir)
+    if cache is None:
+        if not file.is_file():
+            return card, "no_cache"
+        cache = read_cache(file)
+    columns = {str(name) for name in frame.columns}
+    missing = _missing_columns(rows, columns)
+    if missing:
+        return card, "missing_columns: " + ", ".join(missing)
+    ours = ours_numbers(frame, WEIGHT_COLUMN, rows)
+    out = attach_benchmark(_without_benchmark_flags(card), cache, ours)
+    out["benchmark"]["cache_sha256"] = file_sha256(file)
+    out["benchmark"]["upstream"] = _dependency_map(out, cards_dir)
+    out.pop("benchmark_status", None)
+    return out, "attached"
+
+
+def _replayed_frame(survey_dir: Path | str, cards_dir: Path | str):
+    """The execution frame with every current card replayed, through
+    the option-b loader."""
+    import execution_context as execution_mod  # noqa: PLC0415
+
+    context = execution_mod.load(Path(survey_dir), cards_dir=cards_dir)
+    return context.reader.frame(execution_mod.DATASET)
+
+
+def sweep_section(survey_dir: Path | str, gld_schema: Path | str,
+                  section: str, *, cards_dir: Path | str | None = None,
+                  loader=None) -> dict[str, Any]:
+    """Fill the holes and refresh the stale blocks of one section.
+
+    For every current card of the section whose page declares rows:
+    a card without a block gets one, and a card whose block is stale
+    gets a fresh one. Stale means the cache file's fingerprint or the
+    dependency map differs from the block's record. Saves go through
+    revisions.save_current. Without a cache file the sweep does
+    nothing. ``loader`` builds the frame; the default replays the
+    current cards through the execution loader. An unreadable cache
+    raises ValueError, so the caller can warn and continue.
+    """
+    import revisions  # noqa: PLC0415
+
+    survey_dir = Path(survey_dir)
+    if cards_dir is None:
+        import execution_context as execution_mod  # noqa: PLC0415
+        cards_dir = execution_mod.default_paths(survey_dir)["cards_dir"]
+    cards_dir = Path(cards_dir)
+    report: dict[str, Any] = {"section": str(section), "attached": [],
+                              "refreshed": [], "skipped": {}}
+    file = cache_path(survey_dir)
+    if not file.is_file():
+        return report
+    cache = read_cache(file)
+    cache_sha = file_sha256(file)
+    cards = [card for card in revisions.load_current(cards_dir)
+             if str(card.get("section") or "") == str(section)]
+    todo: list[tuple[dict, list[str], str]] = []
+    for card in cards:
+        rows = declared_rows(str(card.get("variable") or ""), gld_schema)
+        if not rows:
+            continue
+        if not isinstance(card.get("benchmark"), dict):
+            todo.append((card, rows, "attached"))
+        elif _block_stale(card, cache_sha, cards_dir):
+            todo.append((card, rows, "refreshed"))
+    if not todo:
+        return report
+    frame = (loader() if loader is not None
+             else _replayed_frame(survey_dir, cards_dir))
+    for card, rows, kind in todo:
+        out, status = attach_if_declared(card, survey_dir, cards_dir,
+                                         frame, rows=rows, cache=cache)
+        name = str(card.get("variable") or "")
+        if status == "attached":
+            revisions.save_current(out, cards_dir)
+            report[kind].append(name)
+        else:
+            report["skipped"][name] = status
+    return report
+
+
+def card_states(cache_file: Path | str, cards_dir: Path | str,
+                gld_schema: Path | str, cards: list[dict]
+                ) -> dict[str, int]:
+    """The D6 counts: how many current cards declare rows, and how
+    many carry a fresh block. Read-only."""
+    cache_file = Path(cache_file)
+    cache_sha = file_sha256(cache_file) if cache_file.is_file() else None
+    declared = attached = 0
+    for card in cards:
+        rows = declared_rows(str(card.get("variable") or ""), gld_schema)
+        if not rows:
+            continue
+        declared += 1
+        if cache_sha is not None \
+                and not _block_stale(card, cache_sha, cards_dir):
+            attached += 1
+    return {"declared": declared, "attached": attached}

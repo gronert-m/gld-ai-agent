@@ -205,8 +205,18 @@ class ReviewLoop:
                  actor: str | None = None,
                  legend: dict | None = None,
                  stream: Any = None,
-                 plain: bool = False) -> None:
+                 plain: bool = False,
+                 gld_schema: Path | str | None = None,
+                 sweep: Callable | None = None) -> None:
         self.survey = Path(survey_root)
+        # The benchmark sweep runs when a section opens. ``gld_schema``
+        # is the VAR-page folder; the default is the repository's own
+        # GLD Schema. ``sweep`` is the seam the tests inject; the
+        # default calls benchmarks.sweep_section.
+        self._gld_schema = (Path(gld_schema) if gld_schema
+                            else Path(__file__).resolve().parents[2]
+                            / "Environment Prepping" / "GLD Schema")
+        self._sweep = sweep
         if cards_dir is None:
             import fidelity  # noqa: PLC0415
 
@@ -312,8 +322,43 @@ class ReviewLoop:
         self._say(f"template: {template_builder._durable(path)} "
                   f"({approved} of {self.total} variables)")
 
+    def _sweep_benchmarks(self, section: str, held: list[dict]) -> None:
+        """The code sweep at section opening: fill the benchmark holes
+        and refresh the stale blocks. A sweep error prints one warning
+        line and never blocks the review."""
+        try:
+            if self._sweep is not None:
+                report = self._sweep(section)
+            else:
+                import benchmarks  # noqa: PLC0415
+
+                report = benchmarks.sweep_section(
+                    self.survey, self._gld_schema, section,
+                    cards_dir=self.cards_dir)
+        except Exception as exc:  # noqa: BLE001 - the loop continues
+            self._say(f"warning: the benchmark sweep failed: {exc}")
+            return
+        attached = list(report.get("attached") or [])
+        refreshed = list(report.get("refreshed") or [])
+        if not attached and not refreshed:
+            return
+        self._say(f"benchmarks: {len(attached)} attached, "
+                  f"{len(refreshed)} refreshed")
+        changed = set(attached) | set(refreshed)
+        try:
+            fresh = {card["variable"]: card
+                     for card in revisions.load_current(self.cards_dir)}
+        except (OSError, ValueError):
+            return
+        for card in held:
+            name = str(card.get("variable"))
+            if name in changed and name in fresh:
+                card.clear()
+                card.update(fresh[name])
+
     def _run_section(self, section: str, held: list[dict]) -> bool:
         """One section. Returns False when the input ended."""
+        self._sweep_benchmarks(section, held)
         self._say("")
         self._say(f"reviewing section {section} ({len(held)} cards)")
         flagged = [c["variable"] for c in held if _is_flagged(c)]

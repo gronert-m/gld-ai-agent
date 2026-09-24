@@ -163,10 +163,21 @@ def stale_upstreams(card: dict, cards_dir) -> list[str]:
 
 
 # The members a review/fidelity update may change on a current card:
-# the checker verdict, the review state, and the numbers the Stata
-# fidelity run stamps. Everything else needs an explicit new attempt.
-MUTABLE_MEMBERS = ("checker", "review", "benchmark",)
+# the checker verdict, the review state, the benchmark block with its
+# code-written status, and the numbers the Stata fidelity run stamps.
+# Everything else needs an explicit new attempt.
+MUTABLE_MEMBERS = ("checker", "review", "benchmark", "benchmark_status")
 MUTABLE_NUMBERS = ("stata_agrees", "stata_diffs")
+
+# The card members the coding itself determines. The benchmark
+# dependency map fingerprints these, so a review stamp or a benchmark
+# refresh on an upstream card never counts as a coding change.
+CODING_MEMBERS = ("variable", "case", "transforms", "mapping", "logic")
+
+
+def coding_fingerprint(card: dict) -> str:
+    """The fingerprint of the card's coding members only."""
+    return fingerprint({key: card.get(key) for key in CODING_MEMBERS})
 
 
 def _immutable_view(card: dict) -> dict:
@@ -183,8 +194,9 @@ def save_current(card: dict, cards_dir) -> Path:
     """Save a review/fidelity update, preserving its prior card as history.
 
     The update may change only the allow-listed mutable members:
-    ``checker``, ``review``, ``benchmark`` and the numbers the Stata
-    run stamps (``stata_agrees`` and ``stata_diffs``). The benchmark
+    ``checker``, ``review``, ``benchmark``, ``benchmark_status`` and
+    the numbers the Stata run stamps (``stata_agrees`` and
+    ``stata_diffs``). The benchmark
     block is code-derived from the cache and the engine, never agent
     content, so attaching it is a review-time update. Any other
     change, a coding block, a mapping or an engine number, needs an

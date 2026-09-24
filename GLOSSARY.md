@@ -648,6 +648,15 @@ prints it yellow on a terminal, and adds one checker flag that states
 the numbers. It never blocks approval; the approve key overrides the
 open flag.
 
+**Benchmark sweep.** The code pass that runs when the review loop
+opens a section. It walks the section's current cards, gives a
+BENCHMARK block to a card that declares one but has none, and
+recomputes a block whose cache file or dependency cards changed. It
+makes no model call and no network call: it only reads the cache
+file and the cards. When it changes anything, the loop prints one
+line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
+error prints one warning line and never blocks the review.
+
 ## The entry command
 
 **Entry command.** The one front door of the harmonization block

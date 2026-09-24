@@ -418,6 +418,31 @@ class ExecutionContext:
                 raise ValueError("an approved upstream card was superseded during the run")
 
 
+def _same_key_values(replayed, approved, row_key) -> bool:
+    """True when the key columns hold the same values in the same order.
+
+    engine.execute can return an integer key column as float64. The
+    values still name the same rows, so a numeric column compares by
+    value and not by dtype. An integer above 2**53 has no exact
+    float64 form, so that case refuses instead of trusting the floats.
+    """
+    import numpy as np
+    for column in row_key:
+        left = replayed[column].to_numpy()
+        right = approved[column].to_numpy()
+        if left.dtype.kind in "iufb" and right.dtype.kind in "iufb":
+            for values in (left, right):
+                if values.dtype.kind in "iu" and values.size \
+                        and np.abs(values).max() > 2 ** 53:
+                    return False
+            if not np.array_equal(left.astype(float),
+                                  right.astype(float)):
+                return False
+        elif not np.array_equal(left, right):
+            return False
+    return True
+
+
 def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> ExecutionContext:
     import engine
     paths = default_paths(survey)
@@ -481,7 +506,7 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
                 f"the upstream card for {card['variable']} was skipped "
                 f"during replay, so its column is absent: {refusal.sentence}")
             continue
-        if len(ran["frame"]) != len(frame) or not ran["frame"][row_key].equals(frame[row_key]):
+        if len(ran["frame"]) != len(frame) or not _same_key_values(ran["frame"], frame, row_key):
             raise ValueError("an upstream coding block changed the approved row identity")
         reader._frame = ran["frame"]
         reader._derived_labels.update(ran["labels"].get("variables") or {})

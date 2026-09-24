@@ -232,3 +232,45 @@ def test_a_refused_replay_block_skips_the_card_and_names_it(tmp_path):
     assert "empstat" not in ctx.reader.frame("assembled.dta").columns
     assert ctx.receipt["upstream"] == []
     ctx.assert_unchanged()
+
+
+def test_replay_accepts_a_numeric_dtype_change_on_the_key_columns(tmp_path):
+    # engine.execute can return an integer key column as float64.
+    # The values still name the same rows, so load accepts the replay.
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    first = ec.load(survey)
+    age = fx.approval("age", "gen age = raw + 10", first)
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), age)
+    import engine as engine_mod
+    real = engine_mod.execute
+
+    def widened(frame, block, **kwargs):
+        ran = real(frame, block, **kwargs)
+        for column in ("sample", "pid"):
+            kind = ran["frame"][column].dtype.kind
+            target = "float64" if kind in "iu" else "int64"
+            ran["frame"][column] = ran["frame"][column].astype(target)
+        return ran
+
+    with patch.object(engine_mod, "execute", widened):
+        ctx = ec.load(survey)
+    assert ctx.reader.frame("assembled.dta")["age"].tolist() == [11, 12, 13, 14]
+    assert [c["variable"] for c in ctx.upstream_cards] == ["age"]
+
+
+def test_replay_refuses_changed_key_values_in_any_dtype(tmp_path):
+    survey, data, paths, plan = fx.write_survey(tmp_path)
+    first = ec.load(survey)
+    age = fx.approval("age", "gen age = raw + 10", first)
+    revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), age)
+    import engine as engine_mod
+    real = engine_mod.execute
+
+    def shifted(frame, block, **kwargs):
+        ran = real(frame, block, **kwargs)
+        ran["frame"]["pid"] = ran["frame"]["pid"].astype("float64") + 1.0
+        return ran
+
+    with patch.object(engine_mod, "execute", shifted):
+        with pytest.raises(ValueError, match="row identity"):
+            ec.load(survey)

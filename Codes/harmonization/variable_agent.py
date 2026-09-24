@@ -394,7 +394,9 @@ class VariableSession:
                  max_question_pulls: int = MAX_QUESTION_PULLS,
                  max_searches: int = MAX_SEARCHES,
                  max_manual_reads: int = MAX_MANUAL_READS,
-                 max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
+                 max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN,
+                 survey_dir: Path | str | None = None,
+                 benchmark_cards_dir: Path | str | None = None
                  ) -> None:
         """Production sessions execute through the approved execution context.
 
@@ -408,6 +410,12 @@ class VariableSession:
         self.brief = brief
         self.reader = reader
         self.execution_context = execution_context
+        # The benchmark hook's paths. With both set, an accepted
+        # submit_coding attaches the BENCHMARK block by code when the
+        # variable's GLD page declares rows and the cache file exists.
+        self.survey_dir = Path(survey_dir) if survey_dir else None
+        self.benchmark_cards_dir = (Path(benchmark_cards_dir)
+                                    if benchmark_cards_dir else None)
         self.input_revision = (execution_context.receipt if execution_context is not None
                                else brief.get("execution_input") or {})
         if execution_context is not None:
@@ -1012,11 +1020,47 @@ class VariableSession:
         upstream = self._upstream_used(answer)
         if upstream:
             card["upstream"] = upstream
+        card, benchmark_note = self._attach_benchmark(card, frame)
         self.card = card
+        sentence = "the card is accepted and waits for the person's " \
+                   "review."
+        if benchmark_note:
+            sentence += " " + benchmark_note
         return json.dumps({"accepted": True, "case": self.case,
                            "n": made["n"], "missing": made["missing"],
-                           "sentence": "the card is accepted and waits "
-                                       "for the person's review."})
+                           "sentence": sentence})
+
+    def _attach_benchmark(self, card: dict, frame) -> tuple[dict, str]:
+        """The benchmark save hook. It attaches the block by code, or
+        stamps ``benchmark_status`` with the reason the block is
+        absent. No network call and no model call happens here."""
+        if self.survey_dir is None or self.benchmark_cards_dir is None:
+            return card, ""
+        import benchmarks  # noqa: PLC0415
+
+        rows = benchmarks.page_rows_text(
+            str((self.blocks.get("gld_knowledge") or {}).get("text")
+                or ""))
+        try:
+            card, status = benchmarks.attach_if_declared(
+                card, self.survey_dir, self.benchmark_cards_dir, frame,
+                rows=rows)
+        except Exception as exc:  # noqa: BLE001 - the save must land
+            card = copy.deepcopy(card)
+            card["benchmark_status"] = f"error: {exc}"
+            return card, ""
+        if status != "attached":
+            card = copy.deepcopy(card)
+            card["benchmark_status"] = status
+            return card, ""
+        breached = sum(1 for row in card["benchmark"]["rows"]
+                       if row.get("breach"))
+        if breached == 0:
+            return card, ("The benchmark block is attached, and no "
+                          "row breaches the band.")
+        word = "row breaches" if breached == 1 else "rows breach"
+        return card, (f"The benchmark block is attached, and "
+                      f"{breached} {word} the band.")
 
     def _upstream_used(self, answer: dict) -> dict[str, str]:
         """The upstream receipt of the accepted answer.
@@ -1510,7 +1554,9 @@ def run_step(survey_dir: Path | str, variable: str, *,
         brief = brief_mod.build_brief(variable, paths)
         session = VariableSession(brief, context.reader,
                                   question_index=indexes,
-                                  execution_context=context)
+                                  execution_context=context,
+                                  survey_dir=survey,
+                                  benchmark_cards_dir=paths["cards_dir"])
         attempt = revisions.begin(paths["cards_dir"], variable,
                                   session.input_revision)
         if runner is None:

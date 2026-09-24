@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: The pipeline attaches the BENCHMARK block itself
+
+What changed: the BENCHMARK block now attaches by code, in two
+places. First, when a variable's coding is accepted: if the
+variable's GLD page declares benchmark rows, the cache file exists,
+and the needed sibling columns are on the frame, the code computes
+our weighted values and puts the block on the card before it is
+saved. The agent's closing answer states the breach count. When the
+block cannot attach, the card carries a short code-written reason:
+no declaration, no cache, or the missing column names. Second, a
+benchmark sweep (see GLOSSARY.md) runs when the review loop opens a
+section: it fills the holes and recomputes a block whose cache file
+or dependency cards changed. The entry command's D6 line now also
+counts the declared cards, for example "fetched, on 3 of 5 declared
+cards (2 pending sweep)".
+
+Why: the owner's ruling of 2026-09-24. The block attaches by code,
+never by a model, so the numbers on the card are always the engine's
+and a person never has to run a side script.
+
+What you will see: a freshly coded variable with declared benchmarks
+shows its block at once, the review loop prints one line when the
+sweep changes anything, a sweep problem prints one warning and the
+review continues, and the status screen says how many declared cards
+carry a fresh block. No new network call exists: without the cache
+file, nothing is fetched and the card says "no_cache".
+
+One repair rode along. The replay step used to refuse a survey when
+the engine returned an integer row key as a decimal column, even
+though the values were the same. The sweep on GEO 2024 hit this
+refusal. The identity check now compares the key values and not the
+storage type, and it still refuses when any value differs. A key
+value too large for an exact decimal form also refuses, so the
+looser compare cannot hide a change.
+
+(hash: pending)
+
+---
+
 ## 2026-09-24: Converted labels stay whole, and a broken one is repaired loudly
 
 What changed: the SPSS conversion now protects every variable label.

@@ -230,6 +230,16 @@ def _first_candidate_variable(candidate_files: list[Path]) -> str:
     return "age"
 
 
+def _benchmark_states(cache: Path, cards_dir: Path,
+                      cards: list[dict]) -> dict[str, int]:
+    """The D6 per-card counts. A failure never breaks the screen."""
+    try:
+        return benchmarks.card_states(cache, cards_dir,
+                                      ROOT / GLD_SCHEMA, cards)
+    except Exception:  # noqa: BLE001 - discovery stays read-only
+        return {"declared": 0, "attached": 0}
+
+
 def discover(survey: Path) -> dict[str, Any]:
     """Every fact the screen shows, from one read-only walk."""
     survey = Path(survey)
@@ -260,6 +270,7 @@ def discover(survey: Path) -> dict[str, Any]:
         "encode": _encode_state(survey, documents),
         "benchmarks_path": cache,
         "benchmarks_fetched": cache.is_file(),
+        "benchmark_states": _benchmark_states(cache, cards_dir, cards),
         "candidate_files": candidate_files,
         "cards_dir": cards_dir,
         "cards": cards,
@@ -399,6 +410,23 @@ def _names(paths: list[Path], limit: int = 5) -> str:
     return ", ".join(names)
 
 
+def _benchmark_line(found: dict[str, Any]) -> str:
+    """The D6 value: the fetch state, plus the per-card state when
+    any current card declares benchmark rows."""
+    if not found["benchmarks_fetched"]:
+        return "not fetched (optional)"
+    states = found.get("benchmark_states") or {}
+    declared = int(states.get("declared") or 0)
+    if not declared:
+        return "fetched"
+    attached = int(states.get("attached") or 0)
+    line = f"fetched, on {attached} of {declared} declared cards"
+    pending = declared - attached
+    if pending:
+        line += f" ({pending} pending sweep)"
+    return line
+
+
 def render(found: dict[str, Any], steps: list[dict]) -> str:
     """The whole screen as plain text. The theme adds chrome only."""
     counts = found["card_counts"]
@@ -423,8 +451,7 @@ def render(found: dict[str, Any], steps: list[dict]) -> str:
          + ("present" if found["plan"].is_file() else "absent")),
         ("question indexes", (f"{encoded} of {len(encode_rows)} encoded"
                               if encode_rows else "none")),
-        ("benchmarks", "fetched" if found["benchmarks_fetched"]
-         else "not fetched (optional)"),
+        ("benchmarks", _benchmark_line(found)),
         ("cards", (f"{counts['total']} ({counts['approved']} approved, "
                    f"{counts['flagged']} flagged, "
                    f"{counts['pending']} pending)"

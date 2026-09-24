@@ -598,8 +598,21 @@
         },
         "note": {
           "type": ["string", "null"]
+        },
+        "cache_sha256": {
+          "type": "string",
+          "description": "The sha256 of the cache file the block was computed from. The sweep refreshes the block when the cache changes."
+        },
+        "upstream": {
+          "type": "object",
+          "description": "The coding fingerprints of the cards the measures depend on, plus the card's own. The sweep refreshes the block when one differs.",
+          "additionalProperties": {"type": "string"}
         }
       }
+    },
+    "benchmark_status": {
+      "type": "string",
+      "description": "Why the BENCHMARK block is absent, written by code at the save hook: no_declaration, no_cache, missing_columns with the names, or an error sentence."
     }
   }
 }
