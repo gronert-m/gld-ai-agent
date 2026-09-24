@@ -47,7 +47,7 @@ What you will see: converted files always open in strict readers, a
 long label's full text sits in note 1 of the variable, and a repair
 or a failed repair is printed and reported by name.
 
-(hash: pending)
+(hash: 766a2b7)
 
 ---
 
