@@ -45,7 +45,7 @@ banner can say "N cards with a changed upstream input". A load that
 used to refuse with "an approved upstream coding revision changed"
 now starts and surfaces the drift in review instead.
 
-(hash: pending)
+(hash: 5aff3bc)
 
 ---
 
