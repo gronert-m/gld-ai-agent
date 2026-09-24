@@ -44,6 +44,7 @@ import execution_context  # noqa: E402
 import fidelity  # noqa: E402
 import question_index as question_index_mod  # noqa: E402
 import repeat_guard  # noqa: E402
+import request_log  # noqa: E402
 import revisions  # noqa: E402
 import workbook_metadata  # noqa: E402
 
@@ -59,11 +60,24 @@ AUDIT_PROMPT_PATH = HERE / "prompts" / "section_audit.md"
 # no turn cap, no time cap, no batch split and no opening-size cap. A
 # count cap that normal work reaches is also a budget, so the sessions
 # keep no per-turn, per-session or per-tool call cap. A candidate or
-# audit session runs until the model submits or fails. Two rules end a
-# stuck session: two turns in a row with no tool call, and the repeat
-# guard (repeat_guard.py), which ends a session on the third identical
-# call.
-MAX_IDLE_TURNS = 2
+# audit session runs until the model submits or fails. Three rules end
+# a stuck session (request_log.TurnWatch and repeat_guard.py): two idle
+# turns (a text or empty reply and no tool call) with no tool call run
+# between them; three cut-off turns (every call cut off at the output
+# limit or malformed) with no tool call run between them; and the
+# third identical call. The model may submit the candidates in parts,
+# so a long answer need not hit the output limit.
+MAX_IDLE_TURNS = request_log.MAX_IDLE_TURNS
+MAX_CUT_OFF_TURNS = request_log.MAX_CUT_OFF_TURNS
+
+# What the candidate session tells the model about a long answer.
+PARTIAL_EXAMPLE = 5
+CANDIDATE_SUBMIT_RULE = (
+    "Submit the targets with submit_candidate_batch. You may submit in "
+    f"parts, for example {PARTIAL_EXAMPLE} entries per call; each "
+    "accepted call adds its entries, and the section is done when every "
+    "target is accepted. A long reply can hit the output limit, and a "
+    "cut-off call does not run.")
 
 _STATA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 _SECTION = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
@@ -641,9 +655,10 @@ def validate_candidate_answer(answer: Any, *, section: str,
 class CandidateSession:
     """One session over the full inventory and the full target packet.
 
-    Every GLD target of the section is in one packet; there is no
-    batch split. The session runs until the model submits the complete
-    packet or fails.
+    Every GLD target of the section is in one packet; code makes no
+    batch split. The model may submit the packet in parts: each
+    accepted submission adds its entries, and the session runs until
+    every target is accepted or the session fails.
     """
 
     def __init__(self, *, section: str, targets: list[dict], inventory: list[dict],
@@ -667,8 +682,16 @@ class CandidateSession:
         self.manual_pulls = 0
         self.turns = 0
         self.tool_calls = 0
-        self.turn_submitted = False
+        # Accepted submissions. A turn may hold several, one part
+        # after another, so no per-turn flag is kept.
+        self.submissions = 0
         self.repeats = repeat_guard.RepeatGuard({"submit_candidate_batch"})
+        self.watch = request_log.TurnWatch(
+            silent_reason="the section agent stopped calling tools",
+            cut_hint=(f"Submit fewer entries per call, for example "
+                      f"{PARTIAL_EXAMPLE} entries per call."),
+            ready_hint=("Submit the entries that are ready with "
+                        "submit_candidate_batch; you may submit in parts."))
         self.started = clock()
         self._clock = clock
 
@@ -676,42 +699,91 @@ class CandidateSession:
         return self._clock() - self.started
 
     def finished(self) -> bool:
-        return bool(self.failed_reason) or self.batch_index >= len(self.batches)
+        """True when the session is done, and also for the rest of a
+        turn whose reply was cut off, so the runner sends no further
+        request in that turn."""
+        return (bool(self.failed_reason)
+                or self.batch_index >= len(self.batches)
+                or self.watch.turn_break)
 
     def begin_turn(self) -> None:
-        self.turn_submitted = False
+        self.watch.begin_turn()
 
     def end_turn(self) -> None:
         self.turns += 1
 
     def current_targets(self) -> list[dict]:
-        return [] if self.finished() else self.batches[self.batch_index]
+        """The whole current batch, accepted targets included."""
+        if bool(self.failed_reason) or self.batch_index >= len(self.batches):
+            return []
+        return self.batches[self.batch_index]
+
+    def remaining_targets(self) -> list[dict]:
+        """The targets of the current batch that no submission has
+        accepted yet."""
+        return [target for target in self.current_targets()
+                if target["variable"] not in self.entries]
 
     def opening(self, first: bool) -> str:
-        packet = inventory_packet(self.inventory, self.question_index,
-                                  self.survey_context,
-                                  self.approved_crosswalks)
-        target_packet = [{"variable": row["variable"], "file": row["file"],
-                          "gld_page": row["text"]}
-                         for row in self.current_targets()]
         parts = []
         if first:
+            packet = inventory_packet(self.inventory, self.question_index,
+                                      self.survey_context,
+                                      self.approved_crosswalks)
+            target_packet = [{"variable": row["variable"], "file": row["file"],
+                              "gld_page": row["text"]}
+                             for row in self.current_targets()]
             parts.append("[FULL INVENTORY AND QUESTION INDEX]\n" +
                          json.dumps(packet, ensure_ascii=False))
-        parts.append("[GLD TARGETS, THE COMPLETE SECTION]\n" +
-                     json.dumps(target_packet, ensure_ascii=False))
+            parts.append("[GLD TARGETS, THE COMPLETE SECTION]\n" +
+                         json.dumps(target_packet, ensure_ascii=False))
+        else:
+            note = self.watch.note()
+            if note:
+                parts.append(note)
+            # The GLD pages are in the first message; read_gld_variable
+            # reads one again. Only the names that remain are resent.
+            remaining = [row["variable"] for row in self.remaining_targets()]
+            parts.append(
+                f"[GLD TARGETS STILL TO SUBMIT: {len(remaining)} of "
+                f"{len(self.current_targets())}]\n"
+                + json.dumps(remaining, ensure_ascii=False))
+        where = "above" if first else "from the first message"
         parts.append(
-            "Use the full inventory above. Do not shortlist by word overlap. "
-            "Submit every listed target in one call to "
-            "submit_candidate_batch. A selected source must quote its "
-            "current variable label and, when cited, the current English "
-            "question text exactly.")
+            f"Use the full inventory {where}. Do not shortlist by word "
+            "overlap. " + CANDIDATE_SUBMIT_RULE + " A selected source "
+            "must quote its current variable label and, when cited, the "
+            "current English question text exactly.")
         return "\n\n".join(parts)
 
     def submit(self, answer: Any) -> str:
-        if self.turn_submitted:
-            return "this turn already submitted its batch; stop the turn"
-        names = [target["variable"] for target in self.current_targets()]
+        """Accept a part of the current batch, or all of it.
+
+        Every submitted entry is fully validated. A target outside the
+        batch, or one that an earlier submission already accepted, is
+        refused, and so is an empty submission. The answer names the
+        accepted targets and the targets that remain.
+        """
+        batch = [target["variable"] for target in self.current_targets()]
+        if not batch:
+            return "every target is already accepted; stop this turn"
+        entries = answer.get("entries") if isinstance(answer, dict) else None
+        if isinstance(entries, dict):
+            unknown = sorted(set(entries) - set(batch))
+            repeated = sorted(set(entries) & set(self.entries))
+            if unknown:
+                return ("candidate batch refused: these keys are not "
+                        f"targets of this section: {unknown}")
+            if repeated:
+                return ("candidate batch refused: these targets are "
+                        f"already accepted: {repeated}; submit only the "
+                        "remaining targets")
+            if not entries:
+                return ("candidate batch refused: the submission has no "
+                        "entries; submit at least one remaining target")
+            names = [name for name in batch if name in entries]
+        else:
+            names = [name for name in batch if name not in self.entries]
         try:
             canonical = validate_candidate_answer(
                 answer, section=self.section, variables=names,
@@ -720,12 +792,16 @@ class CandidateSession:
         except ValueError as exc:
             return "candidate batch refused: " + str(exc)
         self.entries.update(canonical["entries"])
-        self.batch_index += 1
-        self.turn_submitted = True
-        return json.dumps({"accepted": names,
-                           "remaining": sum(len(batch) for batch in
-                                            self.batches[self.batch_index:]),
-                           "instruction": "stop this turn"})
+        self.submissions += 1
+        remaining = [name for name in batch if name not in self.entries]
+        if not remaining:
+            self.batch_index += 1
+        return json.dumps({
+            "accepted": names,
+            "remaining": remaining,
+            "instruction": ("stop this turn" if not remaining else
+                            "submit the remaining targets; you may submit "
+                            "them in parts")})
 
     def read_page(self, page: Any):
         self.page_pulls += 1
@@ -766,10 +842,10 @@ class CandidateSession:
             return seen.stop
         if seen.cached is not None:
             return seen.cached
-        accepted_before = self.batch_index
+        accepted_before = len(self.entries)
         answer = self._run_tool(name, args)
         self.repeats.remember(seen, answer,
-                              refused=self.batch_index == accepted_before)
+                              refused=len(self.entries) == accepted_before)
         return answer
 
     def result(self) -> dict[str, Any]:
@@ -800,6 +876,17 @@ def _submit_tool_schema(field: str, schema_path: Path) -> dict[str, Any]:
     if schema_path == AUDIT_SCHEMA_PATH:
         ((schema.get("definitions") or {}).get("card_review") or {}) \
             .get("properties", {}).pop("checker", None)
+    if schema_path == CANDIDATE_SCHEMA_PATH:
+        # The published file holds every target; one call may hold a
+        # part of them. The frozen schema file keeps its own wording.
+        entries = (schema.get("properties") or {}).get("entries")
+        if isinstance(entries, dict):
+            entries["description"] = (
+                "The entries of this call: all remaining GLD targets of "
+                "the section, or a part of them, for example "
+                f"{PARTIAL_EXAMPLE}. A key must be a target that no "
+                "earlier call accepted. Code checks the complete set "
+                "when every target is accepted.")
     return {"type": "object", "additionalProperties": False,
             "properties": {field: schema},
             "required": [field]}
@@ -807,7 +894,12 @@ def _submit_tool_schema(field: str, schema_path: Path) -> dict[str, Any]:
 
 CANDIDATE_TOOLS = [
     {"name": "submit_candidate_batch",
-     "description": "Submit every entry in the current GLD target batch.",
+     "description": (
+         "Submit candidate entries for the section's GLD targets. You may "
+         f"submit in parts, for example {PARTIAL_EXAMPLE} entries per "
+         "call. Each accepted call adds its entries, and the answer names "
+         "the targets that remain. The section is done when every target "
+         "is accepted."),
      "input_schema": _submit_tool_schema("answer", CANDIDATE_SCHEMA_PATH)},
     {"name": "read_page",
      "description": (
@@ -837,27 +929,35 @@ def _usage_of(runner: Any) -> dict[str, Any]:
         return {}
 
 
-def build_runner(system: str, tools: list[dict], dispatch: Callable):
+def build_runner(system: str, tools: list[dict], dispatch: Callable, *,
+                 observer: Callable | None = None):
+    """The gateway runner. ``observer`` gets one value-free record per
+    model request; the sessions attach theirs through
+    request_log.attach, so a test that patches this function with
+    three arguments keeps working."""
     import readiness_chat
     readiness_chat.assert_no_gated_tools(tools)
-    return readiness_chat.build_runner("company", system, tools, dispatch)
+    return readiness_chat.build_runner("company", system, tools, dispatch,
+                                       observer=observer)
 
 
 def run_candidate_agent(session: CandidateSession, runner: Any
                         ) -> dict[str, Any]:
-    """Drive the session until the model submits or fails.
+    """Drive the session until every target is accepted or it fails.
 
     The session has no request, turn, time or tool-call budget (the
     owner's decision, 2026-09-23). The runner still disables hidden SDK
     retries, and ``should_stop`` stops further requests once the
-    session is finished. Two idle turns or the repeat guard end a stuck
-    session.
+    session is finished or the turn's reply was cut off. The turn
+    watch (request_log.TurnWatch) and the repeat guard end a stuck
+    session: two idle turns, three cut-off turns, or the third
+    identical call.
     """
     base = _requests_of(runner)
+    request_log.attach(runner, session.watch)
     if hasattr(runner, "configure_limits"):
         runner.configure_limits(should_stop=session.finished)
     first = True
-    idle = 0
     while not session.finished():
         before = session.tool_calls
         session.begin_turn()
@@ -868,18 +968,18 @@ def run_candidate_agent(session: CandidateSession, runner: Any
                 f"the model call failed: {type(exc).__name__}: {exc}")
         session.end_turn()
         first = False
-        if session.tool_calls == before:
-            idle += 1
-            if idle >= MAX_IDLE_TURNS:
-                session.failed_reason = "the section agent stopped calling tools"
-        else:
-            idle = 0
+        stuck = session.watch.end_turn(session.tool_calls != before)
+        if stuck and not session.failed_reason:
+            session.failed_reason = stuck
     spend = session.spend()
     spend["transport"] = _usage_of(runner)
-    return {"status": "succeeded" if not session.failed_reason else "failed",
+    status = "succeeded" if not session.failed_reason else "failed"
+    session.watch.finish(status, session.failed_reason or None)
+    return {"status": status,
             "candidates": session.result() if not session.failed_reason else None,
             "reason": session.failed_reason or None,
             "requests": _requests_of(runner) - base,
+            "last_requests": session.watch.last_requests(),
             "spend": spend}
 
 
@@ -1555,6 +1655,12 @@ class AuditSession:
         self.turns = 0
         self.page_pulls = 0
         self.repeats = repeat_guard.RepeatGuard({"submit_audit"})
+        self.watch = request_log.TurnWatch(
+            silent_reason="the audit agent stopped calling tools",
+            cut_hint=("Keep each call shorter: write shorter reasons and "
+                      "flags in submit_audit."),
+            ready_hint=("Use a counts tool if a count decides a concern, "
+                        "then submit_audit."))
         self.started = clock()
         self._clock = clock
 
@@ -1562,7 +1668,14 @@ class AuditSession:
         return self._clock() - self.started
 
     def finished(self) -> bool:
-        return self.answer is not None or bool(self.failed_reason)
+        """True when the audit is done, and also for the rest of a
+        turn whose reply was cut off, so the runner sends no further
+        request in that turn."""
+        return (self.answer is not None or bool(self.failed_reason)
+                or self.watch.turn_break)
+
+    def begin_turn(self) -> None:
+        self.watch.begin_turn()
 
     def end_turn(self):
         self.turns += 1
@@ -1755,19 +1868,24 @@ def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
     The session has no request, turn, time or tool-call budget (the
     owner's decision, 2026-09-23). The runner still disables hidden SDK
     retries, and ``should_stop`` stops further requests once the
-    session is finished. Two idle turns or the repeat guard end a stuck
-    session.
+    session is finished or the turn's reply was cut off. Two idle
+    turns, three cut-off turns or the repeat guard end a stuck session.
     """
     base = _requests_of(runner)
+    request_log.attach(runner, session.watch)
     if hasattr(runner, "configure_limits"):
         runner.configure_limits(should_stop=session.finished)
-    idle = 0
     first = True
     while not session.finished():
         before = session.tool_calls
-        prompt = session.opening() if first else (
-            "Continue the adversarial audit. Use counts tools when a count "
-            "can decide the issue, then submit_audit.")
+        session.begin_turn()
+        if first:
+            prompt = session.opening()
+        else:
+            note = session.watch.note()
+            prompt = ((note + "\n\n") if note else "") + (
+                "Continue the adversarial audit. Use counts tools when a "
+                "count can decide the issue, then submit_audit.")
         try:
             runner.run_turn(prompt)
         except Exception as exc:
@@ -1775,19 +1893,19 @@ def run_audit_agent(session: AuditSession, runner: Any) -> dict[str, Any]:
                 f"the model call failed: {type(exc).__name__}: {exc}")
         session.end_turn()
         first = False
-        if session.tool_calls == before:
-            idle += 1
-            if idle >= MAX_IDLE_TURNS:
-                session.failed_reason = "the audit agent stopped calling tools"
-        else:
-            idle = 0
+        stuck = session.watch.end_turn(session.tool_calls != before)
+        if stuck and not session.failed_reason:
+            session.failed_reason = stuck
     spend = {"turns": session.turns, "tool_calls": session.tool_calls,
              "repeated_calls": session.repeats.repeats,
              "seconds": round(session.elapsed(), 2),
              "transport": _usage_of(runner)}
-    return {"status": "succeeded" if session.answer is not None else "failed",
+    status = "succeeded" if session.answer is not None else "failed"
+    session.watch.finish(status, session.failed_reason or None)
+    return {"status": status,
             "audit": session.answer, "reason": session.failed_reason or None,
             "requests": _requests_of(runner) - base,
+            "last_requests": session.watch.last_requests(),
             "spend": spend}
 
 
@@ -2198,6 +2316,9 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
         inventory=prepared["inventory"], question_index=prepared["index"],
         survey_context=prepared["survey_context"], context=prepared["context"],
         approved_crosswalks=prepared["approved_crosswalks"])
+    session.watch.log = request_log.RequestLog(
+        survey, step="candidates", section=section,
+        attempt_id=attempt["attempt_id"])
     try:
         if runner is None:
             runner = build_runner(CANDIDATE_PROMPT_PATH.read_text(encoding="utf-8"),
@@ -2206,7 +2327,8 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
         if result["status"] != "succeeded":
             state.fail(survey, section, "candidates", attempt,
                        result.get("reason") or "candidate session failed",
-                       {"spend": result.get("spend")})
+                       {"spend": result.get("spend"),
+                        "last_requests": result.get("last_requests") or []})
             return {**result, "sentence": result.get("reason")}
         _assert_candidate_inputs_current(survey, section, prepared)
         answer = {"section": section,
@@ -2244,7 +2366,8 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
         current = state.current_status(survey, section, "candidates")
         if current and current.get("attempt_id") == attempt["attempt_id"] \
                 and current.get("status") == "running":
-            state.fail(survey, section, "candidates", attempt, reason)
+            state.fail(survey, section, "candidates", attempt, reason,
+                       {"last_requests": session.watch.last_requests()})
         return {"status": "failed", "reason": reason, "sentence": reason}
 
 
@@ -2401,6 +2524,9 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
         candidates=prepared["candidates"], question_index=prepared["index"],
         targets=prepared["targets"], gate=prepared["gate"],
         frame=prepared["frame"])
+    session.watch.log = request_log.RequestLog(
+        survey, step="audit", section=section,
+        attempt_id=attempt["attempt_id"])
     updated: list[dict] | None = None
     try:
         if runner is None:
@@ -2410,7 +2536,8 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
         if result["status"] != "succeeded":
             state.fail(survey, section, "audit", attempt,
                        result.get("reason") or "audit session failed",
-                       {"spend": result.get("spend")})
+                       {"spend": result.get("spend"),
+                        "last_requests": result.get("last_requests") or []})
             return {**result, "sentence": result.get("reason")}
         # Rebuild every immutable preflight input before any card is stamped.
         again = _audit_inputs(survey, section, Path(gld_schema))
@@ -2450,13 +2577,14 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
             except Exception as rollback:
                 reason += f"; {rollback}"
         current = state.current_status(survey, section, "audit")
+        last = {"last_requests": session.watch.last_requests()}
         if current and current.get("attempt_id") == attempt["attempt_id"] \
                 and current.get("status") == "running":
-            state.fail(survey, section, "audit", attempt, reason)
+            state.fail(survey, section, "audit", attempt, reason, last)
         elif current and current.get("attempt_id") == attempt["attempt_id"]:
             replacement = state.begin(
                 survey, section, "audit", prepared["receipt"])
-            state.fail(survey, section, "audit", replacement, reason)
+            state.fail(survey, section, "audit", replacement, reason, last)
         return {"status": "failed", "reason": reason, "sentence": reason}
 
 

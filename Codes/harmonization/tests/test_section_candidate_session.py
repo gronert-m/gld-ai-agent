@@ -226,7 +226,9 @@ def test_different_calls_never_trip_the_guard():
 def test_an_identical_refused_submission_reruns_then_ends_on_the_third():
     held = session()
     wrong = fx.candidate_answer()
-    wrong["entries"].pop("lstatus")
+    # A missing target is an accepted part since partial submissions
+    # (2026-09-25), so the refused fault is a malformed entry.
+    wrong["entries"]["lstatus"]["sure"] = "yes"
     first = held.dispatch("submit_candidate_batch", {"answer": wrong})
     second = held.dispatch("submit_candidate_batch", {"answer": wrong})
     assert first.startswith("candidate batch refused")
@@ -243,7 +245,7 @@ def test_an_identical_refused_submission_reruns_then_ends_on_the_third():
 def test_a_corrected_submission_after_two_refusals_is_accepted():
     held = session()
     wrong = fx.candidate_answer()
-    wrong["entries"].pop("lstatus")
+    wrong["entries"]["lstatus"]["sure"] = "yes"
     for _ in range(2):
         held.dispatch("submit_candidate_batch", {"answer": wrong})
     accepted = held.dispatch("submit_candidate_batch",

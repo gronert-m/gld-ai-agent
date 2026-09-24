@@ -29,7 +29,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import time
 from pathlib import Path
 
 import code_change
@@ -1039,6 +1041,126 @@ def _guarded_output(dispatch, name, args) -> str:
     return output if isinstance(output, str) else str(output)
 
 
+# ---------------------------------------------------------------------------
+# the request observer: one value-free record per model request
+# ---------------------------------------------------------------------------
+
+# The answer to a call in a reply that the output limit cut off. A
+# runner with an observer (the harmonization sessions) gives this
+# answer, so the model learns what to do. A runner without one keeps
+# the older sentence, so the prep chat stays byte-identical.
+CUT_OFF_OUTPUT = ("your reply was cut off at the output limit before this "
+                  "call finished; submit fewer entries per call. This call "
+                  "was not executed.")
+LEGACY_CUT_OFF_OUTPUT = ("this tool call was cut off before the turn "
+                         "finished and was not executed; make it again")
+
+# The outcome of one call in one reply. "skipped" is a call that
+# arrived after the session finished, so the runner did not run it.
+OUTCOMES = ("dispatched", "cut_off", "malformed", "skipped")
+
+# A gateway word (a status, an incomplete reason, an error class) is
+# stored only when it is one short identifier. Anything else is
+# stored as "other", so a record never carries free text.
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
+
+
+def _word(value) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    return text if _WORD.fullmatch(text) else "other"
+
+
+def _number(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _usage_numbers(usage) -> dict:
+    """Input, output and reasoning tokens of one reply, when present."""
+    found = {"input_tokens": None, "output_tokens": None,
+             "reasoning_tokens": None}
+    if usage is None:
+        return found
+    for ours, names in (("input_tokens", ("input_tokens", "prompt_tokens")),
+                        ("output_tokens", ("output_tokens",
+                                           "completion_tokens"))):
+        for name in names:
+            value = _number(_field(usage, name))
+            if value is not None:
+                found[ours] = value
+                break
+    for name in ("output_tokens_details", "completion_tokens_details"):
+        details = _field(usage, name)
+        if details is not None:
+            value = _number(_field(details, "reasoning_tokens"))
+            if value is not None:
+                found["reasoning_tokens"] = value
+                break
+    return found
+
+
+def request_record(*, request_no, status, incomplete_reason=None,
+                   usage=None, calls=(), outcomes=(),
+                   empty_reply=False, elapsed_seconds=0.0,
+                   tool_names=frozenset(), error_type=None) -> dict:
+    """The value-free record of one model request.
+
+    It holds names, counts, statuses and token numbers only. A tool
+    name outside ``tool_names`` becomes "unknown_tool", and a gateway
+    word that is not one short identifier becomes "other". The record
+    never holds the model's text or a tool call's arguments.
+    """
+    names = []
+    for name in calls:
+        text = str(name) if name is not None else ""
+        names.append(text if text in tool_names else "unknown_tool")
+    record = {
+        "request_no": _number(request_no),
+        "status": _word(status) or "unknown",
+        "incomplete_reason": _word(incomplete_reason),
+        **_usage_numbers(usage),
+        "tool_calls": names,
+        "outcomes": [outcome if outcome in OUTCOMES else "skipped"
+                     for outcome in outcomes],
+        "empty_reply": bool(empty_reply),
+        "elapsed_seconds": round(max(float(elapsed_seconds or 0.0), 0.0), 3),
+    }
+    if error_type is not None:
+        record["error_type"] = _word(error_type)
+    return record
+
+
+def _notify(observer, record: dict) -> None:
+    """Give one record to the observer. An observer fault never stops
+    the turn."""
+    if observer is None:
+        return
+    try:
+        observer(record)
+    except Exception:  # noqa: BLE001 - the record is a convenience
+        pass
+
+
+def _tool_names(tools) -> frozenset:
+    return frozenset(str(t.get("name")) for t in tools
+                     if isinstance(t, dict) and t.get("name"))
+
+
+def _request_number(control) -> int | None:
+    if control is None:
+        return None
+    try:
+        return int(control.usage["requests"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def repair_openai(messages: list) -> int:
     """Answer every chat-completions tool call that has no tool message.
 
@@ -1139,13 +1261,21 @@ def to_openai_tools(tools) -> list[dict]:
     ]
 
 
-def turn_openai(client, model, messages, tools, dispatch, *, control=None) -> str:
+def turn_openai(client, model, messages, tools, dispatch, *, control=None,
+                observer=None) -> str:
     """One user turn against the OpenAI protocol (the bank gateway).
 
     ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
     tool results are role "tool" entries keyed by tool_call_id.
+
+    ``observer``, when given, gets one value-free record per model
+    request (see request_record). With an observer, a reply that
+    stopped at the output limit (finish_reason "length") is cut off:
+    no call in it runs, and each call gets CUT_OFF_OUTPUT. Without an
+    observer the turn behaves exactly as before.
     """
     oa_tools = to_openai_tools(tools)
+    names = _tool_names(tools)
     repair_openai(messages)
     if control is not None and control.pending_documents:
         messages.append(document_message(control.pending_documents, transport="chat"))
@@ -1154,11 +1284,20 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None) -> st
         if control is not None and not control.begin_request():
             return "(the session has finished)"
         request_client = control.client_for_request(client) if control else client
-        resp = request_client.chat.completions.create(
-            model=model,
-            messages=messages,
-            tools=oa_tools,
-        )
+        started = time.monotonic()
+        try:
+            resp = request_client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=oa_tools,
+            )
+        except Exception as exc:
+            _notify(observer, request_record(
+                request_no=_request_number(control), status="error",
+                elapsed_seconds=time.monotonic() - started,
+                tool_names=names, error_type=type(exc).__name__))
+            raise
+        elapsed = time.monotonic() - started
         choice = resp.choices[0]
         msg = choice.message
         # The reply goes into the history before anything else runs, so an
@@ -1178,31 +1317,53 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None) -> st
                 ),
             }
         )
-        _tally(getattr(resp, "usage", None))
+        usage = getattr(resp, "usage", None)
+        _tally(usage)
         if control is not None:
-            control.observe(getattr(resp, "usage", None))
+            control.observe(usage)
+        finish = getattr(choice, "finish_reason", None)
+        stopped = finish == "length"
+        truncated = observer is not None and stopped
         if not msg.tool_calls:
+            _notify(observer, request_record(
+                request_no=_request_number(control),
+                status="incomplete" if stopped else "completed",
+                incomplete_reason=finish if stopped else None,
+                usage=usage, empty_reply=not msg.content,
+                elapsed_seconds=elapsed, tool_names=names))
             return msg.content or "(the gateway returned an empty reply)"
         documents = control.pending_documents if control is not None else []
+        called: list = []
+        outcomes: list[str] = []
         for call in msg.tool_calls:
             name = getattr(getattr(call, "function", None), "name", None)
+            outcome = "dispatched"
             try:
-                try:
-                    args = json.loads(call.function.arguments or "{}")
-                except ValueError:
-                    # Malformed or cut-off arguments must never reach a
-                    # tool - the set includes writes, and running a
-                    # half-built call would act on arguments the model
-                    # never finished stating.
-                    output = ("the tool call arguments were malformed or "
-                              "cut off; the call was not executed. Make it "
-                              "again.")
+                if truncated:
+                    output = CUT_OFF_OUTPUT
+                    outcome = "cut_off"
                 else:
-                    output = ("the session has finished; this tool was not executed"
-                              if control is not None and control.should_stop()
-                              else _guarded_output(dispatch, name, args))
+                    try:
+                        args = json.loads(call.function.arguments or "{}")
+                    except ValueError:
+                        # Malformed or cut-off arguments must never reach a
+                        # tool - the set includes writes, and running a
+                        # half-built call would act on arguments the model
+                        # never finished stating.
+                        output = ("the tool call arguments were malformed or "
+                                  "cut off; the call was not executed. Make it "
+                                  "again.")
+                        outcome = "malformed"
+                    else:
+                        if control is not None and control.should_stop():
+                            output = "the session has finished; this tool was not executed"
+                            outcome = "skipped"
+                        else:
+                            output = _guarded_output(dispatch, name, args)
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
+            called.append(name)
+            outcomes.append(outcome)
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
             messages.append(
@@ -1212,6 +1373,12 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None) -> st
                     "content": str(output),
                 }
             )
+        _notify(observer, request_record(
+            request_no=_request_number(control),
+            status="incomplete" if stopped else "completed",
+            incomplete_reason=finish if stopped else None, usage=usage,
+            calls=called, outcomes=outcomes, elapsed_seconds=elapsed,
+            tool_names=names))
         if documents:
             messages.append(document_message(documents, transport="chat"))
             documents.clear()
@@ -1260,7 +1427,8 @@ def _sanitized_replay(items) -> list[dict]:
     return out
 
 
-def turn_responses(client, model, state, tools, dispatch, *, control=None) -> str:
+def turn_responses(client, model, state, tools, dispatch, *, control=None,
+                   observer=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -1273,8 +1441,14 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None) -> st
       * client state (MAIFACTORY_STATE=client): the whole conversation is
         resent each round, with the model's output items reduced to the
         minimal replayable form by _sanitized_replay.
+
+    ``observer``, when given, gets one value-free record per model
+    request (see request_record), and a call in a cut-off reply gets
+    CUT_OFF_OUTPUT, which tells the model to submit fewer entries per
+    call. Without an observer the turn behaves exactly as before.
     """
     oa_tools = to_responses_tools(tools)
+    names = _tool_names(tools)
     server_state = state.get("mode", "server") != "client"
     repair_responses(state)
     if control is not None and control.pending_documents:
@@ -1292,7 +1466,16 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None) -> st
         if server_state and state.get("previous_id"):
             kwargs["previous_response_id"] = state["previous_id"]
         request_client = control.client_for_request(client) if control else client
-        resp = request_client.responses.create(**kwargs)
+        started = time.monotonic()
+        try:
+            resp = request_client.responses.create(**kwargs)
+        except Exception as exc:
+            _notify(observer, request_record(
+                request_no=_request_number(control), status="error",
+                elapsed_seconds=time.monotonic() - started,
+                tool_names=names, error_type=type(exc).__name__))
+            raise
+        elapsed = time.monotonic() - started
         items = list(getattr(resp, "output", None) or [])
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         replay = [] if server_state else _sanitized_replay(items)
@@ -1308,9 +1491,14 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None) -> st
             {"call_id": getattr(call, "call_id", None),
              "name": getattr(call, "name", None)}
             for call in calls]
-        _tally(getattr(resp, "usage", None))
+        usage = getattr(resp, "usage", None)
+        _tally(usage)
         if control is not None:
-            control.observe(getattr(resp, "usage", None))
+            control.observe(usage)
+        status = getattr(resp, "status", None)
+        truncated = status == "incomplete"
+        reason = (_field(getattr(resp, "incomplete_details", None), "reason")
+                  if truncated else None)
 
         if not calls:
             text = getattr(resp, "output_text", None)
@@ -1323,29 +1511,42 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None) -> st
                         if getattr(block, "type", None) == "output_text":
                             parts.append(getattr(block, "text", "") or "")
                 text = "".join(parts)
+            _notify(observer, request_record(
+                request_no=_request_number(control), status=status,
+                incomplete_reason=reason, usage=usage,
+                empty_reply=not text, elapsed_seconds=elapsed,
+                tool_names=names))
             return text or "(the gateway returned an empty reply)"
 
-        truncated = getattr(resp, "status", None) == "incomplete"
         documents = control.pending_documents if control is not None else []
+        called: list = []
+        outcomes: list[str] = []
         for call in calls:
             output = None
             name = getattr(call, "name", None)
+            outcome = "dispatched"
             try:
                 if truncated:
-                    output = ("this tool call was cut off before the turn "
-                              "finished and was not executed; make it again")
+                    output = (CUT_OFF_OUTPUT if observer is not None
+                              else LEGACY_CUT_OFF_OUTPUT)
+                    outcome = "cut_off"
                 else:
                     try:
                         args = json.loads(call.arguments or "{}")
                     except ValueError:
                         output = ("the tool call arguments were malformed; "
                                   "the call was not executed. Make it again.")
+                        outcome = "malformed"
                     else:
-                        output = ("the session has finished; this tool was not executed"
-                                  if control is not None and control.should_stop()
-                                  else _guarded_output(dispatch, name, args))
+                        if control is not None and control.should_stop():
+                            output = "the session has finished; this tool was not executed"
+                            outcome = "skipped"
+                        else:
+                            output = _guarded_output(dispatch, name, args)
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
+            called.append(name)
+            outcomes.append(outcome)
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
             state["input"].append({
@@ -1353,6 +1554,10 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None) -> st
                 "call_id": call.call_id,
                 "output": str(output),
             })
+        _notify(observer, request_record(
+            request_no=_request_number(control), status=status,
+            incomplete_reason=reason, usage=usage, calls=called,
+            outcomes=outcomes, elapsed_seconds=elapsed, tool_names=names))
         if documents:
             state["input"].append(document_message(documents, transport="responses"))
             documents.clear()
@@ -1435,10 +1640,15 @@ class ChatRunner:
     left open. run_turn calls it before it appends the user message, so
     the repair outputs come before that message in the history.
     ``repaired`` counts the calls it answered.
+
+    ``watch`` is the holder of the optional request observer that the
+    turn functions read at each turn. set_observer puts a callback in
+    it. A runner without a holder cannot report its requests.
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,
-                 repair=None, refresh=None, recover=None, control=None) -> None:
+                 repair=None, refresh=None, recover=None, control=None,
+                 watch: dict | None = None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
@@ -1447,10 +1657,22 @@ class ChatRunner:
         self._refresh = refresh
         self._recover = recover
         self._control = control
+        self._watch = watch
         self.recovered = 0
         self.refreshed = 0
         self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
+
+    def set_observer(self, observer) -> bool:
+        """Give each later model request's record to ``observer``.
+
+        None removes the observer. Returns False when this runner has
+        no observer holder (a custom runner); nothing changes then.
+        """
+        if self._watch is None:
+            return False
+        self._watch["observer"] = observer
+        return True
 
     def configure_limits(self, *, max_requests: int | None = None,
                          deadline=None, clock=None, should_stop=None) -> None:
@@ -1498,7 +1720,8 @@ class ChatRunner:
                 for key in SESSION_USAGE}
 
 
-def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner:
+def build_runner(provider: str, system_text: str, tools, dispatch, *,
+                 observer=None) -> ChatRunner:
     """Build the client and the transport for one chat session.
 
     company is the only provider: the bank gateway through wb_auth, on the
@@ -1511,6 +1734,13 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
     The returned runner closes over the per-protocol history container, so
     a headless caller drives turns with run_turn(text) alone. The turn
     functions above stay the single implementation of each protocol.
+
+    ``observer`` is optional. When it is given (here or later through
+    ChatRunner.set_observer), it gets one value-free record per model
+    request: the request number, the status and incomplete reason, the
+    token numbers, the tool names, one outcome per call, whether the
+    reply was empty, and the seconds the request took. Without an
+    observer the runner behaves exactly as before.
     """
     if provider != "company":
         raise ValueError(
@@ -1529,11 +1759,13 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
 
     model = wb_auth.company_model()
     control = RequestControl()
+    watch = {"observer": observer}
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
         run_turn = lambda text: turn_openai(
-            box["client"], model, messages, tools, dispatch, control=control
+            box["client"], model, messages, tools, dispatch, control=control,
+            observer=watch["observer"]
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -1547,7 +1779,8 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         }
         history = state["input"]  # user turns are appended here
         run_turn = lambda text: turn_responses(
-            box["client"], model, state, tools, dispatch, control=control
+            box["client"], model, state, tools, dispatch, control=control,
+            observer=watch["observer"]
         )
         repair = lambda: repair_responses(state)
 
@@ -1560,7 +1793,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
     return ChatRunner(provider, model, history, run_turn, repair,
                       refresh=refresh,
                       recover=recover if transport != "chat" else None,
-                      control=control)
+                      control=control, watch=watch)
 
 
 # ---------------------------------------------------------------------------

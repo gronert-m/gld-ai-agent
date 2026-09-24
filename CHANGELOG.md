@@ -17,6 +17,131 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: The diagnosis shows the token totals of an old failure (hash: 4ec32bc)
+
+What changed: the harmonization diagnosis now prints the spend line of
+each failed section attempt: the requests, the input tokens and the
+output tokens that its failure record keeps. Only whole numbers leave
+the record.
+
+Why: the owner's THA failure was written before the request log
+existed, so the diagnosis showed no per-request records. The totals
+still tell the causes apart. Many requests with no work point to
+replies cut off at the output limit, and a few requests point to text
+replies.
+
+What you will see: a line such as "spend: 48 requests, 1,250,000
+input tokens, 196,608 output tokens" under a failed attempt.
+
+## 2026-09-25: The autopilot codes variables after the critical gate (hash: 1f5f821)
+
+What changed: the autopilot runs the section work in a new order. First
+it runs the candidates of every section, in the section order. It skips
+a section whose candidates file exists. Then it checks the critical
+gate. When the gate file is not clear or resolved, the autopilot runs
+the gate step, `section_agent.py <survey> critical --gld-schema
+<schema>`. The gate step asks its own questions and gets no consent
+flag. Then the sections run one at a time: the variables, the Stata
+fidelity run, the benchmark sweep and the review.
+
+After each section review, the autopilot reads the cards again. If a
+card still waits for review, the run stops cleanly with "the review of
+<section> is not finished; run the same command to continue." After a
+finished review, the autopilot asks the section stop question:
+"<Section> is done: <n> approved, <k> skipped. Continue to <next
+section>? yes or no: ". A no stops the run cleanly. The last section
+prints the end summary. A headless run never asks.
+
+The autopilot also has an outage stop. When two variables in a row both
+fail their rerun, the run stops with "two variables in a row failed
+twice. This often means the connection to the gateway is down. Check the
+internet, then run the same command to resume." The row runs across the
+sections. Any step that exits 0 ends the row. If only one variable fails
+twice, the run still moves on.
+
+Why: variable coding refuses until the candidates of SUR and LAB
+assessed both weight and lstatus. The old autopilot coded the SUR
+variables right after the SUR candidates. So every variable of SUR, GEO,
+DEM, EDU and TRN failed with "weight and lstatus must both be assessed
+before variable coding". The review exits 0 also when the person stops
+in the middle of a section, so the old autopilot then started the next
+section's paid work.
+
+What you will see: the plan says that the candidates of every section
+run first, then the critical gate for weight and lstatus. If the gate is
+not clear, the gate step runs once, before the first variable. If the
+gate stays unclear, the run stops and prints the gate command. After
+each section, you answer one yes or no question.
+
+## 2026-09-25: Cut-off replies, partial submissions and the request log (hash: 37b6ce8)
+
+What changed: this entry has five parts.
+
+1. The runner of the section agent and the variable agent now reports
+   each model request to the session. A reply that stops at the output
+   limit makes a **cut-off turn**, and the session does not count it
+   as silence. The cut-off call still does not run. Its answer now
+   says: "your reply was cut off at the output limit before this call
+   finished; submit fewer entries per call". The next turn opens with
+   a note that says the same. The prep chat does not use this report,
+   and it sends exactly what it sent before.
+2. The sessions keep two guards, and each reason says what happened.
+   Three cut-off turns end a session. When the three come one after
+   another, the reason is "the model's replies were cut off at the
+   output limit three times in a row". When an idle turn comes between
+   them, the reason ends with "with no tool call run between them" in
+   place of "in a row". Malformed call arguments count as a cut-off
+   turn too, and the reason names them. Two idle turns end a session
+   with "the model replied with text and no tool call twice" or "the
+   gateway returned an empty reply twice". A tool call that runs
+   resets both guards. The repeat guard does not change.
+3. The next-turn note follows the last turn. After an idle turn, the
+   note tells the model to call a tool now and to submit what is
+   ready. After a cut-off turn, the note tells it to submit fewer
+   entries per call. After a turn that ran a tool call, the next turn
+   has no note. The one exception is a turn whose last reply was cut
+   off, which gets the cut-off note.
+4. The section candidates allow a **partial submission**. The model
+   may submit the targets in parts, for example 5 entries per call.
+   Code checks every entry of every part. It refuses a key that is not
+   a target, and a target that an earlier part already accepted. The
+   published candidates file is the same as the file of a one-call
+   submission, and code checks it as a whole, as before. The prompt,
+   the tool text and the turn text say this. The wording "Submit every
+   listed target in one call" is gone. After the first turn, the turn
+   text names only the targets that remain.
+5. The sessions write the **request log**: one line per model request,
+   in `Work/harmonization/request-log/<day>.jsonl`, and one line when a
+   session ends. A line holds names, counts, statuses and token
+   numbers. It never holds the model's text or a tool call's
+   arguments. The failure record of a failed section attempt
+   (`failure.json`) and the failed card of a variable now hold the
+   last 5 request records as `last_requests`. A new free mailbox
+   command, `harmonization-diagnose`, prints the chain status and
+   every failed section attempt with its last requests. It also prints
+   the reason of every failed variable card and the last 40 request-log
+   lines. It only reads, and it needs no consent. On the laptop,
+   `python3 Codes/harmonization/request_log.py <survey> --diagnose`
+   prints the same.
+
+Why: the owner's real run of THA_2003_LFS-Q1 stopped at the SUR
+candidates (23 targets) with "the section agent stopped calling
+tools". A test with the real runner and a fake gateway showed one cause
+that gives this result. When every submit reply is cut off, the old
+session sent 48 requests, ran 0 tool calls, and then called the turns
+silent. The model was told "make it again", and nothing told it to
+submit less. The cause on the laptop is not proven. The request log
+and the diagnosis will show it on the next run.
+
+What you will see: a model that runs into the output limit gets
+advice and can submit in parts. A session that still fails names the
+real cause. After a failed run, request `harmonization-diagnose` and
+read the console. A section whose candidates succeeded before this
+change shows as stale, because the candidates prompt changed. Run that
+section's candidates again. That run is billable.
+
+---
+
 ## 2026-09-25: No hidden budgets in the agent sessions
 
 What changed: the section agent and the variable agent lose every

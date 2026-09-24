@@ -749,19 +749,39 @@ yourself. When cards exist, the enter key on the status screen
 opens the review loop, which is free and offline. The launcher
 `bin/harmonization` starts the entry command from anywhere.
 
-**Autopilot.** The driver behind the entry command (`pilot.py`). It
-runs the chain steps as child commands, in order, behind one run
-consent. The survey-wide steps come first: prep-2, then the
-questionnaire encoding. Then the sections run one at a time, in the
-review loop's section order: the candidates, every variable the
-candidates file names, the Stata fidelity run, the benchmark sweep,
-and that section's review. Each child inherits the keyboard and the
-screen, so the prep keep rules, the critical gate and the review
-keys stay with the person; the autopilot never answers them. A step
-that fails stops the autopilot. The stop prints the step's command
-for a by-hand retry, and the next run resumes there. A variable
-step gets one rerun; after a second failure the run moves on, and
-the section summary says "N of M variables carded, K failed".
+**Autopilot.** The driver behind the entry command (`pilot.py`). It runs
+the chain steps as child commands, in order, behind one run consent. The
+survey-wide steps come first: prep-2, then the questionnaire encoding.
+Then the section work runs in the review loop's section order, in three
+parts. First, the candidates of every section run. Second, the autopilot
+runs the **critical variables gate** step when the gate file is not
+clear or resolved. Third, the sections run one at a time: every variable
+the candidates file names, the Stata fidelity run, the benchmark sweep,
+that section's review, and the **section stop**.
+Each child inherits the keyboard and the screen, so the prep keep rules,
+the critical gate and the review keys stay with the person; the
+autopilot never answers them. A step that fails stops the autopilot. The
+stop prints the step's command for a by-hand retry, and the next run
+resumes there. A variable step gets one rerun. After a second failure
+the run moves on, and the section summary says "N of M variables carded,
+K failed". Two such variables in a row start the **outage stop**.
+
+**Section stop.** The one question the autopilot asks after a finished
+section review: "<Section> is done: <n> approved, <k> skipped. Continue
+to <next section>? yes or no:". A yes starts the next section. A no, or
+no answer, stops the run cleanly, and the same command resumes at the
+next section. The last section prints the end summary instead. A
+headless run has no review, so it never asks. When a card of the section
+still waits for review, the autopilot asks nothing. It stops with "the
+review of <section> is not finished; run the same command to continue."
+
+**Outage stop.** The autopilot's stop when two variables in a row both
+fail their rerun, which is four nonzero exits in a row. The autopilot
+cannot read the error text of a child, so it decides from the exit
+codes. The stop says to check the internet and run the same command to
+resume. The row runs across the sections. Any section step that exits 0
+ends the row: a variable, the Stata fidelity run or the review. If only
+one variable fails twice, the run moves on.
 
 **Run consent.** The one typed yes the autopilot asks for before it
 runs anything: "run <survey> end to end? The billable steps call
@@ -874,8 +894,8 @@ runs in two stages: it classifies first, then it codes. The model
 reasons; code verifies every grounding, derives the case, runs every
 block, and builds the card. An accepted card waits for the person with
 the review state `pending_review`. The session has no request, turn,
-time or tool-call budget, but two idle turns or the **repeat guard**
-end a stuck session.
+time or tool-call budget, but two idle turns, three **cut-off turns**
+or the **repeat guard** end a stuck session.
 
 **Fault bounce.** What happens when the session refuses an agent's
 answer: the answer comes back once with the fault named, and the agent
@@ -898,6 +918,21 @@ that code refused counts toward the guard. Different calls never count
 against each other. When a tool answer depends on session state, the
 state is part of the call. For example, a `crosstab` in the variable
 agent after a changed block is a new call.
+
+**Cut-off turn.** A turn of a section or variable session in which no
+tool call ran, because the reply stopped before it finished. The
+gateway stops a reply at its output limit, and the model's reasoning
+counts against that limit. A reply with malformed call arguments counts
+the same way. The runner does not run a cut-off call. The answer to the
+call tells the model to submit fewer entries per call. The session then
+stops the turn, and the next turn opens with a note about the cut.
+
+A cut-off turn is not an idle turn. An idle turn has a text reply or an
+empty reply and no tool call. Three cut-off turns with no tool call run
+between them end the session. The reason names the cause, for example
+"the model's replies were cut off at the output limit three times in a
+row". Two idle turns end the session too, and the reason names their
+kind. A tool call that runs resets both counts.
 
 **Path of attempts.** The record of everything the agent tried, in
 order: every block run with its outcome in counts, refused tries
@@ -928,9 +963,12 @@ category counts with raw values.
 
 **Failed card.** The card a session saves when it ends without an
 accepted card. It holds the review state `agent_failed`, the measured
-reason and the path of attempts. The measured reason is the second
-fault, the **repeat guard**, two idle turns, or the model failure. It
-lands in `Work/harmonization/failed/`, beside the cards folder and
+reason, the path of attempts, and `last_requests`. `last_requests`
+holds the last 5 request records of the session, value-free, in the
+form of the **request log**. The measured reason is the second fault,
+the **repeat guard**, two idle turns, three **cut-off turns**, or the
+model failure. It lands in `Work/harmonization/failed/`, beside the
+cards folder and
 never inside it. The current revision records the failure, so fidelity
 cannot load an older successful card as the result of that run.
 Previous cards, including approved work, remain in revision history.
@@ -942,9 +980,11 @@ time. Its candidate phase proposes sources from the full inventory.
 Its later audit phase challenges the finished cards. The two phases
 have separate typed consents because variable coding changes the
 evidence between them. Neither phase has a request, turn, time or
-tool-call budget, but two idle turns or the **repeat guard** end a
-stuck session. The agent never writes a variable's code and never
-approves a card.
+tool-call budget, but two idle turns, three **cut-off turns** or the
+**repeat guard** end a stuck session. The failure record of a failed
+attempt (`failure.json`) holds `last_requests`: the last 5 request
+records of the attempt, value-free, in the form of the **request log**.
+The agent never writes a variable's code and never approves a card.
 
 **Full-inventory pass.** The candidate pass in which every source
 column from every survey dataset reaches the section agent with its
@@ -952,6 +992,18 @@ metadata, approved execution mapping and safe aggregates. The complete
 GLD target list of the section goes in one packet, and code does not
 shortlist source columns by names, labels or keywords. The model makes
 the semantic choice.
+
+**Partial submission.** A candidate submission that holds a part of
+the section's GLD targets, for example 5 entries. The model may submit
+the targets in parts, so each reply stays short enough to finish before
+the output limit. Code checks every entry of every part. It refuses a
+key that is not a section target, a target that an earlier part
+accepted, and a part with no entries. The answer names the accepted
+targets and the targets that remain.
+
+The session ends when every target is accepted. The published
+candidates file is the same as the file of a one-call submission. Code
+checks that file as a whole, as it did before.
 
 **Question leftovers.** The question ids that no accepted candidate
 entry cited. Code derives the list from the complete candidate file.
@@ -964,6 +1016,9 @@ missing source must be confirmed by a person, then resolved with a
 saved email draft or a typed waiver. Rejecting the missing judgment
 sends the candidates back for another pass. The durable state is
 `Work/harmonization/critical-gate.json`.
+The autopilot runs the gate step once, after the candidates of every
+section and before the first variable, when the gate file is not clear
+or resolved.
 
 **Email draft.** An editable request to the data provider, saved under
 `Work/harmonization/emails` after a person explicitly chooses it. A
@@ -1134,6 +1189,29 @@ The agent reads each of them with `read_run_log` (`data`, `doc` or
 
 A decline is recorded like an action, because a survey where somebody
 said "no" must not look like a survey nobody opened.
+
+**Request log.** The record of every model request that a section or
+variable session sends. It is a different record from the **run log**.
+The log is in the survey's durable Work folder, in
+`Work/harmonization/request-log/<day>.jsonl`, with one file per day
+(UTC).
+
+One line per request holds the request number, the status, the
+incomplete reason and the input, output and reasoning tokens. It also
+holds the tool names, one outcome per call, whether the reply was
+empty, and the seconds that the request took. An outcome is
+`dispatched`, `cut_off`, `malformed` or `skipped`. The line also names
+the step (`candidates`, `audit` or `variable`), the section, the
+variable (variable agent only) and the attempt id. One more line marks
+each session end with its status and reason.
+
+A line never holds the model's text or a tool call's arguments. A
+failed write loses its line, and the session goes on.
+`Codes/harmonization/request_log.py` writes the log. The module does
+not use the name `runlog`, because `Codes/readiness/runlog.py` has that
+name. The module also prints the free diagnosis. Run `python3
+Codes/harmonization/request_log.py <survey> --diagnose` on the laptop,
+or request the mailbox command `harmonization-diagnose`.
 
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,
