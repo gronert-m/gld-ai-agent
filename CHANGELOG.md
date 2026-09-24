@@ -51,7 +51,7 @@ What you will see: a section or a variable that needs many reads
 finishes. A model that asks the same thing three times stops with a
 reason that names the tool. The tests that checked the old caps now
 check the repeat guard. A new test reads 30 GLD target pages in one
-turn and then submits. (hash: pending)
+turn and then submits. (hash: 685bacf)
 
 ---
 
