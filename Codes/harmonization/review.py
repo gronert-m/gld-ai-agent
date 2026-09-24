@@ -284,11 +284,25 @@ class ReviewLoop:
             if not self._run_section(section, held):
                 stopped = True
                 break
-        return {"approved": sum(1 for c in self._cards.values()
-                                if _state(c) == "approved"),
+        approved = sum(1 for c in self._cards.values()
+                       if _state(c) == "approved")
+        if approved:
+            self._write_template(approved)
+        return {"approved": approved,
                 "skipped": sum(1 for c in self._cards.values()
                                if _state(c) == "skipped"),
                 "stopped": stopped}
+
+    def _write_template(self, approved: int) -> None:
+        """The run's end writes the GLD template do-file from the
+        approved cards. The person runs the file in Stata; the loop
+        never runs Stata."""
+        import template_builder  # noqa: PLC0415
+
+        path = template_builder.write_do(self.survey,
+                                         cards_dir=self.cards_dir)
+        self._say(f"template: {template_builder._durable(path)} "
+                  f"({approved} of {self.total} variables)")
 
     def _run_section(self, section: str, held: list[dict]) -> bool:
         """One section. Returns False when the input ended."""

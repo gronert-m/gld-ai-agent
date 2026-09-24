@@ -265,7 +265,7 @@ def discover(survey: Path) -> dict[str, Any]:
         "cards": cards,
         "cards_problem": cards_problem,
         "card_counts": _card_counts(cards),
-        "template_do": work_harm / "template.do",
+        "template_do": work_harm / f"{survey.name}_ALL.do",
     }
 
 

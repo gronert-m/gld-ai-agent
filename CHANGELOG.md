@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: The review loop writes the GLD template do-file
+
+What changed: the review loop stamped approvals but nothing turned
+the approved cards into a do-file. A new writer
+(`template_builder.py`) builds `Work/harmonization/<SURVEY>_ALL.do`
+from the current cards, in the template order. Each approved card's
+Stata block sits inside the GLD markers. A card that is not approved
+keeps its markers with a comment that says the block is withheld. The
+review loop writes the file at the end of a run with at least one
+approval, and the entry command's discovery screen now looks for the
+new file name.
+
+Why: the build plan's step 7 promised the approved blocks assembled
+into the GLD template do-file, and that last step was missing.
+
+What you will see: after a review with approvals, one new line:
+`template: <path> (<approved> of <total> variables)`. The file is the
+deliverable you run in Stata yourself; the pipeline never runs it.
+(hash: pending)
+
 ## 2026-09-24: The benchmark block may be attached to a saved card
 
 What changed: the card revision guard allowed a review update to

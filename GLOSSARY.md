@@ -672,6 +672,21 @@ one level, `p` open the cited questionnaire page.
 then cards with transforms, then clean cards. The loop announces it
 once per section.
 
+**Template order.** The stable order of the GLD variables in the
+template do-file: the GLD sections in their fixed order, an unknown
+section after them alphabetically, and the variables alphabetically
+inside a section. The card numbers on the review screens come from
+this same order.
+
+**Template do-file.** The deliverable the review loop writes at the
+end of a run with at least one approval:
+`Work/harmonization/<SURVEY>_ALL.do` (`template_builder.py`). It
+holds each approved card's Stata block inside the GLD markers
+`*<_variable_>` and `*</_variable_>`, in template order. A card that
+is not approved keeps its markers with a withheld comment, so the
+file is honest about holes. The person runs the file in Stata; the
+pipeline itself never runs it.
+
 **Resume banner.** The one line a restarted review prints first, for
 example `demography 9 of 9 approved; labor at card 19 of 31 (18
 approved, 1 skipped)`. It comes only from the card files, so a killed

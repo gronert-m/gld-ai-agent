@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -225,6 +226,13 @@ class WithCards(unittest.TestCase):
         self._env.stop()
         self._tmp.cleanup()
 
+    def replant(self) -> None:
+        """Reset the cards to their fresh state in the same folder.
+        The template line at the run's end names the survey path, so
+        a byte-for-byte pair of runs must share one folder."""
+        shutil.rmtree(self.survey)
+        plant(self.cards_dir, demo_cards())
+
     def run_loop(self, stream, *, plain: bool = False) -> str:
         answers = ["a", "a", "a"]
 
@@ -249,11 +257,7 @@ class TestLoopWiring(WithCards):
 
     def test_the_themed_session_keeps_every_content_line(self):
         plain = self.run_loop(io.StringIO())
-        self._tmp.cleanup()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.survey = Path(self._tmp.name) / "TST_2026_LFS"
-        self.cards_dir = self.survey / "Work" / "harmonization" / "cards"
-        plant(self.cards_dir, demo_cards())
+        self.replant()
         styled = self.run_loop(_Terminal())
         self.assertEqual("\n".join(strip_chrome(styled)), plain)
 
@@ -261,13 +265,6 @@ class TestLoopWiring(WithCards):
 class TestOffPathsByteIdentical(WithCards):
     def reference(self) -> str:
         return self.run_loop(io.StringIO())
-
-    def replant(self) -> None:
-        self._tmp.cleanup()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.survey = Path(self._tmp.name) / "TST_2026_LFS"
-        self.cards_dir = self.survey / "Work" / "harmonization" / "cards"
-        plant(self.cards_dir, demo_cards())
 
     def test_a_pipe_stays_plain(self):
         out = self.reference()
@@ -391,13 +388,6 @@ class TestWindowsVT(WithCards):
         with mock.patch.object(theme, "enable_vt", lambda: False):
             out = self.run_loop(_Terminal())
         self.assertEqual(out.encode("utf-8"), reference.encode("utf-8"))
-
-    def replant(self) -> None:
-        self._tmp.cleanup()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.survey = Path(self._tmp.name) / "TST_2026_LFS"
-        self.cards_dir = self.survey / "Work" / "harmonization" / "cards"
-        plant(self.cards_dir, demo_cards())
 
 
 class TestThemedOwnOffBranch(unittest.TestCase):
