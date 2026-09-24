@@ -53,7 +53,7 @@ that runs the parent, full path and all.
 Why: the child must run where the parent runs, on every platform.
 
 What you will see: the printed next commands show the full Python
-path, and they run on Windows. (hash: pending)
+path, and they run on Windows. (hash: 337b981)
 
 ## 2026-09-25: The Windows launcher finds Python by itself
 
