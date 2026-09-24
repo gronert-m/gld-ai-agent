@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-25: Harmonization runs through the mailbox (hash: pending)
+## 2026-09-25: Harmonization runs through the mailbox (hash: fa6e254)
 
 What changed: "harmonization" joins the mailbox commands. You request
 from the chat machine with request_run.py, the laptop runs the whole
