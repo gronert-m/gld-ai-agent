@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: Two benchmark fetch faults found by the first live run
+
+What changed: first, the live opener now names itself with a
+User-Agent header. ILOSTAT's server refuses a request with the Python
+default agent, so every ILOSTAT value came back empty. Second, the
+benchmarks.json cache now lands in the survey's durable Work folder
+through the same folder convention every other module uses. It landed
+in a literal Work folder beside the survey before, where the status
+screen never looks.
+
+Why: the scripted tests cannot see a live server's refusal or a real
+folder layout. The first live fetch on GEO 2024 showed both faults.
+
+What you will see: the ILOSTAT column fills, and the status screen
+sees a fetched cache. (hash: pending)
+
 ## 2026-09-23: The discovery screen counts a copied document once
 
 What changed: the GLD folder convention keeps a copy of the Doc

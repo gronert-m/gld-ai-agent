@@ -17,6 +17,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -724,3 +725,51 @@ class TestReportExtraction(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheDefaultOpener(unittest.TestCase):
+    """The live opener must name itself with a User-Agent header.
+
+    rplumber.ilo.org answers HTTP 403 to the Python default agent,
+    measured on 2026-09-24, so a header-less opener fetches nothing.
+    """
+
+    def test_the_request_carries_the_user_agent(self):
+        seen = {}
+
+        class FakeAnswer:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b"body"
+
+        def fake_urlopen(request, timeout=None):
+            seen["agent"] = request.headers.get("User-agent")
+            seen["url"] = request.full_url
+            return FakeAnswer()
+
+        import urllib.request
+        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+            body = benchmarks._default_opener("https://example.org/x")
+        self.assertEqual("body", body)
+        self.assertEqual(benchmarks.USER_AGENT, seen["agent"])
+        self.assertEqual("https://example.org/x", seen["url"])
+
+
+class TestCachePathConvention(unittest.TestCase):
+    """The cache must land in the durable Work folder of the survey."""
+
+    def test_the_gld_folder_work_is_the_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = Path(tmp) / "TST_2026_LFS"
+            (survey / "TST_2026_LFS_V01_M" / "Data").mkdir(parents=True)
+            gld = survey / "TST_2026_LFS_V01_M_V01_A_GLD"
+            (gld / "Work").mkdir(parents=True)
+            path = benchmarks.cache_path(survey)
+            wanted = (gld / "Work" / "harmonization"
+                      / "benchmarks.json").resolve()
+            self.assertEqual(wanted, Path(path).resolve())

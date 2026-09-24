@@ -1,0 +1,132 @@
+
+  ___  ____  ____  ____  ____ ®
+ /__    /   ____/   /   ____/      Stata 19.0
+___/   /   /___/   /   /___/       MP—Parallel Edition
+
+ Statistics and Data Science       Copyright 1985-2025 StataCorp LLC
+                                   StataCorp
+                                   4905 Lakeway Drive
+                                   College Station, Texas 77845 USA
+                                   800-782-8272        https://www.stata.com
+                                   979-696-4600        service@stata.com
+
+Stata license: Single-user 4-core  perpetual
+Serial number: 501906331983
+  Licensed to: Angelo Santos
+               George Mason University
+
+Notes:
+      1. Stata is running in batch mode.
+      2. Unicode is supported; see help unicode_advice.
+      3. More than 2 billion observations are allowed; see help obs_advice.
+      4. Maximum number of variables is set to 5,000 but can be increased;
+          see help set_maxvar.
+
+. do /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-8
+> c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Programs/GEO_2024
+> _LFS_V01_M_raw_to_stata.do 
+
+. version 16.0
+
+. clear all
+
+. set more off
+
+. set varabbrev off
+
+. * Final verified name sidecars are published by ensure_stata_inputs.py after 
+> this do-file exits.
+. * A manual do-file run alone does not publish a verified source-to-output map
+> ping.
+. 
+. local path_in_other "/private/tmp/claude-501/-Users-angelosantos-Downloads/9c
+> 95aadc-feeb-4bc5-8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M
+> /Data/Original"
+
+. local path_in_stata "/private/tmp/claude-501/-Users-angelosantos-Downloads/9c
+> 95aadc-feeb-4bc5-8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M
+> /Data/Stata"
+
+. 
+. capture mkdir "`path_in_stata'"
+
+. 
+. display as text "Converting LFS_Demographic_ENG_2024.sav"
+Converting LFS_Demographic_ENG_2024.sav
+
+. import spss using "`path_in_other'/LFS_Demographic_ENG_2024.sav", clear
+(19 vars, 70,816 obs)
+
+. save "`path_in_stata'/LFS_Demographic_ENG_2024.dta", replace
+(file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /LFS_Demographic_ENG_2024.dta not found)
+file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /LFS_Demographic_ENG_2024.dta saved
+
+. file open __gld_names using "`path_in_stata'/.gld-names-c9ae8d4c6d76438383802
+> c44d7e1becb.txt", write text replace
+(file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /.gld-names-c9ae8d4c6d76438383802c44d7e1becb.txt not found)
+
+. file write __gld_names "GLD_NAMES_V1" _n "c9ae8d4c6d76438383802c44d7e1becb" _
+> n
+
+. file write __gld_names "`c(stata_version)'" _n "`c(version)'" _n
+
+. file write __gld_names "" _n
+
+. unab __gld_vars : _all
+
+. foreach __gld_var of local __gld_vars {
+  2.     file write __gld_names "`__gld_var'" _n
+  3. }
+
+. file close __gld_names
+
+. 
+. display as text "Converting LFS_ECSTAT_ENG_2024.sav"
+Converting LFS_ECSTAT_ENG_2024.sav
+
+. import spss using "`path_in_other'/LFS_ECSTAT_ENG_2024.sav", clear
+(130 vars, 57,546 obs)
+
+. save "`path_in_stata'/LFS_ECSTAT_ENG_2024.dta", replace
+(file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /LFS_ECSTAT_ENG_2024.dta not found)
+file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /LFS_ECSTAT_ENG_2024.dta saved
+
+. file open __gld_names using "`path_in_stata'/.gld-names-a783e734c3e14b6e9c3e2
+> d279a51134e.txt", write text replace
+(file
+    /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
+    > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
+    > /.gld-names-a783e734c3e14b6e9c3e2d279a51134e.txt not found)
+
+. file write __gld_names "GLD_NAMES_V1" _n "a783e734c3e14b6e9c3e2d279a51134e" _
+> n
+
+. file write __gld_names "`c(stata_version)'" _n "`c(version)'" _n
+
+. file write __gld_names "" _n
+
+. unab __gld_vars : _all
+
+. foreach __gld_var of local __gld_vars {
+  2.     file write __gld_names "`__gld_var'" _n
+  3. }
+
+. file close __gld_names
+
+. 
+end of do-file

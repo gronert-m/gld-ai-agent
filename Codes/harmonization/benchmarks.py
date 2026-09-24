@@ -241,12 +241,20 @@ def _round1(value: Any) -> float | None:
 # ---------------------------------------------------------------------------
 
 
+USER_AGENT = "gld-benchmarks/1.0"
+
+
 def _default_opener(url: str) -> str:
     """The real opener. It exists only for a consented live fetch;
-    tests always inject a fake."""
-    from urllib.request import urlopen  # noqa: PLC0415
+    tests always inject a fake.
 
-    with urlopen(url, timeout=60) as response:
+    The request names itself with a User-Agent header, because
+    rplumber.ilo.org refuses a request with the Python default
+    agent (HTTP 403, measured on 2026-09-24)."""
+    from urllib.request import Request, urlopen  # noqa: PLC0415
+
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=60) as response:
         return response.read().decode("utf-8-sig")
 
 
@@ -520,8 +528,21 @@ def page_rows(path: Path | str) -> list[str]:
 
 
 def cache_path(survey_root: Path | str) -> Path:
-    return (Path(survey_root) / "Work" / HARMONIZATION_DIRNAME
-            / CACHE_NAME)
+    """The cache file inside the survey's durable Work folder.
+
+    The Work folder comes from the prep_paths convention, the same
+    resolution every other module uses. A literal <survey>/Work would
+    miss the GLD folder's Work and hide the cache from discovery,
+    measured on the GEO 2024 folder on 2026-09-24. The fallback for a
+    bare folder outside the convention stays the literal path.
+    """
+    survey_root = Path(survey_root)
+    try:
+        import question_index  # noqa: PLC0415
+        folder = question_index.harmonization_folder(survey_root)
+    except Exception:  # noqa: BLE001 - a bare folder outside the layout
+        folder = survey_root / "Work" / HARMONIZATION_DIRNAME
+    return folder / CACHE_NAME
 
 
 def _write_json(value: dict[str, Any], path: Path) -> None:
