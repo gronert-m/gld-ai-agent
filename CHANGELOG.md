@@ -31,7 +31,7 @@ Why: the fourth live-run fault of the day. The fixture surveys used
 one dataset, so no test could see a merge collision.
 
 What you will see: after a reconversion, the assembled dataset shows
-each variable's own labels. (hash: pending)
+each variable's own labels. (hash: 8e225b5)
 
 ## 2026-09-24: A numbered ILOSTAT category now matches its row
 
