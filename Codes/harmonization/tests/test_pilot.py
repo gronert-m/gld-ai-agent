@@ -660,3 +660,16 @@ class TestContextAndFetch(WithPilot):
         self.assertEqual(code, 1)
         self.assertIn("failed (exit 3)", "\n".join(lines))
 
+
+
+class TestWindowsLauncher(unittest.TestCase):
+    """The Windows twin of the launcher exists and names harmonize.py."""
+
+    def test_the_bat_exists_and_names_the_front_door(self):
+        bat = REPO / "bin" / "harmonization.bat"
+        self.assertTrue(bat.is_file())
+        text = bat.read_bytes().decode("ascii")
+        self.assertIn("harmonize.py", text)
+        self.assertIn("%*", text)
+        self.assertIn("\r\n", text)
+        self.assertIn("%ERRORLEVEL%", text)

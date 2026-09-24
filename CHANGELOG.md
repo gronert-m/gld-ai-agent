@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: The one-word command works on Windows
+
+What changed: bin/harmonization.bat joins the Mac and Linux
+launcher. It calls the same front door and passes the arguments and
+the exit code through.
+
+Why: the owner runs the surveys on a Windows laptop and wants to
+type harmonization with the folder path.
+
+What you will see: add the repository's bin folder to PATH once
+(System Properties, Environment Variables, Path, add the bin
+folder), open a new terminal, then type: harmonization
+"C:\path\to\survey". (hash: pending)
+
 ## 2026-09-25: The pilot runs the free context steps and offers the fetch
 
 What changed: the pilot now runs survey_context.py and
