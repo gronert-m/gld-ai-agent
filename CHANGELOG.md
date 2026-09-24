@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: A converted SPSS file keeps its own value labels after a merge
+
+What changed: import spss names every value-label set labels0,
+labels1 and so on, the same names in every converted file. When Stata
+later merges two converted files, the master's definitions override
+the using file's sets of the same name, and variables show another
+file's labels. The GEO 2024 assembly showed the disability status
+labels on the employment columns. The conversion do now renames every
+set with a per-file prefix, so the names never collide.
+
+Why: the fourth live-run fault of the day. The fixture surveys used
+one dataset, so no test could see a merge collision.
+
+What you will see: after a reconversion, the assembled dataset shows
+each variable's own labels. (hash: pending)
+
 ## 2026-09-24: A numbered ILOSTAT category now matches its row
 
 What changed: ILOSTAT prints the ICSE-93 status categories with a

@@ -326,3 +326,29 @@ class TestTheDataLogHoldsEveryConversionDecision(unittest.TestCase):
         kinds = [e["kind"] for e in self.entries()]
         self.assertIn("converted_dataset", kinds)
         self.assertNotIn("conversion_failed", kinds)
+
+
+class TestLabelSetRenaming(unittest.TestCase):
+    """A converted .sav must not keep import spss's shared label names.
+
+    Two files converted with the default names labels0, labels1 and so
+    on collide on a later merge, and variables show another file's
+    labels. The generated do renames every set with a per-file prefix.
+    """
+
+    def test_the_sav_do_renames_every_label_set(self):
+        lines = ensure_stata_inputs.stata_import_lines(Path("/x/LFS_ECSTAT_ENG_2024.sav"))
+        text = "\n".join(lines)
+        self.assertIn("label copy `__gld_lab' LLFSECSTA_`__gld_lab'",
+                      text)
+        self.assertIn("label values `__gld_v' LLFSECSTA_`__gld_lab'",
+                      text)
+
+    def test_two_files_get_two_prefixes(self):
+        first = "\n".join(ensure_stata_inputs.stata_import_lines(
+            Path("/x/LFS_ECSTAT_ENG_2024.sav")))
+        second = "\n".join(ensure_stata_inputs.stata_import_lines(
+            Path("/x/LFS_Demographic_ENG_2024.sav")))
+        self.assertIn("LLFSECSTA_", first)
+        self.assertIn("LLFSDemog_", second)
+        self.assertNotIn("LLFSDemog_", first)

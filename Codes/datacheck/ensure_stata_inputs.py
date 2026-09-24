@@ -630,14 +630,45 @@ def choose_conversion_sources(decisions: list[Decision]) -> None:
 # The do-file
 # ---------------------------------------------------------------------------
 
+
+def _label_prefix(stem: str) -> str:
+    """A short Stata-safe prefix from the file stem, for label names.
+
+    Ten characters leave room for import spss's own names inside
+    Stata's 32-character limit.
+    """
+    clean = "".join(c for c in stem if c.isalnum())[:8] or "src"
+    return f"L{clean}_"
+
+
 def stata_import_lines(source: Path, inventory: dict | None = None) -> list[str]:
     suffix = source.suffix.lower()
     raw_ref = f'`path_in_other\'/{source.name}'
     dta_ref = f'`path_in_stata\'/{source.stem}.dta'
 
     if suffix == ".sav":
+        # import spss names every value-label set labels0, labels1, and
+        # so on, the same names in every converted file. A later Stata
+        # merge then lets the master's definitions override the using
+        # file's sets of the same name, and variables show another
+        # file's labels (measured on GEO 2024, 2026-09-24). Renaming
+        # every set to a per-file name at conversion removes the
+        # collision. The prefix comes from the file stem, Stata-safe
+        # and short enough for the 32-character label-name limit.
+        prefix = _label_prefix(source.stem)
         return [
             f'import spss using "{raw_ref}", clear',
+            'foreach __gld_v of varlist _all {',
+            '    local __gld_lab : value label `__gld_v\'',
+            '    if "`__gld_lab\'" != "" ' + "{",
+            '        capture label list ' + prefix + '`__gld_lab\'',
+            '        if _rc {',
+            '            label copy `__gld_lab\' ' + prefix
+            + '`__gld_lab\'',
+            '        }',
+            '        label values `__gld_v\' ' + prefix + '`__gld_lab\'',
+            '    }',
+            '}',
             f'save "{dta_ref}", replace',
         ]
     if inventory and suffix in {".csv", ".tsv", ".tab", ".txt"}:
