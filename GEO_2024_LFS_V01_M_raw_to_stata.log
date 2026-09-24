@@ -57,6 +57,17 @@ Converting LFS_Demographic_ENG_2024.sav
 . import spss using "`path_in_other'/LFS_Demographic_ENG_2024.sav", clear
 (19 vars, 70,816 obs)
 
+. foreach __gld_v of varlist _all {
+  2.     local __gld_lab : value label `__gld_v'
+  3.     if "`__gld_lab'" != "" {
+  4.         capture label list LLFSDemog_`__gld_lab'
+  5.         if _rc {
+  6.             label copy `__gld_lab' LLFSDemog_`__gld_lab'
+  7.         }
+  8.         label values `__gld_v' LLFSDemog_`__gld_lab'
+  9.     }
+ 10. }
+
 . save "`path_in_stata'/LFS_Demographic_ENG_2024.dta", replace
 (file
     /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
@@ -67,14 +78,14 @@ file
     > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
     > /LFS_Demographic_ENG_2024.dta saved
 
-. file open __gld_names using "`path_in_stata'/.gld-names-c9ae8d4c6d76438383802
-> c44d7e1becb.txt", write text replace
+. file open __gld_names using "`path_in_stata'/.gld-names-f0db474143c2419cbd73f
+> 761da72862f.txt", write text replace
 (file
     /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
     > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
-    > /.gld-names-c9ae8d4c6d76438383802c44d7e1becb.txt not found)
+    > /.gld-names-f0db474143c2419cbd73f761da72862f.txt not found)
 
-. file write __gld_names "GLD_NAMES_V1" _n "c9ae8d4c6d76438383802c44d7e1becb" _
+. file write __gld_names "GLD_NAMES_V1" _n "f0db474143c2419cbd73f761da72862f" _
 > n
 
 . file write __gld_names "`c(stata_version)'" _n "`c(version)'" _n
@@ -96,6 +107,17 @@ Converting LFS_ECSTAT_ENG_2024.sav
 . import spss using "`path_in_other'/LFS_ECSTAT_ENG_2024.sav", clear
 (130 vars, 57,546 obs)
 
+. foreach __gld_v of varlist _all {
+  2.     local __gld_lab : value label `__gld_v'
+  3.     if "`__gld_lab'" != "" {
+  4.         capture label list LLFSECSTA_`__gld_lab'
+  5.         if _rc {
+  6.             label copy `__gld_lab' LLFSECSTA_`__gld_lab'
+  7.         }
+  8.         label values `__gld_v' LLFSECSTA_`__gld_lab'
+  9.     }
+ 10. }
+
 . save "`path_in_stata'/LFS_ECSTAT_ENG_2024.dta", replace
 (file
     /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
@@ -106,14 +128,14 @@ file
     > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
     > /LFS_ECSTAT_ENG_2024.dta saved
 
-. file open __gld_names using "`path_in_stata'/.gld-names-a783e734c3e14b6e9c3e2
-> d279a51134e.txt", write text replace
+. file open __gld_names using "`path_in_stata'/.gld-names-d28364f27a6845c597edf
+> 20f8c04ae70.txt", write text replace
 (file
     /private/tmp/claude-501/-Users-angelosantos-Downloads/9c95aadc-feeb-4bc5-
     > 8c03-3b25a805b5ea/scratchpad/GEO_2024_LFS/GEO_2024_LFS_V01_M/Data/Stata
-    > /.gld-names-a783e734c3e14b6e9c3e2d279a51134e.txt not found)
+    > /.gld-names-d28364f27a6845c597edf20f8c04ae70.txt not found)
 
-. file write __gld_names "GLD_NAMES_V1" _n "a783e734c3e14b6e9c3e2d279a51134e" _
+. file write __gld_names "GLD_NAMES_V1" _n "d28364f27a6845c597edf20f8c04ae70" _
 > n
 
 . file write __gld_names "`c(stata_version)'" _n "`c(version)'" _n

@@ -92,6 +92,16 @@ def _execution_frame(path):
             continue
         encoded = {tag: engine.missing_code("." + tag) for tag in tags}
         frame[column] = pd.to_numeric(frame[column].map(lambda value: encoded.get(value, value)))
+    # An integer column with missing rows comes back as an object
+    # column of ints and nan, and the engine then reads it as a
+    # string column (measured on the GEO 2024 assembly, 2026-09-24).
+    # The file's own storage type says which columns are numeric.
+    for column in frame:
+        kind = meta.readstat_variable_types.get(column)
+        if kind and kind != "string" \
+                and frame[column].dtype == object:
+            frame[column] = pd.to_numeric(frame[column],
+                                          errors="coerce")
     return frame, meta
 
 

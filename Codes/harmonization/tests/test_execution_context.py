@@ -166,3 +166,19 @@ def test_lookup_column_resolves_only_from_its_named_allowlisted_header(tmp_path)
     assert "mapped" not in ctx.reader.frame("assembled.dta")
     with pytest.raises(ValueError, match="does not exist"):
         ctx.resolve("lookup.dta", "raw")
+
+
+
+def test_an_object_int_column_reaches_the_engine_numeric(tmp_path):
+    """An int column with missing rows must reach the engine numeric.
+
+    pyreadstat answers such a column as objects, ints beside nan, and
+    the engine would read the object dtype as a string column.
+    """
+    path = tmp_path / "one.dta"
+    frame = pd.DataFrame({"Employed": [1.0, 0.0, None],
+                          "name": ["a", "b", "c"]})
+    pyreadstat.write_dta(frame, str(path))
+    loaded, _meta = ec._execution_frame(path)
+    assert pd.api.types.is_numeric_dtype(loaded["Employed"])
+    assert str(loaded["name"].dtype) == "object"

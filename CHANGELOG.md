@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: An integer column with missing rows reaches the engine as a number
+
+What changed: the execution loader read an integer column that holds
+missing rows as an object column, and the engine then treated it as a
+string. A comparison such as Employed == 1 was refused. The loader now
+coerces every column whose file storage type is numeric.
+
+Why: the fifth live-run fault of the day, measured on the GEO 2024
+assembled dataset when the lstatus block ran.
+
+What you will see: blocks that compare flag columns run. (hash:
+pending)
+
 ## 2026-09-24: A converted SPSS file keeps its own value labels after a merge
 
 What changed: import spss names every value-label set labels0,
