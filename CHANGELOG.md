@@ -42,6 +42,22 @@ and status.txt, which shows where the chain stands.
 
 ---
 
+## 2026-09-25: One question per questionnaire, and a plain result line
+
+What changed: when a survey has several questionnaires, the pilot asks
+for each one: Encode questionnaire 1 of 3, "<file name>"? yes or no.
+A no skips that document for this run, and the next run asks again.
+A headless run from the mailbox encodes every questionnaire under the
+request's recorded consent. The result line now counts questions and
+unsure questions, and a second line says: The questionnaire json can
+be found here: <path>.
+
+Why: the owner wants to choose per questionnaire (a refusal sheet
+needs no encoding), and the old result line read as machine output.
+
+What you will see: one question per questionnaire, then two plain
+result lines. (hash: pending)
+
 ## 2026-09-25: A shorter encoder screen with a start line
 
 What changed: the encoder's screen drops the lines on how the model

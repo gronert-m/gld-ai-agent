@@ -242,7 +242,10 @@ class WithPilot(unittest.TestCase):
         self._env.stop()
         self._tmp.cleanup()
 
-    def pilot(self, *, answers=("yes",), runner=None, sweep=None
+    # The run consent, then one answer per questionnaire (the owner's
+    # per-questionnaire rule, 2026-09-25). The fixture has two.
+    def pilot(self, *, answers=("yes", "yes", "yes"), runner=None,
+              sweep=None
               ) -> tuple[int, list[str], ScriptedRunner]:
         runner = runner if runner is not None \
             else ScriptedRunner(self.survey)
@@ -777,3 +780,41 @@ class TestHeadlessFrontDoor(WithPilot):
             harmonize.main([str(self.survey)])
         self.assertFalse(seen["headless"])
         self.assertFalse(seen["consent_recorded"])
+
+class TestPerQuestionnaireChoice(WithPilot):
+    """With several questionnaires, the person decides for each one."""
+
+    stage = "prepped"
+
+    def test_each_questionnaire_is_asked_by_name(self):
+        keyboard_answers = ["yes", "yes", "yes"]
+        code, _, runner = self.pilot(answers=keyboard_answers)
+        self.assertEqual(code, 0)
+        encoders = [c for c in runner.commands if "question_index.py" in c]
+        self.assertEqual(len(encoders), 2)
+
+    def test_a_no_skips_that_questionnaire_and_names_it(self):
+        code, lines, runner = self.pilot(answers=["yes", "no", "yes"])
+        self.assertEqual(code, 0)
+        encoders = [c for c in runner.commands if "question_index.py" in c]
+        self.assertEqual(len(encoders), 1)
+        text = "\n".join(lines)
+        self.assertIn("skipped", text)
+        self.assertIn("The next run asks again.", text)
+
+    def test_headless_encodes_every_questionnaire_without_asking(self):
+        runner = ScriptedRunner(self.survey)
+        asked: list[str] = []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return "yes"
+        code = pilot.run(self.survey, gld_schema=self.schema, ask=ask,
+                         say=lambda *_: None, spawn=runner,
+                         sweep=lambda *a, **k: {}, headless=True,
+                         consent_recorded=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [])
+        encoders = [c for c in runner.commands if "question_index.py" in c]
+        self.assertEqual(len(encoders), 2)
+

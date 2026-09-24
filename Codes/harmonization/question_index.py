@@ -1083,10 +1083,13 @@ def ask_consent(lines: list[str], ask=None) -> bool:
 
 
 def _summary(survey_id: str, result: dict[str, Any]) -> str:
+    # The owner's wording (2026-09-25): the counts first, then where the
+    # file is, on its own line.
     return _durable(
         f"{survey_id}: {result['pages_read']} of {result['pages']} page(s) "
-        f"read, {result['entries']} entry(s), {result['doubtful']} "
-        f"doubtful, {result['index_path']}")
+        f"read, {result['entries']} question(s), {result['doubtful']} "
+        "marked unsure.\n"
+        f"The questionnaire json can be found here: {result['index_path']}")
 
 
 def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
@@ -1209,8 +1212,9 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
         entries = len(prior.get("entries") or [])
         summary = _durable(
             f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
-            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
-            f"{index_path}. The PDF and encoding contract match. Nothing was sent.")
+            f"{entries} question(s), {prior.get('doubtful')} marked unsure. "
+            "The PDF matches the saved encoding, so nothing was sent.\n"
+            f"The questionnaire json can be found here: {index_path}")
         return {"status": "already_encoded", "summary": summary,
                 "index_path": index_path}
     replaced = prior if replace_index else None

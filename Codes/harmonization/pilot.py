@@ -381,7 +381,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
 
     try:
         found = _run_global(survey, say, spawn, headless=headless,
-                            consent_recorded=consent_recorded)
+                            consent_recorded=consent_recorded, ask=ask)
         _run_sections(survey, schema, found, say, spawn, sweep,
                       headless=headless,
                       consent_recorded=consent_recorded)
@@ -417,7 +417,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
 
 def _run_global(survey: Path, say: Callable, spawn: Callable, *,
                 headless: bool = False,
-                consent_recorded: bool = False) -> dict:
+                consent_recorded: bool = False,
+                ask: Callable | None = None) -> dict:
     """The survey-wide steps before the sections: prep-2 and the
     questionnaire encoding. Returns the last discovery."""
     last: tuple[str, str] | None = None
@@ -439,6 +440,14 @@ def _run_global(survey: Path, say: Callable, spawn: Callable, *,
         if step["command"] is None:
             raise _Halt([f"the step {step['name']} has no command: "
                          f"{step['detail']}. The pilot stops here."])
+        if step["name"] == "encode questionnaires" and not headless:
+            # The owner's rule (2026-09-25): with several questionnaires,
+            # the person decides for each one. A no skips that document
+            # for this run; the next run asks again.
+            _encode_by_choice(survey, found, say, spawn, ask)
+            _ensure_context(survey, found, say, spawn)
+            _offer_benchmark_fetch(survey, found, say, spawn)
+            return harmonize.discover(survey)
         command = step["command"]
         if step["name"] == "encode questionnaires":
             command += " --encode"
@@ -450,6 +459,34 @@ def _run_global(survey: Path, say: Callable, spawn: Callable, *,
         held = spawn(command)
         if held != 0:
             raise _failure(step["name"], command, held)
+
+
+def _encode_by_choice(survey: Path, found: dict, say: Callable,
+                      spawn: Callable, ask: Callable | None) -> None:
+    """Ask once per unencoded questionnaire, and encode the yes ones."""
+    ask = ask or input
+    pending = [row for row in found["encode"] if not row["encoded"]]
+    module = Path(__file__).resolve().parent / "question_index.py"
+    skipped: list[str] = []
+    for position, row in enumerate(pending, 1):
+        try:
+            answer = str(ask(f'Encode questionnaire {position} of '
+                             f'{len(pending)}, "{row["name"]}"? '
+                             "yes or no: ") or "")
+        except EOFError:
+            answer = ""
+        if answer.strip().casefold() not in ("yes", "y"):
+            skipped.append(row["name"])
+            say(f'skipped "{row["name"]}" for this run.')
+            continue
+        command = (f'"{sys.executable}" "{module}" "{survey}" '
+                   f'--document "{row["path"]}" --encode')
+        held = spawn(command)
+        if held != 0:
+            raise _failure("encode questionnaires", command, held)
+    if skipped:
+        say(f"{len(skipped)} questionnaire(s) skipped: "
+            + ", ".join(skipped) + ". The next run asks again.")
 
 
 def _ensure_context(survey: Path, found: dict, say: Callable,
