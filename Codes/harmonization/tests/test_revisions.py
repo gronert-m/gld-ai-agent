@@ -92,3 +92,21 @@ def test_legacy_later_failure_does_not_reactivate_old_card(tmp_path):
     attempt = revisions.begin(cards, "coded")
     revisions.succeed(cards, attempt, card("pending_review"))
     assert revisions.load_current(cards) == [card("pending_review")]
+
+
+
+def test_a_benchmark_attach_saves_and_a_logic_edit_refuses(tmp_path):
+    """Attaching the code-derived benchmark block is a review update;
+    a logic edit still needs a new attempt."""
+    attempt = revisions.begin(tmp_path, "lstatus")
+    card = {"variable": "lstatus", "logic": {"stata_block": "x"},
+            "review": {"state": "pending_review", "history": [],
+                       "approved_by": None, "approved_at": None}}
+    revisions.succeed(tmp_path, attempt, card)
+    with_bench = dict(card)
+    with_bench["benchmark"] = {"rows": [], "band": 1.5}
+    revisions.save_current(with_bench, tmp_path)
+    edited = dict(with_bench)
+    edited["logic"] = {"stata_block": "y"}
+    with pytest.raises(ValueError):
+        revisions.save_current(edited, tmp_path)

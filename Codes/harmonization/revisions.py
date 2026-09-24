@@ -142,7 +142,7 @@ def load_current(cards_dir) -> list[dict]:
 # The members a review/fidelity update may change on a current card:
 # the checker verdict, the review state, and the numbers the Stata
 # fidelity run stamps. Everything else needs an explicit new attempt.
-MUTABLE_MEMBERS = ("checker", "review")
+MUTABLE_MEMBERS = ("checker", "review", "benchmark",)
 MUTABLE_NUMBERS = ("stata_agrees", "stata_diffs")
 
 
@@ -160,10 +160,12 @@ def save_current(card: dict, cards_dir) -> Path:
     """Save a review/fidelity update, preserving its prior card as history.
 
     The update may change only the allow-listed mutable members:
-    ``checker``, ``review`` and the numbers the Stata run stamps
-    (``stata_agrees`` and ``stata_diffs``). Any other change, a coding
-    block, a mapping or an engine number, needs an explicit new
-    attempt. Fidelity cannot revive a card while a newer retry is
+    ``checker``, ``review``, ``benchmark`` and the numbers the Stata
+    run stamps (``stata_agrees`` and ``stata_diffs``). The benchmark
+    block is code-derived from the cache and the engine, never agent
+    content, so attaching it is a review-time update. Any other
+    change, a coding block, a mapping or an engine number, needs an
+    explicit new attempt. Fidelity cannot revive a card while a newer retry is
     running or after that retry failed.
     """
     variable = _name(card.get("variable"))

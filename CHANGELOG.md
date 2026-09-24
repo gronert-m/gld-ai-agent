@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-24: The benchmark block may be attached to a saved card
+
+What changed: the card revision guard allowed a review update to
+change only the checker, the review and the Stata stamps, so nothing
+could attach the BENCHMARK block to a saved card. The benchmark
+member joins the allow-list.
+
+Why: the block is code-derived from the cache and the engine, never
+agent content, so attaching it is a review-time update. The GEO 2024
+run was the first caller and the guard refused it.
+
+What you will see: the benchmark attach saves; a logic edit still
+needs a new attempt. (hash: pending)
+
 ## 2026-09-24: An integer column with missing rows reaches the engine as a number
 
 What changed: the execution loader read an integer column that holds
