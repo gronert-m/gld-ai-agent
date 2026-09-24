@@ -1,1 +1,10 @@
 harmonization diagnosis: THA_2003_LFS-Q1 (read-only; nothing was written, no model call was made)
+chain status: prep-2 classification: done; prep-2 assembly: done; encode questionnaires: done; fetch benchmarks: done; section candidates: pending; variable coding (cards): blocked on section candidates; Stata fidelity: blocked on section candidates; review: blocked on section candidates; next: section candidates
+
+failed section attempts: 1
+  sur candidates: the section agent stopped calling tools
+    last requests: 0
+
+failed variable cards: 0
+
+request log: none yet under Work/harmonization/request-log
