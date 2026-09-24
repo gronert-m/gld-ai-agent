@@ -52,7 +52,7 @@ storage type, and it still refuses when any value differs. A key
 value too large for an exact decimal form also refuses, so the
 looser compare cannot hide a change.
 
-(hash: pending)
+(hash: 1fc3c1f)
 
 ---
 
