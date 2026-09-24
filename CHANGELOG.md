@@ -27,8 +27,7 @@ coerces every column whose file storage type is numeric.
 Why: the fifth live-run fault of the day, measured on the GEO 2024
 assembled dataset when the lstatus block ran.
 
-What you will see: blocks that compare flag columns run. (hash:
-pending)
+What you will see: blocks that compare flag columns run. (hash: 460edb8)
 
 ## 2026-09-24: A converted SPSS file keeps its own value labels after a merge
 
