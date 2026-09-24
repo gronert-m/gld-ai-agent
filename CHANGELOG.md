@@ -42,6 +42,19 @@ and status.txt, which shows where the chain stands.
 
 ---
 
+## 2026-09-25: Every child command runs on the same Python
+
+What changed: the front door and the pilot built their child
+commands with a bare python3. Windows has no python3; a store decoy
+answers "Python was not found" instead, and the owner's first laptop
+run stopped there. Every built command now names the interpreter
+that runs the parent, full path and all.
+
+Why: the child must run where the parent runs, on every platform.
+
+What you will see: the printed next commands show the full Python
+path, and they run on Windows. (hash: pending)
+
 ## 2026-09-25: The Windows launcher finds Python by itself
 
 What changed: bin/harmonization.bat called a bare python, and a

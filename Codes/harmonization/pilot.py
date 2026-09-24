@@ -467,7 +467,8 @@ def _ensure_context(survey: Path, found: dict, say: Callable,
                          ("crosswalks.json", "crosswalk_inventory.py")):
         if (work / name).is_file():
             continue
-        command = f'python3 "{here / module}" "{survey}"'
+        command = (f'"{sys.executable}" "{here / module}" '
+                   f'"{survey}"')
         say(f"step: {module} (free)")
         held = spawn(command)
         if held != 0:
@@ -489,7 +490,7 @@ def _offer_benchmark_fetch(survey: Path, found: dict, say: Callable,
     if not context.is_file():
         return
     module = Path(__file__).resolve().parent / "benchmarks.py"
-    command = (f'python3 "{module}" "{survey}" --yes')
+    command = (f'"{sys.executable}" "{module}" "{survey}" --yes')
     say("step: fetch benchmarks (free web fetch)")
     held = spawn(command)
     if held != 0:

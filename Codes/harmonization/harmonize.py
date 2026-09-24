@@ -97,7 +97,10 @@ def _durable(text: str) -> str:
 
 
 def _command(module: Path, *arguments: Any) -> str:
-    parts = ["python3", str(module)] + [str(a) for a in arguments]
+    # The interpreter that runs this process runs the child too. A
+    # bare python3 does not exist on Windows, where a store decoy
+    # prints "Python was not found" instead (measured 2026-09-25).
+    parts = [sys.executable, str(module)] + [str(a) for a in arguments]
     return " ".join(shlex.quote(part) for part in parts)
 
 

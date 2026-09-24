@@ -514,7 +514,10 @@ class TestCommandTruth(unittest.TestCase):
 
     def _check(self, command: str) -> None:
         tokens = shlex.split(command)
-        self.assertEqual(tokens[0], "python3", command)
+        # CHANGED (2026-09-25): the command names the running
+        # interpreter itself, because a bare python3 hits the Windows
+        # store decoy. The assertion follows the new contract.
+        self.assertEqual(tokens[0], sys.executable, command)
         module_path = REPO / tokens[1]
         self.assertTrue(module_path.is_file(),
                         f"the command names a missing module: {command}")
