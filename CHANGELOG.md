@@ -42,6 +42,20 @@ and status.txt, which shows where the chain stands.
 
 ---
 
+## 2026-09-25: The Windows launcher finds Python by itself
+
+What changed: bin/harmonization.bat called a bare python, and a
+machine without python on PATH answered "Python was not found". The
+launcher now tries the py launcher, then python3, then python. The
+launcher setup_shortcuts installs into WindowsApps was already
+correct, because it embeds the full interpreter path.
+
+Why: the owner's laptop keeps Python at a custom path and hit the
+error on the first try.
+
+What you will see: the command works from either launcher. (hash:
+pending)
+
 ## 2026-09-25: The one-word command works on Windows
 
 What changed: bin/harmonization.bat joins the Mac and Linux
