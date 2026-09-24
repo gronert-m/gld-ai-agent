@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: The diagnosis shows the token totals of an old failure (hash: pending)
+
+What changed: the harmonization diagnosis now prints the spend line of
+each failed section attempt: the requests, the input tokens and the
+output tokens that its failure record keeps. Only whole numbers leave
+the record.
+
+Why: the owner's THA failure was written before the request log
+existed, so the diagnosis showed no per-request records. The totals
+still tell the causes apart. Many requests with no work point to
+replies cut off at the output limit, and a few requests point to text
+replies.
+
+What you will see: a line such as "spend: 48 requests, 1,250,000
+input tokens, 196,608 output tokens" under a failed attempt.
+
 ## 2026-09-25: The autopilot codes variables after the critical gate (hash: 1f5f821)
 
 What changed: the autopilot runs the section work in a new order. First
