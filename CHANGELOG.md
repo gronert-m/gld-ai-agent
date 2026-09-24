@@ -54,7 +54,7 @@ Why: the owner read the screen and found it too long, with no sign
 of what runs.
 
 What you will see: Now running questionnaire text encoding for
-"<file name>"... (hash: pending)
+"<file name>"... (hash: 852390a)
 
 ## 2026-09-25: Every child command runs on the same Python
 
