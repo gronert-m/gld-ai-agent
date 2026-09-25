@@ -293,7 +293,7 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
-## 2026-09-24: Variable agents receive fourteen domain checks (hash: pending)
+## 2026-09-24: Variable agents receive fourteen domain checks (hash: 097d25f)
 
 What changed: the compiled GLD variable contract now carries a tool plan.
 One local registry provides fourteen checks for age, functional difficulty,
