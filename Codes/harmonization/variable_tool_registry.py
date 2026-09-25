@@ -214,21 +214,49 @@ CAPABILITIES = (
                        "additionalProperties": False, "required": ["column", "factor"],
                        "properties": {"column": _string(), "factor": {"type": "number"}}}}}),
                labor.work_time),
-    Capability("classification.isic", 1,
-               "Check ISIC revision, width, detail, and crosswalk coverage.",
+    Capability("classification.isic", 2,
+               "Profile ISIC formats against every official revision, then check the documented format or crosswalk.",
                _ISIC,
                _schema(["revision", "output"], {
                    "revision": {"enum": ["isic_2", "isic_3", "isic_3.1", "isic_4"]},
                    "source": _string(), "output": _string(),
-                   "linked_outputs": _strings(), "crosswalk": _mapping()}),
+                   "linked_outputs": _strings(),
+                   "crosswalk": {**_mapping(), "description":
+                       "Small documented raw-to-ISIC mapping. It overrides selected_format."},
+                   "crosswalk_column": {**_string(), "description":
+                       "ISIC target column already materialized from an approved crosswalk. It overrides selected_format."},
+                   "selected_format": {"enum": ["raw", "left_pad_4",
+                       "right_pad_4", "truncate_4",
+                       "left_pad_4_first2_00",
+                       "right_pad_4_first2_00"], "description":
+                       "Documented automatic interpretation, used only when no crosswalk exists."},
+                   "source_width": {"type": "integer", "minimum": 1,
+                                    "maximum": 12, "description":
+                       "True documented source-code depth, not its observed storage width."},
+                   "universe": _universe(), "broad_source": _string(),
+                   "broad_mapping": _mapping()}),
                classifications.isic),
-    Capability("classification.isco", 1,
-               "Check ISCO revision, width, source depth, and crosswalk coverage.",
+    Capability("classification.isco", 2,
+               "Profile ISCO formats against every official revision, then check true source depth or a documented crosswalk.",
                _ISCO,
                _schema(["revision", "output"], {
                    "revision": {"enum": ["isco_1968", "isco_1988", "isco_2008"]},
                    "source": _string(), "output": _string(),
-                   "linked_outputs": _strings(), "crosswalk": _mapping()}),
+                   "linked_outputs": _strings(),
+                   "crosswalk": {**_mapping(), "description":
+                       "Small documented raw-to-ISCO mapping. It overrides selected_format."},
+                   "crosswalk_column": {**_string(), "description":
+                       "ISCO target column already materialized from an approved crosswalk. It overrides selected_format."},
+                   "selected_format": {"enum": ["raw", "left_pad_4",
+                       "right_pad_4", "truncate_4",
+                       "left_pad_4_first2_00",
+                       "right_pad_4_first2_00"], "description":
+                       "Documented automatic interpretation, used only when no crosswalk exists."},
+                   "source_width": {"type": "integer", "minimum": 1,
+                                    "maximum": 12, "description":
+                       "True documented source-code depth, not its observed storage width."},
+                   "universe": _universe(), "broad_source": _string(),
+                   "broad_mapping": _mapping()}),
                classifications.isco),
     Capability("survey.weight_basis", 1,
                "Compare survey-weight candidates, coverage, and time basis.",
@@ -425,6 +453,7 @@ def run(check_id: str, arguments: dict[str, Any], context: dict[str, Any],
         "input_fingerprint": str(context["input_fingerprint"]),
         "block_sha256": context.get("block_sha256"),
         "registry_manifest": registry_manifest(),
+        "reference_hashes": measured.get("reference_hashes") or {},
     }
     jsonschema.validate(receipt, _load_schema(RECEIPT_SCHEMA_PATH))
     return receipt

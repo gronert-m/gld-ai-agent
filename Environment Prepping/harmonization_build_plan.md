@@ -110,7 +110,12 @@ which is not a standing exemption for a new failure.
    identifiers and panels, geography, and migration. They run locally on the
    assembled frame and return counts, flags and hashes only. A called check is
    recomputed against the final coding block before its receipt enters the
-   card.
+   card. ISIC and ISCO use bundled official GLD code lists. They test unchanged,
+   leading-zero, trailing-zero, truncation and both two-digit-collapse
+   interpretations against every revision, with distinct-code and observation
+   counts. A documented crosswalk has priority and may be supplied as a
+   materialized scratch-data column. The checks validate its coverage and
+   targets instead of asking the model to repeat a large mapping.
 
 ## Integration corrections to builds 1 to 5
 

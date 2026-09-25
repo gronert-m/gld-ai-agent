@@ -259,6 +259,177 @@ def test_skill_derivation_requires_missing_output_for_armed_forces():
     assert receipt["counts"]["unexpected_output"] == 1
 
 
+def _classification_receipt(check_id, variable, local, arguments):
+    ctx = context(variable)
+    ctx["frame"] = local
+    return registry.run(check_id, arguments, ctx,
+                        registry.compile_plan(variable))
+
+
+def test_isic_profiles_leading_zero_loss_against_every_revision():
+    local = pd.DataFrame({"raw": [111, 4711],
+                          "standard": ["0111", "4711"]})
+    receipt = _classification_receipt(
+        "classification.isic", "industrycat_isic", local,
+        {"revision": "isic_4", "source": "raw", "output": "standard",
+         "source_width": 4, "selected_format": "left_pad_4"})
+    assert receipt["status"] == "review_required"
+    assert receipt["counts"]["profile_pairs_tested"] == 24
+    assert receipt["counts"][
+        "profile__raw__isic_4__matched_rows"] == 1
+    assert receipt["counts"][
+        "profile__left_pad_4__isic_4__matched_rows"] == 2
+    assert receipt["counts"][
+        "profile__left_pad_4_first2_00__isic_4__matched_rows"] == 2
+    assert receipt["counts"]["selected_format_disagreements"] == 0
+    assert receipt["reference_hashes"]["isic_codes.txt"] == (
+        "53b20d0b36f4a142a44c76b1e09b8d6501c85ab937440242e84edd1d64193ebb")
+
+
+@pytest.mark.parametrize(
+    "source,expected,source_width",
+    [([214, 511], ["2140", "5110"], 3),
+     ([11, 51], ["1100", "5100"], 2)],
+)
+def test_isco_right_pads_true_two_and_three_digit_groups(
+        source, expected, source_width):
+    local = pd.DataFrame({"raw": source, "standard": expected})
+    receipt = _classification_receipt(
+        "classification.isco", "occup_isco", local,
+        {"revision": "isco_2008", "source": "raw", "output": "standard",
+         "source_width": source_width, "selected_format": "right_pad_4"})
+    assert receipt["status"] == "review_required"
+    assert receipt["counts"]["selected_format_supported_rows"] == 2
+    assert receipt["counts"]["selected_format_disagreements"] == 0
+    assert receipt["counts"][
+        "profile__left_pad_4__isco_2008__matched_rows"] == 0
+
+
+def test_isco_can_test_and_select_a_documented_long_code_truncation():
+    local = pd.DataFrame({"raw": [214012, 511099],
+                          "standard": ["2140", "5110"]})
+    receipt = _classification_receipt(
+        "classification.isco", "occup_isco", local,
+        {"revision": "isco_2008", "source": "raw", "output": "standard",
+         "selected_format": "truncate_4"})
+    assert receipt["counts"][
+        "profile__truncate_4__isco_2008__matched_rows"] == 2
+    assert receipt["counts"]["selected_format_unmatched_rows"] == 0
+
+
+def test_explicit_isic_crosswalk_is_authoritative_over_format_guesses():
+    local = pd.DataFrame({"raw": ["local-a", "local-b"],
+                          "standard": ["0111", "4711"]})
+    receipt = _classification_receipt(
+        "classification.isic", "industrycat_isic", local,
+        {"revision": "isic_4", "source": "raw", "output": "standard",
+         "selected_format": "raw",
+         "crosswalk": [{"raw": "local-a", "target": "0111"},
+                       {"raw": "local-b", "target": "4711"}]})
+    assert receipt["status"] == "pass"
+    assert receipt["counts"]["crosswalk_used"] == 1
+    assert receipt["counts"]["crosswalk_covered_rows"] == 2
+    assert receipt["counts"]["crosswalk_disagreements"] == 0
+    assert receipt["counts"][
+        "profile__raw__isic_4__matched_rows"] == 0
+    receipt_text = json.dumps(receipt)
+    assert "local-a" not in receipt_text
+    assert "0111" not in receipt_text
+
+
+def test_materialized_crosswalk_column_avoids_sending_a_large_mapping():
+    local = pd.DataFrame({"raw": ["national-1", "national-2"],
+                          "official_crosswalk": ["2140", "5110"],
+                          "standard": ["2140", "5110"]})
+    receipt = _classification_receipt(
+        "classification.isco", "occup_isco", local,
+        {"revision": "isco_2008", "source": "raw", "output": "standard",
+         "crosswalk_column": "official_crosswalk"})
+    assert receipt["status"] == "pass"
+    assert receipt["counts"]["crosswalk_used"] == 1
+    assert receipt["counts"]["crosswalk_column_used"] == 1
+    assert receipt["counts"]["crosswalk_covered_rows"] == 2
+
+
+def test_crosswalk_targets_must_exist_in_the_declared_revision():
+    local = pd.DataFrame({"raw": ["local"], "standard": [pd.NA]})
+    receipt = _classification_receipt(
+        "classification.isic", "industrycat_isic", local,
+        {"revision": "isic_4", "source": "raw", "output": "standard",
+         "crosswalk": [{"raw": "local", "target": "ZZZZ"}]})
+    assert receipt["status"] == "flag"
+    assert receipt["counts"]["crosswalk_invalid_target_rows"] == 1
+    assert any(row["kind"] == "crosswalk_target"
+               for row in receipt["flags"])
+
+
+def test_classification_profile_applies_the_one_percent_review_rule():
+    source = ["0111"] * 197 + ["not-a-code"] * 3
+    output = ["0111"] * 197 + [pd.NA] * 3
+    local = pd.DataFrame({"raw": source, "standard": output})
+    receipt = _classification_receipt(
+        "classification.isic", "industrycat_isic", local,
+        {"revision": "isic_4", "source": "raw", "output": "standard",
+         "selected_format": "raw"})
+    assert receipt["status"] == "flag"
+    assert receipt["counts"][
+        "selected_format_unmatched_codes_over_1pct"] == 1
+    assert receipt["counts"][
+        "selected_format_total_unmatched_over_1pct"] == 1
+
+
+def test_true_one_digit_isco_source_leaves_detailed_output_missing():
+    local = pd.DataFrame({"raw": [1, 2, 5],
+                          "standard": [pd.NA, pd.NA, pd.NA]})
+    receipt = _classification_receipt(
+        "classification.isco", "occup_isco", local,
+        {"revision": "isco_2008", "source": "raw", "output": "standard",
+         "source_width": 1, "selected_format": "right_pad_4"})
+    assert receipt["status"] == "review_required"
+    assert receipt["counts"]["one_digit_source_rows"] == 3
+    assert receipt["counts"]["one_digit_output_rows"] == 0
+    assert receipt["counts"]["selected_format_supported_rows"] == 0
+
+
+def test_broad_classification_triangulates_but_does_not_override_detail():
+    local = pd.DataFrame({"raw": ["0111", "4711"],
+                          "standard": ["0111", "4711"],
+                          "broad": [10, 6]})
+    receipt = _classification_receipt(
+        "classification.isic", "industrycat_isic", local,
+        {"revision": "isic_4", "source": "raw", "output": "standard",
+         "selected_format": "raw", "broad_source": "broad"})
+    assert receipt["status"] == "review_required"
+    assert receipt["counts"]["broad_compared"] == 2
+    assert receipt["counts"]["broad_disagreements"] == 1
+
+
+def test_isic_version_check_uses_the_same_full_match_matrix():
+    local = pd.DataFrame({"raw": [111, 4711],
+                          "version": ["isic_4", "isic_4"]})
+    receipt = _classification_receipt(
+        "classification.isic", "isic_version", local,
+        {"revision": "isic_4", "source": "raw", "output": "version",
+         "source_width": 4, "selected_format": "left_pad_4"})
+    assert receipt["status"] == "review_required"
+    assert receipt["counts"]["selected_format_matched_rows"] == 2
+    assert receipt["counts"][
+        "profile__left_pad_4__isic_3__matched_rows"] == 1
+    assert receipt["counts"][
+        "profile__left_pad_4__isic_4__matched_rows"] == 2
+
+
+def test_one_digit_isco_source_cannot_establish_the_version():
+    local = pd.DataFrame({"raw": [1, 2],
+                          "version": ["isco_2008", "isco_2008"]})
+    receipt = _classification_receipt(
+        "classification.isco", "isco_version", local,
+        {"revision": "isco_2008", "source": "raw", "output": "version",
+         "source_width": 1, "selected_format": "right_pad_4"})
+    assert receipt["status"] == "flag"
+    assert receipt["counts"]["one_digit_version_claim"] == 1
+
+
 def test_geography_allows_codes_that_restart_inside_each_parent():
     local = frame()
     local["subnatid2"] = ["01", "01", "01", "01"]
@@ -295,7 +466,8 @@ def test_tool_receipts_never_return_model_arguments_or_continuous_values():
     assert set(receipt) == {
         "schema_version", "capability", "capability_version", "variable",
         "status", "summary", "counts", "flags", "arguments_sha256",
-        "input_fingerprint", "block_sha256", "registry_manifest"}
+        "input_fingerprint", "block_sha256", "registry_manifest",
+        "reference_hashes"}
 
 
 def test_all_gld_pages_compile_with_a_deterministic_tool_plan():

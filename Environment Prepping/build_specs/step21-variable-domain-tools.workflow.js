@@ -24,6 +24,25 @@ enter the receipt. A page may mark a check required. Every called check must run
 again against the final coding block before its receipt enters the variable
 card.
 
+The ISIC and ISCO handlers bundle the official GLD Code, Label and Version
+reference files and put their content hashes in each applicable receipt. For
+the full observed source they build a match matrix across every supported
+revision and these explicit candidates: unchanged, left-pad to four digits,
+right-pad to four digits, truncate to four digits, left-pad then keep the first
+two digits plus 00, and right-pad then keep the first two digits plus 00. Every
+cell counts matched and unmatched distinct source codes and observations. It
+also counts individual unmatched codes over one percent and whether all
+unmatched observations together exceed one percent.
+
+A documented crosswalk is authoritative. Accept either a small raw-to-target
+mapping or a target column already materialized from an approved crosswalk.
+Validate complete observed-source coverage, target membership in the declared
+revision and exact agreement with the output. Do not let an automatic format
+override it. A source broad classification only triangulates the selected
+detailed result. A true one-digit ISCO source cannot create occup_isco or
+establish isco_version. An automatic format with complete coverage still
+requires semantic human review.
+
 Prove all fourteen capabilities through the registry on synthetic frames. Prove
 that all 176 GLD pages compile, that 134 receive at least one capability, that
 invalid plans fail, that receipts are value-safe, and that required checks and

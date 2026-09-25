@@ -74,6 +74,13 @@ real questionnaire reading and variable reasoning remain billable.
   Stata block, and states the source facts from which code derives its
   case (section 7). Code checks the answer and its executed output against
   the compiled contract for that variable.
+  For ISIC and ISCO the local check builds the full revision-by-format match
+  matrix from bundled official code lists. It separates lost-leading-zero and
+  true grouped-code interpretations, counts both distinct source codes and
+  affected observations, applies the one-percent review rule, and records the
+  reference-file hash. A documented crosswalk is authoritative after code
+  verifies its source coverage, revision targets and agreement with the final
+  output. A broad source classification only triangulates the result.
 * **Section agent.** The supervisor and the adversarial checker. It
   never writes a variable's code. Its candidate phase reads the full
   inventory, builds the question map leftovers and writes the candidates

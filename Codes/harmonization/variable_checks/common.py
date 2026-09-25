@@ -138,7 +138,8 @@ def flag(kind: str, text: str, severity: str = "warning") -> dict[str, str]:
 
 def result(summary: str, counts: dict[str, int],
            flags: list[dict[str, str]] | None = None, *,
-           review: bool = False) -> dict[str, Any]:
+           review: bool = False,
+           reference_hashes: dict[str, str] | None = None) -> dict[str, Any]:
     held = list(flags or [])
     clean_counts: dict[str, int] = {}
     for key, value in counts.items():
@@ -147,7 +148,8 @@ def result(summary: str, counts: dict[str, int],
         else:
             raise CheckError(f"count {key} is not an integer")
     return {"status": status(held, review=review), "summary": summary,
-            "counts": clean_counts, "flags": held}
+            "counts": clean_counts, "flags": held,
+            "reference_hashes": dict(reference_hashes or {})}
 
 
 def grouped_problem_count(frame: pd.DataFrame, keys: list[str],
