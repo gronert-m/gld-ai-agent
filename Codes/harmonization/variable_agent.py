@@ -85,6 +85,7 @@ import enumeration  # noqa: E402
 import evidence  # noqa: E402
 import repeat_guard  # noqa: E402
 import variable_contract as contract_mod  # noqa: E402
+import variable_tool_registry as tool_registry  # noqa: E402
 import request_log  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
@@ -358,6 +359,23 @@ TOOL_SCHEMAS = [
         },
     },
     {
+        "name": "run_variable_check",
+        "description": (
+            "Run one deterministic domain capability enabled by the "
+            "current variable's binding contract. It reads the local "
+            "assembled frame and returns aggregate diagnostics only. "
+            "The binding contract lists the enabled capability ids."),
+        "input_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "check": {"type": "string"},
+                "arguments": {"type": "object"},
+            },
+            "required": ["check", "arguments"],
+        },
+    },
+    {
         "name": "submit_coding",
         "description": (
             "Stage two's answer: the coding answer of "
@@ -450,6 +468,8 @@ class VariableSession:
         if supplied_hash != measured_hash:
             raise ValueError("the brief's binding contract hash does not "
                              "match its contract")
+        self.tool_plan = self.contract["tool_plan"]
+        tool_registry.validate_plan(self.tool_plan)
         self.contract_checks: list[dict[str, Any]] = []
         self.survey = str(brief.get("survey") or "")
         self.section = str((self.blocks.get("candidates") or {})
@@ -525,7 +545,7 @@ class VariableSession:
         # kept answer runs nothing, so it adds to no tool count.
         self.tool_counts = {name: 0 for name in (
             "try_block", "crosstab", "read_question", "read_page",
-            "search_variables", "read_manual")}
+            "search_variables", "read_manual", "run_variable_check")}
         self.tool_calls = 0
         self.turns_used = 0
         self.repeats = repeat_guard.RepeatGuard(SUBMIT_TOOLS)
@@ -563,6 +583,16 @@ class VariableSession:
         self.last_labels: dict | None = None
         # The agreement shares the session measured, for the B1 duty.
         self.measured_shares: list[float] = []
+        self.variable_tool_receipts: list[dict[str, Any]] = []
+        self._variable_tool_calls: dict[str, dict[str, Any]] = {}
+
+    def tool_schemas(self) -> list[dict[str, Any]]:
+        """The core tools plus this contract's narrowed domain tool."""
+        schemas = [copy.deepcopy(row) for row in TOOL_SCHEMAS
+                   if row["name"] != "run_variable_check"]
+        if self.tool_plan.get("capabilities"):
+            schemas.insert(-1, tool_registry.tool_schema(self.tool_plan))
+        return schemas
 
     # -- small readings ------------------------------------------------------
 
@@ -982,6 +1012,44 @@ class VariableSession:
             return "\n".join(held)
         return f"the page has no section named {wanted}."
 
+    def run_variable_check(self, check: Any, arguments: Any) -> str:
+        """Run one enabled domain check on the current scratch frame."""
+        self.tool_counts["run_variable_check"] += 1
+        if not isinstance(arguments, dict):
+            return "run_variable_check arguments must be one object."
+        check_name = str(check or "")
+        receipt = tool_registry.run(
+            check_name, arguments, self._tool_context(), self.tool_plan)
+        self._variable_tool_calls[check_name] = copy.deepcopy(arguments)
+        self.variable_tool_receipts.append(receipt)
+        self._record("run_variable_check",
+                     f"{receipt['capability']}: {receipt['status']}; "
+                     f"{len(receipt['flags'])} flag(s)")
+        return json.dumps(receipt, default=str)
+
+    def _tool_context(self) -> dict[str, Any]:
+        block_sha = (hashlib.sha256(self._frame_block.encode("utf-8")).hexdigest()
+                     if self._frame_block is not None else None)
+        input_fingerprint = hashlib.sha256(json.dumps(
+            self.input_revision or {}, sort_keys=True, separators=(",", ":"),
+            default=str).encode("utf-8")).hexdigest()
+        return {"variable": self.variable, "frame": self._measure_frame(),
+                "input_fingerprint": input_fingerprint,
+                "block_sha256": block_sha}
+
+    def _refresh_variable_tool_receipts(self) -> None:
+        """Recompute called and required checks against the final block."""
+        required = {row["id"] for row in self.tool_plan["capabilities"]
+                    if row["requirement"] == "required"}
+        missing = sorted(required - set(self._variable_tool_calls))
+        if missing:
+            raise ValueError("the binding contract requires variable check(s): "
+                             + ", ".join(missing))
+        context = self._tool_context()
+        self.variable_tool_receipts = [
+            tool_registry.run(check, arguments, context, self.tool_plan)
+            for check, arguments in sorted(self._variable_tool_calls.items())]
+
     # -- stage two: the answer ----------------------------------------------
 
     def submit_coding(self, answer: Any) -> str:
@@ -1091,6 +1159,7 @@ class VariableSession:
                     self.contract, self.classification, answer, frame,
                     source_frame=source_frame)
                 if self.contract is not None else [])
+            self._refresh_variable_tool_receipts()
         except (ValueError, engine.Refusal) as exc:
             return self._fault("code", str(exc))
 
@@ -1113,6 +1182,7 @@ class VariableSession:
                 numbers=numbers,
                 agent_flags=answer.get("flag_reasons") or [],
                 contract_validation=contract_receipt,
+                tool_receipts=self.variable_tool_receipts,
                 review={"state": STATE_PENDING, "history": [],
                         "approved_by": None, "approved_at": None})
         except ValueError as exc:
@@ -1359,7 +1429,7 @@ class VariableSession:
         left. The other tools read fixed files only."""
         if name == "try_block":
             return {"case": self.case}
-        if name == "crosstab":
+        if name in ("crosstab", "run_variable_check"):
             stamp = (hashlib.sha256(self._frame_block.encode("utf-8"))
                      .hexdigest() if self._frame_block is not None
                      else None)
@@ -1385,6 +1455,9 @@ class VariableSession:
                          "earlier identical call", self._count_lines(block))
         elif name == "crosstab":
             self._record("crosstab", "repeated: the answer of the "
+                         "earlier identical call")
+        elif name == "run_variable_check":
+            self._record("run_variable_check", "repeated: the answer of the "
                          "earlier identical call")
 
     def dispatch(self, name: str, args: dict) -> str:
@@ -1427,6 +1500,9 @@ class VariableSession:
                 return self.search_variables(args.get("words"))
             if name == "read_manual":
                 return self.read_manual(args.get("section"))
+            if name == "run_variable_check":
+                return self.run_variable_check(args.get("check"),
+                                               args.get("arguments"))
             if name == "submit_coding":
                 return self.submit_coding(args.get("answer", args))
             return f"unknown tool: {name}"
@@ -1784,7 +1860,7 @@ def run_step(survey_dir: Path | str, variable: str, *,
             survey, step="variable", section=session.section or None,
             variable=variable, attempt_id=attempt["attempt_id"])
         if runner is None:
-            runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
+            runner = build_runner("company", session.tool_schemas(), session.dispatch)
         result = run_variable_agent(brief, context.reader, runner, session=session,
                                     cards_dir=paths["cards_dir"], attempt=attempt)
         result["consent"] = lines

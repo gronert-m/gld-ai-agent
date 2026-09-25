@@ -100,6 +100,17 @@ which is not a standing exemption for a new failure.
    dependents through the engine, re-approval flow.
 9. PLANNED: Ground truth: run Demography on a survey GLD already harmonized
    and compare with the published do-file and data.
+10. DONE: Fourteen variable-domain capabilities, specified in
+   `build_specs/step21-variable-domain-tools.workflow.js`. The variable
+   contract compiles a tool plan from the GLD variable family and any
+   explicit `binding.checks`. One stable `run_variable_check` call exposes
+   only the capabilities enabled for that variable. The checks cover age,
+   functional difficulty, household relationships, education, labor status,
+   employment arrangements, wages, work time, ISIC, ISCO, weights,
+   identifiers and panels, geography, and migration. They run locally on the
+   assembled frame and return counts, flags and hashes only. A called check is
+   recomputed against the final coding block before its receipt enters the
+   card.
 
 ## Integration corrections to builds 1 to 5
 
@@ -113,6 +124,14 @@ which is not a standing exemption for a new failure.
   inclusive range. Boolean or non-finite populated outputs are refused.
   The contract also carries dependencies and any ordered source and
   imputation policy. Unknown or malformed rule fields fail closed.
+- Every compiled variable contract carries a deterministic tool plan. The
+  registry has fourteen versioned domain capabilities, and its manifest hash
+  is part of the contract. A page may make an allow-listed check required and
+  fix parts of its configuration through `binding.checks`; unknown check ids,
+  fields or configuration values fail closed. The model never names a Python
+  function. It calls `run_variable_check` with an enabled capability id.
+  Results contain aggregates only and are recomputed on the final scratch
+  frame before the card is written.
 - When a contract declares ordered source options, classification must
   name its selected `contract_source` and the source names used by the
   verified facts. With an approved assembly these are materialized execution

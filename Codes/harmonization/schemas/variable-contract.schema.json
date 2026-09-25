@@ -12,6 +12,7 @@
     "dependencies",
     "source_policy",
     "imputation_policy",
+    "tool_plan",
     "benchmarks",
     "provenance"
   ],
@@ -351,6 +352,35 @@
           }
         }
       ]
+    },
+    "tool_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan_version", "variable", "registry_manifest", "capabilities"],
+      "properties": {
+        "plan_version": {"const": 1},
+        "variable": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 32
+        },
+        "registry_manifest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "version", "requirement", "config", "selected_by"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "version": {"type": "integer", "minimum": 1},
+              "requirement": {"enum": ["available", "required"]},
+              "config": {"type": "object"},
+              "selected_by": {"enum": ["variable_family", "knowledge_page"]}
+            }
+          }
+        }
+      }
     },
     "benchmarks": {
       "type": "array",

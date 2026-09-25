@@ -293,6 +293,26 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
+## 2026-09-24: Variable agents receive fourteen domain checks (hash: pending)
+
+What changed: the compiled GLD variable contract now carries a tool plan.
+One local registry provides fourteen checks for age, functional difficulty,
+household relationships, education, labor status, employment arrangements,
+wages, work time, ISIC, ISCO, weights, identifiers and panels, geography, and
+migration. A variable agent sees only the checks enabled for its variable.
+The agent calls them through one `run_variable_check` tool. A knowledge page
+can fix a check setting or make the check required.
+
+Why: some GLD rules need deterministic measurement against the assembled
+data. Prose alone cannot prove precedence, code coverage, uniqueness, routing,
+or consistency across related outputs.
+
+What you will see: 134 of the 176 GLD variable pages now compile with at least
+one domain check. A called check returns counts, flags and hashes only. It runs
+again against the final coding block, and its receipt is saved in the variable
+card. An unknown check, stale registry or invalid setting stops before code
+runs.
+
 ## 2026-09-24: GLD variable pages now bind the agent's output (hash: 28bf6bc)
 
 What changed: every GLD variable page now compiles into a structured

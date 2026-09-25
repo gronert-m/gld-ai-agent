@@ -21,6 +21,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import variable_tool_registry as tool_registry
+
 
 HERE = Path(__file__).resolve().parent
 CONTRACT_SCHEMA_PATH = HERE / "schemas" / "variable-contract.schema.json"
@@ -39,7 +41,7 @@ _PAGE_FIELDS = frozenset((
 ))
 _REQUIRED_PAGE_FIELDS = _PAGE_FIELDS - frozenset((
     "benchmarks", "binding", "storage_kind"))
-_BINDING_FIELDS = frozenset(("source_policy", "imputation_policy"))
+_BINDING_FIELDS = frozenset(("source_policy", "imputation_policy", "checks"))
 _FRONT_MATTER = re.compile(
     r"\A---[ \t]*\r?\n(?P<yaml>.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
@@ -210,6 +212,8 @@ def compile_page(path_or_text: Path | str, *,
         },
         "source_policy": copy.deepcopy(binding.get("source_policy")),
         "imputation_policy": copy.deepcopy(binding.get("imputation_policy")),
+        "tool_plan": tool_registry.compile_plan(
+            metadata["variable_name"], binding.get("checks")),
         "benchmarks": copy.deepcopy(
             [] if metadata.get("benchmarks") is None
             else metadata.get("benchmarks")),
@@ -353,6 +357,12 @@ def validate_contract(contract: dict[str, Any]) -> None:
             if "imputation" not in option["required_transforms"]:
                 raise ContractError(f"imputation source option {option_id} must "
                                     "require the imputation transform")
+    try:
+        tool_registry.validate_plan(contract["tool_plan"])
+    except (KeyError, ValueError) as exc:
+        raise ContractError(f"the variable tool plan is invalid: {exc}") from exc
+    if contract["tool_plan"]["variable"] != contract["identity"]["variable_name"]:
+        raise ContractError("the variable tool plan belongs to a different variable")
 
 
 def contract_hash(contract: dict[str, Any]) -> str:

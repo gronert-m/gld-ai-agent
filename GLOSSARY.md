@@ -52,6 +52,18 @@ A variable can carry two kinds of description:
   sentence as note 1 of the variable and keeps the first 80
   characters as the label.
 
+**Variable-domain capability.** One trusted local check for a family of GLD
+variables. It measures a rule that needs data, such as exact-age precedence,
+labor-force routing, wage donor coverage, or identifier uniqueness. The model
+can supply column names and documented settings, but it cannot select the
+Python code that runs. The result contains counts, flags and hashes, with no
+respondent rows or continuous values.
+
+**Tool plan.** The part of a compiled variable contract that lists which
+variable-domain capabilities the current GLD variable may use. A GLD knowledge
+page can also fix part of a check's settings or make that check required. The
+plan records the registry version so stale plans fail before code runs.
+
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
 

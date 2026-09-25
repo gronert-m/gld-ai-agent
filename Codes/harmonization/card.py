@@ -55,6 +55,7 @@ No model call and no file write happens in this module.
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -306,7 +307,8 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
                checker: dict | None = None,
                review: dict | None = None,
                agent_flags: list[dict] | None = None,
-               contract_validation: dict | None = None) -> dict:
+               contract_validation: dict | None = None,
+               tool_receipts: list[dict] | None = None) -> dict:
     """Assemble one card from its parts, check it, and return it.
 
     ``display_case`` is written here, by the fixed function, never
@@ -337,6 +339,8 @@ def build_card(*, survey: str, section: str, variable: str, definition: str,
     }
     if contract_validation is not None:
         card["contract_validation"] = contract_validation
+    if tool_receipts:
+        card["tool_receipts"] = copy.deepcopy(tool_receipts)
     card["display_case"] = display_case(card)
     check_card(card)
     return card

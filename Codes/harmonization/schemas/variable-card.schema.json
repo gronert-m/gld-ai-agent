@@ -521,6 +521,59 @@
         }
       }
     },
+    "tool_receipts": {
+      "type": "array",
+      "description": "Code-written aggregate receipts from the variable's enabled domain capabilities. No respondent row or model-authored measurement enters this field.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "capability",
+          "capability_version",
+          "variable",
+          "status",
+          "summary",
+          "counts",
+          "flags",
+          "arguments_sha256",
+          "input_fingerprint",
+          "block_sha256",
+          "registry_manifest"
+        ],
+        "properties": {
+          "schema_version": {"const": 1},
+          "capability": {"type": "string", "minLength": 1},
+          "capability_version": {"type": "integer", "minimum": 1},
+          "variable": {"type": "string", "minLength": 1},
+          "status": {"enum": ["pass", "flag", "review_required", "not_applicable"]},
+          "summary": {"type": "string", "minLength": 1},
+          "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "text", "severity"],
+              "properties": {
+                "kind": {"type": "string", "minLength": 1},
+                "text": {"type": "string", "minLength": 1},
+                "severity": {"enum": ["warning", "error"]}
+              }
+            }
+          },
+          "arguments_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "input_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "block_sha256": {
+            "oneOf": [
+              {"type": "null"},
+              {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            ]
+          },
+          "registry_manifest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
     "provenance": {
       "type": "object",
       "description": "How the agent session argued the card: the verified classification facts object, the derived case, the path of attempts with each outcome in counts, and what the session spent. Code writes it; the agent never does.",
