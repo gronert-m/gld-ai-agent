@@ -240,8 +240,11 @@ class TestTheCandidateOffer(TwoDocumentCase):
                 ask=lambda prompt: next(answers))
         self.assertEqual("encoded", result["status"])
         text = screen.getvalue()
-        self.assertIn(f"1. {fixtures.DOCUMENT_NAME} (encoded)", text)
-        self.assertIn(f"2. {SECOND_DOCUMENT_NAME}\n", text)
+        # CHANGED (2026-09-25): the list of the mock (section 18) puts
+        # two spaces after the number, with no period.
+        self.assertIn("doc-review filed these questionnaires:", text)
+        self.assertIn(f"1  {fixtures.DOCUMENT_NAME} (encoded)", text)
+        self.assertIn(f"2  {SECOND_DOCUMENT_NAME}\n", text)
 
 
 class TestEncodedState(TwoDocumentCase):
@@ -269,15 +272,18 @@ class TestEncodedState(TwoDocumentCase):
         self.assertEqual(1, pending.returncode, pending.stderr)
         self.assertIn(f"{fixtures.DOCUMENT_NAME}: encoded", pending.stdout)
         self.assertIn(f"{SECOND_DOCUMENT_NAME}: pending", pending.stdout)
-        self.assertIn("not ready: 1 filed questionnaires have no index",
-                      pending.stdout)
+        # CHANGED (2026-09-25): plain words with no internal name
+        # ("index"), and the count of all filed questionnaires.
+        self.assertIn("Not ready: 1 of 2 filed questionnaires is not "
+                      "encoded yet.", pending.stdout)
 
         self.encode_second()
         state = qi.encoded_state(self.survey)
         self.assertEqual([], state["pending"])
         ready = self.state_cli()
         self.assertEqual(0, ready.returncode, ready.stderr)
-        self.assertNotIn("not ready", ready.stdout)
+        # CHANGED (2026-09-25): the new words of the pending line.
+        self.assertNotIn("Not ready", ready.stdout)
 
     def test_a_partial_index_still_counts_as_pending(self):
         self.write_report([
@@ -458,14 +464,22 @@ class PageKeyCase(TwoDocumentCase):
         self.assertEqual(1, len(opened))
         self.assertEqual(f"{self.first_slug}-page-001.pdf", opened[0].name)
 
-    def test_an_old_card_with_several_documents_says_so(self):
+    def test_an_old_card_with_several_documents_finds_the_holder(self):
+        # CHANGED (2026-09-25): the mock (section 9.2) looks the cited
+        # question id up in the encoded questionnaires and opens the
+        # page when exactly one holds it. Only the first document holds
+        # B4_q5 here, so its page opens. The old loop opened nothing
+        # and said "2 questionnaires are encoded". The case where two
+        # documents hold the id is in test_review_loop.TestPageLookup.
         self.encode_first()
         self.encode_second()
         opened: list[Path] = []
         loop = self.make_loop(opened.append)
         loop._open_page(self.card_with_question({"id": "B4_q5", "page": 1}))
-        self.assertEqual([], opened)
-        self.assertTrue(any("2 questionnaires are encoded" in line
+        self.assertEqual(1, len(opened))
+        self.assertEqual(f"{self.first_slug}-page-001.pdf", opened[0].name)
+        self.assertTrue(any(line.startswith("Page 1 of ")
+                            and line.endswith(" opens in your PDF viewer.")
                             for line in self.lines), self.lines)
 
 

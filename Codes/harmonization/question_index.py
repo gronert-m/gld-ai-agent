@@ -808,17 +808,54 @@ def _pages_text(pages: list[int]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _usage_numbers(outcome: Any) -> dict[str, int] | None:
+    """The input and output tokens of one adapter answer, or None when
+    the answer carries no usage. Numbers only, so a receipt stays
+    value-free."""
+    usage = getattr(outcome, "usage", None)
+    if usage is None:
+        return None
+    held: dict[str, int] = {}
+    for name in ("input_tokens", "output_tokens"):
+        value = getattr(usage, name, None)
+        if value is None and isinstance(usage, dict):
+            value = usage.get(name)
+        if isinstance(value, bool):
+            return None
+        try:
+            held[name] = int(value)
+        except (TypeError, ValueError):
+            return None
+    return held
+
+
+def _model_calls(outcome: Any) -> int:
+    """The model calls of one adapter answer: the first answer and each
+    repair answer."""
+    attempts = getattr(outcome, "attempts", None)
+    if attempts:
+        return len(attempts)
+    return 1 + int(getattr(outcome, "repair_rounds", 0) or 0)
+
+
 def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
            pages: list[int], total: int,
            prior: dict[str, Any] | None = None,
            per_call: int = PAGES_PER_CALL,
-           index_path: Path | None = None) -> dict[str, Any]:
+           index_path: Path | None = None,
+           on_call: Any = None) -> dict[str, Any]:
     """Send the unread pages, batch by batch, and save the index.
 
     ``pages`` are the pages still to read; a fresh run passes them all.
     ``prior`` is the saved partial index a rerun continues from. The
     index is saved on every outcome, complete or stopped, so no paid
     answer is ever lost.
+
+    ``on_call(event, call=, calls=, pages=, read=)`` hears each call:
+    "start" before it is sent, "done" after its answer is saved, and
+    "failed". ``read`` counts the pages that the index holds, the
+    saved pages of an earlier run included. The screen uses it; the
+    hook never changes what is sent or saved.
     """
     from pypdf import PdfReader  # noqa: PLC0415
 
@@ -865,7 +902,23 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
 
     checkpoint()
 
-    for call_number, batch in enumerate(batches(pages, per_call), 1):
+    planned = batches(pages, per_call)
+    already = total - len(pages)
+    failure: dict[str, Any] = {}
+    calls_made: list[int] = []
+    usages: list[dict[str, int] | None] = []
+
+    def hear(event: str, call: int, batch: list[int]) -> None:
+        if on_call is None:
+            return
+        try:
+            on_call(event, call=call, calls=len(planned), pages=list(batch),
+                    read=already + len(read))
+        except Exception:  # noqa: BLE001 - a screen never stops a paid call
+            pass
+
+    for call_number, batch in enumerate(planned, 1):
+        hear("start", call_number, batch)
         parts = page_parts(reader, batch)
         packet = build_packet(survey_id, document.name, parts, total)
         record: dict[str, Any] = {
@@ -883,15 +936,28 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
             write_receipt(receipts_path, record)
             sentence = (f"the model call for page(s) {_pages_text(batch)} "
                         f"failed after the retries: {exc}")
+            failure = {"kind": "transport", "pages": list(batch),
+                       "error": str(exc)}
+            hear("failed", call_number, batch)
             break
         record["raw_answer"] = str(getattr(outcome, "raw_text", "") or "")
         record["retries"] = int(getattr(outcome, "repair_rounds", 0) or 0)
         record["valid"] = bool(outcome.valid)
         record["errors"] = [str(e) for e in getattr(outcome, "errors", ())]
+        # The model calls and the token numbers of this answer: numbers
+        # only, so the receipt stays value-free.
+        record["model_calls"] = _model_calls(outcome)
+        usage = _usage_numbers(outcome)
+        if usage is not None:
+            record["usage"] = usage
+        calls_made.append(record["model_calls"])
+        usages.append(usage)
         write_receipt(receipts_path, record)
         if not outcome.valid:
             sentence = (f"the answer for page(s) {_pages_text(batch)} did "
                         "not fit the schema after the retries")
+            failure = {"kind": "form", "pages": list(batch), "error": ""}
+            hear("failed", call_number, batch)
             break
         obj = outcome.obj
         try:
@@ -901,11 +967,15 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
         except ValueError as exc:
             sentence = (f"the answer for page(s) {_pages_text(batch)} did "
                         f"not fit the schema: {exc}")
+            failure = {"kind": "form", "pages": list(batch),
+                       "error": str(exc)}
+            hear("failed", call_number, batch)
             break
         languages.append(obj["language"])
         new_entries.extend(obj["entries"])
         read.extend(batch)
         checkpoint()
+        hear("done", call_number, batch)
 
     index, duplicates = checkpoint()
     for first, second in duplicates:
@@ -918,6 +988,16 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
     update_manifest(out_dir)
     unread = index["unread_pages"]
 
+    # The model calls count only when every answer of this run said
+    # how many it made; a transport failure leaves the count unknown.
+    # The tokens count only when every answer carried its usage and
+    # the sum is not 0. A missing number stays None.
+    known = not failure or failure.get("kind") != "transport"
+    model_calls = sum(calls_made) if known and calls_made else None
+    tokens = None
+    if usages and all(usage is not None for usage in usages):
+        tokens = sum(usage["input_tokens"] + usage["output_tokens"]
+                     for usage in usages if usage is not None) or None
     return {
         "status": "encoded" if not unread else "stopped",
         "sentence": sentence,
@@ -927,6 +1007,9 @@ def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
         "doubtful": index["doubtful"],
         "unread_pages": unread,
         "index_path": index_path,
+        "failure": failure or None,
+        "model_calls": model_calls,
+        "tokens": tokens,
     }
 
 
@@ -983,18 +1066,19 @@ def choose_document(candidates: list[Path] | None, ask,
     candidate that already has an index shows "(encoded)" after its
     name; ``encoded`` holds those names.
     """
+    import child_screen  # noqa: PLC0415
+
+    screen = child_screen.Screen()
     if candidates:
-        print("doc-review's classification filed these as questionnaires:")
+        screen.line("doc-review filed these questionnaires:")
         for position, path in enumerate(candidates, 1):
-            mark = " (encoded)" if path.name in (encoded or set()) else ""
-            print(f"  {position}. {path.name}{mark}")
-        prompt = "  Type the number, or the path of a different document: "
+            mark = (" " + screen.c("g", "(encoded)")
+                    if path.name in (encoded or set()) else "")
+            screen.line(f"{position}  {path.name}{mark}", 4)
+        prompt = "Type the number, or the path of a different PDF: "
     else:
-        prompt = "  Type the path of the questionnaire PDF: "
-    try:
-        answer = str(ask(prompt) or "").strip()
-    except EOFError:
-        answer = ""
+        prompt = "Type the path of the questionnaire PDF: "
+    answer = (screen.ask(prompt, ask) or "").strip()
     if not answer:
         return None
     if candidates and answer.isdigit():
@@ -1010,71 +1094,71 @@ def choose_document(candidates: list[Path] | None, ask,
 # ---------------------------------------------------------------------------
 
 
+def _count(n: int, noun: str) -> str:
+    word = noun if n == 1 else noun + "s"
+    return f"{n:,} {word}"
+
+
 def consent_lines(document: Path, pages_count: int, total: int, calls: int,
                   per_call: int, backend: str,
-                  resumed: bool = False,
-                  output_path: Path | None = None) -> list[str]:
-    """What the person reads before the step spends anything."""
+                  resumed: bool = False) -> list[str]:
+    """The three lines of the billable box (the mock, section 18).
+
+    The box names the file, the pages, the model calls, where the
+    pages go and the token estimate. The output file prints under the
+    box (``output_line``), because a path never goes inside a box.
+    The owner trimmed the old consent on 2026-09-25 (no lines on how
+    the model reads the pages or on the repair calls), and the mock
+    that he approved on 2026-09-25 gives this box.
+    """
     tokens = calls * CALL_TOKENS_ESTIMATE + pages_count * PAGE_TOKENS_ESTIMATE
     if resumed:
-        page_line = (f"  Pages: {pages_count} unread of {total}, sent in "
-                     f"{calls} call(s) of at most {per_call} page(s). The "
-                     "saved partial index already holds the read pages, and "
-                     "they are not sent again.")
+        first = (f"{document.name}: {pages_count} of its {total} pages "
+                 f"are left. They take {_count(calls, 'model call')}.")
     else:
-        page_line = (f"  Pages: {total}, sent in {calls} call(s) of at most "
-                     f"{per_call} page(s).")
-    # The owner trimmed this text on 2026-09-25: the lines on how the
-    # model reads the pages and on the repair calls went, and the output
-    # line names the real file.
-    output = (_durable(str(output_path)) if output_path is not None
-              else "question_index/<document-slug>.json")
-    return [
-        "This step sends the questionnaire to the World Bank gateway, "
-        "and the calls are BILLABLE.", "",
-        f"  Document: {document.name}",
-        page_line,
-        f"  Estimated tokens: about {tokens:,}. The number is a scale, "
-        "not a bill.", "",
-        f"  The output is saved at: {output}",
-    ]
+        first = (f"{document.name} has {_count(total, 'page')}. It takes "
+                 f"{_count(calls, 'model call')}.")
+    return [first,
+            "It sends the pages to the model on the World Bank gateway.",
+            f"It uses about {tokens:,} tokens. That number is an estimate."]
 
 
-# The start line of the encoding, in cyan on a terminal. Cyan is the
-# structure color of the approved theme, so the line reads as a step
-# heading and never as a judgment.
-_CYAN = "\x1b[36m"
-_RESET = "\x1b[0m"
+def output_line(path: Path | str) -> str:
+    """The line under the box that names the output file. The path
+    starts at the Work folder."""
+    import child_screen  # noqa: PLC0415
+
+    return "Output: " + child_screen.display_path(_durable(str(path)))
 
 
 def running_line(name: str, stream: Any = None) -> str:
-    """The line that says the encoding starts now, and on which file."""
+    """The owner's start line of the encoding, cyan on a terminal.
+
+    Cyan is the structure color of the approved theme, so the line
+    reads as a step heading and never as a judgment. A pipe, GLD_PLAIN
+    and GLD_THEME=plain get the plain words.
+    """
+    import theme  # noqa: PLC0415
+
     text = f'Now running questionnaire text encoding for "{name}"...'
     stream = stream if stream is not None else sys.stdout
-    if os.environ.get("GLD_PLAIN", "").strip():
+    if not theme.stream_wants(stream):
         return text
-    try:
-        if not stream.isatty():
-            return text
-    except Exception:  # noqa: BLE001 - a stream without isatty stays plain
-        return text
-    return _CYAN + text + _RESET
+    return theme.paint("c", text)
 
 
-def ask_consent(lines: list[str], ask=None) -> bool:
-    """Show the consent box and read the typed answer."""
-    ui = _ui()
-    _on_path("readiness")
-    from run_readiness import CONSENT_CONTRACT  # noqa: PLC0415
+def ask_consent(lines: list[str], ask=None, *,
+                output: Path | str | None = None) -> bool:
+    """Show the yellow billable box and read the typed answer. Enter,
+    the end of input and every answer except a yes make no call."""
+    import child_screen  # noqa: PLC0415
 
-    ui.confirm_panel(f"billable model calls: {CONSENT_ACTION}",
-                     [*lines, "", CONSENT_CONTRACT])
-    try:
-        answer = (ask or ui.ask)(f"  Type yes to {CONSENT_ACTION}: ")
-    except EOFError:
-        # A run with no keyboard, and silence is never consent.
-        answer = ""
-    return ui.is_yes(answer)
+    screen = child_screen.Screen()
+    screen.box(CONSENT_ACTION, lines)
+    if output is not None:
+        screen.dim(output_line(output))
+    answer = screen.ask("Type yes to run it (Enter skips): ", ask)
+    return child_screen.is_yes(answer)
 
 
 # ---------------------------------------------------------------------------
@@ -1092,6 +1176,27 @@ def _summary(survey_id: str, result: dict[str, Any]) -> str:
         f"The questionnaire json can be found here: {result['index_path']}")
 
 
+def counts_sentence(pages_read: int, pages: int, entries: int,
+                    doubtful: int, *, screen: Any = None) -> str:
+    """The count line of the owner's content (2026-09-25) in the form of
+    the mock (5.1): "19 of 19 pages read · 119 questions · 2 marked
+    unsure". The counts come first, with the one plural helper and the
+    screen separator. A status line that is not a complete sentence has
+    no final period, so the cost detail can follow it. The unsure count
+    is yellow on a terminal when it is not 0. The plain form separates
+    the parts with commas."""
+    import progress  # noqa: PLC0415
+
+    read = f"{int(pages_read):,} of {progress.count(int(pages), 'page')} read"
+    questions = progress.count(int(entries), "question")
+    unsure = f"{int(doubtful):,} marked unsure"
+    if screen is None:
+        return ", ".join((read, questions, unsure))
+    if doubtful:
+        unsure = screen.c("y", unsure)
+    return screen.join(read, questions, unsure)
+
+
 def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
              encode_flag: bool | None = None, adapter: Any = None,
              ask=None, per_call: int = PAGES_PER_CALL,
@@ -1102,13 +1207,25 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     the typed yes, True is the consent of a run with no person, and
     False refuses and makes no call. ``adapter`` and ``ask`` exist for
     the tests; the command line passes neither.
+
+    Inside the pilot (progress.quiet()) the step prints no box and no
+    start line: the pilot asked the yes and prints the owner's cyan
+    line. The step draws its live lines while it encodes. By hand, the
+    step shows the yellow billable box, the output file and the
+    owner's cyan line. In the plain form the step prints one line per
+    model call. ``result["kind"]`` names the case of a refusal for the
+    screen (``result_lines``); ``result["sentence"]`` keeps the code
+    sentence.
     """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
     survey = Path(survey_dir)
     survey_id = survey.name
     out_dir = harmonization_folder(survey)
 
     if encode_flag is False:
-        return {"status": "refused",
+        return {"status": "refused", "kind": "no_encode",
                 "sentence": "--no-encode was given: no model call was made."}
 
     # The first run in the new layout moves a legacy single index in
@@ -1117,11 +1234,12 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     saved = load_indexes(out_dir)
 
     if replace_index and document is None and len(saved) > 1:
-        return {"status": "needs_document", "sentence": (
-            f"--replace-index needs --document: {len(saved)} question "
-            "indexes exist, and only the named document is archived and "
-            "re-encoded. Nothing was archived and no model call was "
-            "made.")}
+        return {"status": "needs_document", "kind": "replace_needs_document",
+                "count": len(saved), "sentence": (
+                    f"--replace-index needs --document: {len(saved)} "
+                    "question indexes exist, and only the named document "
+                    "is archived and re-encoded. Nothing was archived and "
+                    "no model call was made.")}
 
     # The document. Named, resumed, offered, or asked for; never guessed
     # silently.
@@ -1134,10 +1252,11 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
         only = next(iter(partial.values()))
         document = Path(str(only.get("document") or ""))
         if not document.is_file():
-            return {"status": "needs_document", "sentence": (
-                "the saved partial index names "
-                f"{_durable(str(document))}, which does not exist any "
-                "more. Name the questionnaire with --document.")}
+            return {"status": "needs_document", "kind": "partial_gone",
+                    "path": _durable(str(document)), "sentence": (
+                        "the saved partial index names "
+                        f"{_durable(str(document))}, which does not exist "
+                        "any more. Name the questionnaire with --document.")}
     else:
         candidates = questionnaire_candidates(survey)
         encoded_names = {Path(str(index.get("document") or "")).name
@@ -1148,16 +1267,19 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
             only = next(iter(saved.values()))
             document = Path(str(only.get("document") or ""))
             if not document.is_file():
-                return {"status": "needs_document", "sentence": (
-                    "the saved index names "
-                    f"{_durable(str(document))}, which does not exist "
-                    "any more. Name the questionnaire with --document.")}
+                return {"status": "needs_document", "kind": "saved_gone",
+                        "path": _durable(str(document)), "sentence": (
+                            "the saved index names "
+                            f"{_durable(str(document))}, which does not "
+                            "exist any more. Name the questionnaire with "
+                            "--document.")}
         elif encode_flag is None:
-            document = choose_document(candidates, ask or _ui().ask,
+            document = choose_document(candidates, ask,
                                        encoded=encoded_names)
             if document is None:
-                return {"status": "needs_document", "sentence": (
-                    "no document was chosen, and no model call was made.")}
+                return {"status": "needs_document", "kind": "none_chosen",
+                        "sentence": ("no document was chosen, and no model "
+                                     "call was made.")}
         elif candidates and len(candidates) == 1:
             document = candidates[0]
         elif candidates:
@@ -1172,31 +1294,38 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
                     path.name + (" (encoded)" if path.name in encoded_names
                                  else "")
                     for path in candidates)
-                return {"status": "needs_document", "sentence": (
-                    f"doc-review filed {len(candidates)} questionnaires "
-                    f"({names}). Name one with --document; nothing was "
-                    "guessed and no model call was made.")}
+                return {"status": "needs_document", "kind": "several_filed",
+                        "count": len(candidates), "sentence": (
+                            f"doc-review filed {len(candidates)} "
+                            f"questionnaires ({names}). Name one with "
+                            "--document; nothing was guessed and no model "
+                            "call was made.")}
         else:
-            return {"status": "needs_document", "sentence": (
-                "no questionnaire is on record for this survey. Name one "
-                "with --document; no model call was made.")}
+            return {"status": "needs_document", "kind": "none_on_record",
+                    "sentence": (
+                        "no questionnaire is on record for this survey. "
+                        "Name one with --document; no model call was "
+                        "made.")}
 
     if not document.is_file():
-        return {"status": "bad_document", "sentence": (
-            f"{_durable(str(document))} does not exist. "
-            "No model call was made.")}
+        return {"status": "bad_document", "kind": "missing",
+                "path": _durable(str(document)), "sentence": (
+                    f"{_durable(str(document))} does not exist. "
+                    "No model call was made.")}
     if document.suffix.lower() != ".pdf":
-        return {"status": "bad_document", "sentence": (
-            f"{document.name} is not a PDF. This step splits a PDF with "
-            "pypdf and sends its pages; convert the document first. "
-            "No model call was made.")}
+        return {"status": "bad_document", "kind": "not_pdf",
+                "name": document.name, "sentence": (
+                    f"{document.name} is not a PDF. This step splits a PDF "
+                    "with pypdf and sends its pages; convert the document "
+                    "first. No model call was made.")}
     slug = slug_for(out_dir, document)
     index_path = out_dir / INDEX_DIRNAME / f"{slug}.json"
     prior = load_index(index_path)
     fingerprint = source_fingerprint(document)
     if prior is not None and prior.get("source_fingerprint") != fingerprint \
             and not replace_index:
-        return {"status": "stale_index", "index_path": index_path,
+        return {"status": "stale_index", "kind": "stale_index",
+                "name": document.name, "index_path": index_path,
                 "sentence": (
                     "The saved questionnaire index does not match the PDF, "
                     "encoder prompt, or schema. Run with --replace-index "
@@ -1216,7 +1345,9 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
             "The PDF matches the saved encoding, so nothing was sent.\n"
             f"The questionnaire json can be found here: {index_path}")
         return {"status": "already_encoded", "summary": summary,
-                "index_path": index_path}
+                "index_path": index_path, "name": document.name,
+                "pages": prior.get("pages"), "entries": entries,
+                "doubtful": prior.get("doubtful")}
     replaced = prior if replace_index else None
     if replace_index:
         prior = None
@@ -1226,19 +1357,25 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
     resumed = bool(pages)
     if not pages:
         pages = list(range(1, total + 1))
-    calls = len(batches(pages, per_call))
+    planned = batches(pages, per_call)
+    calls = len(planned)
 
     lines = consent_lines(document, len(pages), total, calls, per_call,
-                          backend="wb_gateway", resumed=resumed,
-                          output_path=index_path)
+                          backend="wb_gateway", resumed=resumed)
+    quiet = progress.quiet()
+    screen = child_screen.Screen()
     if encode_flag is None:
-        if not ask_consent(lines, ask):
-            return {"status": "declined", "consent": lines, "sentence":
-                    "not confirmed. No model call was made."}
-    else:
-        for line in lines:
-            print("   " + line)
-    print(running_line(document.name))
+        if not ask_consent(lines, ask, output=index_path):
+            return {"status": "declined", "kind": "declined",
+                    "consent": lines,
+                    "sentence": "You said no. The step made no model call."}
+    elif not quiet:
+        screen.box(CONSENT_ACTION, lines)
+        screen.dim(output_line(index_path))
+        screen.dim("You gave --encode, so the step runs without a question.")
+    if not quiet:
+        screen.emit(("  " if screen.styled else "")
+                    + running_line(document.name, screen.stream))
 
     if adapter is None:
         adapter = build_adapter()
@@ -1247,13 +1384,205 @@ def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
         old_id = hashlib.sha256(content).hexdigest()[:16]
         write_index(replaced, out_dir / ENCODE_DIRNAME / "history"
                     / f"question-index-{slug}-{old_id}.json")
-    result = encode(survey_id, document, out_dir, adapter, pages=pages,
-                    total=total, prior=prior, per_call=per_call,
-                    index_path=index_path)
+
+    # The live line: the pages read with their share, the pages of this
+    # call, the call and the time. The share counts the pages that an
+    # earlier run saved, so a resumed run starts above 0%.
+    now = {"read": total - len(pages), "pages": planned[0] if planned
+           else [], "call": 1}
+
+    def task(live) -> list[str]:
+        share = (100 * now["read"]) // total if total else 0
+        return [f"{now['read']} of {total} pages read ({share}%)",
+                "pages " + progress.page_ranges(now["pages"]),
+                f"call {now['call']} of {calls}", live.clock()]
+
+    live = child_screen.Live(screen, task, survey=survey)
+
+    def heard(event: str, *, call: int, calls: int, pages: list[int],
+              read: int) -> None:
+        now.update(call=call, pages=pages, read=read)
+        live.redraw()
+        if event == "done" and not screen.styled:
+            share = (100 * read) // total if total else 0
+            screen.mark("done", f"call {call} of {calls}: pages "
+                                f"{progress.page_ranges(pages)} of {total} "
+                                "read", detail=f"{read} of {total}, {share}%")
+
+    live.start()
+    try:
+        result = encode(survey_id, document, out_dir, adapter, pages=pages,
+                        total=total, prior=prior, per_call=per_call,
+                        index_path=index_path, on_call=heard)
+    finally:
+        live.finish()
+    result["seconds"] = live.elapsed()
     result["consent"] = lines
     result["document"] = _durable(str(document))
+    result["name"] = document.name
     result["summary"] = _summary(survey_id, result)
     return result
+
+
+def _count_or_text(value: Any, noun: str) -> str:
+    """"2 pages", "1 page", or the value and the plural noun when the
+    value is not a whole number."""
+    import progress  # noqa: PLC0415
+
+    if isinstance(value, int) and not isinstance(value, bool):
+        return progress.count(value, noun)
+    return f"{value} {noun}s"
+
+
+def result_lines(result: dict[str, Any], screen: Any, *,
+                 quiet: bool | None = None) -> None:
+    """Print the result of ``run_step`` in the words of the mock.
+
+    Inside the pilot the step prints one result line: the owner's
+    count line with the time, the model calls and the tokens when the
+    receipts carry them, or the red failure line with its reason. The
+    pilot prints the json line and the stop block. By hand the step
+    also prints the owner's json line and what the next run does.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    if quiet is None:
+        quiet = progress.quiet()
+    status = result.get("status")
+    kind = result.get("kind")
+    name = str(result.get("name") or "the questionnaire")
+    if status == "encoded":
+        text = counts_sentence(result["pages_read"], result["pages"],
+                               result["entries"], result["doubtful"],
+                               screen=screen)
+        screen.mark("done", text, detail=child_screen.cost_parts(
+            result.get("seconds"), result.get("model_calls"),
+            result.get("tokens")))
+        if not quiet:
+            screen.dim("The questionnaire json can be found here: "
+                       + _durable(str(result["index_path"])))
+        return
+    if status == "stopped":
+        failure = result.get("failure") or {}
+        shown = progress.page_ranges(failure.get("pages") or [])
+        if failure.get("kind") == "form":
+            text = (f'The model answered pages {shown} of "{name}" twice in '
+                    "a form that the run cannot read.")
+        else:
+            text = (f'The model call for pages {shown} of "{name}" failed '
+                    "3 times.")
+        screen.mark("fail", text, detail=child_screen.cost_parts(
+            result.get("seconds"), result.get("model_calls"),
+            result.get("tokens")))
+        if failure.get("error"):
+            screen.dim("The error: " + str(failure["error"]), 4)
+        if not quiet:
+            unread = result.get("unread_pages") or []
+            done = [page for page in range(1, int(result["pages"]) + 1)
+                    if page not in set(unread)]
+            if done:
+                screen.line(f"The run saved pages {progress.page_ranges(done)}"
+                            f". The next run sends pages "
+                            f"{progress.page_ranges(unread)} only.", 4)
+            else:
+                screen.line("The run saved no page. The next run sends "
+                            "every page.", 4)
+        return
+    if status == "already_encoded":
+        screen.mark("done", screen.join(
+            f"{name} is already encoded: "
+            + _count_or_text(result.get("pages"), "page"),
+            _count_or_text(result.get("entries"), "question"),
+            f"{result.get('doubtful')} marked unsure"))
+        screen.dim("The PDF has not changed, so the step sent nothing.")
+        screen.dim("The questionnaire json can be found here: "
+                   + _durable(str(result["index_path"])))
+        return
+    if kind == "declined":
+        screen.dim("You said no. The step made no model call.")
+        return
+    if kind == "no_encode":
+        screen.line("You gave --no-encode. The step made no model call.")
+        return
+    if kind == "none_chosen":
+        screen.dim("You chose no questionnaire. The step made no model call.")
+        return
+    if kind == "replace_needs_document":
+        screen.mark("fail", "--replace-index needs --document.", whole=True)
+        screen.line(f"{result.get('count')} questionnaires are encoded, and "
+                    "the step replaces only the one that you name. Nothing "
+                    "changed, and the step made no model call.", 4)
+        return
+    if kind == "several_filed":
+        screen.mark("flag", f"doc-review filed {result.get('count')} "
+                            "questionnaires. Name one with --document.",
+                    whole=True)
+        screen.dim("The step made no model call.", 4)
+        return
+    if kind == "none_on_record":
+        screen.mark("flag", "The step found no questionnaire for this "
+                            "survey. Name one with --document.", whole=True)
+        screen.dim("The step made no model call.", 4)
+        return
+    if kind == "partial_gone":
+        screen.mark("flag", "The half-encoded questionnaire is not at "
+                            f"{result.get('path')} any more. Name it with "
+                            "--document.", whole=True)
+        return
+    if kind == "saved_gone":
+        screen.mark("flag", "The encoded questionnaire is not at "
+                            f"{result.get('path')} any more. Name it with "
+                            "--document.", whole=True)
+        return
+    if kind == "missing":
+        screen.mark("fail", f"The file {result.get('path')} does not exist.",
+                    whole=True)
+        screen.line("Check the path. The step made no model call.", 4)
+        return
+    if kind == "not_pdf":
+        screen.mark("fail", f"{result.get('name')} is not a PDF.",
+                    whole=True)
+        screen.line("The step reads PDF pages only. Save the document as a "
+                    "PDF, then run the step again. The step made no model "
+                    "call.", 4)
+        return
+    if kind == "stale_index":
+        screen.mark("flag", f"The saved text of {result.get('name')} does "
+                            "not match the PDF or the current encoder.",
+                    whole=True)
+        screen.line("Run the step again with --replace-index. It keeps the "
+                    "old file and encodes the PDF again (billable).", 4)
+        return
+    if result.get("sentence"):
+        screen.line(str(result["sentence"]))
+
+
+def state_lines(state: dict[str, list[str]], screen: Any) -> None:
+    """The --state screen: one line per filed questionnaire, then what
+    is not encoded yet."""
+    for name in state["filed"]:
+        word = "pending" if name in state["pending"] else "encoded"
+        screen.line(f"{name}: {word}")
+    if not state["filed"]:
+        screen.line("doc-review filed no questionnaire for this survey.")
+        screen.dim("The harmonization run uses the PDFs under "
+                   + os.path.join("Doc", "Questionnaires") + " instead.")
+    if state["pending"]:
+        pending = len(state["pending"])
+        verb = "is" if pending == 1 else "are"
+        screen.line(f"Not ready: {pending} of {len(state['filed'])} filed "
+                    f"questionnaires {verb} not encoded yet.")
+
+
+def no_connection_lines(screen: Any) -> None:
+    """The red result line of a step on a machine with no team name,
+    in the words of the mock (screen 1)."""
+    import child_screen  # noqa: PLC0415
+
+    head, _, rest = child_screen.NO_CONNECTION.partition(". ")
+    screen.mark("fail", head + ".", whole=True)
+    screen.line(rest, 4)
 
 
 def main() -> None:
@@ -1263,13 +1592,14 @@ def main() -> None:
                              "encoded")
     parser.add_argument("--document", type=Path, default=None,
                         help="the questionnaire PDF; without it, the "
-                             "candidates doc-review filed are offered")
+                             "questionnaires that doc-review filed are "
+                             "offered")
     parser.add_argument("--replace-index", action="store_true",
-                        help="archive the named document's saved index and "
-                             "encode the current PDF again")
+                        help="keep the saved text of the named document in "
+                             "the history and encode the current PDF again")
     parser.add_argument("--state", action="store_true",
-                        help="print, per filed questionnaire, whether its "
-                             "index exists; no model call is made")
+                        help="print, for each filed questionnaire, whether "
+                             "it is encoded; no model call is made")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--encode", dest="encode", action="store_true",
                        default=None,
@@ -1278,19 +1608,12 @@ def main() -> None:
     group.add_argument("--no-encode", dest="encode", action="store_false",
                        help="refuse and exit; no model call is made")
     args = parser.parse_args()
+    import child_screen  # noqa: PLC0415
 
     if args.state:
         state = encoded_state(args.survey_dir)
-        for name in state["filed"]:
-            word = "pending" if name in state["pending"] else "encoded"
-            print(f"  {name}: {word}")
-        if not state["filed"]:
-            print("  doc-review filed no questionnaires for this survey.")
-        if state["pending"]:
-            print(f"not ready: {len(state['pending'])} filed "
-                  "questionnaires have no index")
-            sys.exit(1)
-        sys.exit(0)
+        state_lines(state, child_screen.Screen())
+        sys.exit(1 if state["pending"] else 0)
 
     # Before anything is offered or asked: without the team name the
     # gateway cannot be reached, and there is no other route.
@@ -1299,17 +1622,23 @@ def main() -> None:
         import wb_auth  # noqa: PLC0415
 
         if not wb_auth.team_name():
-            sys.exit(wb_auth.NO_TEAM_SENTENCE)
+            import progress  # noqa: PLC0415
+
+            if not progress.quiet():
+                sys.exit(wb_auth.NO_TEAM_SENTENCE)
+            # Inside the pilot the step prints its one result line in
+            # the words of the mock, and makes no model call.
+            no_connection_lines(child_screen.Screen())
+            sys.exit(1)
 
     result = run_step(args.survey_dir, document=args.document,
                       encode_flag=args.encode, replace_index=args.replace_index)
-    if result.get("summary"):
-        print(result["summary"])
-    if result.get("sentence"):
-        print(result["sentence"])
+    result_lines(result, child_screen.Screen())
     if result.get("status") in ("stopped", "bad_document", "needs_document", "stale_index"):
         sys.exit(1)
 
 
 if __name__ == "__main__":
-    main()
+    import child_screen  # noqa: E402
+
+    child_screen.guarded(main)

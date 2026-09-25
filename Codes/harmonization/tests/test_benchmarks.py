@@ -680,7 +680,11 @@ class TestReportExtraction(unittest.TestCase):
     def test_the_consent_names_the_file_and_the_page_images(self):
         result, _ = self.run_extract(["no"], adapter=fakes.FakeAdapter([]))
         text = " ".join(result["consent"])
-        self.assertIn("BILLABLE", text)
+        # CHANGED (2026-09-25): the report step uses the yellow box of
+        # the mock (section 18), whose title says "billable step"; the
+        # lines themselves no longer carry the word BILLABLE.
+        self.assertEqual(result["status"], "declined")
+        self.assertIn("It makes 1 model call.", text)
         self.assertIn("report.pdf", text)
         self.assertIn("page image", text)
         self.assertIn("employment_rate", text)
@@ -833,7 +837,11 @@ class TestTheFetchCli(unittest.TestCase):
                 code = benchmarks.main([str(survey)],
                                        ask=lambda prompt: "no")
             self.assertEqual(code, 0)
-            self.assertIn("declined", out.getvalue())
+            # CHANGED (2026-09-25): the words of the mock (section 18).
+            self.assertIn("You said no. The step fetched nothing.",
+                          out.getvalue())
+            self.assertIn("Fetch the benchmark rates for GEO 2024?",
+                          out.getvalue())
             self.assertFalse(benchmarks.cache_path(survey).is_file())
 
     def test_yes_fetches_through_the_opener_into_the_cache(self):
@@ -854,7 +862,12 @@ class TestTheFetchCli(unittest.TestCase):
                                        opener=opener)
             self.assertEqual(code, 0)
             text = out.getvalue()
-            self.assertIn("benchmarks fetched", text)
+            # CHANGED (2026-09-25): the result line of the mock (section
+            # 6) counts the rates of each source. The fake WDI answer
+            # holds 1 of the 9 rates, and the fake ILOSTAT answers hold
+            # no row.
+            self.assertIn("benchmark rates: WDI 1 of 9, ILOSTAT 0 of 11",
+                          text)
             path = benchmarks.cache_path(survey)
             self.assertTrue(path.is_file())
             cache = benchmarks.read_cache(path)

@@ -17,6 +17,93 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: Stale cards, plain stop reasons and one label workbook
+
+What changed:
+
+1. A JSON input that is saved again with the same content no longer
+   makes a card or a source list out of date. The run compares the
+   content of a JSON file, for example a source list or a questionnaire
+   index. A new indent or a new key order is the same content. A binary
+   file, for example a .dta file, still compares by its bytes. A card
+   that was coded before this change keeps its old record, so for such
+   a card only the same bytes count.
+2. When the content really changed, the run codes the stale cards
+   again, and each run makes progress. Before, the coding of one stale
+   card stopped because another stale card was in its input, and every
+   run printed the same stop. Now a stale card is left out of the input
+   of the other cards until the run codes it again. Its approved
+   revision stays in the history.
+3. A variable step that stops before its first model call writes no
+   revision. An approved card stays the current card. Before, each such
+   stop replaced one approved card with a failed one.
+4. A source list that changed outside the run (a hand edit) stops the
+   run before the plan. The block names the file and says what to do:
+   move the file out of Work/harmonization, then run again. The new
+   search is billable.
+5. A source search that saved its source list is a finished search,
+   even when the check of weight and lstatus after it fails. The run
+   goes on with the next section and checks weight and lstatus after
+   the last search. The run never says "saved nothing" for a list it
+   saved. The run also checks weight and lstatus again when a source
+   list changed after the last check.
+6. The stop reasons are plain sentences with an action. The variable
+   step and the source search write them to the stop file, so the
+   autopilot prints them. The internal reason texts stay off the
+   screen.
+7. The label workbook: the run reads only the one file that
+   harmonization-prep writes,
+   Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx.
+   It does not search the folders, so an old workbook in
+   Work/harmonization-readiness is ignored. When the workbook cannot be
+   read, the stop names the file and the action. A workbook that is
+   open in Excel gets: "The label workbook <name> could not be read. It
+   may be open in Excel. Close it, then run the same command again."
+   The remote profile check reads the prep folder too.
+8. A source search that refuses before it starts, for example because
+   the label workbook is open in Excel, keeps the saved source list.
+   Before, it retired the list, and each later run stopped at the check
+   of weight and lstatus. A source list whose last search failed is
+   searched again, and the run never says "found in an earlier run" for
+   it. The failed attempt stays in the history.
+9. A variable step that stops before its first model call and keeps
+   its card says "The step of <variable> stopped before it called the
+   model. The saved card stays." instead of "<variable> has no card".
+   Each line of a stop fits 99 columns: a long sentence breaks between
+   its sentences, then at a space. The review total no longer counts an
+   approved card that the run codes again, so it agrees with the run
+   line. The line "The run checks weight and lstatus after the last
+   source search." prints one time in a run. The paths in the stop
+   sentences use the separator of the machine.
+10. A source list with no record of its search (a list from before
+    2026-09-22, or a list in a copied Work folder) is searched again.
+    The plan says so before the yes: "The run has no record of the
+    search that saved this source list." Before, the run used such a
+    list, and every run stopped at the check of weight and lstatus. A
+    list with a record is used as before, with no new search. The
+    reason "the current candidates result for DEM is absent" now reads
+    "The source list of demography has no finished search." with the
+    action. After the template line, a dim line says how many of the
+    template cards must be coded again. The source line and the
+    question of the Stata check fit 99 columns.
+11. Small screen fixes: a blank line before the start line of the Stata
+   check, "a second after a failure" moves to its own line in the plan,
+   the reason of a stale section prints on its own line, the NUMBERS
+   line of a card rounds the min and the max (the card file keeps the
+   full numbers), and fidelity.py accepts the section name ("survey")
+   as well as the code ("SUR").
+
+Why: the last check of the run screens found that a re-saved file sent
+the run into a loop that never recoded, that each loop retired an
+approved card, that a saved source list was reported as "saved
+nothing", and that internal words reached the screen. On the laptop,
+a label workbook that was open in Excel, or an old workbook in the
+readiness folder, stopped the source search with no useful reason.
+
+What you will see: fewer cards marked for coding again, a stop before
+the plan when a source list was edited by hand, plain stop sentences
+that say what to do, and no stop from a leftover workbook.
+
 ## 2026-09-25: The autopilot codes variables after the critical gate (hash: 1f5f821)
 
 What changed: the autopilot runs the section work in a new order. First

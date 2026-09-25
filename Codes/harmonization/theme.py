@@ -17,8 +17,11 @@ The design rules the mock fixes:
 
 * Cyan is structure only: the box header, the section rules, the
   block labels, the case chip. Yellow, green and red keep their
-  judgment meanings from ``card.colorize`` and are never chrome. The
-  theme never changes which lines are red, yellow or green.
+  judgment meanings from ``card.colorize``. The theme never changes
+  which lines are red, yellow or green. One exception is chrome by
+  the owner's ruling of 2026-09-25: the border of a billable box is
+  yellow, because the box asks for a judgment about cost. A stop rule
+  stays cyan, and only its "stopped" mark is red.
 * The flag carries the glyph, so a flagged card differs in shape: on
   the checker line and on the flags summary.
 * The bar answers how much is left. Its counts come from explicit
@@ -26,8 +29,16 @@ The design rules the mock fixes:
   theme leaves the bar out.
 * Rare keys sit on a dim second line under the approve row.
 * The box and bar characters need a modern console. A pipe, a log,
-  GLD_PLAIN, --plain, and a console that refuses VT processing all
-  get the plain form, byte for byte.
+  GLD_PLAIN, GLD_THEME=plain, --plain, and a console that refuses VT
+  processing all get the plain form, byte for byte.
+
+The run screens of the pilot use the chrome builders below: the run
+box, the rules, the stop rule, the billable box, ``paint`` and the
+three glyph sets. The glyph set follows the console: Windows Terminal
+(which sets WT_SESSION) and every other platform get the Unicode set,
+the older Windows console gets the code page 437 set, and the plain
+form gets words (ok, FAIL, flag). The pilot decides the set one time
+and passes it to each child in GLD_GLYPHS.
 
 No model call, no network call and no file write happens here.
 """
@@ -52,6 +63,31 @@ _CYAN = "\x1b[36m"
 _DIM = "\x1b[2m"
 _BOLD = "\x1b[1m"
 _RESET = "\x1b[0m"
+_YELLOW = card_mod._ANSI_YELLOW
+_GREEN = card_mod._ANSI_GREEN
+_RED = card_mod._ANSI_RED
+
+# The color tags of the mock: one role for each color.
+COLORS = {"c": _CYAN, "y": _YELLOW, "g": _GREEN, "r": _RED,
+          "dim": _DIM, "b": _BOLD}
+
+# The three glyph sets of the mock. "unicode" is for Windows Terminal
+# and every other platform, "cp437" for the older Windows console,
+# and "plain" for a pipe, a log and GLD_PLAIN.
+GLYPH_SETS: dict[str, dict[str, str]] = {
+    "unicode": {"done": "✓", "fail": "✗", "flag": "⚑", "live": "▶",
+                "arrow": "→", "breach": "⚠", "sep": "·",
+                "corners": "╭╮╰╯", "hline": "─", "vline": "│",
+                "bar_full": "█", "bar_empty": "░"},
+    "cp437": {"done": "√", "fail": "x", "flag": "!", "live": "►",
+              "arrow": "->", "breach": "!", "sep": "·",
+              "corners": "┌┐└┘", "hline": "─", "vline": "│",
+              "bar_full": "█", "bar_empty": "░"},
+    "plain": {"done": "ok", "fail": "FAIL", "flag": "flag", "live": "",
+              "arrow": "->", "breach": "⚠", "sep": ",",
+              "corners": "", "hline": "-", "vline": "",
+              "bar_full": "#", "bar_empty": "."},
+}
 
 GLYPH = "⚑"
 BAR_FULL = "█"
@@ -108,6 +144,8 @@ def stream_wants(stream: Any) -> bool:
     one-time part; ``active`` combines both for the loop start.
     """
     if os.environ.get("GLD_PLAIN", "").strip():
+        return False
+    if os.environ.get("GLD_THEME", "").strip().casefold() == "plain":
         return False
     try:
         return bool(stream.isatty())
@@ -169,6 +207,106 @@ def bar(done: Any, of: Any, survey_done: Any = None,
             and not isinstance(survey_of, bool) and survey_of > 0):
         line += f" {_DIM}·{_RESET} survey {survey_done} of {survey_of}"
     return line
+
+
+# ---------------------------------------------------------------------------
+# the run screens: colors, glyphs, rules and boxes
+# ---------------------------------------------------------------------------
+
+
+def paint(color: str, text: str) -> str:
+    """The text in one color of the mock: c (cyan), y (yellow), g
+    (green), r (red), dim, or b (bold). An unknown color leaves the
+    text as it is."""
+    code = COLORS.get(color)
+    return f"{code}{text}{_RESET}" if code and text else str(text)
+
+
+def glyph_set(stream: Any = None) -> str:
+    """The glyph set for a stream: "unicode", "cp437" or "plain".
+
+    A stream that stays plain (a pipe, GLD_PLAIN, GLD_THEME=plain)
+    gets "plain". Otherwise GLD_GLYPHS decides when the pilot set it.
+    Without it, the older Windows console (no WT_SESSION) gets
+    "cp437", and every other console gets "unicode".
+    """
+    if stream is None:
+        stream = sys.stdout
+    if not stream_wants(stream):
+        return "plain"
+    named = os.environ.get("GLD_GLYPHS", "").strip().casefold()
+    if named in GLYPH_SETS:
+        return named
+    if os.name == "nt" and not os.environ.get("WT_SESSION"):
+        return "cp437"
+    return "unicode"
+
+
+def glyphs(name: str | None = None) -> dict[str, str]:
+    """One glyph set by name; the default is ``glyph_set()``."""
+    return GLYPH_SETS.get(name or glyph_set(), GLYPH_SETS["plain"])
+
+
+def plain_rule(title: str = "") -> str:
+    """The ASCII rule of the plain form: "-- title ------"."""
+    head = "-- " + str(title) + " " if str(title) else ""
+    return head + "-" * max(4, WIDTH - len(head))
+
+
+def plain_box(title: str) -> str:
+    """The plain form of the run box: one line, " - " for " · "."""
+    return str(title).replace(" · ", " - ")
+
+
+def stop_rule(title: str, *, by_you: bool = False,
+              glyph_set_name: str | None = None) -> str:
+    """The rule of a stop block.
+
+    The rule is cyan, and only the "✗ stopped" mark is red. A stop by
+    the person reads "✗ stopped by you (Ctrl-C)". The plain form is
+    "-- FAIL stopped: title ---".
+    """
+    marks = glyphs(glyph_set_name)
+    mark = marks["fail"] + " stopped" + (" by you" if by_you else "")
+    tail = (" " + str(title) if by_you else ": " + str(title)) + " "
+    if (glyph_set_name or glyph_set()) == "plain":
+        head = "-- " + mark + tail
+        return head + "-" * max(4, WIDTH - len(head))
+    fill = "─" * max(4, WIDTH - len("── " + mark + tail))
+    return (_CYAN + "── " + _RESET + _RED + mark + _RESET
+            + _CYAN + tail + fill + _RESET)
+
+
+def billable_box(title: str, lines: list[str], *,
+                 glyph_set_name: str | None = None) -> str:
+    """The yellow box of a billable step (the owner's ruling of
+    2026-09-25), 68 columns wide.
+
+    The title reads "billable step: <title>". The box holds at most
+    three lines; a longer line wraps inside the box. The plain form is
+    an ASCII rule with the same title and the same lines under it.
+    """
+    import textwrap  # noqa: PLC0415
+
+    name = glyph_set_name or glyph_set()
+    head = "billable step: " + str(title)
+    body: list[str] = []
+    for line in lines:
+        body += textwrap.wrap(str(line), WIDTH - 4) or [""]
+    if name == "plain":
+        return "\n".join([plain_rule(head)] + ["  " + line for line in body])
+    marks = glyphs(name)
+    top_left, top_right, bottom_left, bottom_right = marks["corners"]
+    hline, vline = marks["hline"], marks["vline"]
+    top = top_left + hline + " " + head + " "
+    top += hline * max(1, WIDTH - len(top) - 1) + top_right
+    rows = [_YELLOW + top + _RESET]
+    for line in body:
+        rows.append(_YELLOW + vline + _RESET + " "
+                    + line.ljust(WIDTH - 3) + _YELLOW + vline + _RESET)
+    rows.append(_YELLOW + bottom_left + hline * (WIDTH - 2)
+                + bottom_right + _RESET)
+    return "\n".join(rows)
 
 
 # ---------------------------------------------------------------------------

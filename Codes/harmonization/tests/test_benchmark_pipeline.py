@@ -335,7 +335,12 @@ class ReviewSweepCase(SweepCase):
         write_cache(self.survey)
         plant(self.cards_dir, labor_card("lstatus"))
         result, lines = self.run_loop(["a"], sweep=lambda s: self.sweep())
-        self.assertIn("benchmarks: 1 attached, 0 refreshed", lines)
+        # CHANGED (2026-09-25): the mock's words for the comparison
+        # ("compared", not "attached" or "refreshed"), with the count
+        # of the cards that declare a rate. The fixture's rate is more
+        # than the band from the cached WDI value.
+        self.assertIn("flag  benchmarks: 1 of 1 labor cards compared, 1 has "
+                      "a rate more than 1.5 points from the benchmark", lines)
         self.assertEqual(result["approved"], 1)
         held = revisions.load_current(self.cards_dir)[0]
         self.assertIn("benchmark", held)
@@ -347,9 +352,12 @@ class ReviewSweepCase(SweepCase):
         path.write_text("this is not JSON", encoding="utf-8")
         plant(self.cards_dir, labor_card("lstatus"))
         result, lines = self.run_loop(["a"])
+        # CHANGED (2026-09-25): the mock's warning (section 14.6) in
+        # place of "warning: the benchmark sweep failed".
         warning = [line for line in lines
-                   if line.startswith("warning: the benchmark sweep "
-                                      "failed")]
+                   if line.startswith("flag  benchmarks: the comparison "
+                                      "failed. The labor cards keep the "
+                                      "benchmark rows that they had.")]
         self.assertTrue(warning)
         self.assertEqual(result["approved"], 1)
         self.assertNotIn("benchmark",

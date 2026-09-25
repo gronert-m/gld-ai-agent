@@ -30,10 +30,12 @@ sys.path.insert(0, str(HERE.parent))
 
 import card_fixtures as fx  # noqa: E402
 import harmonize  # noqa: E402
+import progress  # noqa: E402
 import question_index  # noqa: E402
 import revisions  # noqa: E402
 import section_agent  # noqa: E402
 import simulate  # noqa: E402
+import theme  # noqa: E402
 
 REPO = HERE.parents[2]
 
@@ -94,11 +96,56 @@ def tearDownModule() -> None:
 PDF_NAMES = ("GEO_2024_Q_HH.pdf", "GEO_2024_Q_IND.pdf")
 
 
+def plant_readiness(survey: Path, *, data: str | None = "OK",
+                    doc: str | None = "PROCEED") -> None:
+    """The readiness logs of the survey, as harmonization-readiness
+    writes them: one run entry for data-check and one for doc-review.
+    None leaves that check with no run. The states are invented."""
+    folder = str(HERE.parents[1] / "readiness")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import runlog  # noqa: PLC0415
+
+    metadata = survey / "Work" / "harmonization-readiness" / "metadata"
+    for which, check, state in (("data", "Data check", data),
+                                ("doc", "Doc check", doc)):
+        if state is not None:
+            runlog.RunLog(metadata, which, survey.name).record(
+                "run", check=check, state=state)
+
+
+def plant_prep(survey: Path, *, status: str = "assembled",
+               assembled: bool = True) -> Path:
+    """The output of part 1 (the data preparation): the dataset
+    classification, the assembly plan with its status, and the
+    assembled dataset that Stata saved. The contents are invented.
+
+    CHANGED (2026-09-25): part 1 is done only when Stata saved the
+    assembled dataset (the mock, 4.3), so the fixture writes the status
+    "assembled" and the dataset file. Before, two files with no status
+    were enough.
+    """
+    prep = survey / "Work" / "harmonization-prep"
+    prep.mkdir(parents=True, exist_ok=True)
+    (prep / "dataset-classification.json").write_text(
+        json.dumps({"status": "classified", "datasets": []}),
+        encoding="utf-8")
+    (prep / "assembly-plan.json").write_text(
+        json.dumps({"survey": survey.name, "status": status,
+                    "stata": {"status": "saved" if status == "assembled"
+                              else "declined"}}), encoding="utf-8")
+    if assembled:
+        (prep / "assembly").mkdir(exist_ok=True)
+        (prep / "assembly" / "assembled.dta").write_bytes(b"")
+    return prep
+
+
 def build_survey(root: Path, stage: str) -> Path:
     """One invented GEO-shaped survey at the named chain stage.
 
     The stages nest: each later stage holds every earlier artifact.
-    "empty" has the raw files and documents and no Work folder.
+    "empty" has the raw files, the documents and the readiness logs
+    of a survey that readiness cleared.
     "prepped" adds the prep-2 artifacts. "encoded" adds one complete
     index per questionnaire and the doc-review filed list.
     "candidates" adds one section candidates file. "cards" adds
@@ -116,15 +163,12 @@ def build_survey(root: Path, stage: str) -> Path:
     (master / "Doc" / "Technical").mkdir(parents=True)
     (master / "Doc" / "Technical" / "GEO_2024_report.pdf") \
         .write_bytes(b"%PDF-1.4")
+    # Readiness cleared the survey before the harmonization run.
+    plant_readiness(survey)
     if stage == "empty":
         return survey
 
-    prep = survey / "Work" / "harmonization-prep"
-    prep.mkdir(parents=True)
-    (prep / "dataset-classification.json").write_text(
-        json.dumps({"datasets": []}), encoding="utf-8")
-    (prep / "assembly-plan.json").write_text(
-        json.dumps({"survey": "GEO_2024_LFS"}), encoding="utf-8")
+    plant_prep(survey)
     if stage == "prepped":
         return survey
 
@@ -157,8 +201,15 @@ def build_survey(root: Path, stage: str) -> Path:
         return survey
 
     harm = survey / "Work" / "harmonization"
-    (harm / "candidates-dem.json").write_text(json.dumps(
-        {"entries": {"age": {}, "marital": {}}}), encoding="utf-8")
+    # CHANGED (2026-09-25, fix4 round 3): the list was written with no
+    # section_state record. The pilot now searches again for a list with
+    # no record, so the stage saves it through section_state, as the real
+    # search does. The file holds the same entries.
+    import section_state  # noqa: PLC0415
+    receipt = section_state.build_receipt(survey, "DEM", "candidates", {})
+    attempt = section_state.begin(survey, "DEM", "candidates", receipt)
+    section_state.succeed(survey, "DEM", "candidates", attempt,
+                          {"entries": {"age": {}, "marital": {}}})
     if stage == "candidates":
         return survey
 
@@ -195,16 +246,19 @@ class WithSurvey(unittest.TestCase):
         self._env = mock.patch.dict(os.environ)
         self._env.start()
         os.environ.pop("GLD_PLAIN", None)
+        os.environ.pop("GLD_SCHEMA_DIR", None)
 
     def tearDown(self):
         self._env.stop()
         self._tmp.cleanup()
 
     def screen(self, *, answers: list[str] | None = None,
-               plain: bool = True, stream=None) -> tuple[int, str]:
+               plain: bool = True, stream=None,
+               gld_schema: Path | None = None) -> tuple[int, str]:
         stream = stream if stream is not None else io.StringIO()
         code = harmonize.run(self.survey, plain=plain, stream=stream,
-                             ask=Keyboard(answers or []))
+                             ask=Keyboard(answers or []),
+                             gld_schema=gld_schema)
         return code, stream.getvalue()
 
     def steps(self) -> list[dict]:
@@ -220,101 +274,188 @@ class _Terminal(io.StringIO):
 
 
 # ---------------------------------------------------------------------------
-# the chain stages
+# the status screen at each stage (the mock, screen 17)
 # ---------------------------------------------------------------------------
+
+# CHANGED (2026-09-25, the checker's finding 3): the status is screen
+# 17 of the mock. It no longer prints the D1 to D8 discovery banner,
+# the eight chain steps with their internal names, or the pasted step
+# command. It prints the survey folder block, the run bar with the
+# approved count, the three steps of the run and one next line with
+# the front-door command. Each test below that kept its old name
+# asserts the new words of the same fact, and says so.
+
+
+def one_section_schema(root: Path) -> Path:
+    """A GLD Schema folder with one section, demography, and the two
+    variables of the fixture's source list. Invented for the tests."""
+    schema = root / "One Section Schema"
+    (schema / "DEM").mkdir(parents=True)
+    for variable in ("age", "marital"):
+        (schema / "DEM" / f"VAR-{variable}.md").write_text(
+            f"# {variable}\n", encoding="utf-8")
+    return schema
+
+
+def schema_variables() -> int:
+    """The GLD variables of the repository's own schema folder."""
+    return sum(1 for _ in (REPO / "Environment Prepping" / "GLD Schema")
+               .glob("*/VAR-*.md"))
 
 
 class TestEmptySurvey(WithSurvey):
     stage = "empty"
 
     def test_every_step_pending_and_blocked_on_prep2(self):
+        # CHANGED: the three steps of the run replace the eight chain
+        # steps, and one dim line says which steps wait.
         code, text = self.screen()
         self.assertEqual(code, 0)
-        self.assertIn("prep-2 classification    pending", text)
-        for name in ("prep-2 assembly", "encode questionnaires",
-                     "section candidates", "variable coding (cards)",
-                     "Stata fidelity", "review"):
-            self.assertIn(f"{name}", text)
-        self.assertEqual(text.count("blocked on prep-2 classification"),
-                         6)
+        lines = text.split("\n")
+        self.assertIn("  1  prepare the data            to do", lines)
+        self.assertIn("  2  encode the questionnaires   0 of 2 (billable)",
+                      lines)
+        self.assertIn(f"  3  code the sections           0 of "
+                      f"{schema_variables()} variables coded (billable)",
+                      lines)
+        self.assertIn("  Steps 2 and 3 wait for step 1.", lines)
 
     def test_the_first_and_only_command_is_the_prep2_one(self):
+        # CHANGED: the next line names the front door, which shows the
+        # plan and asks one yes. No step command prints.
         _, text = self.screen()
-        commands = [line for line in text.split("\n")
-                    if "python3" in line]
-        self.assertEqual(len(commands), 1)
-        self.assertIn(str(harmonize.PREP_MODULE), commands[0])
-        self.assertTrue(commands[0].startswith("next:"))
+        nexts = [line for line in text.split("\n")
+                 if line.startswith("  next:")]
+        self.assertEqual(nexts, [f'  next: harmonization "{self.survey}"  '
+                                 "It shows the plan and asks one yes."])
+        self.assertNotIn(sys.executable, text)
+        self.assertNotIn("run_harmonization_prep.py", text)
 
     def test_the_banner_holds_the_folder_contents_with_handles(self):
+        # CHANGED: the survey folder block has no D1 to D8 handles,
+        # because the cards use D1 and D2 for the datasets.
         _, text = self.screen()
-        self.assertIn("D1", text)
-        self.assertIn("GEO_LFS_2024_HH.sav", text)
-        self.assertIn("GEO_2024_Q_HH.pdf", text)
-        self.assertIn("GEO_2024_report.pdf", text)
-        self.assertIn("classification absent; assembly plan absent",
-                      text)
+        lines = text.split("\n")
+        self.assertIn(theme.plain_rule("what the survey folder holds"), lines)
+        self.assertIn("  raw datasets        2   GEO_LFS_2024_HH.sav, "
+                      "GEO_LFS_2024_IND.sav", lines)
+        self.assertIn("  questionnaires      2   GEO_2024_Q_HH.pdf, "
+                      "GEO_2024_Q_IND.pdf", lines)
+        self.assertIn("  technical reports   1   GEO_2024_report.pdf", lines)
+        self.assertNotRegex(text, r"\bD\d\b")
+
+    def test_the_run_block_counts_the_tasks(self):
+        _, text = self.screen()
+        tasks = progress.Tasks(self.survey, skipped=(),
+                               stale={"sources": {}, "cards": {}})
+        lines = text.split("\n")
+        self.assertIn(f"  run 0%, 0 of {tasks.total()} tasks", lines)
+        self.assertIn(f"  approved 0 of {schema_variables()} variables (0%)",
+                      lines)
 
     def test_a_missing_survey_folder_answers_a_polite_sentence(self):
         stream = io.StringIO()
         code = harmonize.run(self.survey / "no-such-folder",
                              plain=True, stream=stream)
         self.assertEqual(code, 1)
+        # CHANGED (2026-09-25): the run and --status print the same two
+        # lines of the mock (screen 1), which end "Nothing ran.".
+        first, second = harmonize.missing_folder_text(
+            self.survey / "no-such-folder")
+        self.assertEqual(stream.getvalue().split("\n")[:2],
+                         [f"FAIL  {first}", f"  {second}"])
         self.assertIn("does not exist", stream.getvalue())
-        self.assertIn("nothing was written", stream.getvalue())
+        self.assertIn("Nothing ran.", stream.getvalue())
+
+    def test_the_pilot_prints_the_same_two_lines(self):
+        pilot = harmonize._pilot_module()
+        lines: list[str] = []
+        code = pilot.run(self.survey / "no-such-folder", say=lines.append,
+                         ask=Keyboard([]), spawn=lambda c: 0)
+        stream = io.StringIO()
+        harmonize.run(self.survey / "no-such-folder", plain=True,
+                      stream=stream)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, stream.getvalue().split("\n")[:2])
+
+    def test_a_terminal_gets_the_red_refusal(self):
+        stream = _Terminal()
+        code = harmonize.run(self.survey / "no-such-folder", plain=False,
+                             stream=stream)
+        self.assertEqual(code, 1)
+        self.assertIn("\x1b[31m✗ The survey folder", stream.getvalue())
 
 
 class TestPreppedSurvey(WithSurvey):
     stage = "prepped"
 
     def test_the_next_command_is_the_encoder_and_billable(self):
+        # CHANGED: step 2 says what is left and that it is billable;
+        # step 3 waits for it. The encoder command no longer prints.
         _, text = self.screen()
-        self.assertIn("next (billable):", text)
-        line = [l for l in text.split("\n")
-                if l.startswith("next (billable):")][0]
-        self.assertIn(str(harmonize.ENCODE_MODULE), line)
-        self.assertIn("--document", line)
-        self.assertIn("paid model calls", text)
+        lines = text.split("\n")
+        self.assertIn("  2  encode the questionnaires   0 of 2 (billable)",
+                      lines)
+        self.assertIn("  Step 3 waits for step 2.", lines)
+        self.assertNotIn("question_index.py", text)
 
     def test_one_line_per_unencoded_questionnaire(self):
+        # CHANGED: the questionnaire row of the survey folder block
+        # names each questionnaire.
         _, text = self.screen()
+        row = [line for line in text.split("\n")
+               if line.startswith("  questionnaires")][0]
         for name in PDF_NAMES:
-            self.assertIn(f"{name}: pending", text)
+            self.assertIn(name, row)
 
     def test_prep2_shows_done(self):
+        # CHANGED: step 1 is "prepare the data" (no "prep-2").
         _, text = self.screen()
-        self.assertIn("prep-2 classification    done", text)
-        self.assertIn("prep-2 assembly          done", text)
+        self.assertIn("  1  prepare the data            done",
+                      text.split("\n"))
+        self.assertNotIn("prep-2", text)
 
 
 class TestEncodedSurvey(WithSurvey):
     stage = "encoded"
 
     def test_the_next_command_is_the_section_candidates_and_billable(self):
+        # CHANGED: step 3 counts the variables that wait, billable. The
+        # source-search command no longer prints.
         _, text = self.screen()
-        line = [l for l in text.split("\n")
-                if l.startswith("next (billable):")][0]
-        self.assertIn(str(harmonize.SECTION_MODULE), line)
-        self.assertIn("candidates", line)
-        self.assertIn("--gld-schema", line)
+        self.assertIn(f"  3  code the sections           0 of "
+                      f"{schema_variables()} variables coded (billable)",
+                      text.split("\n"))
+        self.assertNotIn("section_agent.py", text)
+        self.assertNotIn("candidates", text)
 
     def test_each_questionnaire_shows_encoded(self):
+        # CHANGED: step 2 says "2 of 2" with the question count, and the
+        # questionnaire row says that doc-review filed them.
         _, text = self.screen()
-        for name in PDF_NAMES:
-            self.assertIn(f"{name}: encoded", text)
+        lines = text.split("\n")
+        self.assertIn("  2  encode the questionnaires   2 of 2, 0 questions",
+                      lines)
+        self.assertIn("  questionnaires      2   GEO_2024_Q_HH.pdf, "
+                      "GEO_2024_Q_IND.pdf (filed by doc-review)", lines)
 
 
 class TestCandidatesSurvey(WithSurvey):
     stage = "candidates"
 
     def test_the_next_command_is_the_variable_agent_and_billable(self):
+        # CHANGED: step 3 shows its parts once a source list exists.
+        # The variable-agent command no longer prints.
         _, text = self.screen()
-        line = [l for l in text.split("\n")
-                if l.startswith("next (billable):")][0]
-        self.assertIn(str(harmonize.VARIABLE_MODULE), line)
-        self.assertIn("--candidates", line)
-        # The variable comes from the candidates file's own entries.
-        self.assertIn(" age ", line)
+        lines = text.split("\n")
+        total = schema_variables() - 12 + 2
+        self.assertIn("  3  code the sections", lines)
+        self.assertIn("       source search               1 of 7 sections "
+                      "(billable)", lines)
+        self.assertIn(f"       code the variables          0 of {total} "
+                      "coded (billable)", lines)
+        self.assertIn("       Stata check                 no card yet", lines)
+        self.assertNotIn("variable_agent.py", text)
 
 
 class TestCardsSurvey(WithSurvey):
@@ -324,22 +465,37 @@ class TestCardsSurvey(WithSurvey):
         return self.survey / "Work" / "harmonization" / "cards"
 
     def test_the_status_counts_the_cards(self):
+        # CHANGED: the Stata check row and the review row count the
+        # cards in the words of the run.
         _, text = self.screen(answers=["q"])
-        self.assertIn("2 (0 approved, 0 flagged, 2 pending)", text)
+        lines = text.split("\n")
+        total = schema_variables() - 12 + 2
+        self.assertIn("       code the variables          2 of "
+                      f"{total} coded (billable)", lines)
+        self.assertIn("       Stata check                 Stata agrees on "
+                      "2 of 2 cards", lines)
+        self.assertIn(f"       your review                 0 of {total} "
+                      "approved, 2 cards wait", lines)
 
     def test_the_offer_line_appears(self):
         _, text = self.screen(answers=["q"])
-        self.assertIn(harmonize.OFFER, text)
+        self.assertIn("  " + harmonize.OFFER, text.split("\n"))
 
     def test_any_other_key_exits_zero_without_the_loop(self):
         code, text = self.screen(answers=["q"])
         self.assertEqual(code, 0)
-        self.assertNotIn("reviewing section", text)
+        # CHANGED (2026-09-25): the status screen itself has a "your
+        # review" row now, so the check looks for the section frame of
+        # the review ("demography, your review").
+        self.assertNotIn("demography, your review", text)
 
     def test_enter_opens_the_review_loop_and_a_key_approves(self):
         code, text = self.screen(answers=["", "a"])
         self.assertEqual(code, 0)
-        self.assertIn("reviewing section demography", text)
+        # CHANGED (2026-09-25): the review prints the section frame of
+        # the mock ("section k of N: demography, your review") in place
+        # of "reviewing section demography".
+        self.assertIn("demography, your review", text)
         current = {c["variable"]: c
                    for c in revisions.load_current(self.cards_dir())}
         self.assertEqual(current["age"]["review"]["state"], "approved")
@@ -349,20 +505,113 @@ class TestCardsSurvey(WithSurvey):
         self.assertEqual(code, 0)
 
     def test_the_next_step_is_the_free_review_command(self):
-        _, text = self.screen(answers=["q"])
-        line = [l for l in text.split("\n") if l.startswith("next")][0]
-        self.assertIn(str(harmonize.REVIEW_MODULE), line)
+        # CHANGED: with only the review left, the next line names the
+        # front door and says that it opens the review. The review.py
+        # command no longer prints.
+        schema = one_section_schema(Path(self._tmp.name))
+        _, text = self.screen(answers=["q"], gld_schema=schema)
+        line = [line for line in text.split("\n")
+                if line.startswith("  next:")][0]
+        self.assertEqual(line, f'  next: harmonization "{self.survey}"  It '
+                               "opens the review of the cards that wait.")
         self.assertNotIn("billable", line)
+
+    def test_a_variable_with_no_card_is_named(self):
+        schema = one_section_schema(Path(self._tmp.name))
+        cards = self.cards_dir()
+        attempt = revisions.begin(cards, "marital",
+                                  {"input_revision": "harmonize-test"})
+        revisions.fail(cards, attempt, {
+            "variable": "marital",
+            "reason": "the agent stopped calling tools"})
+        for card in revisions.load_current(cards):
+            card["review"] = {"state": "approved", "approved_by": "x",
+                              "approved_at": "y"}
+            revisions.save_current(card, cards)
+        _, text = self.screen(answers=["q"], gld_schema=schema)
+        lines = text.split("\n")
+        self.assertIn("       code the variables          1 of 2 coded, "
+                      "no card: marital", lines)
+        self.assertIn(f'  next: harmonization "{self.survey}"  It codes '
+                      "marital (billable).", lines)
+
+    def test_a_complete_survey_says_so(self):
+        schema = one_section_schema(Path(self._tmp.name))
+        cards = self.cards_dir()
+        for card in revisions.load_current(cards):
+            card["review"] = {"state": "approved", "approved_by": "x",
+                              "approved_at": "y"}
+            revisions.save_current(card, cards)
+        _, text = self.screen(answers=["q"], gld_schema=schema)
+        lines = text.split("\n")
+        tasks = progress.Tasks(self.survey, schema, skipped=(),
+                               stale={"sources": {}, "cards": {}})
+        self.assertEqual(tasks.done(), tasks.total())
+        self.assertIn(f"  run 100%, {tasks.total()} of {tasks.total()} "
+                      "tasks", lines)
+        self.assertIn("  The survey is complete. All 2 variables have an "
+                      "approved card, and Stata agrees on each card.", lines)
+        self.assertFalse(any(line.startswith("  next:") for line in lines))
 
 
 class TestUnstampedSurvey(WithSurvey):
     stage = "unstamped"
 
     def test_the_next_command_is_the_fidelity_run(self):
-        _, text = self.screen(answers=["q"])
-        line = [l for l in text.split("\n") if l.startswith("next")][0]
-        self.assertIn(str(harmonize.FIDELITY_MODULE), line)
-        self.assertIn("--section", line)
+        # CHANGED: the Stata check row says what waits, and the next
+        # line says that the run starts the Stata check. The fidelity
+        # command no longer prints.
+        schema = one_section_schema(Path(self._tmp.name))
+        _, text = self.screen(answers=["q"], gld_schema=schema)
+        lines = text.split("\n")
+        self.assertIn("       Stata check                 1 of 2 cards has "
+                      "no Stata result yet (free)", lines)
+        self.assertIn(f'  next: harmonization "{self.survey}"  It runs the '
+                      "Stata check (free) and opens the review of the cards "
+                      "that wait.", lines)
+        self.assertNotIn("fidelity", text)
+
+    def test_a_null_stamp_counts_as_no_stata_result(self):
+        # The engine writes "stata_agrees": null into each new card
+        # (engine.py). The status must count it as no Stata result, as
+        # progress.Tasks does, and never as a card where Stata differs.
+        cards = self.survey / "Work" / "harmonization" / "cards"
+        attempt = revisions.begin(cards, "age",
+                                  {"input_revision": "harmonize-test"})
+        card = fx.age_card()
+        card["numbers"]["stata_agrees"] = None
+        revisions.succeed(cards, attempt, card)
+        schema = one_section_schema(Path(self._tmp.name))
+        _, text = self.screen(answers=["q"], gld_schema=schema)
+        self.assertIn("       Stata check                 1 of 2 cards has "
+                      "no Stata result yet (free)", text.split("\n"))
+        self.assertNotIn("differs", text)
+        steps = self.steps()
+        stata = [step for step in steps if step["name"] == "Stata fidelity"][0]
+        self.assertFalse(stata["done"])
+
+
+class TestNoInternalWordsOnTheStatus(unittest.TestCase):
+    BANNED = ("wb_gateway", "schema", "packet", "render", "candidates",
+              "session frame", "engine subset", "template pass", "prep-2",
+              "chain", "fidelity", "discovery", "stamped", "carded",
+              "sweep", "loop")
+
+    def test_no_status_line_uses_an_internal_word(self):
+        for stage in ("empty", "prepped", "encoded", "candidates",
+                      "unstamped", "cards"):
+            with tempfile.TemporaryDirectory() as tmp:
+                survey = build_survey(Path(tmp), stage)
+                stream = io.StringIO()
+                harmonize.run(survey, plain=True, stream=stream,
+                              ask=Keyboard(["q"]))
+                for line in stream.getvalue().split("\n"):
+                    if str(survey) in line:
+                        continue
+                    for word in self.BANNED:
+                        self.assertNotRegex(line, rf"\b{re.escape(word)}\b",
+                                            f"{stage}: {line}")
+                    self.assertNotIn("—", line)
 
 
 class TestBenchmarksStayOptional(unittest.TestCase):
@@ -416,20 +665,40 @@ class TestTheme(WithSurvey):
         _, text = self.screen(plain=False, stream=_Terminal())
         self.assertNotIn("\x1b[", text)
 
+    # CHANGED (2026-09-25, the checker's finding 3): render and
+    # themed_screen are gone with the old status. The same promise
+    # holds for the new screen: the styled form and the plain form
+    # print the same words, at every stage of the run.
     def test_the_chrome_strips_back_to_the_plain_text(self):
-        found = harmonize.discover(self.survey)
-        steps = harmonize.chain_status(found, str(self.survey))
-        plain = harmonize.render(found, steps)
-        themed = harmonize.themed_screen(plain, self.survey)
-        lines = []
-        for line in _ANSI.sub("", themed).split("\n"):
-            bare = line.strip()
-            if bare and bare[0] in "╔║╚─":
-                continue
-            lines.append(line)
-        expected = [l for l in plain.split("\n")
-                    if l not in ("discovery", "chain status")]
-        self.assertEqual(lines, expected)
+        for stage in ("empty", "encoded", "candidates", "unstamped"):
+            with tempfile.TemporaryDirectory() as tmp:
+                survey = build_survey(Path(tmp), stage)
+                forms = []
+                for plain, stream in ((True, io.StringIO()),
+                                      (False, _Terminal())):
+                    harmonize.run(survey, plain=plain, stream=stream,
+                                  ask=Keyboard(["q"]))
+                    forms.append(status_words(stream.getvalue()))
+                self.assertEqual(forms[1], forms[0], stage)
+
+
+def status_words(text: str) -> list[str]:
+    """The words of a status screen, the same for the styled and the
+    plain form: no color, no box, no glyph, no bar and no separator."""
+    out = []
+    for raw in text.split("\n"):
+        line = _ANSI.sub("", raw)
+        if line.strip()[:1] in ("╔", "╚"):
+            continue
+        line = re.sub(r"\[[█░#.]+\]", " ", line)
+        line = line.replace("·", " ").replace(",", " ").replace(" - ", " ")
+        line = re.sub(r"[║─✓✗⚑▶]", " ", line)
+        line = re.sub(r"^\s*-{2,}\s", " ", line)
+        line = re.sub(r"\s-{2,}\s*$", " ", line)
+        tokens = line.split()
+        if tokens:
+            out.append(" ".join(tokens))
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -82,19 +82,143 @@ def fingerprint(value: Any) -> str:
 
 
 def file_fingerprint(path: Path | str) -> dict[str, Any]:
-    """Hash one unchanged regular file and return its digest and size."""
+    """Hash one unchanged regular file and return its digest and size.
+
+    A JSON file also gets ``content_sha256``, the hash of its parsed
+    content in one canonical form (see ``content_sha256``).
+    """
     path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"section input is missing, nonregular, or a symlink: {path.name}")
+    return bytes_fingerprint(path, error=(
+        f"section input changed while it was fingerprinted: {path.name}"))
+
+
+# The file fingerprint and the content of a JSON input.
+#
+# A person or a tool can save a JSON input again with a new indent or a
+# new key order. The content is the same, so a saved result that used
+# the file must stay current. The bytes of a JSON file therefore do not
+# decide alone: two fingerprints agree when the bytes agree, or when
+# both carry the same ``content_sha256``. A binary input, for example a
+# .dta file, keeps its byte hash only.
+
+JSON_SUFFIXES = frozenset({".json"})
+_FINGERPRINT_KEYS = frozenset({"sha256", "size", "content_sha256", "path"})
+
+
+def content_sha256(data: bytes) -> str | None:
+    """The sha256 of the parsed JSON content of ``data`` in one canonical
+    form (sorted keys, no spaces), or None when ``data`` is not JSON."""
+    try:
+        value = json.loads(data.decode("utf-8"))
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, allow_nan=True)
+    except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        return None
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def bytes_fingerprint(path: Path | str, *, error: str) -> dict[str, Any]:
+    """The byte digest and the size of one file that did not change
+    while it was read. A JSON file also gets ``content_sha256`` from the
+    same bytes. ``error`` is the text of the ValueError for a file that
+    changed during the read."""
+    path = Path(path)
     before = path.stat()
     digest = hashlib.sha256()
+    is_json = path.suffix.casefold() in JSON_SUFFIXES
+    held = bytearray() if is_json else None
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
+            if held is not None:
+                held.extend(chunk)
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        raise ValueError(f"section input changed while it was fingerprinted: {path.name}")
-    return {"sha256": digest.hexdigest(), "size": after.st_size}
+        raise ValueError(error)
+    result: dict[str, Any] = {"sha256": digest.hexdigest(),
+                              "size": after.st_size}
+    if held is not None:
+        content = content_sha256(bytes(held))
+        if content is not None:
+            result["content_sha256"] = content
+    return result
+
+
+def _is_fingerprint(value: Any) -> bool:
+    return (isinstance(value, dict) and "sha256" in value and "size" in value
+            and set(value) <= _FINGERPRINT_KEYS)
+
+
+def same_fingerprint(saved: Any, now: Any) -> bool:
+    """True when two file fingerprints name the same input.
+
+    The bytes agree, or both fingerprints carry the same JSON content
+    hash. A fingerprint from an older release has no content hash, so
+    only its bytes can agree. A "path" member must agree in both cases.
+    """
+    if saved == now:
+        return True
+    if not (_is_fingerprint(saved) and _is_fingerprint(now)):
+        return False
+    if saved.get("path") != now.get("path"):
+        return False
+    if saved["sha256"] == now["sha256"] and saved["size"] == now["size"]:
+        return True
+    content = saved.get("content_sha256")
+    return bool(content) and content == now.get("content_sha256")
+
+
+def _self_revision(value: dict) -> bool:
+    """True when ``input_revision`` is the fingerprint of the other
+    members of the same object. Such a member is derived, so a compare
+    of the other members decides."""
+    rest = {key: item for key, item in value.items() if key != "input_revision"}
+    try:
+        return value.get("input_revision") == fingerprint(rest)
+    except (TypeError, ValueError):
+        return False
+
+
+def same_inputs(saved: Any, now: Any) -> bool:
+    """True when two input descriptions name the same inputs.
+
+    The compare is exact, but a file fingerprint compares with
+    ``same_fingerprint``. An ``input_revision`` that is derived from the
+    other members of its object is skipped, because those members
+    decide.
+    """
+    if saved == now:
+        return True
+    if isinstance(saved, dict) and isinstance(now, dict):
+        if _is_fingerprint(saved) or _is_fingerprint(now):
+            return same_fingerprint(saved, now)
+        keys = set(saved) | set(now)
+        if ("input_revision" in keys and _self_revision(saved)
+                and _self_revision(now)):
+            keys.discard("input_revision")
+        return all(key in saved and key in now
+                   and same_inputs(saved[key], now[key]) for key in keys)
+    if isinstance(saved, list) and isinstance(now, list):
+        return len(saved) == len(now) and all(
+            same_inputs(left, right) for left, right in zip(saved, now))
+    return False
+
+
+def same_receipt(saved: Any, now: Any) -> bool:
+    """True when two section input receipts name the same run and the
+    same inputs (``same_inputs``)."""
+    if saved == now:
+        return True
+    if not (isinstance(saved, dict) and isinstance(now, dict)):
+        return False
+    heads = ("schema_version", "survey", "section", "kind")
+    if any(saved.get(key) != now.get(key) for key in heads):
+        return False
+    if set(saved) != set(now):
+        return False
+    return same_inputs(saved.get("inputs"), now.get("inputs"))
 
 
 def _work_folder(survey: Path | str) -> Path:
@@ -187,7 +311,7 @@ def validate_receipt(receipt: dict[str, Any], *,
         raise ValueError("section input receipt names a different section")
     if kind is not None and held["kind"] != _kind(kind):
         raise ValueError("section input receipt names a different artifact kind")
-    if inputs is not None and held["inputs"] != _json_copy(inputs):
+    if inputs is not None and not same_inputs(held["inputs"], _json_copy(inputs)):
         raise ValueError("section inputs changed; rerun this section phase")
     return held
 
@@ -371,6 +495,45 @@ def fail(survey: Path | str, section: str, kind: str,
     return path
 
 
+def record_failed_attempt(survey: Path | str, section: str, kind: str,
+                          input_receipt: dict[str, Any], reason: str,
+                          details: dict[str, Any] | None = None) -> Path:
+    """Record one attempt that failed before it could begin, and keep
+    the current result.
+
+    A preflight that refuses its inputs (for example a label workbook
+    that is open in Excel) did not start a new search. The succeeded
+    current result stays current, so the run keeps its saved source
+    list. The attempt and its reason stay in the history for diagnosis.
+    """
+    receipt = validate_receipt(input_receipt, survey=survey, section=section,
+                               kind=kind)
+    reason = str(reason or "the section attempt failed")
+    now = _now()
+    record = {
+        "schema_version": SCHEMA_VERSION,
+        "survey": _survey_id(survey),
+        "section": section_slug(section),
+        "kind": _kind(kind),
+        "attempt_id": uuid.uuid4().hex,
+        "status": "failed",
+        "started_at": now,
+        "finished_at": now,
+        "input_receipt": receipt,
+        "artifact_sha256": None,
+        "reason": reason,
+    }
+    failure = {"survey": record["survey"], "section": record["section"],
+               "kind": record["kind"], "attempt_id": record["attempt_id"],
+               "reason": reason, "details": _json_copy(details or {})}
+    record["artifact_sha256"] = fingerprint(failure)
+    history = _revision_root(survey, section, kind) / record["attempt_id"]
+    path = history / "failure.json"
+    _atomic_json(path, failure)
+    _atomic_json(history / "attempt.json", record)
+    return path
+
+
 def load_current(survey: Path | str, section: str, kind: str, *,
                  input_receipt: dict[str, Any] | None = None,
                  required: bool = False) -> dict[str, Any] | None:
@@ -389,7 +552,7 @@ def load_current(survey: Path | str, section: str, kind: str, *,
     if input_receipt is not None:
         expected = validate_receipt(input_receipt, survey=survey,
                                     section=section, kind=kind)
-        if current["input_receipt"] != expected:
+        if not same_receipt(current["input_receipt"], expected):
             raise ValueError(f"the current {kind} result is stale for these inputs")
     root = _revision_root(survey, section, kind)
     history = _read_json(root / current["attempt_id"] / "artifact.json")

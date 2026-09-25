@@ -215,8 +215,12 @@ class TestNoBudget(AgentCase):
         lines = va.consent_lines("wage", "SURVEY_X")
         text = "\n".join(lines)
         self.assertNotIn("Budget: at most", text)
-        self.assertIn("The session has no request, turn or time budget. "
-                      "It runs until the model submits or fails.", text)
+        # CHANGED (2026-09-25): the billable box of the mock (section
+        # 18) says the same rule in its own words, in three lines.
+        self.assertIn("It has no time limit. It saves one card for your "
+                      "review.", text)
+        self.assertEqual(3, len(lines))
+        self.assertNotIn("budget", text)
 
 
 class TestRepeatGuard(AgentCase):

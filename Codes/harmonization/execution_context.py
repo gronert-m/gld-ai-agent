@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -24,6 +23,7 @@ import assembly
 import key_tools
 import prep_paths
 import revisions
+import section_state
 import survey_paths
 
 DATASET = "assembled.dta"
@@ -42,15 +42,23 @@ def _durable_text(value) -> str:
 
 
 def file_fingerprint(path: Path) -> dict:
-    before = path.stat()
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    after = path.stat()
-    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        raise ValueError("an execution input changed while being fingerprinted")
-    return {"sha256": digest.hexdigest(), "size": after.st_size}
+    """The byte digest and size of one input. A JSON input also carries
+    the hash of its content (section_state.bytes_fingerprint), so a file
+    that was saved again with the same content still agrees."""
+    return section_state.bytes_fingerprint(
+        Path(path),
+        error="an execution input changed while being fingerprinted")
+
+
+def same_file(recorded, path: Path) -> bool:
+    """True when the file at ``path`` is still the input that
+    ``recorded`` describes (section_state.same_fingerprint). A file
+    that is gone is not the same input."""
+    try:
+        now = file_fingerprint(Path(path))
+    except OSError:
+        return False
+    return section_state.same_fingerprint(recorded, now)
 
 
 def default_paths(survey) -> dict:
@@ -120,6 +128,23 @@ def _metadata_fingerprint(meta):
     return revisions.fingerprint(stable({name: getattr(meta, name, None) for name in fields}))
 
 
+# The reasons of validate_receipt that mean that an input of the card
+# changed after its coding. A new coding of the card clears them.
+CHANGED_SINCE_CODING = (
+    "questionnaire or candidate evidence changed since coding",
+    "source metadata changed since coding",
+    "the approved assembly differs from the coding input",
+    "the approved crosswalk inventory changed since coding",
+    "the approved crosswalk inputs changed since coding",
+)
+
+
+def changed_since_coding(reason: str) -> bool:
+    """True when a reason of validate_receipt says that an input of the
+    card changed after its coding."""
+    return str(reason).startswith(CHANGED_SINCE_CODING)
+
+
 def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
     """Refuse a saved coding input whose assembly, metadata or approvals changed."""
     if not isinstance(receipt, dict) or receipt.get("schema_version") != 1:
@@ -141,8 +166,9 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
         for one in sources:
             if not isinstance(one, dict) or not one.get("path"):
                 raise ValueError("the coding evidence receipt has no durable source path")
-            expected = {key: one.get(key) for key in ("sha256", "size")}
-            if file_fingerprint(Path(one["path"])) != expected:
+            expected = {key: one[key] for key in
+                        ("sha256", "size", "content_sha256") if key in one}
+            if not same_file(expected, Path(one["path"])):
                 raise ValueError("questionnaire or candidate evidence changed since coding")
     paths = default_paths(survey)
     assembled = Path(assembled_path) if assembled_path else paths["assembled"]
@@ -164,7 +190,8 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
     if inventory_path.is_file():
         inventory_fingerprint = file_fingerprint(inventory_path)
         allowed = [_safe_name(row.get("dataset")) for row in _json(inventory_path).get("crosswalks") or []]
-    if inventory_fingerprint != receipt.get("crosswalk_inventory"):
+    if not section_state.same_fingerprint(receipt.get("crosswalk_inventory"),
+                                          inventory_fingerprint):
         raise ValueError(
             "the approved crosswalk inventory changed since coding")
     current_crosswalks = {name: file_fingerprint(raw_dir / name) for name in allowed}
@@ -409,7 +436,7 @@ class ExecutionContext:
             if _metadata_fingerprint(_header(Path(path))) != expected:
                 raise ValueError("source metadata changed during the run")
         for path, expected in self._fingerprints.items():
-            if file_fingerprint(Path(path)) != expected:
+            if not same_file(expected, Path(path)):
                 raise ValueError("an approved assembly, upstream card, or crosswalk changed during the run")
         for card in self.upstream_cards:
             folder = self.receipt["cards_dir"]
@@ -493,7 +520,21 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
     upstream = []
     replay_notes = []
     for card in candidates:
-        validate_receipt((card.get("provenance") or {}).get("input_revision"), survey, upstream=candidates)
+        try:
+            validate_receipt((card.get("provenance") or {}).get("input_revision"), survey, upstream=candidates)
+        except ValueError as exc:
+            if not changed_since_coding(str(exc)):
+                raise
+            # A card whose input changed after its coding is stale. The
+            # run codes it again, so it must not stop the coding of the
+            # other variables. The replay skips it with a note, as it
+            # skips a block that the engine refuses. Its approved
+            # revision stays current until a new attempt replaces it.
+            replay_notes.append(
+                f"the upstream card for {card['variable']} was skipped "
+                "during replay, because an input changed after its "
+                "coding, so its column is absent")
+            continue
         card_path = cards_dir / (card["variable"] + ".json")
         before[str(card_path)] = file_fingerprint(card_path)
         if revisions.fingerprint(_json(card_path)) != revisions.fingerprint(card):

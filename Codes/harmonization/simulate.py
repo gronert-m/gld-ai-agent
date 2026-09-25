@@ -701,13 +701,15 @@ def run(scratch: Path | str | None = None, *,
     say(f"scratch: {scratch} (rerunning resets it)")
     say("=" * 68)
 
+    # The billable boxes of the mock (2026-09-25) all ask "Type yes to
+    # run it (Enter skips):", and the check of weight and lstatus asks
+    # "Type d to draft an email to the NSO, or w to waive:".
     ask = SimulatedAsk([
-        ("Type yes to continue", "yes"),
-        ("Type yes to encode the questionnaire", "yes"),
+        ("Type yes to run it", "yes"),
         ("Type yes to run the fidelity check", "yes"),
         ("truly missing", "yes"),
         ("your name for the gate record", "the simulation script"),
-        ("provider-email draft, or w to waive", "w"),
+        ("or w to waive", "w"),
         ("the waiver reason",
          "simulated run: the invented demo survey ships no weight"),
     ], say)

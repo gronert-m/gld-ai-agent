@@ -43,6 +43,23 @@ The renderer facts the approved screens pin down (with the owner's
   wording wins, because an unresolved objection outranks a stated
   assumption.
 
+The owner's rulings of 2026-09-25 (the mock of the redesigned run,
+version 3) add four facts:
+
+* A card whose checker did not run says "not run in this version" in
+  the CHECKER block.
+* The benchmark flags of a card print as one CHECKER line, for example
+  "FLAG (benchmark): 2 rates are more than 1.5 points from the
+  benchmark. See BENCHMARK." The card file keeps one flag for each
+  breached row (decision 5 of the mock; it changes section 7.2 of the
+  design note, which printed one line for each row).
+* The AGENT NOTES, the notes of the SOURCE rows and the reasons of the
+  rejected sources are model text. ``plain_words`` replaces the exact
+  internal phrases of the mock's word table (NOTE_WORDS) when the card
+  prints them. The card file keeps the model's words (decision 10).
+* A note and a rejected source wrap at NOTE_WIDTH columns, with a
+  hanging indent. Each rejected source starts its own line.
+
 ``colorize`` styles a rendered text at print time only. The renderer
 stays pure text and the goldens stay plain. ANSI codes are emitted
 only for a real terminal, and Windows terminals get VT processing
@@ -54,6 +71,7 @@ No model call and no file write happens in this module.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import textwrap
@@ -93,6 +111,67 @@ KEY_ROW_IMPUTATION = ("  [a]pprove (this accepts the stated assumption)"
                       "   [s]pawn   [k]skip")
 KEY_ROW_FLAG = ("  [a]pprove (this overrides the open flag)"
                 "   [s]pawn   [k]skip")
+
+# The CHECKER content of a card whose checker did not run (the mock of
+# 2026-09-25, screen 7).
+CHECKER_NOT_RUN = "not run in this version"
+
+# The right edge of the prose on a card: the AGENT NOTES and the
+# rejected sources. The mock assumes a window of 100 columns. Tables
+# keep WIDTH and never wrap.
+NOTE_WIDTH = 100
+
+# The on-screen word map of the mock (decision 10). The left phrase is
+# an internal word that a model note can use. The right phrase is the
+# word a person reads. Only exact phrases change. A general word of
+# the table, such as "paid" or "request", stays, because the notes use
+# it in its normal sense ("paid employee" is a GLD category). The
+# longer phrase wins, so "the engine subset has" changes as one unit
+# and the verb agrees with its new subject.
+NOTE_WORDS = (
+    ("the engine subset has", "the Stata commands that a card may use have"),
+    ("the engine subset", "the Stata commands that a card may use"),
+    ("engine subset", "Stata commands that a card may use"),
+    ("the candidates entry", "the source list"),
+    ("the candidates file", "the source list"),
+    ("candidates entry", "source list"),
+    ("candidates file", "source list"),
+    ("section candidates", "source search"),
+    ("the session frame", "the data the agent reads"),
+    ("session frame", "data the agent reads"),
+    ("the template pass", "the template step"),
+    ("template pass", "template step"),
+    ("the question index", "the encoded questionnaire"),
+    ("question index", "encoded questionnaire"),
+    ("the Stata fidelity run", "the Stata check"),
+    ("Stata fidelity run", "Stata check"),
+    ("the fidelity run", "the Stata check"),
+    ("Stata fidelity", "Stata check"),
+    ("the review loop", "the review"),
+    ("review loop", "review"),
+    ("the prep-2 classification", "the data preparation"),
+    ("the prep-2 assembly", "the data preparation"),
+    ("prep-2 classification", "the data preparation"),
+    ("prep-2 assembly", "the data preparation"),
+    ("the prep-2", "the data preparation"),
+    ("prep-2", "the data preparation"),
+    ("the wb_gateway", "the World Bank gateway"),
+    ("wb_gateway", "the World Bank gateway"),
+    ("provider-email", "email to the NSO"),
+)
+
+# The "about" field of a note is a short label. These whole labels
+# change as one word.
+ABOUT_WORDS = {"candidates": "source list", "candidate": "source list",
+               "candidates entry": "source list",
+               "candidates file": "source list"}
+
+_NOTE_MAP = {old.casefold(): new for old, new in NOTE_WORDS}
+_NOTE_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    + "|".join(re.escape(old) for old, _ in
+               sorted(NOTE_WORDS, key=lambda pair: -len(pair[0])))
+    + r")(?![A-Za-z0-9_])", re.IGNORECASE)
 
 # A template marker line inside a stata_block, like *<_age_> or
 # *</_age_>. The screen skips it; the card file keeps it.
@@ -334,15 +413,61 @@ def _label(name: str) -> str:
     return held
 
 
-def _body(text: str) -> str:
-    return " " * BODY + text
-
-
 def _block(name: str, lines: list[str]) -> list[str]:
     """One block: the label carries the first line, the rest indent to
-    BODY, and an empty line inside a block stays truly empty."""
-    return [_label(name) + lines[0]] \
-        + [_body(line) if line else "" for line in lines[1:]]
+    the column where the first line starts (BODY, or one more for the
+    11-character AGENT NOTES label), and an empty line inside a block
+    stays truly empty."""
+    label = _label(name)
+    pad = " " * len(label)
+    return [label + lines[0]] \
+        + [pad + line if line else "" for line in lines[1:]]
+
+
+def plain_words(text: Any) -> str:
+    """Model text with the internal phrases of NOTE_WORDS replaced by
+    the words a person reads. A phrase at the start of a sentence keeps
+    its capital letter. The card file keeps the model's words; only the
+    screen changes."""
+    def swap(found: re.Match) -> str:
+        said = found.group(0)
+        new = _NOTE_MAP[said.casefold()]
+        if said[:1].isupper() and new[:1].islower():
+            new = new[:1].upper() + new[1:]
+        return new
+
+    return _NOTE_PATTERN.sub(swap, str(text if text is not None else ""))
+
+
+def about_words(about: Any) -> str:
+    """The label of one note as the screen shows it."""
+    text = str(about if about is not None else "").strip()
+    return ABOUT_WORDS.get(text.casefold(), plain_words(text))
+
+
+def note_texts(card: dict) -> list[tuple[str, str]]:
+    """The AGENT NOTES as the screen shows them: (label, reason) pairs,
+    with the word map applied."""
+    return [(about_words(flag.get("about")), plain_words(flag.get("reason")))
+            for flag in card.get("agent_flags") or []
+            if isinstance(flag, dict)]
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """Prose wrapped at ``width``. A long word (a file name, a variable
+    name) is never cut."""
+    return textwrap.wrap(text, max(width, 20), break_long_words=False,
+                         break_on_hyphens=False) or [text]
+
+
+def _notes_lines(card: dict) -> list[str]:
+    """The AGENT NOTES body: one note after another, each wrapped at
+    NOTE_WIDTH with the label column as its hanging indent."""
+    width = NOTE_WIDTH - len(_label("AGENT NOTES"))
+    lines: list[str] = []
+    for about, reason in note_texts(card):
+        lines += _wrap(f"{about}: {reason}", width)
+    return lines
 
 
 def _fit(text: str, width: int) -> str:
@@ -361,6 +486,23 @@ def _num(value: Any) -> str:
     if float(value).is_integer():
         return f"{int(value):,}"
     return f"{value:,}"
+
+
+def _stat(value: Any) -> str:
+    """A statistic of a continuous variable for the screen: a whole
+    number as ``_num`` prints it, else at most 4 decimals (4 significant
+    digits below 1), with no trailing zero. The card file keeps the full
+    number; only the screen rounds it."""
+    if (isinstance(value, bool) or not isinstance(value, float)
+            or value.is_integer() or not math.isfinite(value)):
+        return _num(value)
+    size = abs(value)
+    places = 4 if size >= 1 else min(12, 3 - math.floor(math.log10(size)))
+    text = f"{value:,.{places}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    # A number too small for 12 decimals keeps its own form.
+    return _num(value) if text in ("0", "-0") else text
 
 
 def _header(card: dict, place: dict) -> str:
@@ -383,7 +525,7 @@ def _question_cell(source: dict) -> str:
         label = str(question.get("id") or "").replace("_", " ")
         return label.ljust(6) + " " + '"' + str(question.get("text") or "") \
             + '"'
-    return str(source.get("note") or "") or NOT_ASKED
+    return plain_words(source.get("note") or "") or NOT_ASKED
 
 
 def _source_lines(card: dict, legend: dict) -> list[str]:
@@ -404,9 +546,18 @@ def _source_lines(card: dict, legend: dict) -> list[str]:
                      + page_text.rjust(WIDTH - BODY - len(base) - len(cell)))
     rejected = (card.get("mapping") or {}).get("alternatives_rejected") or []
     if rejected:
+        # One rejected source per line, as the mock shows it. The
+        # first line carries "rejected: ", and every other line indents
+        # under the first name.
         lines.append("")
-        lines.append("rejected: " + "; ".join(
-            f"{r.get('id')} ({r.get('why')})" for r in rejected))
+        head = "rejected: "
+        width = NOTE_WIDTH - BODY - len(head)
+        for number, row in enumerate(rejected):
+            item = f"{row.get('id')} ({plain_words(row.get('why'))})"
+            wrapped = _wrap(item, width)
+            lines.append((head if number == 0 else " " * len(head))
+                         + wrapped[0])
+            lines += [" " * len(head) + part for part in wrapped[1:]]
     return lines
 
 
@@ -549,8 +700,8 @@ def _numbers_lines(card: dict) -> list[str]:
              f"missing {_num(engine.get('missing', 0))}"
              + _missing_share(engine)]
     if engine.get("min") is not None or engine.get("max") is not None:
-        parts.append(f"min {_num(engine.get('min'))}  "
-                     f"max {_num(engine.get('max'))}")
+        parts.append(f"min {_stat(engine.get('min'))}  "
+                     f"max {_stat(engine.get('max'))}")
     agrees = numbers.get("stata_agrees")
     if agrees is True:
         parts.append("Stata agrees")
@@ -654,15 +805,55 @@ def _transform_lines(card: dict) -> list[str]:
     return lines
 
 
+_BAND = re.compile(r"\bband (\d+(?:\.\d+)?)\b")
+
+
+def _benchmark_flag_line(flags: list[dict], card: dict) -> str:
+    """The one CHECKER line for the benchmark flags of a card.
+
+    The band comes from the flag texts, which state it, or else from
+    the card's BENCHMARK block. Without a band the line says "outside
+    the band", so no number is invented.
+    """
+    bands = set()
+    for flag in flags:
+        found = _BAND.search(str(flag.get("text") or ""))
+        if found:
+            bands.add(float(found.group(1)))
+    band = bands.pop() if len(bands) == 1 else None
+    if band is None and not bands:
+        block = card.get("benchmark")
+        held = block.get("band") if isinstance(block, dict) else None
+        if isinstance(held, (int, float)) and not isinstance(held, bool) \
+                and held > 0:
+            band = float(held)
+    rates = "1 rate is" if len(flags) == 1 else f"{len(flags)} rates are"
+    if band is not None:
+        return (f"FLAG (benchmark): {rates} more than {band:g} points from "
+                "the benchmark. See BENCHMARK.")
+    return (f"FLAG (benchmark): {rates} outside the band of the "
+            "benchmark. See BENCHMARK.")
+
+
 def _checker_lines(card: dict) -> list[str]:
     checker = card.get("checker") or {}
     flags = checker.get("flags") or []
     verdict = checker.get("verdict", "not_run")
-    lines = ["Review has not run"] if verdict == "not_run" else []
+    lines = [CHECKER_NOT_RUN] if verdict == "not_run" else []
     if not flags and not lines:
         return ["ok" if verdict == "ok" else "Review flagged this variable"]
+    # The benchmark flags print as one line, at the place of the first
+    # one (decision 5 of the mock). The card file keeps each flag.
+    benchmark = [flag for flag in flags
+                 if str(flag.get("kind") or "") == "benchmark"]
+    said = False
     for flag in flags:
         kind = str(flag.get("kind") or "flag")
+        if kind == "benchmark":
+            if not said:
+                lines.append(_benchmark_flag_line(benchmark, card))
+                said = True
+            continue
         lines.append(f"FLAG ({kind}): {flag.get('text')}")
         if flag.get("suggestion"):
             lines.append(f"suggestion: {flag['suggestion']}")
@@ -695,7 +886,7 @@ def render_card(card: dict, legend: dict, place: dict) -> str:
     blocks.append(("BENCHMARK", _benchmark_lines(card)))
     transform_lines = _transform_lines(card)
     blocks.append(("TRANSFORM", transform_lines or None))
-    notes = [f"{f['about']}: {f['reason']}" for f in card.get("agent_flags") or []]
+    notes = _notes_lines(card)
     blocks.append(("AGENT NOTES", notes or None))
     blocks.append(("CHECKER", _checker_lines(card)))
 

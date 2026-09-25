@@ -39,7 +39,10 @@ def survey(tmp_path):
     frame = pd.DataFrame({VARIABLE: ["01", "1", "01", ""],
                           "unrelated_private": ["respondent-secret"] * 4})
     pyreadstat.write_dta(frame, str(dataset))
-    output = root / "IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output"
+    # CHANGED (2026-09-25, fix4): the profile folder was
+    # Work/harmonization-readiness/varprofile/output. The check now reads
+    # the folder where harmonization-prep writes the profile.
+    output = root / "IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-prep/varprofile/output"
     profile = output / "csv/ind_1999_eus_raw_variable_profile_combined.csv"
     category = output / "categorical_csv/ind_1999_eus_raw_categorical_breakdown_combined.csv"
     csv_file(profile, ["source_dataset", "variable", "storage_type"],
@@ -72,6 +75,19 @@ def test_actual_column_and_lexical_csv_explain_pandas_collision_without_writes(s
     assert '"first"' not in text and '"second"' not in text  # no label payload
     assert before == {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before}
     assert not list(root.rglob("*.xlsx"))
+
+
+def test_the_check_reads_the_prep_profile_and_ignores_the_readiness_leftover(survey):
+    """fix4, 2026-09-25: the profile lives in Work/harmonization-prep. A
+    leftover under Work/harmonization-readiness is not read."""
+    root, dataset, profile, category = survey
+    _, pairs = check._paths(root, DATASET)
+    assert [pair[0] for pair in pairs] == [profile]
+    work = root / "IND_1999_EUS_V01_M_V06_A_GLD" / "Work"
+    old = work / "harmonization-readiness" / "varprofile" / "output"
+    old.parent.mkdir(parents=True)
+    (work / "harmonization-prep" / "varprofile" / "output").rename(old)
+    assert check._paths(root, DATASET)[1] == []
 
 
 def test_pandas_inference_uses_whole_category_column_not_selected_subset(survey):

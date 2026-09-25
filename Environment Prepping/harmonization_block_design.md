@@ -508,8 +508,9 @@ check is not a section supervisor review. provenance keeps the submitted
 answer, measured evidence, final block hash and input revision.
 
 The screens below illustrate cards whose checker has already returned
-ok. Newly generated cards say "Review has not run". The example code is
-abbreviated; executable crosswalk merges require keep(master match).
+ok. Newly generated cards say "not run in this version" (the owner's
+ruling of 2026-09-25). The example code is abbreviated; executable
+crosswalk merges require keep(master match).
 
 ### 7.1 The approved renderings (the ground truth for the screen)
 
@@ -677,10 +678,14 @@ The rules:
   and appends one checker flag whose text states the numbers only.
   The card then takes the existing FLAG key row, and approve
   overrides the open flag. The block never blocks approval. The
-  flag renders as:
+  card file keeps one flag for each breached row. The screen prints
+  the benchmark flags of a card as one CHECKER line (the owner's
+  ruling of 2026-09-25, decision 5 of the mock of the redesigned
+  run). Before that ruling, the screen printed one line for each
+  row. The three breaches of the block above render as:
 
 ```
-             FLAG (benchmark): share agriculture: ours 16.0 vs WDI 34.8 / ILOSTAT 32.7, band 1.5
+  CHECKER    FLAG (benchmark): 3 rates are more than 1.5 points from the benchmark. See BENCHMARK.
 ```
 
 * **The counts note.** An ILOSTAT share computed from published

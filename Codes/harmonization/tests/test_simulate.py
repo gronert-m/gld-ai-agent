@@ -94,13 +94,22 @@ class TestSimulator(unittest.TestCase):
             self.assertIn("fidelity: the in-process fake", self.screen)
 
     def test_the_gate_fires_once_for_the_missing_weight(self):
+        # CHANGED (2026-09-25): the mock (screen 7) prints the red flag
+        # line "The variable weight is not available in the data." in
+        # place of "RED: the variable weight ...".
         self.assertEqual(
-            self.screen.count("RED: the variable weight is not "
-                              "available in the data"), 1)
+            self.screen.count("The variable weight is not available in "
+                              "the data."), 1)
         self.assertIn("Type the waiver reason:", self.screen)
 
     def test_the_consents_show_with_simulated_answers(self):
-        self.assertIn("The calls are BILLABLE.", self.screen)
+        # CHANGED (2026-09-25): each billable step shows the box of the
+        # mock (section 18) with "billable step: ..." in its title, in
+        # place of the sentence "The calls are BILLABLE.".
+        self.assertIn("billable step: encode the questionnaire", self.screen)
+        self.assertIn("billable step: find the sources of section labor",
+                      self.screen)
+        self.assertNotIn("BILLABLE", self.screen)
         self.assertIn("yes   [simulated]", self.screen)
 
     def test_the_screen_holds_at_least_three_cards(self):
@@ -109,10 +118,13 @@ class TestSimulator(unittest.TestCase):
         self.assertGreaterEqual(len(set(headers)), 3)
 
     def test_the_review_loop_really_ran(self):
-        self.assertIn("section demography complete: 2 approved, "
-                      "0 skipped", self.screen)
-        self.assertIn("approved -> template  (labor 1 of 3; "
-                      "survey 3 of 5)", self.screen)
+        # CHANGED (2026-09-25): the mock's section line and approve
+        # line (section 9.2). The counts are the approved counts of the
+        # section and of the run. The labor source list of the
+        # simulation names 4 variables, so labor has 4 and the run 6.
+        self.assertIn("ok    demography: 2 of 2 approved", self.screen)
+        self.assertIn("approved -> template  (labor 1 of 4; "
+                      "total 3 of 6)", self.screen)
         self.assertIn("re-run after your note: exclude persons "
                       "under 15", self.screen)
         self.assertIn("flag cleared", self.screen)
@@ -157,8 +169,13 @@ class TestRerun(unittest.TestCase):
             _, first = run_simulation(scratch, ["a"])
             result, second = run_simulation(scratch, ["a", "a", "a",
                                                       "a", "a"])
-            self.assertNotIn(" approved; ", second.split("\n")[0])
-            self.assertIn("reviewing section demography (2 cards)",
+            # CHANGED (2026-09-25): the mock's box line and section
+            # frame. A reset scratch starts a fresh review, so the box
+            # says "starting" and not "resuming".
+            self.assertIn("GLD HARMONIZATION - SIM_2026_LFS - starting",
+                          second)
+            self.assertNotIn("SIM_2026_LFS - resuming", second)
+            self.assertIn("-- section 1 of 2: demography, your review",
                           second)
             self.assertEqual(result["review"]["approved"], 5)
 

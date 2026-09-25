@@ -69,8 +69,18 @@ def test_legacy_or_changed_input_approval_never_executes(tmp_path):
     revisions.succeed(paths["cards_dir"], revisions.begin(paths["cards_dir"], "age"), saved)
     frame = ctx.reader.frame("assembled.dta"); frame["raw"] = 9
     pyreadstat.write_dta(frame, str(paths["assembled"]))
+    # CHANGED (2026-09-25, fix4): load raised "differs from the coding
+    # input" here. A card whose input changed after its coding is stale,
+    # and the run codes it again, so it must not stop the coding of the
+    # other variables (finding 1 of the last check). The card still never
+    # executes: load skips it with a note, and its receipt still refuses.
     with pytest.raises(ValueError, match="differs from the coding input"):
-        ec.load(survey)
+        ec.validate_receipt(saved["provenance"]["input_revision"], survey)
+    loaded = ec.load(survey)
+    assert [card["variable"] for card in loaded.upstream_cards] == []
+    assert "age" not in loaded.reader.frame("assembled.dta")
+    assert any("age" in note and "input changed" in note
+               for note in loaded.replay_notes)
 
 
 def test_metadata_or_assembly_changes_invalidate_existing_context(tmp_path):

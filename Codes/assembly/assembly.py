@@ -3666,7 +3666,7 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         reader=None, session=None, survey_root: Path | None = None,
         ui: Any = None,
         proposed_labels: dict[str, dict[str, str]] | None = None,
-        duplicates=None) -> dict[str, Any]:
+        duplicates=None, say=None) -> dict[str, Any]:
     """The whole step for one survey: the keys, the duplicates, the joins,
     the plan, the do-file, Stata.
 
@@ -3720,6 +3720,10 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     returns its runner, or None when the step may not run: it asks the
     step's own consent. Without it the step does not run, and each best
     key keeps its duplicates, FLAGGED.
+
+    ``say(line)`` shows one line of the Stata runs and the keep
+    questions. Without it the line prints with an indent of 3. The
+    pilot's short form of the data preparation gives its own.
     """
     caps = dict(caps or {})
     out_dir = Path(out_dir)
@@ -3951,13 +3955,13 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
             if notes:
                 shown.footnotes(f"Notes ({len(notes)})", notes)
 
-        def say(line: str) -> None:
+        def printed(line: str) -> None:
             print(("   " + line) if line else "")
 
         state = run_in_stata(
             plan, stata, do_path, survey_id=survey_id,
             save_path=save_dir / DATA_NAME, stata_dir=raw_dir,
-            confirm=confirm, ask=ask, say=say, roles=roles,
+            confirm=confirm, ask=ask, say=say or printed, roles=roles,
             show_table=show_table, keys=agent["datasets"])
         _copy_plan(plan, result)
         result["stata"] = {"status": state["status"],

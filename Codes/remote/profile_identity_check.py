@@ -117,7 +117,9 @@ def _paths(survey: Path, dataset: str) -> tuple[Path, list[tuple]]:
                          f"found {len(candidates)} (no version is guessed)")
     harmonized = [p for p in children if p.name.endswith("_A_GLD")]
     base = harmonized[-1] if harmonized else survey
-    output = base / "Work" / "harmonization-readiness" / "varprofile" / "output"
+    # harmonization-prep writes the profile here (2026-09-25: the
+    # readiness folder holds no profile output now).
+    output = base / "Work" / "harmonization-prep" / "varprofile" / "output"
     try:
         _safe(survey, output)
     except FileNotFoundError:

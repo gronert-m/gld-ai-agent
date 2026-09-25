@@ -4,33 +4,31 @@
     python3 Codes/harmonization/harmonize.py <survey folder> --status
 
 The bare command starts the autopilot of pilot.py. The pilot shows
-the plan, asks for one typed yes, and drives the whole chain: each
-step runs as a subprocess whose prompts reach the person. See
-pilot.py for the rules.
+the plan, asks for one typed yes, and drives the whole run: each
+step runs as a child process whose prompts reach the person. See
+pilot.py for the rules. --plain gives the pilot its plain form too.
 
 With --status the command only reads the survey folder and shows the
-chain status: what the folder holds, which chain steps are done,
-which step is next, and the exact command that runs it. The status
-screen starts no billable step. A step whose command makes paid
-model calls is printed with the word "billable", and the owner runs
-it himself.
+status screen of the mock (screen 17). The screen uses the words and
+the counts of the run:
 
-The status screen has two parts:
-
-* The discovery banner. It says what the folder holds, with one D1..
-  handle per finding: the raw datasets, the questionnaires, the
-  technical reports, the prep-2 artifacts, the question indexes, the
-  benchmarks cache, the cards, and the template do-file.
-* The chain status. One line per chain step, in order. Each line says
-  done, pending, or blocked on which step. The first pending step
-  prints its command, ready to paste. The benchmark step is optional:
-  "not fetched" never blocks the chain.
+* What the survey folder holds: the raw datasets, the questionnaires,
+  the technical reports and the template do-file.
+* The run: the run bar with the task percentage (progress.Tasks), the
+  approved count, and the three steps (prepare the data, encode the
+  questionnaires, code the sections). A step that waits for an
+  earlier step folds into one dim line.
+* The next line: the command that goes on, with one sentence that
+  says what it does. The status starts no step.
 
 When cards exist, the status screen offers one key. Enter opens the
-review loop of review.py, which is free and offline. Any other input
-exits after the status.
+review of review.py, which is free and offline. Any other input exits
+after the status.
 
-Discovery is read-only. No model call, no network call and no file
+``chain_status`` and ``next_step`` stay as data for the free
+diagnosis of request_log.py.
+
+The status is read-only. No model call, no network call and no file
 write happens in this module. The screen goes through the theme of
 theme.py on a terminal, and --plain or GLD_PLAIN gives the plain form.
 """
@@ -73,14 +71,19 @@ GLD_SCHEMA = Path("Environment Prepping") / "GLD Schema"
 # changes it to the section he works on.
 FIRST_SECTION = "DEM"
 
-OFFER = "[enter] opens the review loop (free, offline); any other key exits."
-
 # A survey master folder, the same pattern survey_paths keeps.
 _MASTER = re.compile(r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
 
 # The review states the loop treats as still waiting, as review.py
 # defines them, repeated here so discovery stays import-light.
 _PENDING_STATES = {"pending", "pending_review"}
+
+
+def missing_folder_text(survey: Path | str) -> tuple[str, str]:
+    """The two lines that the run and --status print for a survey
+    folder that does not exist (the mock, screen 1)."""
+    return (_durable(f"The survey folder {survey} does not exist."),
+            "Check the path and the quotes. Nothing ran.")
 
 
 def _durable(text: str) -> str:
@@ -367,8 +370,12 @@ def chain_status(found: dict[str, Any],
         billable=True))
 
     cards = found["cards"]
+    # The engine writes "stata_agrees": null into each new card, and
+    # only the Stata check writes true or false. So null and a missing
+    # key both mean that Stata did not check the card yet (the same
+    # rule as progress.Tasks).
     unstamped = [c for c in cards
-                 if "stata_agrees" not in (c.get("numbers") or {})]
+                 if (c.get("numbers") or {}).get("stata_agrees") is None]
     fidelity_section = str(unstamped[0].get("section")) if unstamped \
         else (str(cards[0].get("section")) if cards else FIRST_SECTION)
     steps.append(_step(
@@ -408,20 +415,40 @@ def next_step(steps: list[dict]) -> dict | None:
 
 
 # ---------------------------------------------------------------------------
-# the screen
+# the status screen (the mock, screen 17)
 # ---------------------------------------------------------------------------
 
+# The one key of the status screen. Enter opens the review of every
+# section, free and offline.
+OFFER = "Press Enter to review the cards. Any other key exits."
 
-def _names(paths: list[Path], limit: int = 5) -> str:
-    names = [p.name for p in paths]
-    if len(names) > limit:
-        names = names[:limit] + [f"and {len(names) - limit} more"]
-    return ", ".join(names)
+# The width of the screen, and the columns of the survey folder block:
+# the label, the count, then the names from column 26.
+_COLUMNS = 100
+_VALUE_COLUMN = 26
+
+
+def template_count(path: Path) -> int | None:
+    """The number of cards in the template do-file, from its header
+    line "* cards: N", or None when the header does not say."""
+    try:
+        with Path(path).open(encoding="utf-8") as handle:
+            for _ in range(8):
+                line = handle.readline()
+                if line.startswith("* cards: "):
+                    return int(line.split()[2])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
 
 
 def _benchmark_line(found: dict[str, Any]) -> str:
-    """The D6 value: the fetch state, plus the per-card state when
-    any current card declares benchmark rows."""
+    """The benchmark state of the cards as one line: the fetch state,
+    plus the count of the declared cards that carry their rates.
+
+    The status screen no longer prints this line: its row gives the
+    rates for each source (the mock, screen 17). The line stays for
+    its callers (test_benchmark_pipeline.py holds its words)."""
     if not found["benchmarks_fetched"]:
         return "not fetched (optional)"
     states = found.get("benchmark_states") or {}
@@ -436,88 +463,305 @@ def _benchmark_line(found: dict[str, Any]) -> str:
     return line
 
 
-def render(found: dict[str, Any], steps: list[dict]) -> str:
-    """The whole screen as plain text. The theme adds chrome only."""
-    counts = found["card_counts"]
-    encode_rows = found["encode"]
-    encoded = sum(1 for row in encode_rows if row["encoded"])
-    filed_word = " (filed by doc-review)" if found["filed_by_doc_review"] \
-        else ""
-    banner = [
-        ("raw datasets", (f"{len(found['raw'])}: {_names(found['raw'])}"
-                          if found["raw"] else "none found under "
-                          "Data/Original")),
-        ("questionnaires", (f"{len(found['documents'])}{filed_word}: "
-                            f"{_names(found['documents'])}"
-                            if found["documents"] else "none found")),
-        ("technical reports", (f"{len(found['technical'])}: "
-                               f"{_names(found['technical'])}"
-                               if found["technical"] else "none found")),
-        ("prep-2 artifacts",
-         "classification "
-         + ("present" if found["classification"].is_file() else "absent")
-         + "; assembly plan "
-         + ("present" if found["plan"].is_file() else "absent")),
-        ("question indexes", (f"{encoded} of {len(encode_rows)} encoded"
-                              if encode_rows else "none")),
-        ("benchmarks", _benchmark_line(found)),
-        ("cards", (f"{counts['total']} ({counts['approved']} approved, "
-                   f"{counts['flagged']} flagged, "
-                   f"{counts['pending']} pending)"
-                   if counts["total"] else "none yet")),
-        ("template do-file", found["template_do"].name
-         if found["template_do"].is_file() else "none yet"),
-    ]
-    lines = [f"survey: {found['survey'].name}", "", "discovery"]
-    for position, (label, value) in enumerate(banner, 1):
-        lines.append(f"  D{position}  {label:<18} {value}")
-    if found["cards_problem"]:
-        lines.append("  " + found["cards_problem"])
-    lines += ["", "chain status"]
-    for position, step in enumerate(steps, 1):
-        lines.append(f"  {position}. {step['name']:<24} {step['state']}")
-        if step["name"] == "encode questionnaires":
-            for row in step["sub"]:
-                lines.append(f"       {row}")
-        elif step["detail"] and step["done"] and not step["optional"]:
-            lines.append(f"       {step['detail']}")
-    lines.append("")
-    held = next_step(steps)
-    if held is None:
-        lines.append("the chain is complete.")
-    elif held["command"] is None:
-        lines.append(f"next: {held['name']}. {held['detail']}.")
+def _benchmark_counts(path: Path) -> tuple[tuple[int, int],
+                                           tuple[int, int]] | None:
+    """(WDI found, WDI asked) and (ILOSTAT found, ILOSTAT asked) from
+    the saved benchmark rates, or None when the file cannot be read."""
+    try:
+        cache = benchmarks.read_cache(path) or {}
+    except (OSError, ValueError):
+        return None
+    sources = cache.get("sources") if isinstance(cache, dict) else None
+    if not isinstance(sources, dict):
+        return None
+    held = []
+    for name in ("wdi", "ilostat"):
+        values = (sources.get(name) or {}).get("values") \
+            if isinstance(sources.get(name), dict) else None
+        values = values if isinstance(values, dict) else {}
+        held.append((sum(1 for value in values.values()
+                         if value is not None), len(values)))
+    return held[0], held[1]
+
+
+def _failed_variables(work: Path) -> set[str]:
+    """The variables whose last coding session failed (the failure
+    records of the run). Empty when the records cannot be read."""
+    try:
+        import request_log  # noqa: PLC0415
+
+        return {str(row.get("variable"))
+                for row in request_log.failed_variable_cards(work)}
+    except Exception:  # noqa: BLE001 - a missing record names nothing
+        return set()
+
+
+def _list_names(names: list[str], limit: int = 5) -> str:
+    if len(names) > limit:
+        return ", ".join(names[:limit]) + f" and {len(names) - limit} more"
+    return ", ".join(names)
+
+
+class _Status:
+    """The writer of the status screen: styled on a terminal, plain
+    otherwise. The plain form prints the same words with no color, no
+    box and no glyph."""
+
+    def __init__(self, styled: bool, glyph_set: str) -> None:
+        self.styled = styled
+        self.marks = theme.GLYPH_SETS[glyph_set]
+        self.lines: list[str] = []
+
+    def c(self, color: str, text: str) -> str:
+        return theme.paint(color, text) if self.styled else str(text)
+
+    @property
+    def sep(self) -> str:
+        return (" " + self.c("dim", "·") + " ") if self.styled else ", "
+
+    def glyph(self, kind: str) -> str:
+        return self.marks[kind] + " " if self.styled else ""
+
+    def add(self, text: str = "") -> None:
+        self.lines.extend(str(text).split("\n"))
+
+    def rule(self, title: str) -> None:
+        self.add("")
+        self.add(theme.rule(title) if self.styled
+                 else theme.plain_rule(title))
+
+    def folder_row(self, label: str, count: str, names: list[str],
+                   tail: str = "") -> None:
+        """One row of the survey folder block. The names wrap between
+        two names, never inside one, and a wrapped row starts at the
+        value column."""
+        head = f"  {label:<20}{count:<4}"
+        rows: list[str] = []
+        current = ""
+        for position, name in enumerate(names):
+            piece = name + ("," if position < len(names) - 1 else "")
+            trial = f"{current} {piece}" if current else piece
+            if current and _VALUE_COLUMN + len(trial) > _COLUMNS:
+                rows.append(current)
+                current = piece
+            else:
+                current = trial
+        if current or not rows:
+            rows.append(current)
+        if tail:
+            rows[-1] = (rows[-1] + " " + tail) if rows[-1] else tail
+        self.add(head + rows[0])
+        for row in rows[1:]:
+            self.add(" " * _VALUE_COLUMN + row)
+
+    def step(self, number: int, label: str, value: str) -> None:
+        self.add(f"  {self.c('c', str(number))}  {label:<28}{value}"
+                 .rstrip())
+
+    def sub(self, label: str, value: str) -> None:
+        self.add(f"       {label:<28}{value}")
+
+
+def status_screen(found: dict[str, Any], tasks: Any, survey_argument: str,
+                  *, styled: bool, glyph_set: str) -> str:
+    """The whole status screen (the mock, screen 17): the survey
+    folder block, the run bar with the approved count, the three
+    steps and the next line. It reads files only."""
+    import progress  # noqa: PLC0415
+
+    out = _Status(styled, glyph_set)
+    survey = Path(found["survey"])
+    title = f"GLD HARMONIZATION · {survey.name} · status"
+    out.add(theme.box(title) if styled else theme.plain_box(title))
+
+    # -- what the survey folder holds ------------------------------------
+    out.rule("what the survey folder holds")
+    raw = [path.name for path in found["raw"]]
+    out.folder_row("raw datasets", str(len(raw)), raw or [
+        "none found under " + str(Path("Data", "Original"))])
+    documents = [path.name for path in found["documents"]]
+    filed = out.c("dim", "(filed by doc-review)") \
+        if found["filed_by_doc_review"] and documents else ""
+    out.folder_row("questionnaires", str(len(documents)), documents or [
+        "none found under " + str(Path("Doc", "Questionnaires"))], filed)
+    technical = [path.name for path in found["technical"]]
+    out.folder_row("technical reports", str(len(technical)),
+                   technical or ["none found"])
+    template = Path(found["template_do"])
+    if template.is_file():
+        held = template_count(template)
+        _, of = tasks.approved()
+        tail = (out.c("dim", f"({held} of {progress.count(of, 'variable')})")
+                if held is not None else "")
+        base = tasks.work.parent.parent
+        try:
+            shown = str(template.relative_to(base))
+        except ValueError:
+            shown = str(template)
+        out.folder_row("template", "", [shown], tail)
+
+    # -- the run ---------------------------------------------------------
+    out.rule("the run")
+    out.add("  " + progress.run_line(tasks, plain=not styled))
+    approved, of = tasks.approved()
+    share = (100 * approved) // of if of else 0
+    out.add(f"  approved {approved:,} of {of:,} variables ({share}%)")
+    if tasks.cards_problem:
+        out.add("  " + out.c("r", out.glyph("fail") + "The run cannot read "
+                                  "the saved cards in "
+                                  + str(Path("Work", "harmonization",
+                                             "cards")) + "."))
+        out.add("    " + out.c("dim", tasks.cards_problem))
+    out.add("")
+
+    sections = tasks.sections()
+    docs = tasks.questionnaires()
+    encoded = [q for q in docs if q.encoded]
+    bill = out.c("y", "(billable)")
+    free = out.c("dim", "(free)")
+    out.step(1, "prepare the data",
+             out.c("g", out.glyph("done") + "done") if tasks.prep_done
+             else "to do")
+    if not docs:
+        value = out.c("y", out.glyph("flag") + "none found")
+    elif len(encoded) == len(docs):
+        value = out.c("g", out.glyph("done")
+                      + f"{len(encoded)} of {len(docs)}")
+        if all(q.questions is not None for q in encoded):
+            questions = sum(q.questions or 0 for q in encoded)
+            value += (" " + out.c("dim", "· " + progress.count(
+                questions, "question")) if styled
+                else ", " + progress.count(questions, "question"))
     else:
-        word = " (billable)" if held["billable"] else ""
-        lines.append(f"next{word}: {held['command']}")
-        if held["billable"]:
-            lines.append("      this command makes paid model calls; "
-                         "run it yourself.")
-    return _durable("\n".join(lines))
+        value = f"{len(encoded)} of {len(docs)} {bill}"
+    out.step(2, "encode the questionnaires", value)
 
+    variables = sum(len(sp.targets) for sp in sections)
+    coded = sum(len(sp.coded) for sp in sections)
+    started = any(sp.has_sources or sp.coded or sp.stale_source
+                  for sp in sections)
+    failed_names = _failed_variables(tasks.work)
+    uncoded = [name for sp in sections for name in sp.uncoded]
+    failed = [name for name in uncoded if name in failed_names]
+    rest = [name for name in uncoded if name not in failed_names]
+    if not started:
+        out.step(3, "code the sections",
+                 f"0 of {variables:,} variables coded {bill}")
+    else:
+        out.step(3, "code the sections", "")
+        cache = found["benchmarks_path"]
+        if found["benchmarks_fetched"]:
+            counts = _benchmark_counts(cache)
+            if counts is None:
+                value = out.c("g", out.glyph("done") + "saved")
+            else:
+                (wdi, wdi_of), (ilo, ilo_of) = counts
+                value = out.c("g", out.glyph("done")
+                              + f"WDI {wdi} of {wdi_of}"
+                              + (" · " if styled else ", ")
+                              + f"ILOSTAT {ilo} of {ilo_of}")
+        else:
+            value = "not fetched yet " + free
+        out.sub("benchmark rates", value)
+        found_sources = sum(1 for sp in sections if sp.has_sources)
+        if found_sources == len(sections):
+            value = out.c("g", out.glyph("done") + f"{found_sources} of "
+                          + progress.count(len(sections), "section"))
+        else:
+            value = (f"{found_sources} of "
+                     f"{progress.count(len(sections), 'section')} {bill}")
+        out.sub("source search", value)
+        if not uncoded:
+            value = out.c("g", out.glyph("done")
+                          + f"{coded:,} of {variables:,} coded")
+        else:
+            value = f"{coded:,} of {variables:,} coded"
+            if failed:
+                value += out.sep + out.c("r", out.glyph("fail") + "no card: "
+                                         + _list_names(failed))
+            if rest:
+                value += " " + bill
+        out.sub("code the variables", value)
+        differs = [name for sp in sections for name in sp.differs]
+        unstamped = sum(len(sp.unstamped) for sp in sections)
+        agrees = sum(len(sp.agrees) for sp in sections)
+        if not coded:
+            value = out.c("dim", "no card yet")
+        elif differs:
+            value = out.c("r", out.glyph("fail") + f"Stata differs on "
+                          f"{len(differs)} of {coded} cards: "
+                          + _list_names(differs))
+        elif unstamped:
+            value = (f"{unstamped} of {progress.count(coded, 'card')} "
+                     + ("has" if unstamped == 1 else "have")
+                     + f" no Stata result yet {free}")
+        else:
+            value = out.c("g", out.glyph("done")
+                          + f"Stata agrees on {agrees} of {coded} cards")
+        out.sub("Stata check", value)
+        skipped = [name for sp in sections for name in sp.skipped]
+        waiting = sum(len(sp.waiting) for sp in sections)
+        if not coded:
+            value = out.c("dim", "no card yet")
+        else:
+            value = f"{approved:,} of {of:,} approved"
+            if skipped:
+                value += out.sep + out.c("y", out.glyph("flag")
+                                         + f"{len(skipped)} skipped: "
+                                         + _list_names(skipped))
+            if waiting:
+                value += out.sep + progress.count(waiting, "card") + (
+                    " waits" if waiting == 1 else " wait")
+        out.sub("your review", value)
+        over = [name for sp in sections for name in sp.approved
+                if any(isinstance(flag, dict) and flag.get("kind")
+                       == "benchmark"
+                       for flag in (tasks.cards[name].get("checker") or {})
+                       .get("flags") or [])]
+        if over:
+            out.add(" " * 35 + out.c("y", out.glyph("flag").strip())
+                    + (" " if styled else "")
+                    + f"{len(over)} approved over a benchmark flag")
+    if not tasks.prep_done:
+        out.add("  " + out.c("dim", "Steps 2 and 3 wait for step 1."))
+    elif docs and len(encoded) < len(docs):
+        out.add("  " + out.c("dim", "Step 3 waits for step 2."))
 
-_HANDLE = re.compile(r"^(  )(D\d+|\d+\.)(\s)")
-
-
-def themed_screen(text: str, survey: Path) -> str:
-    """The themed form: the box, the cyan rules and the cyan handles.
-
-    Chrome only. Strip the ANSI codes, the box and the rules, and the
-    plain text comes back line for line.
-    """
-    out = [theme.box("GLD HARMONIZATION · " + survey.name)]
-    for line in text.split("\n"):
-        if line in ("discovery", "chain status"):
-            out.append(theme.rule(line))
-            continue
-        matched = _HANDLE.match(line)
-        if matched:
-            line = (matched.group(1) + theme._CYAN + matched.group(2)
-                    + theme._RESET
-                    + line[len(matched.group(1))
-                           + len(matched.group(2)):])
-        out.append(line)
-    return "\n".join(out)
+    # -- next ------------------------------------------------------------
+    out.add("")
+    command = out.c("b", progress.front_door(survey_argument))
+    unstamped = sum(len(sp.unstamped) for sp in sections)
+    differs = any(sp.differs for sp in sections)
+    if not tasks.work_left() and approved == of and of and not differs:
+        out.add("  " + out.c("g", out.glyph("done")
+                             + "The survey is complete.")
+                + f" All {of:,} variables have an approved card, and Stata "
+                  "agrees on each card.")
+    else:
+        other_billable = (not tasks.prep_done
+                          or any(not q.encoded for q in docs)
+                          or any(not sp.has_sources for sp in sections)
+                          or bool(rest))
+        if other_billable or not tasks.work_left():
+            sentence = "It shows the plan and asks one yes."
+        else:
+            parts: list[str] = []
+            if failed:
+                parts.append(f"codes {_list_names(failed)} (billable)")
+            if unstamped:
+                parts.append("runs the Stata check (free)")
+            skipped = [name for sp in sections for name in sp.skipped]
+            waiting = sum(len(sp.waiting) for sp in sections)
+            if waiting:
+                parts.append("opens the review of the cards that wait")
+            elif len(skipped) == 1:
+                parts.append("opens the skipped card")
+            elif skipped:
+                parts.append("opens the skipped cards")
+            sentence = ("It " + " and ".join(parts) + "." if parts
+                        else "It shows the plan and asks one yes.")
+        out.add(f"  next: {command}  " + out.c("dim", sentence))
+    return _durable("\n".join(out.lines))
 
 
 # ---------------------------------------------------------------------------
@@ -548,32 +792,51 @@ def _pilot_module():
 
 def run(survey_dir: Path | str, *, plain: bool = False,
         stream: Any = None, ask: Callable | None = None,
-        loop_factory: Callable | None = None) -> int:
-    """The whole command: discover, show, offer the review loop.
+        loop_factory: Callable | None = None,
+        gld_schema: Path | str | None = None) -> int:
+    """The status command: show the status screen, then offer the
+    review of the cards.
 
     ``ask`` reads one line (the tests inject a scripted keyboard) and
     ``loop_factory`` builds the review loop (the tests inject one).
-    The return value is the exit code.
+    ``gld_schema`` is the GLD Schema folder that names the variables
+    (the default is GLD_SCHEMA_DIR, or the repository's own). The
+    return value is the exit code.
     """
+    import progress  # noqa: PLC0415
+
     stream = stream if stream is not None else sys.stdout
     survey = Path(survey_dir)
-    if not survey.is_dir():
-        print(_durable(f"the survey folder {survey} does not exist. "
-                       "Check the path; nothing was written."),
-              file=stream)
-        return 1
     themed_on = (not plain and theme.stream_wants(stream)
                  and theme.enable_vt())
+    glyph_set = theme.glyph_set(stream) if themed_on else "plain"
+    if not survey.is_dir():
+        first, second = missing_folder_text(survey)
+        if themed_on:
+            mark = theme.glyphs(glyph_set)["fail"]
+            print("  " + theme.paint("r", f"{mark} {first}"), file=stream)
+            print("    " + second, file=stream)
+        else:
+            print(f"{'FAIL':<6}{first}", file=stream)
+            print("  " + second, file=stream)
+        return 1
     found = discover(survey)
-    steps = chain_status(found, survey_argument=str(survey_dir))
-    text = render(found, steps)
-    print(themed_screen(text, survey) if themed_on else text,
-          file=stream)
+    # The status reads the disk as it is: no questionnaire is skipped
+    # and no saved result is marked stale, because no run is going on.
+    tasks = progress.Tasks(survey, gld_schema, skipped=(),
+                           stale={"sources": {}, "cards": {}})
+    print(status_screen(found, tasks, str(survey_dir), styled=themed_on,
+                        glyph_set=glyph_set), file=stream)
     if not found["cards"]:
         return 0
-    print(OFFER, file=stream)
+    print("", file=stream)
+    print("  " + (theme.paint("b", OFFER) if themed_on else OFFER),
+          file=stream)
+    prompt = ("harmonization " + theme.glyphs(glyph_set)["live"] + " "
+              if themed_on else "harmonization > ")
     try:
-        answer = str((ask or input)("harmonization > ") or "")
+        answer = str((ask or input)(theme.paint("b", prompt) if themed_on
+                                    else prompt) or "")
     except EOFError:
         return 0
     if answer.strip():
@@ -592,10 +855,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("survey_dir", type=Path,
                         help="the survey folder the run works on")
     parser.add_argument("--status", action="store_true",
-                        help="show the read-only chain status and "
-                             "exit; nothing runs")
+                        help="show the status of the survey and exit; "
+                             "nothing runs")
     parser.add_argument("--plain", action="store_true",
-                        help="show the unthemed, uncolored screen")
+                        help="show the plain screen: no color, no box "
+                             "glyphs and no live lines")
     parser.add_argument("--gld-schema", type=Path,
                         default=ROOT / GLD_SCHEMA,
                         help="the GLD Schema folder with the VAR "
@@ -612,11 +876,13 @@ def main(argv: list[str] | None = None) -> None:
                              "step")
     args = parser.parse_args(argv)
     if args.status:
-        sys.exit(run(args.survey_dir, plain=args.plain))
+        sys.exit(run(args.survey_dir, plain=args.plain,
+                     gld_schema=args.gld_schema))
     sys.exit(_pilot_module().run(args.survey_dir,
                                  gld_schema=args.gld_schema,
                                  headless=args.headless,
-                                 consent_recorded=args.consent_recorded))
+                                 consent_recorded=args.consent_recorded,
+                                 plain=args.plain))
 
 
 if __name__ == "__main__":

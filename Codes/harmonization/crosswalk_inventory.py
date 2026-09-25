@@ -137,24 +137,27 @@ def run(survey_dir: Path | str, classification_path=None, plan_path=None,
                        ("assembly plan", plan_path)):
         if not path.is_file():
             return {"status": "no_input", "sentence": (
-                f"the {what} {_durable(str(path))} does not exist. Run "
-                "harmonization-prep first; nothing was written.")}
+                f"The {what} does not exist: {_durable(str(path))}. Run "
+                "harmonization-prep first. Nothing was written.")}
     try:
         classification = json.loads(
             classification_path.read_text(encoding="utf-8"))
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except ValueError as exc:
         return {"status": "bad_input", "sentence": (
-            f"a prep report is not readable JSON: {exc}. Nothing was "
-            "written.")}
+            f"A report of the data preparation cannot be read: {exc}. "
+            "Nothing was written.")}
     inventory = build_inventory(classification, plan)
     out = write_inventory(inventory, Path(out_path) if out_path
                           else defaults["out"])
     count = len(inventory["crosswalks"])
     return {"status": "written", "inventory": inventory, "path": out,
+            "count": count,
             "sentence": _durable(
-                f"{inventory.get('survey')}: {count} crosswalk or lookup "
-                f"dataset(s), {out}")}
+                f"The list of crosswalk files of {inventory.get('survey')} "
+                f"is ready: {count} crosswalk or lookup "
+                f"dataset{'' if count == 1 else 's'}. The file is here: "
+                f"{out}")}
 
 
 def main() -> None:
@@ -166,9 +169,23 @@ def main() -> None:
     args = parser.parse_args()
     result = run(args.survey_dir, classification_path=args.classification,
                  plan_path=args.plan, out_path=args.out)
-    print(result["sentence"])
-    if result["status"] != "written":
-        sys.exit(1)
+    _on_path("harmonization")
+    import child_screen  # noqa: PLC0415
+
+    # The pilot runs this step with its output captured and prints its
+    # own line, and it shows the last line of a failure. So the lines
+    # carry no clock time, and a failure ends with its sentence.
+    screen = child_screen.Screen(stamp=False)
+    if result["status"] == "written":
+        count = result["count"]
+        screen.mark("done", f"crosswalk files: {count} crosswalk or lookup "
+                            f"dataset{'' if count == 1 else 's'}")
+        screen.dim("The file is here: " + child_screen.display_path(
+            _durable(str(result["path"]))))
+        return
+    screen.mark("fail", "crosswalk files: nothing was written", whole=True)
+    screen.line(result["sentence"])
+    sys.exit(1)
 
 
 if __name__ == "__main__":

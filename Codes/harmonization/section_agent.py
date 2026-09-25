@@ -29,6 +29,10 @@ import tempfile
 import time
 from typing import Any, Callable, Iterable
 
+# The time when this process began to load, before the heavy imports.
+# The clock of the source search's result line starts here, so the
+# time covers the whole child and not only its model session.
+CHILD_STARTED = time.monotonic()
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -685,6 +689,11 @@ class CandidateSession:
         # Accepted submissions. A turn may hold several, one part
         # after another, so no per-turn flag is kept.
         self.submissions = 0
+        # Every answer the model submitted, refused ones included, and
+        # the screen's hook for a refused answer: on_refused(sentence).
+        # The sentence holds counts only, never the model's text.
+        self.answers = 0
+        self.on_refused: Callable[[str], None] | None = None
         self.repeats = repeat_guard.RepeatGuard({"submit_candidate_batch"})
         self.watch = request_log.TurnWatch(
             silent_reason="the section agent stopped calling tools",
@@ -767,18 +776,24 @@ class CandidateSession:
         batch = [target["variable"] for target in self.current_targets()]
         if not batch:
             return "every target is already accepted; stop this turn"
+        self.answers += 1
         entries = answer.get("entries") if isinstance(answer, dict) else None
         if isinstance(entries, dict):
             unknown = sorted(set(entries) - set(batch))
             repeated = sorted(set(entries) & set(self.entries))
             if unknown:
+                self._refused(f"{len(unknown)} of its names are not "
+                              "variables of this section")
                 return ("candidate batch refused: these keys are not "
                         f"targets of this section: {unknown}")
             if repeated:
+                self._refused(f"it repeats {len(repeated)} variables that "
+                              "the run accepted before")
                 return ("candidate batch refused: these targets are "
                         f"already accepted: {repeated}; submit only the "
                         "remaining targets")
             if not entries:
+                self._refused("it holds no entry")
                 return ("candidate batch refused: the submission has no "
                         "entries; submit at least one remaining target")
             names = [name for name in batch if name in entries]
@@ -790,6 +805,9 @@ class CandidateSession:
                 inventory=self.inventory, question_index=self.question_index,
                 context=self.context, legend=self.legend)
         except ValueError as exc:
+            self._refused("an entry did not pass the checks"
+                          if isinstance(entries, dict) else
+                          "its entries are not in the right form")
             return "candidate batch refused: " + str(exc)
         self.entries.update(canonical["entries"])
         self.submissions += 1
@@ -802,6 +820,17 @@ class CandidateSession:
             "instruction": ("stop this turn" if not remaining else
                             "submit the remaining targets; you may submit "
                             "them in parts")})
+
+    def _refused(self, why: str) -> None:
+        """Tell the screen that the run refused one answer. The words
+        hold counts only."""
+        if self.on_refused is None:
+            return
+        try:
+            self.on_refused(f"The run refused answer {self.answers}: {why}. "
+                            "The model tries again.")
+        except Exception:  # noqa: BLE001 - a screen never stops a session
+            pass
 
     def read_page(self, page: Any):
         self.page_pulls += 1
@@ -1988,7 +2017,7 @@ def _assert_candidate_inputs_current(survey: Path, section: str,
         survey, section, Path(prepared["gld_schema"]),
         workbook=(Path(prepared["snapshot"]["path"])
                   if prepared["snapshot"].get("path") else None))
-    if again["receipt"] != prepared["receipt"]:
+    if not _section_state().same_receipt(again["receipt"], prepared["receipt"]):
         raise ValueError("a section candidate input changed during the model session")
 
 
@@ -2180,30 +2209,59 @@ def validate_generated_candidates(survey: Path | str,
 
 
 def _confirm(title: str, lines: list[str], run_flag: bool | None,
-             ask: Callable | None = None) -> bool:
+             ask: Callable | None = None, *,
+             output: str | None = None) -> bool:
+    """The yellow box of a billable step (the mock, section 18), and
+    the typed yes.
+
+    Inside the pilot (progress.quiet()) the pilot asked the one yes of
+    the run, so --run prints nothing here. By hand, --run shows the
+    box and says that the flag is the yes. ``output`` is the dim line
+    under the box; a path never goes inside the box. Enter, the end of
+    input and every answer except a yes make no call.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
     if run_flag is False:
         return False
+    screen = child_screen.Screen()
     if run_flag is True:
-        for line in lines:
-            print("   " + line)
-        print("   --run was given, and that is the consent.")
+        if not progress.quiet():
+            screen.box(title, lines)
+            if output:
+                screen.dim(output)
+            screen.dim("You gave --run, so the step runs without a "
+                       "question.")
         return True
-    import ui
-    ui.confirm_panel(title, lines)
-    try:
-        answer = (ask or ui.ask)("  Type yes to continue: ")
-    except EOFError:
-        answer = ""
-    return ui.is_yes(answer)
+    screen.box(title, lines)
+    if output:
+        screen.dim(output)
+    answer = screen.ask("Type yes to run it (Enter skips): ", ask)
+    return child_screen.is_yes(answer)
 
 
 def _retire_preflight_failure(survey: Path, section: str, kind: str,
                               reason: str) -> None:
-    """Make a requested failed rerun authoritative before returning."""
+    """Record a requested rerun that failed in its preflight.
+
+    A succeeded current result stays current: the preflight started no
+    new search, so the saved result is still the last good one (fix4,
+    2026-09-25). A label workbook that is open in Excel must not cost
+    the saved source list. The failed attempt goes into the history
+    only. With no succeeded current result, and for the audit, the
+    failure becomes the current record, as before.
+    """
     state = _section_state()
     receipt = state.build_receipt(
         survey, section, kind,
         {"preflight_failure": {"reason": str(reason)}})
+    current = state.current_status(survey, section, kind)
+    if (kind == "candidates" and current is not None
+            and current.get("status") == "succeeded"):
+        state.record_failed_attempt(survey, section, kind, receipt,
+                                    str(reason))
+        return
     attempt = state.begin(survey, section, kind, receipt)
     state.fail(survey, section, kind, attempt, str(reason))
 
@@ -2262,43 +2320,136 @@ def _polite_preflight_reason(survey: Path, kind: str,
         f"the {kind} preflight failed: {exc}. Nothing was written.")
 
 
+def _count(n: int, noun: str) -> str:
+    return f"{n:,} {noun if n == 1 else noun + 's'}"
+
+
+def candidate_consent_lines(section_name: str, targets: int, inventory: int,
+                            questions: int) -> list[str]:
+    """The three lines of the billable box of the source search (the
+    mock, section 18)."""
+    return [
+        f"The model matches {_count(targets, 'GLD variable')} to "
+        f"{_count(inventory, 'survey variable')}.",
+        f"It reads names, labels, counts, {_count(questions, 'question')} "
+        "and some pages.",
+        "It has no time limit. It ends when the model submits or fails.",
+    ]
+
+
 def run_candidates_step(survey_dir: Path | str, section: str, *,
                         gld_schema: Path | str,
                         workbook: Path | str | None = None,
                         run_flag: bool | None = None,
                         runner: Any | None = None,
-                        ask: Callable | None = None) -> dict[str, Any]:
+                        ask: Callable | None = None,
+                        started: float | None = None) -> dict[str, Any]:
+    """The source search of one section: one model session over the
+    whole inventory.
+
+    The screen follows the mock. Inside the pilot the step prints no
+    box and no start line; it draws its live lines (the run line and
+    "reading a questionnaire page · call 3 · 2:14") and one yellow
+    line for each answer that the run refused. The result line prints
+    in ``candidate_result_lines``. The result carries the time, the
+    model calls and the tokens of the session (a missing number is
+    None).
+
+    Inside the pilot the live lines start before the step reads its
+    inputs ("loading the survey data · 0:03"), so the screen shows the
+    step from its start. ``started`` is the start of the clock: the
+    command line gives the time when the process began, so the time
+    covers the whole child. After a typed yes the clock starts at the
+    yes, because the time that a person takes to answer is not work.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
     survey = Path(survey_dir)
     section = _section_name(section)
+    name = child_screen.section_words(section)
+    screen = child_screen.Screen()
+    held: dict[str, Any] = {"session": None}
+
+    def task(live) -> list[str]:
+        parts = [live.action]
+        session = held["session"]
+        if session is not None:
+            accepted, total = len(session.entries), len(session.targets)
+            if 0 < accepted < total:
+                parts.append(f"{accepted} of {total} variables accepted")
+        if not live.setup:
+            parts.append(f"call {max(live.calls, 1)}")
+        parts.append(live.clock())
+        return parts
+
+    # Inside the pilot the step asks nothing, so its live lines start
+    # now. By hand they start after the box and the yes.
+    early = run_flag is True and progress.quiet()
+    live = child_screen.Live(screen, task, survey=survey,
+                             started=started if run_flag is True else None,
+                             action=child_screen.SETUP)
+
+    def cost(result: dict[str, Any] | None = None) -> dict[str, Any]:
+        requests = (result or {}).get("requests")
+        calls = requests if requests else (live.calls or None)
+        return {"seconds": live.elapsed(), "calls": calls,
+                "tokens": live.tokens, "section_name": name}
+
+    if early:
+        live.start()
+    try:
+        return _candidates_body(
+            survey, section, name, screen, live, held, cost,
+            gld_schema=gld_schema, workbook=workbook, run_flag=run_flag,
+            runner=runner, ask=ask, early=early)
+    finally:
+        live.finish()
+
+
+def _candidates_body(survey: Path, section: str, name: str, screen: Any,
+                     live: Any, held: dict[str, Any], cost: Callable, *,
+                     gld_schema: Path | str, workbook: Path | str | None,
+                     run_flag: bool | None, runner: Any | None,
+                     ask: Callable | None, early: bool) -> dict[str, Any]:
+    """The source search after the live lines exist (see
+    ``run_candidates_step``)."""
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
     try:
         prepared = _candidate_inputs(
             survey, section, Path(gld_schema),
             workbook=Path(workbook) if workbook else None)
     except Exception as exc:
         reason = _polite_preflight_reason(survey, "candidates", exc)
+        # The plain lines for the screen: the problem and the action. A
+        # blocked label workbook carries its own lines (the file name and
+        # what to do). Inside the pilot, the pilot prints them in its
+        # stop block (GLD_STOP_FILE).
+        lines = child_screen.reason_lines(
+            reason, error=exc, section_name=name,
+            candidates=_section_state().candidate_path(survey, section))
         try:
             _retire_preflight_failure(survey, section, "candidates", reason)
         except Exception as state_exc:
             reason += ("; the failed attempt could not be recorded: "
                        f"{type(state_exc).__name__}: {state_exc}")
-        return {"status": "failed", "reason": reason, "sentence": reason}
-    lines = [
-        f"Survey: {survey.name}; section: {section}.",
-        f"The model receives all {len(prepared['inventory'])} source variables, "
-        f"all {len(prepared['index'].get('entries') or [])} question entries, "
-        f"and {len(prepared['targets'])} GLD target definitions, in one packet.",
-        "The session has no request, turn or time budget. It runs until "
-        "the model submits or fails.",
-        "This deployment is sandboxed: the model may read raw data rows, "
-        "and persisted outputs carry no raw values.",
-        "This step's tools send metadata, counts, question text and "
-        "requested questionnaire PDF pages.",
-        "The calls are BILLABLE.",
-    ]
-    if not _confirm("billable model calls: section candidates", lines,
+        recorded = progress.record_stop(lines)
+        return {"status": "failed", "reason": reason, "sentence": reason,
+                "preflight": True, "section_name": name, "lines": lines,
+                "stop_recorded": recorded,
+                **(cost() if early else {})}
+    lines = candidate_consent_lines(
+        name, len(prepared["targets"]), len(prepared["inventory"]),
+        len(prepared["index"].get("entries") or []))
+    if not _confirm(f"find the sources of section {name}", lines,
                     run_flag, ask):
-        return {"status": "declined", "sentence":
-                "not confirmed. No model call was made."}
+        return {"status": "declined", "section_name": name, "sentence":
+                "You said no. The step made no model call."}
+    if not progress.quiet():
+        screen.running(f"Now running the source search for {name} "
+                       f"({_count(len(prepared['targets']), 'variable')})...")
     state = _section_state()
     attempt = state.begin(survey, section, "candidates", prepared["receipt"])
     session = CandidateSession(
@@ -2306,20 +2457,31 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
         inventory=prepared["inventory"], question_index=prepared["index"],
         survey_context=prepared["survey_context"], context=prepared["context"],
         approved_crosswalks=prepared["approved_crosswalks"])
+    held["session"] = session
     session.watch.log = request_log.RequestLog(
         survey, step="candidates", section=section,
         attempt_id=attempt["attempt_id"])
+    child_screen.follow(session.watch, live)
+    session.on_refused = lambda text: screen.mark("flag", text)
+
     try:
         if runner is None:
             runner = build_runner(CANDIDATE_PROMPT_PATH.read_text(encoding="utf-8"),
                                   CANDIDATE_TOOLS, session.dispatch)
+        if not early:
+            live.start()
+        live.model_starts()
+        # The live lines stay until the step returns, so they also
+        # cover the check and the save of the answer and the refresh
+        # of the check of weight and lstatus.
         result = run_candidate_agent(session, runner)
         if result["status"] != "succeeded":
             state.fail(survey, section, "candidates", attempt,
                        result.get("reason") or "candidate session failed",
                        {"spend": result.get("spend"),
                         "last_requests": result.get("last_requests") or []})
-            return {**result, "sentence": result.get("reason")}
+            return {**result, **cost(result),
+                    "sentence": result.get("reason")}
         _assert_candidate_inputs_current(survey, section, prepared)
         answer = {"section": section,
                   "entries": result["candidates"]["entries"]}
@@ -2346,10 +2508,12 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
                     "path": str(path), "candidates": artifact,
                     "requests": result.get("requests"),
                     "spend": result.get("spend"), "reason": reason,
+                    "gate_error": str(exc), **cost(result),
                     "sentence": reason}
         return {"status": "succeeded", "path": str(path),
                 "candidates": artifact, "critical_gate": gate,
                 "requests": result.get("requests"), "spend": result.get("spend"),
+                **cost(result),
                 "sentence": f"section candidates saved at {path}."}
     except Exception as exc:
         reason = f"candidate run failed: {type(exc).__name__}: {exc}"
@@ -2358,7 +2522,103 @@ def run_candidates_step(survey_dir: Path | str, section: str, *,
                 and current.get("status") == "running":
             state.fail(survey, section, "candidates", attempt, reason,
                        {"last_requests": session.watch.last_requests()})
-        return {"status": "failed", "reason": reason, "sentence": reason}
+        return {"status": "failed", "reason": reason, **cost(),
+                "sentence": reason}
+
+
+def _source_counts(entries: dict[str, Any]) -> dict[str, int]:
+    total = len(entries)
+    missing = sum(1 for entry in entries.values()
+                  if isinstance(entry, dict) and entry.get("not_found"))
+    unsure = sum(1 for entry in entries.values()
+                 if isinstance(entry, dict) and entry.get("sure") is False)
+    return {"total": total, "in_data": total - missing,
+            "not_in_data": missing, "unsure": unsure}
+
+
+def candidate_result_lines(result: dict[str, Any], screen: Any, *,
+                           quiet: bool | None = None) -> None:
+    """The result of the source search in the words of the mock.
+
+    "✓ survey sources: 8 of 23 in the data · 15 not in the data · 5
+    unsure · 3:02 · 9 model calls · 12,345 tokens". A search that
+    stopped prints a red line. Inside the pilot the stop block of the
+    pilot names a reason that the request log records, so the step
+    prints the reason only when the pilot cannot name it.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    if quiet is None:
+        quiet = progress.quiet()
+    status = result.get("status")
+    name = str(result.get("section_name") or "the section")
+    detail = child_screen.cost_parts(result.get("seconds"),
+                                     result.get("calls"),
+                                     result.get("tokens"))
+    if status in ("succeeded", "candidates_succeeded_gate_failed"):
+        counts = _source_counts((result.get("candidates") or {})
+                                .get("entries") or {})
+        unsure = f"{counts['unsure']} unsure"
+        if counts["unsure"]:
+            unsure = screen.c("y", unsure)
+        screen.mark("done", screen.join(
+            f"{name} sources: {counts['in_data']} of {counts['total']} in "
+            "the data", f"{counts['not_in_data']} not in the data", unsure),
+            detail=detail)
+        if status == "candidates_succeeded_gate_failed":
+            # The source list is saved. Only the check of weight and
+            # lstatus after it could not run. Inside the pilot, the pilot
+            # runs that check after the last source search. The recorded
+            # error stays off the screen.
+            if quiet:
+                # The pilot prints one line for all searches (fix4).
+                pass
+            else:
+                screen.mark("flag", "The run saved the source list, but it "
+                                    "could not check weight and lstatus.",
+                            whole=True)
+                child_screen.print_lines(
+                    screen, child_screen.gate_lines(result.get("gate_error")), 4)
+                screen.line("The next run of harmonization checks them "
+                            "again.", 4)
+        elif not quiet:
+            screen.dim("The source list is here: "
+                       + child_screen.display_path(
+                           _durable_text(str(result.get("path")))))
+        return
+    if status == "declined":
+        screen.dim(str(result.get("sentence")))
+        return
+    reason = str(result.get("reason") or "")
+    screen.mark("fail", f"{name} sources: the search stopped",
+                detail=detail or None)
+    if result.get("preflight"):
+        # The step stopped before any model call. Inside the pilot the
+        # step wrote its lines to the stop file, and the pilot prints
+        # them in its stop block. Otherwise the step prints them here.
+        if quiet and result.get("stop_recorded"):
+            return
+        lines = result.get("lines") or child_screen.reason_lines(reason)
+        child_screen.print_lines(screen, lines, 4)
+        return
+    known_to_pilot = progress.reason_sentence(
+        request_log.value_free_reason(reason)) is not None
+    specific = child_screen.input_sentence(reason)
+    if quiet and known_to_pilot:
+        # The pilot names the general reason ("The source search stopped
+        # with an error."). A reason with a sentence of its own, such
+        # as a machine with no model connection, prints here too.
+        if specific:
+            child_screen.print_lines(screen, [specific], 4)
+        return
+    sentence = child_screen.session_sentence(reason)
+    child_screen.print_lines(
+        screen, [sentence or (reason[:1].upper() + reason[1:])], 4)
+    head, _, rest = reason.partition(": ")
+    if head == "candidate run failed" and rest:
+        screen.dim("The error: " + (rest.partition(": ")[2] or rest), 4)
+    screen.line(f"The search saved nothing for {name}.", 4)
 
 
 def _audit_frame(context: Any, cards: list[dict]):
@@ -2464,7 +2724,7 @@ def validate_generated_audit(survey: Path | str, section: str, *,
     now = deepcopy(prepared["receipt"].get("inputs") or {})
     before.pop("cards", None)
     now.pop("cards", None)
-    if before != now:
+    if not state.same_inputs(before, now):
         raise ValueError("the current audit is stale because a non-card input changed")
     current_hashes = {
         card["variable"]: revisions.fingerprint(card)
@@ -2491,21 +2751,18 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
             reason += ("; the failed attempt could not be recorded: "
                        f"{type(state_exc).__name__}: {state_exc}")
         return {"status": "failed", "reason": reason, "sentence": reason}
-    lines = [f"Survey: {survey.name}; section: {section}.",
-             f"The checker reads {len(prepared['cards'])} finished cards "
-             "in one packet.",
-             "The session has no request, turn or time budget. It runs "
-             "until the model submits or fails.",
-             "This deployment is sandboxed: the model may read raw data "
-             "rows, and persisted outputs carry no raw values.",
-             "The count tools send aggregates, and read_question, "
-             "read_page and read_manual also send questionnaire text, "
-             "questionnaire PDF pages and GLD manual text.",
-             "The calls are BILLABLE."]
-    if not _confirm("billable model calls: section audit", lines,
+    import child_screen  # noqa: PLC0415
+
+    name = child_screen.section_words(section)
+    lines = [f"The model checks the {_count(len(prepared['cards']), 'card')}"
+             f" of {name} in one session.",
+             "It reads the cards, counts, question text, pages and the GLD "
+             "pages.",
+             "It has no time limit. It ends when the model submits or fails."]
+    if not _confirm(f"check the cards of section {name}", lines,
                     run_flag, ask):
         return {"status": "declined", "sentence":
-                "not confirmed. No model call was made."}
+                "You said no. The step made no model call."}
     state = _section_state()
     attempt = state.begin(survey, section, "audit", prepared["receipt"])
     session = AuditSession(
@@ -2530,7 +2787,7 @@ def run_audit_step(survey_dir: Path | str, section: str, *,
             return {**result, "sentence": result.get("reason")}
         # Rebuild every immutable preflight input before any card is stamped.
         again = _audit_inputs(survey, section, Path(gld_schema))
-        if again["receipt"] != prepared["receipt"]:
+        if not _section_state().same_receipt(again["receipt"], prepared["receipt"]):
             raise ValueError("an audit input changed during the model session")
         audit = deepcopy(result["audit"])
         audit["input_revision"] = {
@@ -2674,15 +2931,14 @@ def draft_gate_email(survey: Path, variable: str, *,
     and returns None. A failed session raises ValueError.
     """
     lines = [
-        f"Survey: {survey.name}; variable: {variable}.",
-        "The draft is one BILLABLE model call.",
-        "The model receives the survey identity, the missing variable "
-        "and the GLD definition text; no data row is needed.",
-        "The draft is saved under Work/harmonization/emails for "
-        "editing. Nothing is sent.",
+        "The model drafts one email from the survey facts.",
+        "The run saves the draft for you to edit. It sends nothing.",
+        "It makes 1 model call.",
     ]
-    if not _confirm("billable model call: provider email draft", lines,
-                    run_flag, ask):
+    if not _confirm(f"draft the email to the NSO about {variable}", lines,
+                    run_flag, ask,
+                    output="Output: " + os.path.join(
+                        "Work", "harmonization", "emails", "")):
         return None
     session = EmailDraftSession(_email_facts(survey, variable, entry,
                                              gld_schema))
@@ -2770,20 +3026,56 @@ def resolve_gate_step(survey_dir: Path | str, *, variable: str, action: str,
             "critical_gate": refreshed}
 
 
+def _evidence_line(finding: dict[str, Any]) -> str:
+    """The search evidence of one missing critical variable, in plain
+    sentences: the reason, the rejected sources and the notes of the
+    search."""
+    parts: list[str] = []
+    reason = str(finding.get("reason") or "").strip()
+    if reason:
+        parts.append(reason if reason.endswith(".") else reason + ".")
+    rejected = [f"{row.get('dataset')} {row.get('variable')} "
+                f"({str(row.get('why') or '').strip().rstrip('.')})"
+                for row in finding.get("rejected") or []
+                if isinstance(row, dict)]
+    if rejected:
+        parts.append("Rejected: " + "; ".join(rejected) + ".")
+    flags = [str(flag).strip().rstrip(".") for flag in
+             finding.get("flags") or [] if str(flag).strip()]
+    if flags:
+        parts.append("The search noted: " + "; ".join(flags) + ".")
+    return "Search evidence: " + " ".join(parts) if parts else \
+        "Search evidence: the search saved no reason."
+
+
 def run_critical_step(survey_dir: Path | str, *, gld_schema: Path | str,
-                      actor: str | None = None, ask=input, say=print
-                      ) -> dict[str, Any]:
+                      actor: str | None = None, ask=input,
+                      say: Callable | None = None) -> dict[str, Any]:
     """Resolve gate exceptions interactively, with no default.
 
     The confirmation and the waiver make no model call. The email
     draft is one BILLABLE model call behind its own consent inside
     resolve_gate_step; a declined consent drafts nothing.
+
+    The screen follows the mock (screen 7): a red flag line for each
+    missing variable, its search evidence, and the typed questions.
+    ``say`` collects the plain lines (a test); the default prints them.
+    Inside the pilot the pilot prints the line of the decision after
+    the step, so the step prints it only by hand.
     """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    screen = child_screen.Screen(say=say)
+    quiet = progress.quiet()
     survey = Path(survey_dir)
     found = refresh_critical_gate(survey, gld_schema)
     if found["status"] == "unassessed":
-        return {**found, "sentence": "Run section candidates for " +
-                ", ".join(found["remaining"]) + " before the critical gate."}
+        sections = [child_screen.CRITICAL_SECTIONS.get(name, name)
+                    for name in found["remaining"]]
+        return {**found, "sentence": (
+            "The check of weight and lstatus needs the source search of "
+            f"{child_screen.and_words(sections)} first.")}
     if found["status"] == "clear":
         return {**found, "status": "succeeded", "sentence": ""}
     gate = found["gate"]
@@ -2792,73 +3084,95 @@ def run_critical_step(survey_dir: Path | str, *, gld_schema: Path | str,
                                          gate.get("decisions") or [])]
     for finding in pending:
         variable = finding["variable"]
-        say(f"RED: {finding['sentence']}")
-        evidence = [str(finding.get("reason") or "").strip()]
-        evidence.extend(
-            f"rejected {row.get('dataset')}/{row.get('variable')}: {row.get('why')}"
-            for row in finding.get("rejected") or [])
-        evidence.extend(f"candidate flag: {flag}"
-                        for flag in finding.get("flags") or [])
-        say("Search evidence: " + "; ".join(part for part in evidence if part))
-        try:
-            confirmed = str(ask(
-                f"Confirm that {variable} is truly missing (type yes or no): ")
-                            or "").strip().casefold()
-        except EOFError:
-            confirmed = ""
+        section = child_screen.CRITICAL_SECTIONS.get(variable, "its section")
+        screen.blank()
+        screen.mark("flag", f"The variable {variable} is not available in "
+                            "the data.", whole=True, color="r")
+        screen.line(_evidence_line(finding), 4)
+        confirmed = (screen.ask(f"Confirm that {variable} is truly missing "
+                                "(type yes or no): ", ask) or "") \
+            .strip().casefold()
         if confirmed == "no":
             return {"status": "needs_candidate_rerun", "variable": variable,
-                    "sentence": f"{variable} may have been overlooked; rerun section candidates."}
+                    "sentence": (f"You said that the data may hold "
+                                 f"{variable}. Run the source search of "
+                                 f"{section} again. The check waits for "
+                                 "it.")}
         if confirmed != "yes":
             return {"status": "needs_confirmation", "variable": variable,
-                    "sentence": f"{variable} remains unresolved; no default was applied."}
+                    "sentence": (f"{variable} has no decision yet. The check "
+                                 "applied no default.")}
         named_actor = str(actor or "").strip()
         if not named_actor:
-            try:
-                named_actor = str(ask("Type your name for the gate record: ")
-                                  or "").strip()
-            except EOFError:
-                named_actor = ""
+            named_actor = (screen.ask("Type your name for the gate record: ",
+                                      ask) or "").strip()
         if not named_actor:
             return {"status": "needs_confirmation", "variable": variable,
-                    "sentence": "The gate decision needs the person's name."}
+                    "sentence": ("The decision needs your name. The check "
+                                 "applied no default.")}
         resolve_gate_step(survey, variable=variable, action="confirm_missing",
                           actor=named_actor, gld_schema=gld_schema)
-        try:
-            action = str(ask(
-                "Type d to save an editable provider-email draft, or w to waive: ")
-                         or "").strip().casefold()
-        except EOFError:
-            action = ""
+        action = (screen.ask("Type d to draft an email to the NSO, or w to "
+                             "waive: ", ask) or "").strip().casefold()
         if action == "d":
             resolved = resolve_gate_step(
                 survey, variable=variable, action="draft_email",
                 actor=named_actor, gld_schema=gld_schema, ask=ask)
             if resolved.get("action") == "declined":
                 return {"status": "needs_confirmation", "variable": variable,
-                        "sentence": "The draft consent was declined; "
-                                    f"{variable} has no resolution yet. "
-                                    "A waiver still resolves it."}
+                        "sentence": (f"You said no to the email draft. "
+                                     f"{variable} has no decision yet. A "
+                                     "waiver also resolves it.")}
+            if resolved.get("email_path"):
+                screen.dim("The draft is here: " + child_screen.display_path(
+                    _durable_text(str(resolved["email_path"]))), 4)
+            if not quiet:
+                screen.mark("flag", f"{variable} has no source in the data. "
+                                    "The run saved an email draft for the "
+                                    "NSO.", whole=True)
         elif action == "w":
-            try:
-                reason = str(ask("Type the waiver reason: ") or "").strip()
-            except EOFError:
-                reason = ""
+            reason = (screen.ask("Type the waiver reason: ", ask)
+                      or "").strip()
             if not reason:
                 return {"status": "needs_confirmation", "variable": variable,
-                        "sentence": "A waiver needs a typed reason."}
+                        "sentence": ("A waiver needs a typed reason. The "
+                                     "check applied no default.")}
             resolve_gate_step(survey, variable=variable, action="waive",
                               actor=named_actor, note=reason,
                               gld_schema=gld_schema)
+            if not quiet:
+                text = f"You waived {variable}."
+                if variable == "weight":
+                    text += ' Every card that shows a rate says "unweighted".'
+                screen.mark("flag", text, whole=True)
         else:
             return {"status": "needs_confirmation", "variable": variable,
-                    "sentence": f"{variable} is confirmed missing but has no resolution."}
+                    "sentence": (f"{variable} is confirmed missing, but it "
+                                 "has no decision yet. Type d or w next "
+                                 "time.")}
         found = refresh_critical_gate(survey, gld_schema)
         gate = found["gate"]
     return {**found, "status": "succeeded" if found["status"] in
             {"clear", "resolved"} else found["status"],
-            "sentence": ("The critical variables gate is resolved."
+            "sentence": ("The check of weight and lstatus is resolved."
                          if found["status"] == "resolved" else "")}
+
+
+def critical_result_lines(result: dict[str, Any], screen: Any, *,
+                          quiet: bool | None = None) -> None:
+    """The last line of the check of weight and lstatus. Inside the
+    pilot the pilot prints the line of a clear or resolved check."""
+    import progress  # noqa: PLC0415
+
+    if quiet is None:
+        quiet = progress.quiet()
+    sentence = str(result.get("sentence") or "")
+    if result.get("status") == "succeeded":
+        if sentence and not quiet:
+            screen.mark("done", sentence)
+        return
+    if sentence:
+        screen.mark("flag", sentence, whole=True)
 
 
 def main() -> None:
@@ -2882,7 +3196,8 @@ def main() -> None:
     if args.command == "candidates":
         result = run_candidates_step(
             args.survey_dir, args.section, gld_schema=args.gld_schema,
-            workbook=args.workbook, run_flag=args.run)
+            workbook=args.workbook, run_flag=args.run,
+            started=CHILD_STARTED)
     elif args.command == "audit":
         result = run_audit_step(args.survey_dir, args.section,
                                 gld_schema=args.gld_schema,
@@ -2891,8 +3206,15 @@ def main() -> None:
         result = run_critical_step(args.survey_dir,
                                    gld_schema=args.gld_schema,
                                    actor=args.actor)
-    if result.get("sentence"):
-        print(result["sentence"])
+    import child_screen  # noqa: PLC0415
+
+    screen = child_screen.Screen()
+    if args.command == "candidates":
+        candidate_result_lines(result, screen)
+    elif args.command == "audit":
+        audit_result_lines(result, screen)
+    else:
+        critical_result_lines(result, screen)
     if result.get("status") in {
             "failed", "declined", "unresolved", "needs_confirmation",
             "unassessed", "needs_candidate_rerun",
@@ -2901,5 +3223,29 @@ def main() -> None:
         raise SystemExit(1)
 
 
+def audit_result_lines(result: dict[str, Any], screen: Any) -> None:
+    """The result of the check of a section's cards (by hand only)."""
+    import child_screen  # noqa: PLC0415
+
+    status = result.get("status")
+    if status == "succeeded":
+        cards = result.get("cards") or []
+        flagged = [card.get("variable") for card in cards
+                   if (card.get("checker") or {}).get("verdict") == "flag"]
+        screen.mark("done", screen.join(
+            f"The checker read {_count(len(cards), 'card')}",
+            f"{_count(len(flagged), 'flag')}"))
+        return
+    if status == "declined":
+        screen.dim(str(result.get("sentence")))
+        return
+    reason = str(result.get("reason") or result.get("sentence") or "")
+    screen.mark("fail", "The check of the cards stopped.", whole=True)
+    held = child_screen.session_sentence(reason)
+    screen.line(held or (reason[:1].upper() + reason[1:]), 4)
+
+
 if __name__ == "__main__":
-    main()
+    import child_screen  # noqa: E402
+
+    child_screen.guarded(main)

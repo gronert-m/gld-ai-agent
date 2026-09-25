@@ -204,7 +204,8 @@ def test_critical_command_records_real_ordered_human_decisions(
 
     def answer(prompt):
         if prompt.startswith("Confirm that weight"):
-            assert any("candidate flag: weight is absent" in line
+            # CHANGED (2026-09-25): the words of the mock (screen 7).
+            assert any("The search noted: weight is absent." in line
                        for line in messages)
         return next(answers)
 
@@ -222,9 +223,32 @@ def test_critical_command_records_real_ordered_human_decisions(
             ]
     assert gate["decisions"][-1]["note"] == \
         "continue without a survey weight"
-    assert any("RED:" in line and "weight" in line for line in messages)
-    assert any("candidate flag: weight is absent" in line
+    # CHANGED (2026-09-25): the mock (screen 7) prints a red flag line
+    # in place of "RED:", and the note of the source search reads
+    # "The search noted:", because "candidate" is an internal word.
+    assert "flag  The variable weight is not available in the data." \
+        in messages
+    assert any("The search noted: weight is absent." in line
                for line in messages)
+
+
+def test_inside_the_pilot_the_gate_leaves_the_decision_line_to_the_pilot(
+        tmp_path, monkeypatch):
+    """The pilot prints the line of the decision after the step (the
+    mock, screen 7), so the step inside the pilot prints the flag, the
+    evidence and the questions only. By hand it also prints the line
+    of the decision."""
+    survey = _missing_weight_survey(tmp_path, monkeypatch)
+    monkeypatch.setenv("GLD_PILOT", "1")
+    answers = iter(["yes", "w", "no weight in this round"])
+    messages = []
+    result = section_agent.run_critical_step(
+        survey, gld_schema=survey / "schema", actor="Angelo",
+        ask=lambda prompt: next(answers), say=messages.append)
+    assert result["status"] == "succeeded"
+    assert "flag  The variable weight is not available in the data." \
+        in messages
+    assert not any("You waived" in line for line in messages)
 
 
 def _missing_weight_survey(tmp_path: Path, monkeypatch) -> Path:

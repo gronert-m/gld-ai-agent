@@ -70,7 +70,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+# The time when this process began to load, before the heavy imports.
+# The clock of the variable's result line starts here, so the time
+# covers the whole child and not only its model session.
+CHILD_STARTED = time.monotonic()
+
+import numpy as np  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -1451,48 +1456,177 @@ def run_variable_agent(brief: dict, reader: Any, runner, *,
 # ---------------------------------------------------------------------------
 
 
-def _ui():
-    readiness = str(CODES / "readiness")
-    if readiness not in sys.path:
-        sys.path.insert(0, readiness)
-    import ui  # noqa: PLC0415
-
-    return ui
-
-
 def consent_lines(variable: str, survey_id: str) -> list[str]:
-    """What the person reads before the step spends anything."""
+    """The three lines of the billable box (the mock, section 18). The
+    session has no request, turn or time budget (the owner's rule,
+    2026-09-23), and the box says so in plain words."""
     return [
-        "This step runs one variable agent on the World Bank gateway "
-        "and the calls are BILLABLE.", "",
-        f"  Survey: {survey_id}",
-        f"  Variable: {variable}",
-        "  The session has no request, turn or time budget. It runs "
-        "until the model submits or fails.",
-        "  The model reads the brief: metadata, counts and the cited "
-        "question entries, and requested questionnaire PDF pages.",
-        "  This deployment is sandboxed: the model may read raw data "
-        "rows, and persisted outputs carry no raw values.",
-        "  This step's tools send no data row. Every number on the card "
-        "comes from the engine.", "",
-        "  The output is one card, pending review, under "
-        "Work/harmonization/cards.",
-        "  A failed session writes the failure card under "
-        "Work/harmonization/failed.",
+        "The model reads the names, the counts and the cited questions.",
+        "It can open questionnaire pages. It reads no data row.",
+        "It has no time limit. It saves one card for your review.",
     ]
+
+
+def _has_current_card(cards_dir: Path | str, variable: str) -> bool:
+    """True when the variable has a saved card that is still its current
+    revision. A step that refuses before its first model call keeps it."""
+    import revisions  # noqa: PLC0415
+
+    try:
+        current = revisions.current_status(cards_dir, variable)
+    except Exception:  # noqa: BLE001 - an unreadable record is no card
+        return False
+    return (bool(current) and current.get("status") == "succeeded"
+            and (Path(cards_dir) / f"{variable}.json").is_file())
+
+
+def _position(candidate_packet: Any, variable: str
+              ) -> tuple[str, int | None, int | None]:
+    """The section name, the place of the variable in its source list
+    and the size of the list. The pilot codes the variables in this
+    order, so "1 of 23" matches the pilot's count."""
+    import child_screen  # noqa: PLC0415
+
+    packet = candidate_packet if isinstance(candidate_packet, dict) else {}
+    entries = packet.get("entries")
+    names = sorted(entries) if isinstance(entries, dict) else []
+    section = child_screen.section_words(packet.get("section") or "")
+    if variable in names:
+        return section, names.index(variable) + 1, len(names)
+    return section, None, len(names) or None
+
+
+# ---------------------------------------------------------------------------
+# the tries of the pilot
+# ---------------------------------------------------------------------------
+#
+# The pilot gives a variable 2 tries (GLD_TRY 1, then 2), and the t key
+# of the section stop gives it 1 more try (GLD_TRY 1 again). A try
+# that ends with no card prints no line when the pilot tries once more.
+# The last try prints the one line of the variable (the mock, 9.1):
+# "✗ unitwage  86 of 105  no card after 2 tries · 4:12 · 31 model
+# calls", with the time and the model calls of both tries.
+
+
+def _earlier_try(cards_dir: Path | str, variable: str
+                 ) -> dict[str, Any] | None:
+    """The failed try of ``variable`` in this run of the pilot, or None.
+
+    The step reads it before its own try begins. A failed attempt that
+    started at or after the start of the run is a try of this run: try
+    1 before try 2, or the tries before the t key. The record gives the
+    attempt id and the start and the end of the attempt (UTC). It is
+    value-free.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+    import revisions  # noqa: PLC0415
+
+    try:
+        current = revisions.current_status(cards_dir, variable)
+    except Exception:  # noqa: BLE001 - an unreadable record is no try
+        return None
+    if not isinstance(current, dict) or current.get("status") != "failed":
+        return None
+    started = child_screen.parse_utc(current.get("started_at"))
+    run = child_screen.parse_utc(progress.run_started_utc())
+    if started is None or run is None or started < run:
+        return None
+    return {"attempt_id": str(current.get("attempt_id") or ""),
+            "started": started,
+            "finished": child_screen.parse_utc(current.get("finished_at"))}
+
+
+def _tries(cards_dir: Path | str | None, variable: str) -> dict[str, Any]:
+    """The try facts of this step: ``try`` (GLD_TRY, None by hand),
+    ``more_tries`` (the pilot tries once more after a failure) and
+    ``earlier`` (the failed try of this run before this one). With no
+    ``cards_dir`` the step knows no earlier try."""
+    import child_screen  # noqa: PLC0415
+
+    try_number = child_screen.env_try()
+    earlier = (_earlier_try(cards_dir, variable)
+               if try_number and cards_dir is not None else None)
+    return {"try": try_number,
+            "more_tries": try_number == 1 and earlier is None,
+            "earlier": earlier}
+
+
+def _whole_cost(cards_dir: Path | str, variable: str,
+                earlier: dict[str, Any], seconds: float | None,
+                calls: int | None, tokens: int | None
+                ) -> tuple[float | None, int | None, int | None]:
+    """The time, the model calls and the tokens of both tries.
+
+    The calls and the tokens of try 1 come from its request-log records
+    (by its attempt id). The time comes from GLD_TRY_STARTED when the
+    pilot sets it. Otherwise it adds the time of the attempt of try 1 to
+    the time of this try; that sum leaves out the load of the survey
+    data in try 1. A missing number stays missing.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    work = Path(cards_dir).parent
+    try:
+        records = [record for record in progress.request_records(
+                       work, progress.utc_text(earlier["started"]),
+                       step="variable", variable=variable)
+                   if record.get("attempt_id") == earlier["attempt_id"]]
+    except Exception:  # noqa: BLE001 - a missing number is left out
+        records = []
+    before_calls = len(records)
+    before_tokens: int | None = None
+    for record in records:
+        for key in ("input_tokens", "output_tokens"):
+            number = record.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                before_tokens = (before_tokens or 0) + number
+    if calls is not None or before_calls:
+        calls = (calls or 0) + before_calls
+    if tokens is not None or before_tokens is not None:
+        tokens = (tokens or 0) + (before_tokens or 0)
+    now = datetime.now(timezone.utc)
+    first = child_screen.try_started()
+    if first is not None and first <= now:
+        whole = (now - first).total_seconds()
+        seconds = max(whole, seconds or 0.0)
+    elif seconds is not None and earlier.get("finished") is not None:
+        seconds += max((earlier["finished"]
+                        - earlier["started"]).total_seconds(), 0.0)
+    return seconds, calls, tokens
 
 
 def run_step(survey_dir: Path | str, variable: str, *,
              gld_schema: Path | str, candidates: Path | str,
              run_flag: bool | None = None, runner=None,
-             ask=None) -> dict[str, Any]:
+             ask=None, started: float | None = None) -> dict[str, Any]:
     """The whole step for one variable, for the laptop trial.
 
     ``run_flag`` carries the command line: None asks the person for the
     typed yes, True is the consent of a run with no person, and False
     refuses and makes no call. ``runner`` and ``ask`` exist for the
     tests; the command line passes neither.
+
+    Inside the pilot the step prints no box: it draws its live lines
+    ("weight · testing Stata code · call 3 · 0:41" under the run line)
+    and ``variable_result_lines`` prints its one result line. The
+    result carries the place of the variable, the time, the model
+    calls and the tokens of the session (a missing number is None).
+    It also carries the try facts of the pilot (``_tries``). On try 2
+    the time, the model calls and the tokens cover both tries.
+
+    The live lines start before the step reads its inputs ("weight ·
+    loading the survey data · 0:03"), so the screen shows the step
+    from its start. ``started`` is the start of the clock: the command
+    line gives the time when the process began, so the time covers
+    the whole child. After a typed yes the clock starts at the yes,
+    because the time that a person takes to answer is not work.
     """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
     survey = Path(survey_dir)
     import execution_context as execution_mod
     import revisions
@@ -1500,8 +1634,15 @@ def run_step(survey_dir: Path | str, variable: str, *,
     paths.update(gld_schema=Path(gld_schema), candidates=Path(candidates))
 
     if run_flag is False:
-        return {"status": "refused",
+        return {"status": "refused", "variable": variable,
                 "sentence": "--no-run was given: no model call was made."}
+
+    # The try facts are read before this try begins, so the failed try
+    # 1 of this run is still the current attempt of the variable.
+    tries = _tries(paths["cards_dir"], variable)
+    try_number, earlier = tries["try"], tries["earlier"]
+    try_facts = {"try": try_number, "more_tries": tries["more_tries"],
+                 "earlier_try": earlier is not None}
 
     # Preflight before asking for billable-call consent. A Step-6 candidates
     # file is authoritative only through its succeeded current pointer, and
@@ -1510,40 +1651,105 @@ def run_step(survey_dir: Path | str, variable: str, *,
         candidate_packet = json.loads(Path(paths["candidates"]).read_text(
             encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {"status": "blocked",
+        return {"status": "blocked", "variable": variable,
                 "sentence": f"the candidates file is unreadable: {exc}",
-                "reason": f"the candidates file is unreadable: {exc}"}
+                "reason": f"the candidates file is unreadable: {exc}",
+                **try_facts}
+    section_name, position, of = _position(candidate_packet, variable)
+    place = {"variable": variable, "section_name": section_name,
+             "position": position, "of": of}
     import section_agent  # noqa: PLC0415
-    try:
-        section_agent.validate_generated_candidates(
-            survey, paths["candidates"], paths["gld_schema"])
-    except ValueError as exc:
-        return {"status": "blocked",
-                "sentence": f"the section-agent preflight refused: {exc}",
-                "reason": f"the section-agent preflight refused: {exc}"}
+
+    def refusal(reason: str, error: BaseException | None = None
+                ) -> dict[str, Any]:
+        """The result of a step that stopped before its first model
+        call. It writes no revision, so the current card stays current.
+        The plain lines name the problem and the action (the mock, 14.3
+        and 14.5). Inside the pilot the step writes them to the stop
+        file (GLD_STOP_FILE), and the pilot prints them in its stop
+        block. The recorded reason stays off the screen."""
+        lines = child_screen.reason_lines(
+            reason, error=error, section_name=section_name or None,
+            candidates=paths["candidates"], variable=variable)
+        recorded = progress.record_stop(
+            [child_screen.stopped_head(variable, _has_current_card(
+                paths["cards_dir"], variable)), *lines])
+        first = next((line for line in lines if isinstance(line, str)),
+                     reason)
+        return {"status": "blocked", **place, "sentence": first,
+                "reason": reason, "lines": lines,
+                "stop_recorded": recorded}
+
+    def preflight() -> dict[str, Any] | None:
+        try:
+            section_agent.validate_generated_candidates(
+                survey, paths["candidates"], paths["gld_schema"])
+        except ValueError as exc:
+            return refusal(f"the section-agent preflight refused: {exc}",
+                           exc)
+        return None
 
     lines = consent_lines(variable, survey.name)
+    screen = child_screen.Screen()
+    quiet = progress.quiet()
     if run_flag is None:
-        ui = _ui()
-        _on = str(CODES / "readiness")
-        if _on not in sys.path:
-            sys.path.insert(0, _on)
-        from run_readiness import CONSENT_CONTRACT  # noqa: PLC0415
+        # A person is asked only when the step can run.
+        refused = preflight()
+        if refused is not None:
+            return refused
+        screen.box(f"code the variable {variable}", lines)
+        answer = screen.ask("Type yes to run it (Enter skips): ", ask)
+        if not child_screen.is_yes(answer):
+            return {"status": "declined", **place, "sentence":
+                    "You said no. The step made no model call."}
+        started = None
+    elif not quiet:
+        screen.box(f"code the variable {variable}", lines)
+        screen.dim("You gave --run, so the step runs without a question.")
+    if not quiet:
+        screen.running(f"Now coding {variable} (one model session)...")
 
-        ui.confirm_panel("billable model calls: run the variable agent",
-                         [*lines, "", CONSENT_CONTRACT])
+    where = (f"{section_name} {position} of {of}"
+             if position is not None and of else None)
+
+    def task(live) -> list[str]:
+        return [variable,
+                f"try {try_number}" if try_number and try_number > 1
+                else None,
+                live.action,
+                None if live.setup else f"call {max(live.calls, 1)}",
+                live.clock()]
+
+    live = child_screen.Live(screen, task, survey=survey, where=where,
+                             started=started, action=child_screen.SETUP)
+
+    def cost(result: dict[str, Any]) -> dict[str, Any]:
+        requests = result.get("requests")
+        calls = requests if requests else (live.calls or None)
+        seconds, tokens = live.elapsed(), live.tokens
+        if try_number == 2 and earlier is not None:
+            # Try 1 printed no line, so this line is the one line of
+            # the variable. It gives the cost of both tries.
+            seconds, calls, tokens = _whole_cost(
+                paths["cards_dir"], variable, earlier, seconds, calls,
+                tokens)
+        return {**place, "seconds": seconds, "calls": calls,
+                "tokens": tokens, **try_facts}
+
+    # The live lines start before the inputs are read. The load of the
+    # survey data can take many seconds, and the screen shows it.
+    live.start()
+    if run_flag is not None:
         try:
-            answer = (ask or ui.ask)("  Type yes to run the variable "
-                                     "agent: ")
-        except EOFError:
-            answer = ""
-        if not ui.is_yes(answer):
-            return {"status": "declined", "sentence":
-                    "not confirmed. No model call was made."}
-    else:
-        for line in lines:
-            print("   " + line)
-        print("   --run was given, and that is the consent.")
+            refused = preflight()
+        except BaseException:
+            # An error that the preflight does not know ends the live
+            # lines first, so its text does not print over them.
+            live.finish()
+            raise
+        if refused is not None:
+            live.finish()
+            return {**refused, **cost({})}
 
     # The attempt begins after the session is built, so revisions.begin
     # receives the same input revision the card's provenance records
@@ -1596,22 +1802,34 @@ def run_step(survey_dir: Path | str, variable: str, *,
         session.watch.log = request_log.RequestLog(
             survey, step="variable", section=session.section or None,
             variable=variable, attempt_id=attempt["attempt_id"])
+        child_screen.follow(session.watch, live)
         if runner is None:
             runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
-        result = run_variable_agent(brief, context.reader, runner, session=session,
-                                    cards_dir=paths["cards_dir"], attempt=attempt)
+        live.model_starts()
+        try:
+            result = run_variable_agent(brief, context.reader, runner,
+                                        session=session,
+                                        cards_dir=paths["cards_dir"],
+                                        attempt=attempt)
+        finally:
+            live.finish()
         result["consent"] = lines
+        result.update(cost(result))
         return result
     except Exception as exc:
+        live.finish()
         reason = f"the variable run could not finish: {type(exc).__name__}: {exc}"
+        if attempt is None:
+            # The step stopped before the attempt began, so before its
+            # first model call. It writes no revision: an approved card
+            # stays current and stays in the history (the owner's rule of
+            # 2026-09-25). A refused input would refuse again, so the
+            # lines name the problem and the action.
+            return {**refusal(reason, exc), **cost({})}
         failure = {"survey": survey.name, "section": "setup", "variable": variable,
                    "review": {"state": STATE_FAILED, "history": [],
                               "approved_by": None, "approved_at": None},
                    "reason": reason}
-        if attempt is None:
-            # A preflight failure still retires the former current
-            # result, because this run was explicitly requested.
-            attempt = revisions.begin(paths["cards_dir"], variable)
         current = revisions.current_status(paths["cards_dir"], variable)
         if current and current.get("attempt_id") == attempt["attempt_id"] and current.get("status") == "running":
             path = revisions.fail(paths["cards_dir"], attempt, failure)
@@ -1619,7 +1837,142 @@ def run_step(survey_dir: Path | str, variable: str, *,
             path = None
         return {"status": STATE_FAILED, "card": failure, "reason": reason,
                 "path": str(path) if path else None, "consent": lines,
-                "sentence": reason}
+                "sentence": reason, **cost({})}
+
+
+def no_connection_result(variable: str, candidates: Path | str,
+                         survey: Path | str | None = None
+                         ) -> dict[str, Any]:
+    """The result of a step on a machine with no team name: the place
+    of the variable and the sentence of the mock. The step made no
+    model call, so the result has no time and no count. ``survey``
+    lets the step find a failed try of this run (``_tries``)."""
+    import child_screen  # noqa: PLC0415
+
+    try:
+        packet = json.loads(Path(candidates).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        packet = {}
+    section_name, position, of = _position(packet, variable)
+    cards_dir = None
+    if survey is not None:
+        try:
+            import execution_context  # noqa: PLC0415
+
+            cards_dir = execution_context.default_paths(
+                Path(survey))["cards_dir"]
+        except Exception:  # noqa: BLE001 - no earlier try is known then
+            cards_dir = None
+    tries = _tries(cards_dir, variable)
+    return {"status": "blocked", "variable": variable,
+            "section_name": section_name, "position": position, "of": of,
+            "try": tries["try"], "more_tries": tries["more_tries"],
+            "earlier_try": tries["earlier"] is not None,
+            "reason": child_screen.NO_CONNECTION,
+            "sentence": child_screen.NO_CONNECTION}
+
+
+def variable_result_lines(result: dict[str, Any], screen: Any, *,
+                          quiet: bool | None = None,
+                          survey: Path | str | None = None) -> None:
+    """The one result line of a variable, in the words of the mock.
+
+    "✓ countrycode          1 of 23   [ H ]   0:38 · 4 model calls". A
+    variable with no card gets a red line and the measured reason on
+    the next line. A try with no card after which the pilot tries once
+    more prints nothing; the last try prints the line of the variable.
+    The plain form reads "ok    survey 1 of 23:
+    countrycode, case H (0:38, 4 model calls) [run 6%]". ``survey``
+    adds the run percentage to the plain line inside the pilot.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    if quiet is None:
+        quiet = progress.quiet()
+    status = result.get("status")
+    variable = str(result.get("variable") or "")
+    section = str(result.get("section_name") or "")
+    position, of = result.get("position"), result.get("of")
+    place = (f"{position} of {of}" if position is not None and of else "")
+    detail = child_screen.cost_parts(result.get("seconds"),
+                                     result.get("calls"),
+                                     result.get("tokens"))
+    if status == "refused":
+        screen.line("You gave --no-run. The step made no model call.")
+        return
+    if status == "declined":
+        screen.dim("You said no. The step made no model call.")
+        return
+
+    def run_share() -> str:
+        if survey is None or not quiet:
+            return ""
+        try:
+            return f" [run {progress.Tasks(survey).percent()}%]"
+        except Exception:  # noqa: BLE001 - a missing number is left out
+            return ""
+
+    if status == STATE_PENDING:
+        case = str((result.get("card") or {}).get("case") or "?")
+        if screen.styled:
+            width = len(f"{of} of {of}") if of else len(place)
+            head = variable.ljust(20) + " " + place.rjust(width) + "   "
+            text = head + screen.c("dim", f"[ {case} ]".ljust(6) + "   "
+                                   + " · ".join(detail))
+            if detail and not screen.fits("✓ " + text):
+                # A line wider than the window puts the time, the model
+                # calls and the tokens on a second dim line.
+                screen.mark("done", head + screen.c("dim", f"[ {case} ]"))
+                screen.dim(" · ".join(detail), 4)
+            else:
+                screen.mark("done", text)
+        else:
+            head = f"{section} {place}: " if place else ""
+            tail = f" ({', '.join(detail)})" if detail else ""
+            screen.line(f"{screen.marks['done']:<6}{head}{variable}, case "
+                        f"{case}{tail}{run_share()}")
+        if not quiet and result.get("path"):
+            screen.dim("The card is here: "
+                       + child_screen.display_path(str(result["path"])), 4)
+        return
+    if result.get("more_tries"):
+        # The pilot tries once more, and its live line shows "try 2".
+        # The last try prints the one line of the variable, with the
+        # time and the model calls of both tries (the mock, 9.1).
+        return
+    try_number = result.get("try")
+    if status == "blocked":
+        words = "not coded"
+    elif try_number == 2:
+        words = "no card after 2 tries"
+    elif try_number == 1 and result.get("earlier_try"):
+        # The t key of the section stop gives the variable 1 more try.
+        words = "no card after 1 more try"
+    else:
+        words = "no card"
+    if screen.styled:
+        width = len(f"{of} of {of}") if of else len(place)
+        text = (variable.ljust(20) + " " + place.rjust(width) + "   "
+                + screen.c("r", words))
+        screen.mark("fail", text, detail=detail)
+    else:
+        head = f"{section} {place}: " if place else ""
+        tail = f" ({', '.join(detail)})" if detail else ""
+        screen.line(f"{screen.marks['fail']:<6}{head}{variable}, {words}"
+                    f"{tail}")
+    if result.get("lines"):
+        # A step that stopped before its first model call: the plain
+        # lines of the problem and the action. Inside the pilot the
+        # pilot prints them in its stop block.
+        if quiet and result.get("stop_recorded"):
+            return
+        child_screen.print_lines(screen, result["lines"], 4)
+        return
+    reason = str(result.get("reason") or result.get("sentence") or "")
+    sentence = child_screen.session_sentence(reason, variable=variable)
+    child_screen.print_lines(
+        screen, [sentence or (reason[:1].upper() + reason[1:])], 4)
 
 
 def main() -> None:
@@ -1639,6 +1992,8 @@ def main() -> None:
     group.add_argument("--no-run", dest="run", action="store_false",
                        help="refuse and exit; no model call is made")
     args = parser.parse_args()
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
 
     if args.run is not False:
         readiness = str(CODES / "readiness")
@@ -1647,16 +2002,27 @@ def main() -> None:
         import wb_auth  # noqa: PLC0415
 
         if not wb_auth.team_name():
-            sys.exit(wb_auth.NO_TEAM_SENTENCE)
+            if not progress.quiet():
+                sys.exit(wb_auth.NO_TEAM_SENTENCE)
+            # Inside the pilot the step prints its one result line in
+            # the words of the mock, and makes no model call.
+            variable_result_lines(no_connection_result(
+                args.variable, args.candidates, args.survey_dir),
+                child_screen.Screen(), survey=args.survey_dir)
+            sys.exit(1)
 
     result = run_step(args.survey_dir, args.variable,
                       gld_schema=args.gld_schema,
-                      candidates=args.candidates, run_flag=args.run)
-    if result.get("sentence"):
-        print(result["sentence"])
+                      candidates=args.candidates, run_flag=args.run,
+                      started=CHILD_STARTED)
+
+    variable_result_lines(result, child_screen.Screen(),
+                          survey=args.survey_dir)
     if result.get("status") in ("refused", "declined", "blocked", STATE_FAILED):
         sys.exit(1)
 
 
 if __name__ == "__main__":
-    main()
+    import child_screen  # noqa: E402
+
+    child_screen.guarded(main)

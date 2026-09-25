@@ -47,11 +47,112 @@ def metadata_reference(snapshot: dict | None) -> dict:
             "snapshot_sha256": snapshot.get("snapshot_sha256")}
 
 
+class WorkbookBlocked(ValueError):
+    """The label workbook blocks the run. The text of the error is the
+    value-free reason that the run records. ``lines`` are the plain
+    sentences for the screen: the problem, the workbook file names and
+    the action (``blocked_lines``)."""
+
+    def __init__(self, message: str, lines: list[str]) -> None:
+        super().__init__(message)
+        self.lines = list(lines)
+
+
+# The words for the folder of the workbook on the screen, with the path
+# separator of the machine (a backslash on Windows).
+PREP_FOLDER_WORDS = str(Path("Work", "harmonization-prep", "varprofile",
+                             "output"))
+
+def _excel_lock(path: Path) -> bool:
+    """True when Excel holds the workbook open: its lock file
+    "~$<name>" is in the same folder. Excel shortens a long name in the
+    lock file, so the end of the name also counts."""
+    try:
+        for other in path.parent.iterdir():
+            name = other.name
+            if name.startswith("~$") and name != "~$" and (
+                    name[2:] == path.name or path.name.endswith(name[2:])):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def blocked_lines(snapshot: dict) -> list[str]:
+    """The plain sentences for a blocked workbook: what is wrong, the
+    file name of the workbook and the action. The lines name files
+    only, never a cell value."""
+    issue = str((snapshot.get("issues") or [""])[0])
+    path = Path(str(snapshot["path"])) if snapshot.get("path") else None
+    name = path.name if path else "the label workbook"
+    again = "Then run the same command again."
+    without = ("Without it, the run uses the labels of the datasets.")
+    # The run reads one exact path (workbook_labels.prep_workbook_path),
+    # so two workbooks cannot block it, and that case has no sentence.
+    if snapshot.get("locked"):
+        return [f"The label workbook {name} could not be read. It may be "
+                "open in Excel.",
+                "Close it, then run the same command again."]
+    if issue.startswith("explicit"):
+        return ["The workbook that --workbook names is missing, or it is "
+                "not a raw label workbook of harmonization-prep.",
+                "Give the path of the workbook in " + PREP_FOLDER_WORDS
+                + ". " + again]
+    reasons = (
+        ("formula", f"The label workbook {name} has a formula in a cell "
+                    "that the run reads.",
+         "Replace each formula in the label columns with its value, and "
+         "save the workbook."),
+        ("duplicate variable", f"The label workbook {name} lists one "
+                               "variable two times.",
+         "Delete the extra row, and save the workbook."),
+        ("duplicate category", f"The label workbook {name} lists one "
+                               "category two times.",
+         "Delete the extra row, and save the workbook."),
+        ("duplicate metadata column", f"The label workbook {name} has "
+                                      "one column two times.",
+         "Delete the extra column, and save the workbook."),
+        ("required label identity columns", f"The label workbook {name} "
+                                            "has no column that the run "
+                                            "needs.",
+         "Build the workbook again with harmonization-prep."),
+        ("raw variable profile sheet", f"The label workbook {name} has no "
+                                       "sheet raw_variable_profile.",
+         "Build the workbook again with harmonization-prep."),
+        ("category identity", f"The label workbook {name} has a category "
+                              "row for a variable that it does not list.",
+         "Add the variable row, or delete the category row, and save the "
+         "workbook."),
+        ("workbook has an invalid", f"The label workbook {name} has a row "
+                                    "with no dataset or variable name.",
+         "Fill in the names, or delete the row, and save the workbook."),
+        ("workbook labels must be text", f"The label workbook {name} has a "
+                                         "label that is not text.",
+         "Write each label as text, and save the workbook."),
+        ("workbook profile counts", f"The label workbook {name} has a "
+                                    "count that is not a whole number.",
+         "Correct the count, and save the workbook."),
+        ("label workbook changed", f"The label workbook {name} changed "
+                                   "while the run read it.",
+         "Close it in Excel if it is open."),
+    )
+    for head, problem, action in reasons:
+        if issue.startswith(head):
+            return [problem, f"{action} {again}",
+                    f"Or move it out of {PREP_FOLDER_WORDS}. {without}"]
+    return [f"The label workbook {name} could not be read.",
+            "Close it if it is open in Excel, and check that "
+            "harmonization-prep built it. " + again,
+            f"Or move it out of {PREP_FOLDER_WORDS}. {without}"]
+
+
 def assert_unchanged(snapshot: dict) -> None:
     if snapshot.get("snapshot_sha256") != _snapshot_hash(snapshot):
         raise ValueError("workbook metadata snapshot changed after it was read")
     if snapshot.get("status") == "blocked":
-        raise ValueError("workbook label metadata is blocked; resolve its reported issues")
+        raise WorkbookBlocked(
+            "workbook label metadata is blocked; resolve its reported issues",
+            blocked_lines(snapshot))
     if snapshot.get("status") == "ready":
         try:
             current = _fingerprint(Path(snapshot["path"]))
@@ -131,11 +232,16 @@ def _is_raw_workbook(path: Path) -> bool:
 
 def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
                   output_roots=()) -> dict:
-    """Capture one raw workbook, rejecting ambiguity and malformed identities.
+    """Capture one raw workbook, rejecting malformed identities.
+
+    With no explicit workbook, the workbook is the one exact path where
+    harmonization-prep writes it (workbook_labels.prep_workbook_path). A
+    missing file means "use the dataset labels only".
 
     output_roots may contain the durable and active short output roots. When
-    both refer to the same file it is read once, through the active short path.
-    An explicit workbook may live elsewhere, but must be a raw profiler book.
+    the exact path lies under the durable root, it is read through the active
+    short path. An explicit workbook may live elsewhere, but must be a raw
+    profiler book.
     """
     import openpyxl
 
@@ -156,23 +262,26 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
                     or "assembled-varprofile" in {part.casefold() for part in candidates[0].parts}):
                 raise ValueError("explicit raw label workbook is missing or is not a raw profiler workbook")
         else:
-            candidates = workbook_labels.find_workbooks(survey)
-            for root in roots:
-                if root.is_dir():
-                    candidates.extend(root.rglob(workbook_labels.WORKBOOK_GLOB))
+            # The one exact path where harmonization-prep writes the
+            # workbook (the owner's rule of 2026-09-25). The run never
+            # searches the folders, so a leftover workbook elsewhere, or a
+            # second workbook beside it, is never read.
+            exact = workbook_labels.prep_workbook_path(survey)
+            candidates = [active_path(exact)] if exact is not None else []
             candidates = [path for path in candidates if _is_raw_workbook(path)]
         unique = {}
         for path in candidates:
             path = active_path(path)
             unique[path.resolve()] = path.absolute()
-        if len(unique) > 1:
-            raise ValueError("multiple raw label workbooks found; select an explicit workbook")
         if not unique:
             snapshot["issues"].append("No raw label workbook was found; use dataset labels only.")
         else:
             path = next(iter(unique.values()))
+            # The path comes first, so a read that fails can still name
+            # the workbook on the screen.
+            snapshot["path"] = str(path)
             before = _fingerprint(path)
-            snapshot.update(path=str(path), fingerprint=before)
+            snapshot["fingerprint"] = before
             book = openpyxl.load_workbook(path, read_only=True, data_only=False, keep_links=False)
             if workbook_labels.PROFILE_SHEET not in book:
                 raise ValueError("raw variable profile sheet is missing from workbook")
@@ -236,6 +345,12 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
             "formula", "duplicate", "required", "workbook", "raw variable", "category identity",
             "explicit", "multiple", "label workbook")) else "Workbook label metadata could not be read safely."
         snapshot.update(status="blocked", entries=[], issues=[message])
+        # Windows locks a workbook that is open in Excel, so the read
+        # fails with a PermissionError. Excel also writes a "~$" lock
+        # file beside the workbook. Either one gives the Excel sentence.
+        held = Path(snapshot["path"]) if snapshot.get("path") else None
+        if isinstance(exc, PermissionError) or (held is not None and _excel_lock(held)):
+            snapshot["locked"] = True
     finally:
         if book is not None:
             book.close()

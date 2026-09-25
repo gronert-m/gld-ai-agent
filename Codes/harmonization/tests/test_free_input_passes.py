@@ -133,7 +133,11 @@ class TestSurveyContext(unittest.TestCase):
                  "--plan", str(plan_path), "--out", str(out_path)],
                 capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertIn("4 dataset(s) in the legend", done.stdout)
+            # CHANGED (2026-09-25): the mock counts with one plural
+            # helper ("4 datasets"), never with "(s)".
+            self.assertIn("survey context ready: 4 datasets in the legend",
+                          done.stdout)
+            self.assertNotIn("dataset(s)", done.stdout)
             self.assertEqual(
                 json.loads(out_path.read_text(encoding="utf-8")),
                 GOLDEN_CONTEXT)

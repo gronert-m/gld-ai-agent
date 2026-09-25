@@ -8,11 +8,13 @@ builds.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -209,9 +211,19 @@ class TestWriteAndCli(WithSurvey):
         expected = (self.survey / "Work" / "harmonization"
                     / "TST_2026_LFS_ALL.do")
         self.assertTrue(expected.is_file())
-        self.assertIn("saved ", done.stdout)
-        self.assertIn("TST_2026_LFS_ALL.do", done.stdout)
-        self.assertIn("2 approved, 2 withheld", done.stdout)
+        # CHANGED (2026-09-25): the printed lines of the mock's words:
+        # the path from the folder that holds Work, the approved share
+        # of the run's variables, and one sentence on what the do-file
+        # holds. The old lines were "saved <path>" and "2 approved, 2
+        # withheld". The CLI prints to a pipe here, so the plain form
+        # with the mark word shows.
+        shown = Path("Work", "harmonization", "TST_2026_LFS_ALL.do")
+        self.assertIn(f"ok    template: {shown} (2 of 4 variables)\n",
+                      done.stdout)
+        self.assertIn("The do-file holds the code of 2 approved cards. It "
+                      "leaves out the code of 2 cards that are not approved "
+                      "yet.", done.stdout)
+        self.assertNotIn("\x1b", done.stdout)
 
     def test_the_cli_honors_out(self):
         out = self.survey / "custom.do"
@@ -257,8 +269,10 @@ class TestReviewWiring(unittest.TestCase):
     def test_approving_everything_writes_the_template(self):
         lines = self._run(["a", "a"])
         self.assertTrue(self.template.is_file())
-        self.assertIn(f"template: {self.template} (2 of 2 variables)",
-                      lines)
+        # CHANGED (2026-09-25): the path prints from the folder that
+        # holds Work, as the mock prints every path.
+        shown = Path("Work", "harmonization", "TST_2026_LFS_ALL.do")
+        self.assertIn(f"template: {shown} (2 of 2 variables)", lines)
         text = self.template.read_text(encoding="utf-8")
         self.assertIn("*<_age_>", text)
         self.assertIn("keep age marital", text)
@@ -272,11 +286,54 @@ class TestReviewWiring(unittest.TestCase):
     def test_a_partial_run_reports_the_partial_count(self):
         lines = self._run(["a"])
         self.assertTrue(self.template.is_file())
-        self.assertIn(f"template: {self.template} (1 of 2 variables)",
-                      lines)
+        # CHANGED (2026-09-25): the path prints from the folder that
+        # holds Work, as the mock prints every path.
+        shown = Path("Work", "harmonization", "TST_2026_LFS_ALL.do")
+        self.assertIn(f"template: {shown} (1 of 2 variables)", lines)
         text = self.template.read_text(encoding="utf-8")
         self.assertIn("* marital is not approved yet (state: pending); "
                       "the block is withheld.", text)
+
+
+class TestSummaryLines(unittest.TestCase):
+    """The printed lines of the command, in both forms."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.survey = Path(self._tmp.name).resolve() / "TST_2026_LFS"
+        self.cards_dir = self.survey / "Work" / "harmonization" / "cards"
+        self.path = self.survey / "Work" / "harmonization" / "X_ALL.do"
+        self._env = mock.patch.dict(os.environ)
+        self._env.start()
+        os.environ.pop("GLD_SCHEMA_DIR", None)
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_no_approval_says_that_the_file_holds_no_code(self):
+        plant(self.cards_dir, [_card(fx.age_parts())])
+        lines = template_builder.summary_lines(self.survey, self.path)
+        shown = Path("Work", "harmonization", "X_ALL.do")
+        self.assertEqual(lines, [
+            f"flag  template: {shown} (0 of 1 variable)",
+            "No card is approved yet, so the do-file holds no code."])
+
+    def test_the_styled_form_has_the_glyph_and_the_same_words(self):
+        import theme  # noqa: PLC0415
+
+        plant(self.cards_dir, [_card(fx.age_parts(), review=APPROVED)])
+        plain = template_builder.summary_lines(self.survey, self.path)
+        styled = template_builder.summary_lines(
+            self.survey, self.path, styled=True,
+            marks=theme.GLYPH_SETS["unicode"])
+        self.assertIn(card_mod._ANSI_GREEN + "✓", styled[0])
+        bare = [re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+                for line in styled]
+        self.assertEqual(bare[0].replace("✓", "ok   "), plain[0])
+        self.assertEqual(bare[1], plain[1])
+        self.assertEqual(plain[1], "The do-file holds the code of 1 "
+                                   "approved card.")
 
 
 if __name__ == "__main__":

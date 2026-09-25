@@ -1,0 +1,628 @@
+"""The data preparation inside the pilot: the short form of part 1.
+
+The pilot starts harmonization-prep with GLD_PILOT=1. The child then
+prints the short form of the mock (version 3, screens 4.1 to 4.3), which
+the owner approved on 2026-09-25:
+
+  * Each billable step shows the yellow box (the owner's ruling 4), with
+    the prompt "Type yes to run it (Enter skips):". Red is never a box
+    border.
+  * The profile is two questions: the free workbook first, then the
+    billable label proposals in their own box.
+  * The label check prints its table. The Stata runs are free questions
+    with no box. The end of part 1 prints the "part 1 done" block.
+  * No internal word reaches the screen, and the counts use the one
+    plural helper.
+  * The plain form prints the same words with no color, no box glyph
+    and no in-place update.
+
+Both directions are tested: the screens of the pilot, and the by-hand
+screens that stay as they were. No test makes a model call or a network
+call: the classification adapter, the label proposals, the key agent,
+the duplicate agent and Stata are fakes.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parents[1]
+for _folder in (HERE, CODES / "readiness", CODES / "assembly",
+                CODES / "assembly" / "tests", CODES / "varprofile"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import agent_fakes as fakes  # noqa: E402
+import assembly  # noqa: E402
+import dataset_classification as dc  # noqa: E402
+import duplicate_agent  # noqa: E402
+import duplicate_fixtures as df  # noqa: E402
+import key_agent  # noqa: E402
+import key_tools  # noqa: E402
+import prep_run  # noqa: E402
+import prep_screen  # noqa: E402
+import propose_from_documents  # noqa: E402
+import run_harmonization_prep as prep  # noqa: E402
+import stata_exec  # noqa: E402
+import test_duplicate_step as tds  # noqa: E402
+import test_every_u_joins as every  # noqa: E402
+import test_profile_question_and_gate as tpq  # noqa: E402
+
+# The environment of a child that the pilot starts, with the theme
+# decision cleared, so a fake terminal gets the styled form.
+PILOT = {"GLD_PILOT": "1", "GLD_RUN_STARTED": "2026-09-24T10:00:00+00:00",
+         "GLD_PLAIN": "", "GLD_THEME": "", "GLD_GLYPHS": "unicode",
+         "GLD_STOP_FILE": "", "COLUMNS": "100"}
+PLAIN = {**PILOT, "GLD_PLAIN": "1"}
+HAND = {**PILOT, "GLD_PILOT": ""}
+
+YELLOW = "\x1b[33m"
+RED = "\x1b[31m"
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+# The internal words that the mock keeps off the screen (the word table
+# of the mock, and the task's list).
+INTERNAL = ("wb_gateway", "BILLABLE", "schema", "packet", "render",
+            "candidates", "session frame", "engine subset", "template pass",
+            "repair call", "confirmation required", "═══",
+            "harmonization prep ·", "reports:", "(s)", "drop_exact",
+            "add_to_key", "add_sequence", "keep_most_complete",
+            "FLAGGED", "NO JOIN")
+
+
+class Tty(io.StringIO):
+    """A stream that says it is a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def visible(text: str) -> str:
+    return ANSI.sub("", text)
+
+
+def run_pilot(survey: Path, answers, *, exe: str | None, env=PILOT,
+              stream=None, patches=(), flags=()) -> dict:
+    """harmonization-prep on the THA survey as the pilot starts it: no
+    flag but --no-chat. ``answers`` are what the person types, in order;
+    when they run out, the input ends (EOFError)."""
+    replies = iter(answers)
+    prompts: list[str] = []
+    out = stream if stream is not None else Tty()
+
+    def reader(shown):
+        prompts.append(visible(shown).strip())
+        try:
+            answer = next(replies)
+        except StopIteration:
+            raise EOFError from None
+        out.write(answer + "\n")
+        return answer
+
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.dict(os.environ, env))
+        stack.enter_context(mock.patch.object(prep, "ensure_dependencies"))
+        stack.enter_context(mock.patch.object(
+            prep, "detect_model_backend", return_value="wb_gateway"))
+        stack.enter_context(mock.patch.object(
+            dc, "build_adapter", side_effect=lambda which: prep_run.ThaAdapter()))
+        stack.enter_context(mock.patch.object(
+            key_agent, "build_runner", side_effect=prep_run.greedy_runner))
+        stack.enter_context(mock.patch.object(
+            stata_exec, "find_stata_exe", return_value=exe))
+        stack.enter_context(mock.patch.object(
+            propose_from_documents, "build_adapter", return_value=object()))
+        stack.enter_context(mock.patch.object(
+            propose_from_documents, "run", side_effect=tpq.fake_proposals))
+        stack.enter_context(mock.patch.object(
+            prep, "ask_to", side_effect=AssertionError("no red panel")))
+        stack.enter_context(mock.patch.object(
+            prep.ui, "ask", side_effect=AssertionError("no readiness ask")))
+        stack.enter_context(mock.patch.object(prep_screen, "read_line",
+                                              side_effect=reader))
+        for patch in patches:
+            stack.enter_context(patch)
+        stack.enter_context(contextlib.redirect_stdout(out))
+        code = prep.main([str(survey), "--no-chat", "--no-install",
+                          "--no-short-paths", *flags])
+    return {"code": code, "screen": out.getvalue(), "prompts": prompts}
+
+
+class ThaCase(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name)
+        self.survey = prep_run.build_survey(self.root)
+        self.exe = prep_run.fake_stata(self.root)
+        self.prep = prep_run.prep_folder(self.survey)
+
+    def assert_no_internal_word(self, text: str) -> None:
+        for word in INTERNAL:
+            self.assertNotIn(word, visible(text), word)
+        # A path starts at the survey folder, never at the disk.
+        self.assertNotIn(str(self.root), text)
+
+
+# ---------------------------------------------------------------------------
+# the run of part 1
+# ---------------------------------------------------------------------------
+
+
+class TestTheRunOfPartOne(ThaCase):
+    ANSWERS = ("y", "yes", "yes", "yes", "yes", "1 3", "yes")
+
+    def run_it(self, **options):
+        return run_pilot(self.survey, self.ANSWERS, exe=self.exe, **options)
+
+    def test_it_prepares_the_data_with_the_questions_of_the_mock(self):
+        ran = self.run_it()
+        self.assertEqual(0, ran["code"], ran["screen"])
+        self.assertTrue((self.prep / "assembly" / "assembled.dta").is_file())
+        self.assertEqual([
+            "Type y or n:",                            # the profile workbook
+            "Type yes to run it (Enter skips):",       # the label proposals
+            "Type yes to run it (Enter skips):",       # the classification
+            "Type yes to run it (Enter skips):",       # the key search
+            "Type yes to run Stata (Enter skips):",    # the check run
+            "Type what to keep after step 1 (3, 1 3, 2 3 or 1 2 3):",
+            "Type yes to run Stata (Enter skips):",    # the final run
+        ], ran["prompts"])
+
+    def test_each_billable_step_has_the_yellow_box_and_no_red(self):
+        text = self.run_it()["screen"]
+        for title in ("propose the missing labels", "describe the 2 datasets",
+                      "find the ID key and the join of each dataset"):
+            self.assertIn(YELLOW + "╭─ billable step: " + title, text, title)
+        # Red marks a contradiction or a stop only. This run has neither,
+        # and no box border is ever red.
+        self.assertNotIn(RED, text)
+        self.assertNotIn("╔", text)
+
+    def test_the_profile_is_two_questions(self):
+        shown = visible(self.run_it()["screen"])
+        workbook = shown.index("Build the variable profile workbook?")
+        check = shown.index("label check: 13 variables")
+        proposals = shown.index("billable step: propose the missing labels")
+        self.assertLess(workbook, check)
+        self.assertLess(check, proposals)
+        self.assertIn("It is free. It reads the 2 datasets on this machine.",
+                      shown)
+        self.assertIn("It gets each name, its label and up to 40 observed "
+                      "values.", shown)
+
+    def test_the_label_check_prints_its_table(self):
+        shown = visible(self.run_it()["screen"])
+        self.assertRegex(shown, r"dataset\s+no label\s+no value labels\s+"
+                                r"text codes")
+        self.assertRegex(shown, r"lfs461\s+4\s+3\s+0")
+        self.assertIn("Details: " + str(Path("Work/harmonization-prep/"
+                                             "label-summary.md")), shown)
+
+    def test_the_stata_runs_are_free_questions_with_no_box(self):
+        shown = visible(self.run_it()["screen"])
+        lines = shown.split("\n")
+        index = next(i for i, line in enumerate(lines)
+                     if "Run assembly.do in Stata to count the merges?" in line)
+        self.assertEqual("", lines[index - 1].strip(),
+                         "a blank line and no box before a free question")
+        self.assertIn("It is free and local.", lines[index + 1])
+        self.assertIn("Stata stops after 20 minutes at most.", shown)
+        self.assertIn("Stata counted 1 merge", shown)
+        self.assertRegex(shown, r"1,140 rows match\s+_merge == 3")
+        self.assertIn("Run assembly.do in Stata to save the assembled "
+                      "dataset?", shown)
+        self.assertIn("assembled dataset: 1,140 rows, 12 columns", shown)
+
+    def test_part_one_ends_with_its_done_block(self):
+        shown = visible(self.run_it()["screen"])
+        self.assertIn("── part 1 done: prepare the data ─", shown)
+        done = shown[shown.index("part 1 done"):]
+        for line in ("✓ profile workbook: 2 datasets",
+                     "✓ 2 datasets described · master lfs461.dta",
+                     "✓ assembled dataset: 1,140 rows, 12 columns",
+                     "⚑ Check 1 point. 8 variables need a label, a value "
+                     "label or a code mapping.",
+                     "The reports are in "
+                     + str(Path("Work/harmonization-prep")) + "."):
+            self.assertIn(line, done)
+        # The pilot prints the run line and the choice of the prep agent
+        # after the block (it starts the child with --no-chat).
+        self.assertNotIn("[a]", done)
+
+    def test_no_internal_word_reaches_the_screen(self):
+        self.assert_no_internal_word(self.run_it()["screen"])
+
+    def test_a_terminal_gets_two_live_lines_that_update_in_place(self):
+        text = self.run_it()["screen"]
+        self.assertIn("\x1b[1A", text, "the run line and the task line")
+        self.assertIn("\x1b[J", text)
+        self.assertIn("run 0%", text)
+        self.assertIn("▶", text)
+
+    def test_the_plain_form_has_the_same_words_and_no_update(self):
+        ran = run_pilot(self.survey, self.ANSWERS, exe=self.exe, env=PLAIN,
+                        stream=io.StringIO())
+        text = ran["screen"]
+        self.assertEqual(0, ran["code"])
+        for glyph in ("\x1b", "\r", "╭", "│", "✓", "⚑", "▶", "█"):
+            self.assertNotIn(glyph, text, repr(glyph))
+        self.assertIn("-- billable step: describe the 2 datasets ---", text)
+        self.assertRegex(text, r"\d\d:\d\d:\d\d ok    2 datasets described")
+        self.assertRegex(text, r"\d\d:\d\d:\d\d flag  Check 1 point\.")
+        self.assertIn("-- part 1 done: prepare the data ---", text)
+        self.assert_no_internal_word(text)
+
+    def test_the_prep_log_keeps_each_answer_and_no_data_value(self):
+        self.run_it()
+        rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
+                .read_text(encoding="utf-8").splitlines() if line.strip()]
+        asked = [row["question"] for row in rows if row.get("kind") == "consent"]
+        self.assertIn(prep_screen.PROFILE_QUESTION, asked)
+        self.assertIn(prep_screen.PROPOSALS_QUESTION, asked)
+
+
+# ---------------------------------------------------------------------------
+# the stops of part 1
+# ---------------------------------------------------------------------------
+
+
+class TestTheStopsOfPartOne(ThaCase):
+    def stop_file(self) -> Path:
+        return self.root / "stop.json"
+
+    def run_it(self, answers, **options):
+        env = {**PILOT, "GLD_STOP_FILE": str(self.stop_file())}
+        return run_pilot(self.survey, answers, exe=self.exe, env=env,
+                         **options)
+
+    def test_a_no_at_the_classification_prints_one_dim_line(self):
+        ran = self.run_it(["y", "no", "no"])
+        shown = visible(ran["screen"])
+        self.assertEqual(0, ran["code"])
+        self.assertTrue(shown.rstrip().endswith(
+            "You said no. The step made no model call."), shown[-300:])
+        self.assertNotIn("part 1 done", shown)
+        self.assertFalse((self.prep / "dataset-classification.json").exists())
+        self.assertFalse(self.stop_file().exists(),
+                         "the pilot names this cause from the reports")
+
+    def test_a_no_at_the_label_gate_is_in_the_log_for_the_pilot(self):
+        ran = self.run_it(["n", "n"])
+        shown = visible(ran["screen"])
+        self.assertIn("⚑ label gate: 1 of 2 datasets has no variable labels",
+                      shown)
+        self.assertIn("changwad_subnatid2_prev.dta   2 of 2 variables have "
+                      "no label", shown)
+        self.assertIn("The dataset classification needs the profile. Build "
+                      "the profile workbook now?", shown)
+        rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
+                .read_text(encoding="utf-8").splitlines() if line.strip()]
+        declined = [row for row in rows if row.get("kind") == "consent"
+                    and row.get("outcome") == "declined"]
+        # pilot.prep_gate_declined finds the no by these words.
+        self.assertTrue(any("profile is necessary" in row["question"]
+                            for row in declined))
+
+    def test_no_answer_at_the_label_gate_writes_the_stop_reason(self):
+        self.run_it(["n"])
+        held = json.loads(self.stop_file().read_text(encoding="utf-8"))
+        self.assertIn("the run got no answer to the profile question",
+                      held["lines"][0])
+
+    def test_an_enter_at_the_stata_check_run_skips_it(self):
+        ran = self.run_it(["y", "no", "yes", "yes", ""])
+        shown = visible(ran["screen"])
+        self.assertIn("You skipped it. Stata did not run.", shown)
+        plan = json.loads((self.prep / "assembly-plan.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual("planned", plan["status"])
+        self.assertNotIn("part 1 done", shown)
+
+    def test_a_key_search_that_cannot_start_names_its_cause(self):
+        broken = mock.patch.object(key_agent, "build_runner",
+                                   side_effect=RuntimeError(
+                                       "the gateway is wb_gateway"))
+        ran = self.run_it(["y", "no", "yes", "yes"], patches=[broken])
+        held = json.loads(self.stop_file().read_text(encoding="utf-8"))
+        self.assertEqual(["The search for ID keys could not start: "
+                          "RuntimeError: the gateway is the World Bank "
+                          "gateway", "The run made no model call."],
+                         held["lines"])
+        self.assertEqual(1, ran["code"])
+        self.assert_no_internal_word(ran["screen"])
+
+    def test_no_connection_is_named_for_the_stop_block(self):
+        no_team = mock.patch.object(prep, "detect_model_backend",
+                                    return_value=None)
+        ran = self.run_it(["y"], patches=[no_team])
+        held = json.loads(self.stop_file().read_text(encoding="utf-8"))
+        self.assertEqual(["The model connection is not set up on this "
+                          "machine. Run harmonization-readiness "
+                          "--configure."], held["lines"])
+        self.assertIn("⚑ The model connection is not set up",
+                      visible(ran["screen"]))
+
+    def test_no_dataset_is_named_for_the_stop_block(self):
+        for dta in prep_run.work_folder(self.survey).parent.parent.rglob(
+                "*.dta"):
+            dta.unlink()
+        ran = self.run_it([])
+        held = json.loads(self.stop_file().read_text(encoding="utf-8"))
+        self.assertIn("has no .dta file", held["lines"][0])
+        self.assertEqual([], ran["prompts"])
+
+    def test_no_readiness_stops_with_the_words_of_screen_1(self):
+        survey = prep_run.build_survey(self.root / "early",
+                                       data_state="REVIEW")
+        env = {**PILOT, "GLD_STOP_FILE": str(self.stop_file())}
+        ran = run_pilot(survey, [], exe=self.exe, env=env)
+        shown = visible(ran["screen"])
+        self.assertEqual(1, ran["code"])
+        self.assertIn("✗ Readiness has not cleared", shown)
+        self.assertIn("data-check: the last run said REVIEW. It must say OK.",
+                      shown)
+        self.assertNotIn("not run:", shown)
+
+
+# ---------------------------------------------------------------------------
+# the label proposals and the chosen labels
+# ---------------------------------------------------------------------------
+
+
+class TestTheLabelChoiceInThePilot(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.survey = tpq.build_survey(Path(holder.name), with_name_only=True)
+        self.prep = tpq.prep_folder(self.survey)
+
+    def run_it(self, answers):
+        proposals = tpq.AskedProposals(tpq.NAME_ONLY_PROPOSALS)
+        replies = iter(answers)
+        out = Tty()
+
+        def reader(shown):
+            try:
+                answer = next(replies)
+            except StopIteration:
+                raise EOFError from None
+            out.write(answer + "\n")
+            return answer
+
+        with mock.patch.dict(os.environ, PILOT), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "detect_model_backend",
+                                  return_value="wb_gateway"), \
+                mock.patch.object(dc, "build_adapter",
+                                  side_effect=lambda which:
+                                  tpq.ClassificationFake()), \
+                mock.patch.object(propose_from_documents, "build_adapter",
+                                  return_value=object()), \
+                mock.patch.object(propose_from_documents, "run",
+                                  side_effect=proposals), \
+                mock.patch.object(key_agent, "build_runner",
+                                  side_effect=tpq.Recorder().build), \
+                mock.patch.object(stata_exec, "find_stata_exe",
+                                  return_value=None), \
+                mock.patch.object(prep_screen, "read_line", side_effect=reader), \
+                contextlib.redirect_stdout(out):
+            code = prep.main([str(self.survey), "--force", "--no-chat",
+                              "--no-install", "--no-short-paths",
+                              "--no-assemble"])
+        return code, out.getvalue(), proposals
+
+    def test_the_proposals_ask_their_own_yes_and_the_labels_are_chosen(self):
+        code, text, proposals = self.run_it(["y", "yes", "all", "all", "yes",
+                                             "no"])
+        shown = visible(text)
+        self.assertIn(YELLOW + "╭─ billable step: propose the missing labels",
+                      text)
+        self.assertIn("Now running the label proposals (2 datasets)...", shown)
+        self.assertRegex(shown, r"✓ 5 labels proposed · \d+\.\d s")
+        self.assertIn("hh.dta: 4 proposed labels", shown)
+        self.assertRegex(shown, r" 2  hsize\s+Number of household members")
+        self.assertIn("Write the 5 chosen labels into the profile workbook?",
+                      shown)
+        self.assertIn("✓ 5 labels written into the profile workbook", shown)
+        self.assertNotIn("(s)", shown)
+        self.assertEqual({"hh.dta", "persons.dta"}, set(proposals.asked))
+
+    def test_a_no_to_the_proposals_makes_no_call(self):
+        code, text, proposals = self.run_it(["y", "no", "no"])
+        self.assertIn("You said no. The labels stay as they are.",
+                      visible(text))
+        self.assertEqual({}, proposals.asked)
+
+
+# ---------------------------------------------------------------------------
+# the duplicates (the mock, 4.2)
+# ---------------------------------------------------------------------------
+
+
+class TestTheDuplicatesInThePilot(unittest.TestCase):
+    def run_four(self, answer: str) -> tuple[str, dict]:
+        replies = iter([answer])
+        out = Tty()
+
+        def reader(shown):
+            try:
+                reply = next(replies)
+            except StopIteration:
+                raise EOFError from None
+            out.write(reply + "\n")
+            return reply
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, PILOT), \
+                contextlib.redirect_stdout(out):
+            survey = df.build_four(Path(tmp))
+            stata_dir = df.stata_dir(survey)
+            prep_dir = survey / "Work" / "harmonization-prep"
+            prep_dir.mkdir(parents=True)
+            records = dc.collect_facts(stata_dir)
+            classification = dc.classify(survey.name, records, prep_dir,
+                                         every.FakeAdapter(df.ANSWER))
+            reader_ = key_tools.DatasetReader(stata_dir)
+            names = dc.relevant_datasets(classification, reader_.names())
+            session = key_agent.KeySession(reader_, names)
+            runner = fakes.GreedySearch(session, universe=tds.universe())
+            view = prep_screen.PilotView(survey, prep_dir, ask=reader)
+            shown = prep_screen.AssemblyView(view, assembly, prep_dir,
+                                             session=session, runner=runner,
+                                             datasets=len(names))
+            callback = prep.duplicate_callback(
+                assembly, argparse.Namespace(duplicates_live=None),
+                "wb_gateway", shown)
+            with mock.patch.object(
+                    duplicate_agent, "build_runner",
+                    side_effect=lambda provider, tools, dispatch:
+                    fakes.ReadsTheDuplicates(dispatch.__self__,
+                                             df.MEANINGS)):
+                result = assembly.run(
+                    survey.name, stata_dir, prep_dir, classification, runner,
+                    records=records, confirm=shown.confirm, ask=shown.ask,
+                    say=shown.say, reader=reader_, session=session,
+                    ui=shown, survey_root=survey, duplicates=callback)
+                shown.finish(result)
+        return out.getvalue(), result
+
+    def test_the_duplicate_step_has_the_yellow_box(self):
+        text, _ = self.run_four("yes")
+        shown = visible(text)
+        self.assertIn(YELLOW + "╭─ billable step: resolve the duplicates of "
+                               "4 datasets", text)
+        self.assertRegex(shown, r"✓ 4 keys found · ⚑ 45 rows share a key")
+        self.assertIn("It makes at most 128 model calls.", shown)
+        self.assertIn("It aims to stop at 32 model calls or 480 s.", shown)
+        self.assertIn("✓ 0 duplicates left", shown)
+        self.assertIn("exact.dta: drop the exact copies, which drops 6 rows",
+                      shown)
+        self.assertIn("persons.dta: add round to the key", shown)
+        self.assertNotIn(RED, text)
+        for word in INTERNAL:
+            self.assertNotIn(word, shown, word)
+
+    def test_a_no_keeps_the_duplicates_and_says_so(self):
+        text, result = self.run_four("no")
+        shown = visible(text)
+        self.assertIn("⚑ You said no. persons.dta keeps 30 rows that share "
+                      "its key.", shown)
+        self.assertIn("The step made no model call. The ID table marks the "
+                      "duplicates.", shown)
+        self.assertIn("⚑ exact.dta has no join to the master", shown)
+        self.assertIn("The measured reasons are in "
+                      + str(Path("Work/harmonization-prep/"
+                                 "unique-id-findings.md")), shown)
+        for word in INTERNAL:
+            self.assertNotIn(word, shown, word)
+        self.assertEqual("incomplete", result["status"])
+
+
+# ---------------------------------------------------------------------------
+# the prep agent and a run by hand
+# ---------------------------------------------------------------------------
+
+
+class TestTheAgentAndTheRunByHand(ThaCase):
+    def test_chat_only_in_the_pilot_prints_no_text_of_its_own(self):
+        out = Tty()
+        with mock.patch.dict(os.environ, PILOT), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "detect_model_backend",
+                                  return_value="wb_gateway"), \
+                mock.patch.object(prep.subprocess, "run",
+                                  return_value=mock.Mock(returncode=0)) as chat, \
+                contextlib.redirect_stdout(out):
+            code = prep.main([str(self.survey), "--chat-only", "--no-install",
+                              "--no-short-paths"])
+        self.assertEqual(0, code)
+        self.assertEqual(1, chat.call_count)
+        self.assertEqual("", out.getvalue(),
+                         "the pilot printed the warnings before the chat")
+
+    def test_by_hand_the_readiness_screens_stay(self):
+        # A run by hand keeps its own screens: the panel of the readiness
+        # family, the one profile question and the board.
+        prompts: list[str] = []
+
+        def ask(prompt):
+            prompts.append(str(prompt))
+            return "no"
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, HAND), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "detect_model_backend",
+                                  return_value="wb_gateway"), \
+                mock.patch.object(prep.ui, "ask", side_effect=ask), \
+                mock.patch.object(prep_screen, "read_line",
+                                  side_effect=AssertionError("no pilot ask")), \
+                contextlib.redirect_stdout(out):
+            prep.main([str(self.survey), "--no-chat", "--no-install",
+                       "--no-short-paths", "--profile", "--no-labels"])
+        text = out.getvalue()
+        self.assertEqual(["  Type yes to run them: "], prompts)
+        # The words of the readiness panel, which the pilot never shows.
+        self.assertIn("This step sends data to wb_gateway and the call is "
+                      "BILLABLE.", text)
+        self.assertIn("the profile question", text)
+        self.assertIn("summary", text)
+        self.assertNotIn("part 1 done", text)
+
+
+# ---------------------------------------------------------------------------
+# the pieces
+# ---------------------------------------------------------------------------
+
+
+class TestThePieces(unittest.TestCase):
+    def test_the_no_keyboard_words_are_the_same(self):
+        self.assertEqual(prep.NO_KEYBOARD, prep_screen.NO_KEYBOARD)
+
+    def test_the_rules_read_as_words(self):
+        self.assertEqual("drop the exact copies, which drops 6 rows",
+                         prep_screen.rule_words("1. drop_exact (-6)"))
+        self.assertEqual("add round to the key; number the rows in dup_seq",
+                         prep_screen.rule_words("1. add_to_key round; "
+                                                "2. add_sequence dup_seq"))
+        self.assertEqual("keep the most complete row, and on a tie the later "
+                         "intdate, which drops 1 row",
+                         prep_screen.rule_words("1. keep_most_complete, tie: "
+                                                "later intdate (-1)"))
+
+    def test_an_error_text_loses_its_internal_words(self):
+        self.assertEqual("sent to the World Bank gateway, billable",
+                         prep_screen.screen_words("sent to wb_gateway, "
+                                                  "BILLABLE"))
+
+    def test_a_long_cap_line_puts_the_aim_under_the_box(self):
+        with mock.patch.dict(os.environ, PILOT):
+            view = prep_screen.PilotView(Path("S"), Path("S/Work/p"),
+                                         stream=io.StringIO())
+        self.assertEqual((["It makes at most 92 model calls. It aims to stop "
+                           "at 20 or 240 s."], []),
+                         prep_screen._cap_sentences(92, 20, 240, view))
+        self.assertEqual((["It makes at most 128 model calls."],
+                          ["It aims to stop at 32 model calls or 480 s."]),
+                         prep_screen._cap_sentences(128, 32, 480, view))
+
+    def test_the_pilot_mode_follows_gld_pilot(self):
+        with mock.patch.dict(os.environ, PILOT):
+            self.assertTrue(prep_screen.pilot_mode())
+        with mock.patch.dict(os.environ, HAND):
+            self.assertFalse(prep_screen.pilot_mode())
+
+
+if __name__ == "__main__":
+    unittest.main()

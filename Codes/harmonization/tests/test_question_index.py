@@ -14,6 +14,7 @@ qindex_fixtures.
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import os
 import json
@@ -163,27 +164,41 @@ class TestTheConsent(SurveyCase):
             capture_output=True, text=True, check=False,
             env={"PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"})
         self.assertEqual(0, completed.returncode, completed.stderr)
-        self.assertIn("no model call was made", completed.stdout)
+        # CHANGED (2026-09-25): the words of the mock (section 18).
+        self.assertIn("You gave --no-encode. The step made no model call.",
+                      completed.stdout)
         self.assertFalse(self.index_path.exists())
 
     def test_the_consent_names_what_it_approves(self):
         lines = qi.consent_lines(self.document, 3, 3, 1, qi.PAGES_PER_CALL,
                                  backend="wb_gateway")
         text = "\n".join(lines)
-        self.assertIn("BILLABLE", text)
-        self.assertIn(fixtures.DOCUMENT_NAME, text)
-        self.assertIn("Pages: 3", text)
-        self.assertIn("Estimated tokens", text)
+        # CHANGED (2026-09-25): the yellow box of the mock (section 18)
+        # replaces the old consent. The box holds three lines: the file
+        # with its pages and model calls, where the pages go, and the
+        # token estimate. The word billable is in the box title, so the
+        # test reads the title from the screen of ask_consent.
+        self.assertEqual(3, len(lines))
+        self.assertIn(f"{fixtures.DOCUMENT_NAME} has 3 pages. It takes 1 "
+                      "model call.", text)
+        self.assertIn("about 12,000 tokens. That number is an estimate.",
+                      text)
         self.assertIn("World Bank", text)
+        screen = io.StringIO()
+        with contextlib.redirect_stdout(screen):
+            said = qi.ask_consent(lines, scripted_ask([""]))
+        self.assertFalse(said, "Enter skips; it is never a yes")
+        self.assertIn("billable step: encode the questionnaire",
+                      screen.getvalue())
         # CHANGED (2026-09-25): the owner removed the lines on how the
         # model reads the pages and on the repair calls, the survey-data
         # sentence among them, so the test now proves they are gone.
         self.assertNotIn("No survey data is sent", text)
         self.assertNotIn("repair call", text)
         self.assertNotIn("no other render", text)
-        # The output line names the per-document slug file, so the
-        # assertion changed with the one-index-per-document layout.
-        self.assertIn("question_index/<document-slug>.json", text)
+        # CHANGED (2026-09-25): a path never goes inside the box, so the
+        # output file prints under it (output_line, tested below).
+        self.assertNotIn("question_index", text)
 
 
 class TestTheRunningLine(unittest.TestCase):
@@ -194,12 +209,16 @@ class TestTheRunningLine(unittest.TestCase):
             return True
 
     def test_the_output_line_names_the_real_file(self):
-        lines = qi.consent_lines(Path("/x/Main.pdf"), 3, 3, 1,
-                                 qi.PAGES_PER_CALL, backend="wb_gateway",
-                                 output_path=Path("/w/question_index/main.json"))
-        text = "\n".join(lines)
-        self.assertIn("The output is saved at: /w/question_index/main.json",
-                      text)
+        # CHANGED (2026-09-25): the output line prints under the box
+        # (the mock, section 18). It still names the real file, and a
+        # path inside a survey starts at its Work folder.
+        self.assertEqual("Output: /w/question_index/main.json",
+                         qi.output_line(Path("/w/question_index/main.json")))
+        self.assertEqual(
+            "Output: " + str(Path("Work/harmonization/question_index/"
+                                  "main.json")),
+            qi.output_line(Path("/s/GEO/Work/harmonization/question_index/"
+                                "main.json")))
 
     def test_a_pipe_gets_plain_text(self):
         line = qi.running_line("Main.pdf", io.StringIO())

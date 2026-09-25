@@ -496,8 +496,9 @@ def make_mapped_survey(root: Path, *,
     """The mini survey plus a harmonizer workbook that already carries
     human decisions.
 
-    The workbook sits where workbook_labels.find_workbooks looks: under
-    a Work folder, named *_harmonizer_workbook.xlsx. Two rows carry the
+    The workbook sits where workbook_labels.find_workbooks looks: the
+    exact path where prep writes it,
+    Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx. Two rows carry the
     human status "approved" with a selected target; the other rows sit
     in each machine state. The min, mean and max cells of the wage row
     hold the numeric sentinel, because 424242 is the real maximum of
@@ -538,10 +539,16 @@ def make_mapped_survey(root: Path, *,
                                str(code), "numeric", text,
                                int(counts.get(code, 0))])
 
+    # CHANGED (2026-09-25, fix4): the workbook was
+    # Work/profile/TST_2026_LFS_harmonizer_workbook.xlsx. The source search
+    # now reads only the exact path where prep writes the workbook
+    # (build_profiles.workbook_path with the stub "tst_2026_lfs_raw"), so
+    # the fixture puts it there (the owner's rule of 2026-09-25).
     work_dir = (result["survey"] / f"{MASTER_NAME}_V01_A_GLD"
-                / "Work" / "profile")
+                / "Work" / "harmonization-prep" / "varprofile" / "output")
     work_dir.mkdir(parents=True, exist_ok=True)
-    workbook_path = work_dir / f"{SURVEY_NAME}_harmonizer_workbook.xlsx"
+    workbook_path = (work_dir
+                     / f"{SURVEY_NAME.lower()}_raw_harmonizer_workbook.xlsx")
     book.save(workbook_path)
     result["workbook"] = workbook_path
     return result

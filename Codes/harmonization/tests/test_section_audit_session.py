@@ -446,8 +446,11 @@ def test_the_audit_consent_says_there_is_no_budget(monkeypatch, tmp_path):
     assert result["status"] == "declined"
     text = "\n".join(shown)
     assert "Budget: at most" not in text
-    assert ("The session has no request, turn or time budget. It runs "
-            "until the model submits or fails.") in text
+    # CHANGED (2026-09-25): the billable box of the mock (section 18)
+    # says the same rule in its own words, in at most three lines.
+    assert ("It has no time limit. It ends when the model submits or "
+            "fails.") in text
+    assert "budget" not in text
 
 
 def test_an_idle_agent_and_a_transport_failure_fail_closed():

@@ -18,6 +18,12 @@ The persisted text stays free of raw data values by construction: it
 carries the card blocks and metadata only, never a data value beyond
 what a block's own code states. Every persisted path goes through the
 durable-path helper, so no drive alias appears.
+
+The command prints two lines in the words of the run screens (the mock
+of 2026-09-25): the file, from the folder that holds Work, with the
+approved share of the run's GLD variables, and one sentence on what
+the do-file holds. A terminal gets the glyph and the colors; a pipe,
+GLD_PLAIN and --plain get the mark word and no color.
 """
 from __future__ import annotations
 
@@ -187,7 +193,66 @@ def counts(survey_dir: Path | str, *,
     return approved, len(cards)
 
 
+def shown_path(path: Path | str) -> str:
+    """A path from the folder that holds Work, as the run screens print
+    it (the mock of 2026-09-25). A path outside a Work folder prints in
+    its durable form."""
+    parts = Path(path).parts
+    if "Work" in parts:
+        at = len(parts) - 1 - list(reversed(parts)).index("Work")
+        return str(Path(*parts[at:]))
+    return _durable(Path(path))
+
+
+def summary_lines(survey_dir: Path | str, path: Path | str, *,
+                  cards_dir: Path | str | None = None,
+                  styled: bool = False,
+                  marks: dict[str, str] | None = None) -> list[str]:
+    """The lines that the command prints after it wrote the do-file.
+
+    The first line names the file and the approved share of the run's
+    GLD variables, in the words of the pilot's template line. The
+    second line says what the do-file holds. The run's variables are
+    the ones that review.run_variables counts, with the GLD Schema
+    folder of GLD_SCHEMA_DIR when it is set. No number is invented.
+    """
+    import theme  # noqa: PLC0415
+
+    survey = Path(survey_dir)
+    if cards_dir is None:
+        cards_dir = execution_context.default_paths(survey)["cards_dir"]
+    cards = revisions.load_current(cards_dir)
+    approved = sum(1 for c in cards if _state(c) == "approved")
+    others = len(cards) - approved
+    named = os.environ.get("GLD_SCHEMA_DIR", "").strip()
+    variables = _review().run_variables(cards, Path(cards_dir).parent,
+                                        Path(named) if named else None)
+    total = sum(len(held) for held in variables.values())
+    marks = marks or theme.GLYPH_SETS["plain"]
+    word = "variable" if total == 1 else "variables"
+    head = f"template: {shown_path(path)}"
+    tail = f"({approved:,} of {total:,} {word})"
+    if not approved:
+        said = "No card is approved yet, so the do-file holds no code."
+    else:
+        said = (f"The do-file holds the code of {approved:,} approved "
+                f"card{'s' if approved != 1 else ''}.")
+        if others:
+            said += (f" It leaves out the code of {others:,} "
+                     f"card{'s' if others != 1 else ''} that "
+                     f"{'are' if others != 1 else 'is'} not approved yet.")
+    kind = "done" if approved else "flag"
+    color = "g" if approved else "y"
+    if styled:
+        return ["  " + theme.paint(color, marks[kind]) + " " + head + " "
+                + theme.paint("dim", tail),
+                "  " + theme.paint("dim", said)]
+    return [f"{marks[kind]:<6}{head} {tail}", said]
+
+
 def main() -> None:
+    import theme  # noqa: PLC0415
+
     parser = argparse.ArgumentParser(
         description="write the GLD template do-file from the "
                     "approved cards")
@@ -197,11 +262,18 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None,
                         help="write the do-file here instead of the "
                              "durable Work/harmonization folder")
+    parser.add_argument("--plain", action="store_true",
+                        help="print the plain lines: no color and no "
+                             "glyph")
     args = parser.parse_args()
     path = write_do(args.survey_dir, args.out)
-    approved, total = counts(args.survey_dir)
-    print(f"saved {_durable(path)}")
-    print(f"{approved} approved, {total - approved} withheld")
+    styled = (not args.plain and theme.stream_wants(sys.stdout)
+              and theme.enable_vt())
+    marks = theme.GLYPH_SETS[theme.glyph_set(sys.stdout) if styled
+                             else "plain"]
+    for line in summary_lines(args.survey_dir, path, styled=styled,
+                              marks=marks):
+        print(line)
 
 
 if __name__ == "__main__":

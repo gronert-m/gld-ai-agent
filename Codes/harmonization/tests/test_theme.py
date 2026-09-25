@@ -247,19 +247,50 @@ class WithCards(unittest.TestCase):
         return stream.getvalue()
 
 
+def review_words(text: str) -> list[list[str]]:
+    """The words of each line of a review session, with the chrome of
+    the styled form removed: the escape codes, the live line, the box
+    borders, the rules, the bar lines, the glyphs, the separators and
+    the share in percent."""
+    held = []
+    for raw in text.split("\n"):
+        line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
+        if "\r" in line:
+            line = line.split("\r")[-1]
+        if theme.BAR_FULL in line or theme.BAR_EMPTY in line:
+            continue
+        line = re.sub(r"\(\d+%\)", "", line)
+        tokens = [token for token in re.findall(r"[A-Za-z0-9_.,:%'\"]+",
+                                                line)
+                  if token not in ("ok", "flag", "FAIL")]
+        tokens = [token.strip(",.;:") for token in tokens]
+        if any(tokens):
+            held.append([token for token in tokens if token])
+    return held
+
+
 class TestLoopWiring(WithCards):
     def test_a_terminal_gets_the_theme(self):
         out = self.run_loop(_Terminal())
         self.assertIn("╔", out)
         self.assertIn(CYAN, out)
         self.assertIn(theme.BAR_EMPTY, out)
-        self.assertIn(theme.SECOND_KEY_LINE.strip(), _ANSI.sub("", out))
+        # CHANGED (2026-09-25): the second key line of the mock names
+        # the cited page when the card cites one. Every card here cites
+        # page 12. The old line always said "open the cited page".
+        self.assertIn("[u]ndo last · [p] open page 12", _ANSI.sub("", out))
 
     def test_the_themed_session_keeps_every_content_line(self):
         plain = self.run_loop(io.StringIO())
         self.replant()
         styled = self.run_loop(_Terminal())
-        self.assertEqual("\n".join(strip_chrome(styled)), plain)
+        # CHANGED (2026-09-25): the review draws the screens of the mock
+        # itself. The plain form of the mock has its own layout (column
+        # 0, the counts in parentheses, no bar line), so the test
+        # compares the words of each line, not the bytes after the
+        # chrome is removed. Every word of the styled form is in the
+        # plain form, in the same order.
+        self.assertEqual(review_words(styled), review_words(plain))
 
 
 class TestOffPathsByteIdentical(WithCards):
@@ -403,6 +434,134 @@ class TestThemedOwnOffBranch(unittest.TestCase):
         text = "  SOURCE     variable   in    question   page"
         with mock.patch.dict(os.environ, {"GLD_PLAIN": "1"}):
             self.assertEqual(theme.themed(text, stream), text)
+
+
+# ---------------------------------------------------------------------------
+# the run screens: the billable box, the stop rule and the glyph sets
+# ---------------------------------------------------------------------------
+
+
+class TestTheBillableBox(unittest.TestCase):
+    """The owner's ruling of 2026-09-25: the border of a billable box
+    is yellow. The plain form prints the same words with no box."""
+
+    LINES = ["19 variables have no label. The model proposes a label "
+             "for each.", "It makes at most 300 model calls."]
+
+    def test_the_border_is_yellow_and_the_words_are_not(self):
+        box = theme.billable_box("propose the missing labels", self.LINES,
+                                 glyph_set_name="unicode")
+        rows = box.split("\n")
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(rows[0].startswith(YELLOW + "╭─ billable step: "
+                                                    "propose the missing "
+                                                    "labels ─"))
+        self.assertTrue(rows[-1].startswith(YELLOW + "╰"))
+        self.assertIn(YELLOW + "│" + theme._RESET + " 19 variables", rows[1])
+        self.assertNotIn(CYAN, box)
+        for row in rows:
+            self.assertEqual(len(_ANSI.sub("", row)), theme.WIDTH, row)
+
+    def test_the_older_console_gets_square_corners(self):
+        box = _ANSI.sub("", theme.billable_box("x", ["y"],
+                                               glyph_set_name="cp437"))
+        self.assertTrue(box.startswith("┌─ billable step: x "))
+        self.assertTrue(box.split("\n")[-1].startswith("└"))
+
+    def test_the_plain_form_is_exact(self):
+        box = theme.billable_box("propose the missing labels", self.LINES,
+                                 glyph_set_name="plain")
+        self.assertEqual(box.split("\n"), [
+            theme.plain_rule("billable step: propose the missing labels"),
+            "  " + self.LINES[0], "  " + self.LINES[1]])
+        self.assertNotIn("\x1b", box)
+
+    def test_a_long_line_wraps_inside_the_box(self):
+        box = theme.billable_box("x", ["word " * 30],
+                                 glyph_set_name="unicode")
+        for row in box.split("\n"):
+            self.assertEqual(len(_ANSI.sub("", row)), theme.WIDTH)
+
+
+class TestTheStopRule(unittest.TestCase):
+    def test_the_rule_is_cyan_and_only_the_mark_is_red(self):
+        rule = theme.stop_rule("section 3 of 7, demography, source search",
+                               glyph_set_name="unicode")
+        self.assertTrue(rule.startswith(CYAN + "── " + theme._RESET
+                                        + RED + "✗ stopped" + theme._RESET
+                                        + CYAN + ": section 3 of 7"))
+        self.assertEqual(rule.count(RED), 1)
+        self.assertEqual(len(_ANSI.sub("", rule)), theme.WIDTH)
+
+    def test_the_stop_by_the_person(self):
+        rule = _ANSI.sub("", theme.stop_rule("(Ctrl-C)", by_you=True,
+                                             glyph_set_name="unicode"))
+        self.assertTrue(rule.startswith("── ✗ stopped by you (Ctrl-C) ──"))
+
+    def test_the_plain_form_is_exact(self):
+        rule = theme.stop_rule("part 1 of 4, prepare the data",
+                               glyph_set_name="plain")
+        head = "-- FAIL stopped: part 1 of 4, prepare the data "
+        self.assertEqual(rule, head + "-" * (theme.WIDTH - len(head)))
+
+
+class TestTheGlyphSets(unittest.TestCase):
+    def setUp(self):
+        self._env = no_plain_env()
+        for key in ("GLD_GLYPHS", "GLD_THEME", "WT_SESSION"):
+            os.environ.pop(key, None)
+
+    def tearDown(self):
+        self._env.stop()
+
+    def test_a_pipe_gets_the_plain_words(self):
+        self.assertEqual(theme.glyph_set(io.StringIO()), "plain")
+        self.assertEqual(theme.glyphs("plain")["done"], "ok")
+        self.assertEqual(theme.glyphs("plain")["fail"], "FAIL")
+        self.assertEqual(theme.glyphs("plain")["flag"], "flag")
+
+    def test_a_terminal_gets_unicode_here(self):
+        self.assertEqual(theme.glyph_set(_Terminal()), "unicode")
+
+    def test_the_older_windows_console_gets_code_page_437(self):
+        with mock.patch.object(theme.os, "name", "nt"):
+            self.assertEqual(theme.glyph_set(_Terminal()), "cp437")
+            os.environ["WT_SESSION"] = "invented"
+            self.assertEqual(theme.glyph_set(_Terminal()), "unicode")
+
+    def test_the_pilot_decision_wins_on_a_terminal(self):
+        os.environ["GLD_GLYPHS"] = "cp437"
+        self.assertEqual(theme.glyph_set(_Terminal()), "cp437")
+        os.environ["GLD_GLYPHS"] = "unknown"
+        self.assertEqual(theme.glyph_set(_Terminal()), "unicode")
+
+    def test_gld_theme_plain_keeps_a_terminal_plain(self):
+        os.environ["GLD_THEME"] = "plain"
+        self.assertFalse(theme.stream_wants(_Terminal()))
+        self.assertEqual(theme.glyph_set(_Terminal()), "plain")
+
+    def test_every_set_has_the_same_names(self):
+        names = set(theme.GLYPH_SETS["unicode"])
+        for held in theme.GLYPH_SETS.values():
+            self.assertEqual(set(held), names)
+
+    def test_the_older_console_set_fits_code_page_437(self):
+        # The mock names ► for the live region of the older console.
+        # Python's cp437 codec maps byte 0x10 to a control character,
+        # so ► does not encode. Python writes the Windows console in
+        # UTF-16 (PEP 528), so the codec is not used there, and the
+        # console font has the glyph. Every other glyph encodes.
+        for name, glyph in theme.GLYPH_SETS["cp437"].items():
+            if name == "live":
+                self.assertEqual(glyph, "►")
+                continue
+            glyph.encode("cp437")
+
+    def test_paint_uses_one_role_per_color(self):
+        self.assertEqual(theme.paint("y", "billable"),
+                         YELLOW + "billable" + theme._RESET)
+        self.assertEqual(theme.paint("unknown", "x"), "x")
+        self.assertEqual(theme.paint("g", ""), "")
 
 
 if __name__ == "__main__":

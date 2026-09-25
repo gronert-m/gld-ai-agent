@@ -121,11 +121,18 @@ class TestFindingTheWorkbook(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.survey = Path(self._tmp.name) / "GEO_2024_LFS"
-        self.work = self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Work" / "pilot"
+        # CHANGED (2026-09-25, fix4): the folder was Work/pilot. The run
+        # now reads the workbook only in Work/harmonization-prep/varprofile/
+        # output, where prep writes it (the owner's rule of 2026-09-25).
+        self.work = (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Work"
+                     / "harmonization-prep" / "varprofile" / "output")
         self.work.mkdir(parents=True)
 
     def test_it_finds_a_workbook_under_work(self) -> None:
-        target = self.work / "geo_2024_harmonizer_workbook.xlsx"
+        # CHANGED (2026-09-25, fix4): the name was any
+        # *_harmonizer_workbook.xlsx. The run now reads the one exact name
+        # that prep writes: "geo_2024_lfs_raw" is the stub of GEO_2024_LFS.
+        target = self.work / "geo_2024_lfs_raw_harmonizer_workbook.xlsx"
         target.write_bytes(b"x")
         self.assertEqual([target], wl.find_workbooks(self.survey))
 
@@ -147,11 +154,57 @@ class TestFindingTheWorkbook(unittest.TestCase):
         self.assertEqual([], wl.find_workbooks(self.survey))
 
     def test_two_workbooks_are_both_returned_so_nobody_guesses(self) -> None:
+        # CHANGED (2026-09-25, fix4): both workbooks were returned, so the
+        # caller refused to guess. The run now reads one exact path (the
+        # owner's rule of 2026-09-25), so no guess is possible: only the
+        # workbook with the name that prep writes is returned.
         first = self.work / "a_harmonizer_workbook.xlsx"
-        second = self.work / "b_harmonizer_workbook.xlsx"
+        second = self.work / "geo_2024_lfs_raw_harmonizer_workbook.xlsx"
         first.write_bytes(b"x")
         second.write_bytes(b"x")
-        self.assertEqual([first, second], wl.find_workbooks(self.survey))
+        self.assertEqual([second], wl.find_workbooks(self.survey))
+
+    def test_a_leftover_workbook_in_the_readiness_folder_is_ignored(self):
+        """An earlier layout left workbooks in Work/harmonization-readiness.
+        The run reads only the folder of prep, so the leftover is not a
+        second workbook."""
+        leftover = (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Work"
+                    / "harmonization-readiness" / "varprofile" / "output"
+                    / "geo_2024_harmonizer_workbook.xlsx")
+        leftover.parent.mkdir(parents=True)
+        leftover.write_bytes(b"x")
+        self.assertEqual([], wl.find_workbooks(self.survey))
+        target = self.work / "geo_2024_lfs_raw_harmonizer_workbook.xlsx"
+        target.write_bytes(b"x")
+        self.assertEqual([target], wl.find_workbooks(self.survey))
+
+    def test_the_pilot_prep_and_the_search_compute_one_path(self):
+        """The survey folder, its harmonized folder and its master folder
+        give the same exact path, and it is the path where prep writes
+        the workbook (build_profiles.workbook_path of the prep folder)."""
+        import build_profiles
+        harmonized = self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD"
+        master = self.survey / "GEO_2024_LFS_V01_M"
+        master.mkdir()
+        prep = harmonized / "Work" / "harmonization-prep"
+        expected = build_profiles.workbook_path(
+            prep / "varprofile", build_profiles.output_stub(self.survey))
+        self.assertEqual(self.work / "geo_2024_lfs_raw_harmonizer_workbook.xlsx",
+                         expected)
+        for spelling in (self.survey, harmonized, master):
+            self.assertEqual(expected, wl.prep_workbook_path(spelling), spelling)
+
+    def test_the_build_receipt_names_the_workbook_inside_the_folder(self):
+        receipt = self.work / "geo_2024_lfs_raw_build.json"
+        receipt.write_text(json.dumps(
+            {"workbook": "renamed_harmonizer_workbook.xlsx"}), encoding="utf-8")
+        self.assertEqual(self.work / "renamed_harmonizer_workbook.xlsx",
+                         wl.prep_workbook_path(self.survey))
+        # A receipt that points outside the folder is not followed.
+        receipt.write_text(json.dumps(
+            {"workbook": "../../x_harmonizer_workbook.xlsx"}), encoding="utf-8")
+        self.assertEqual(self.work / "geo_2024_lfs_raw_harmonizer_workbook.xlsx",
+                         wl.prep_workbook_path(self.survey))
 
     def test_assembled_workbook_is_not_a_raw_label_target(self):
         assembled = self.survey / "Work" / "assembled-varprofile" / "output" / "survey_assembled_harmonizer_workbook.xlsx"

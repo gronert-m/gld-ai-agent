@@ -137,21 +137,24 @@ def run(survey_dir: Path | str, plan_path: Path | str | None = None,
         else default_plan_path(survey_dir)
     if not plan_path.is_file():
         return {"status": "no_plan", "sentence": (
-            f"the assembly plan {_durable(str(plan_path))} does not exist. "
-            "Run harmonization-prep first; nothing was written.")}
+            f"The assembly plan does not exist: {_durable(str(plan_path))}. "
+            "Run harmonization-prep first. Nothing was written.")}
     try:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except ValueError as exc:
         return {"status": "bad_plan", "sentence": (
-            f"the assembly plan {_durable(str(plan_path))} is not readable "
-            f"JSON: {exc}. Nothing was written.")}
+            f"The assembly plan cannot be read: {_durable(str(plan_path))}: "
+            f"{exc}. Nothing was written.")}
     context = build_context(survey_dir, plan)
     out = write_context(context, Path(out_path) if out_path
                         else default_out_path(survey_dir))
+    count = len(context["datasets"])
     return {"status": "written", "context": context, "path": out,
+            "count": count,
             "sentence": _durable(
-                f"{context['survey']}: {len(context['datasets'])} "
-                f"dataset(s) in the legend, {out}")}
+                f"The survey context of {context['survey']} is ready: "
+                f"{count} dataset{'' if count == 1 else 's'} in the legend. "
+                f"The file is here: {out}")}
 
 
 def main() -> None:
@@ -165,9 +168,24 @@ def main() -> None:
                              "survey's Work/harmonization folder")
     args = parser.parse_args()
     result = run(args.survey_dir, plan_path=args.plan, out_path=args.out)
-    print(result["sentence"])
-    if result["status"] != "written":
-        sys.exit(1)
+    _on_path("harmonization")
+    import child_screen  # noqa: PLC0415
+
+    # The pilot runs this step with its output captured and prints its
+    # own line, and it shows the last line of a failure. So the lines
+    # carry no clock time, and a failure ends with its sentence.
+    screen = child_screen.Screen(stamp=False)
+    if result["status"] == "written":
+        count = result["count"]
+        screen.mark("done", f"survey context ready: {count} "
+                            f"dataset{'' if count == 1 else 's'} in the "
+                            "legend")
+        screen.dim("The file is here: " + child_screen.display_path(
+            _durable(str(result["path"]))))
+        return
+    screen.mark("fail", "survey context: nothing was written", whole=True)
+    screen.line(result["sentence"])
+    sys.exit(1)
 
 
 if __name__ == "__main__":

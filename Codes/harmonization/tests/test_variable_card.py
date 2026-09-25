@@ -600,8 +600,173 @@ class TestBuildCard(unittest.TestCase):
         drawn = card_mod.render_card(card, {}, fx.AGE_PLACE)
         self.assertIn("AGENT NOTES", drawn)
         self.assertIn(warning["reason"], drawn)
-        self.assertIn("Review has not run", drawn)
+        # CHANGED (2026-09-25): the owner's mock words for a checker
+        # that did not run. The old text was "Review has not run".
+        self.assertIn("  CHECKER    not run in this version", drawn)
         self.assertNotIn("CHECKER    ok", drawn)
+
+
+
+# ---------------------------------------------------------------------------
+# the owner's rulings of 2026-09-25 (the mock of the redesigned run)
+# ---------------------------------------------------------------------------
+
+# The note of the GEO 2024 pid card, word for word from the saved card,
+# and the lines the mock shows for it (screen 7).
+PID_NOTE = {"about": "format",
+            "reason": ("the GLD page types pid as a string; the engine "
+                       "subset has no string concatenation, so the card "
+                       "stores the number UID*100 + MemberNo and the "
+                       "template pass can format it as a string")}
+PID_LINES = [
+    "  AGENT NOTES format: the GLD page types pid as a string; the Stata "
+    "commands that a card may use",
+    "              have no string concatenation, so the card stores the "
+    "number UID*100 + MemberNo and the",
+    "              template step can format it as a string"]
+
+
+def drawn_with(**changes) -> str:
+    parts = fx.age_parts()
+    parts.update(changes)
+    parts.setdefault("checker", {"verdict": "ok", "flags": []})
+    return card_mod.render_card(card_mod.build_card(**parts), {},
+                                fx.AGE_PLACE)
+
+
+class TestTheWordMap(unittest.TestCase):
+    """Decision 10 of the mock: the screen replaces the internal
+    phrases of a model note; the card file keeps the model's words."""
+
+    def test_the_pid_note_reads_as_the_mock(self):
+        drawn = drawn_with(agent_flags=[PID_NOTE])
+        lines = drawn.split("\n")
+        start = lines.index(PID_LINES[0])
+        self.assertEqual(lines[start:start + 3], PID_LINES)
+
+    def test_the_card_file_keeps_the_model_words(self):
+        parts = fx.age_parts()
+        card = card_mod.build_card(checker={"verdict": "ok", "flags": []},
+                                   agent_flags=[PID_NOTE], **parts)
+        before = copy.deepcopy(card)
+        card_mod.render_card(card, {}, fx.AGE_PLACE)
+        self.assertEqual(card, before)
+        self.assertIn("engine subset", card["agent_flags"][0]["reason"])
+
+    def test_the_phrases_of_the_geo_notes(self):
+        note = [{"about": "candidates entry",
+                 "reason": "the candidates file names Status as provided"},
+                {"about": "universe filter",
+                 "reason": "its column is not in the session frame"},
+                {"about": "candidates",
+                 "reason": "The candidates entry marks it not_found"}]
+        drawn = drawn_with(agent_flags=note)
+        self.assertIn("source list: the source list names Status as "
+                      "provided", drawn)
+        self.assertIn("universe filter: its column is not in the data the "
+                      "agent reads", drawn)
+        # A phrase at the start of a sentence keeps its capital letter,
+        # and a whole label changes as one word.
+        self.assertIn("source list: The source list marks it not_found",
+                      drawn)
+
+    def test_a_general_word_keeps_its_normal_sense(self):
+        note = [{"about": "Status code 4",
+                 "reason": "the apprentice rows map to paid employee; a "
+                           "request for the page is in the notes"}]
+        drawn = drawn_with(agent_flags=note)
+        self.assertIn("map to paid employee; a request for the page", drawn)
+
+    def test_a_word_inside_a_longer_name_stays(self):
+        self.assertEqual(card_mod.plain_words("my_session frame_x"),
+                         "my_session frame_x")
+        self.assertEqual(card_mod.plain_words("the wb_gateway answered"),
+                         "the World Bank gateway answered")
+
+    def test_a_source_row_note_uses_the_word_map(self):
+        parts = fx.age_parts()
+        parts["mapping"]["sources"].append(
+            {"variable": "x", "dataset": "D1", "question": None,
+             "note": "named by the candidates file"})
+        drawn = drawn_with(mapping=parts["mapping"])
+        self.assertIn("named by the source list", drawn)
+
+
+class TestTheProseLayout(unittest.TestCase):
+    def test_a_long_note_wraps_under_its_label(self):
+        drawn = drawn_with(agent_flags=[PID_NOTE])
+        for line in drawn.split("\n"):
+            self.assertLessEqual(len(line), card_mod.NOTE_WIDTH)
+
+    def test_a_long_word_is_never_cut(self):
+        word = "Special_Status_1_to_Special_Status_3_and_the_rest" * 2
+        drawn = drawn_with(agent_flags=[{"about": "source", "reason": word}])
+        self.assertIn(word, drawn)
+
+    def test_each_rejected_source_starts_its_own_line(self):
+        parts = fx.age_parts()
+        parts["mapping"]["alternatives_rejected"] = [
+            {"id": "H1_Self_estimation_of_status",
+             "why": "self-perceived group membership is not the job-based "
+                    "status"},
+            {"id": "Hired", "why": "a derived two-way flag; it cannot give "
+                                   "the five GLD categories"}]
+        lines = drawn_with(mapping=parts["mapping"]).split("\n")
+        start = next(i for i, line in enumerate(lines)
+                     if "rejected:" in line)
+        self.assertEqual(lines[start:start + 3], [
+            "             rejected: H1_Self_estimation_of_status "
+            "(self-perceived group membership is not the",
+            "                       job-based status)",
+            "                       Hired (a derived two-way flag; it cannot "
+            "give the five GLD categories)"])
+
+
+class TestTheCheckerLine(unittest.TestCase):
+    """Decision 5 of the mock: one CHECKER line for the benchmark
+    flags. The card file keeps one flag for each breached row."""
+
+    FLAGS = [{"kind": "benchmark",
+              "text": "share paid employee: ours 68.5 vs ILOSTAT 52.7, "
+                      "band 1.5"},
+             {"kind": "benchmark",
+              "text": "share self-employed: ours 22.3 vs ILOSTAT 17.2, "
+                      "band 1.5"}]
+
+    def test_the_benchmark_flags_print_as_one_line(self):
+        drawn = drawn_with(checker={"verdict": "flag", "flags": self.FLAGS})
+        self.assertIn("  CHECKER    FLAG (benchmark): 2 rates are more than "
+                      "1.5 points from the benchmark. See BENCHMARK.",
+                      drawn.split("\n"))
+        self.assertEqual(drawn.count("FLAG ("), 1)
+        self.assertTrue(drawn.endswith(card_mod.KEY_ROW_FLAG))
+
+    def test_one_rate_and_a_band_that_no_text_states(self):
+        flag = {"kind": "benchmark", "text": "share employer: ours 3.2"}
+        drawn = drawn_with(checker={"verdict": "flag", "flags": [flag]})
+        self.assertIn("FLAG (benchmark): 1 rate is outside the band of the "
+                      "benchmark. See BENCHMARK.", drawn)
+
+    def test_another_flag_keeps_its_own_line(self):
+        other = {"kind": "universe", "text": "3 persons aged 0-9 work",
+                 "suggestion": "add the age >= 10 universe"}
+        drawn = drawn_with(checker={"verdict": "flag",
+                                    "flags": [other, *self.FLAGS]})
+        lines = drawn.split("\n")
+        at = lines.index("  CHECKER    FLAG (universe): 3 persons aged 0-9 "
+                         "work")
+        self.assertEqual(lines[at + 1],
+                         "             suggestion: add the age >= 10 "
+                         "universe")
+        self.assertEqual(lines[at + 2],
+                         "             FLAG (benchmark): 2 rates are more "
+                         "than 1.5 points from the benchmark. See "
+                         "BENCHMARK.")
+
+    def test_a_checker_that_did_not_run(self):
+        drawn = drawn_with(checker={"verdict": "not_run", "flags": []})
+        self.assertIn("  CHECKER    not run in this version",
+                      drawn.split("\n"))
 
 
 if __name__ == "__main__":

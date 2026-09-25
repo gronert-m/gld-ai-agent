@@ -25,6 +25,13 @@ def tree_bytes(root: Path) -> dict[str, str]:
             for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+
+def fidelity_screen_name(section: str) -> str:
+    """The section name that the screen prints."""
+    import child_screen  # noqa: PLC0415
+
+    return child_screen.section_words(section)
+
 class TestTheRunAroundStata(unittest.TestCase):
 
     @classmethod
@@ -79,15 +86,24 @@ class TestTheRunAroundStata(unittest.TestCase):
                                   section=fx.SECTION, confirm=decline,
                                   upstream=[approved])
         text = "\n".join(shown)
-        self.assertIn(fx.SURVEY_ID, text)
-        self.assertIn(fx.SECTION, text)
-        self.assertIn("sha256", text)
-        self.assertIn("1 approved upstream block(s) run first, then "
-                      "3 candidate block(s)", text)
-        self.assertIn("age", text)
-        self.assertIn("saves nothing", text)
-        self.assertIn("No model is called", text)
-        self.assertIn("read-only", text)
+        # CHANGED (2026-09-25): the free question of the mock (section
+        # 18) replaces the panel: the question, then two facts. The
+        # question names the section; the first fact says the check is
+        # free and local and counts the blocks, the approved block of
+        # an earlier section first, and the statistics; the second says
+        # that Stata saves nothing and names the time limit. The
+        # do-file, its sha256 and the variable names left the screen;
+        # the report keeps the sha256 (do_sha256).
+        name = fidelity_screen_name(fx.SECTION)
+        self.assertEqual(3, len(shown))
+        self.assertEqual(f"Run the Stata check of section {name}?",
+                         shown[0])
+        self.assertIn("It is free and local.", text)
+        self.assertIn("1 approved block of earlier sections first, then "
+                      f"the 3 {name} blocks", text)
+        self.assertRegex(text, r"computes \d+ statistics")
+        self.assertIn("Stata saves nothing", text)
+        self.assertIn("20 minutes at most", text)
 
     def test_a_missing_assembled_dataset_refuses_plainly(self):
         result = fidelity.run_fidelity(

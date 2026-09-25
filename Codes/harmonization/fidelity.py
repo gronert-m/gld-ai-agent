@@ -33,8 +33,12 @@ writer lints its own output and ``stata_exec.run_guarded`` lints it
 again. Fidelity verifies; only prep-2's assembly saves datasets.
 
 The run goes through ``stata_exec.run_guarded`` with the raw Data
-folders and the assembled dataset read-only, behind one typed yes in
-the pattern of prep-2's Stata panels. A log whose run hit any r()
+folders and the assembled dataset read-only, behind one typed yes. The
+step is free and local, so the question has no box: the mock (version
+3, section 18) gives one bold question and two facts. Inside the
+pilot the step asks nothing, draws its block counter from the Stata
+log ("block 20 of 23, weight") and prints one result line. A log
+whose run hit any r()
 error is never interpreted: the refusal names the variable whose block
 was running, from the BEGIN markers. A marker missing from a clean log
 refuses rather than guesses.
@@ -47,8 +51,10 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -515,46 +521,111 @@ def save_card(card: dict, cards_dir: str | Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def _count(n: int, noun: str) -> str:
+    return f"{n:,} {noun if n == 1 else noun + 's'}"
+
+
+def statistics_count(cards: list[dict]) -> int:
+    """The statistics that Stata computes for these cards."""
+    return sum(len(measurements((c.get("numbers") or {}).get("engine")
+                                or {})) for c in cards)
+
+
 def panel_lines(survey_id: str, section: str, do_path: Path, sha256: str,
                 upstream: list[dict] | tuple,
                 candidates: list[dict]) -> list[str]:
-    """What the person is asked before the fidelity run."""
-    variables = ", ".join(str(c["variable"]) for c in candidates)
-    marks = sum(len(measurements((c.get("numbers") or {}).get("engine")
-                                 or {})) for c in candidates)
+    """The free question of the Stata check (the mock, section 18): the
+    question, then two facts. The check is free and local, so it gets
+    no box. The do-file, its sha256 and the log stay in the report."""
+    import child_screen  # noqa: PLC0415
+
+    name = child_screen.section_words(section)
+    blocks = f"the {_count(len(candidates), name + ' block')}"
+    if upstream:
+        blocks = (f"{_count(len(upstream), 'approved block')} of earlier "
+                  f"sections first, then {blocks}")
     return [
-        f"RUN the fidelity do-file IN STATA for {survey_id}, section "
-        f"{section}:",
-        f"  do-file: {_durable(do_path)} (written after this yes)",
-        f"  sha256 : {sha256}",
-        "",
-        f"  {len(upstream)} approved upstream block(s) run first, then "
-        f"{len(candidates)} candidate block(s): {variables}",
-        f"  Stata computes {marks} statistics, and code compares each "
-        "one with the engine's number.",
-        "",
-        "  Stata runs in batch, with a time limit of "
-        f"{stata_run.TIME_LIMIT_MINUTES} minutes. On expiry Stata is "
-        "stopped.",
-        "  The raw Data folders and the assembled dataset are read-only "
-        "for the run.",
-        "  The do-file saves nothing: the guard's lint refuses any "
-        "save. Only counts and",
-        "  summary statistics leave the log. No data value does.",
-        "  No model is called and nothing leaves the machine.",
+        f"Run the Stata check of section {name}?",
+        f"It is free and local. Stata runs {blocks} and computes "
+        f"{_count(statistics_count(candidates), 'statistic')}.",
+        "The code compares each statistic with the card. Stata saves "
+        f"nothing and stops after {stata_run.TIME_LIMIT_MINUTES} minutes "
+        "at most.",
     ]
 
 
-def _keyboard_confirm(lines: list[str]) -> bool:
-    import ui  # noqa: PLC0415
+def _keyboard_confirm(lines: list[str],
+                      heard: dict[str, Any] | None = None) -> bool:
+    """The free question and its typed answer. ``heard`` gets the
+    answer, so the screen can tell an Enter from a typed no."""
+    import child_screen  # noqa: PLC0415
 
-    return ui.gate_confirm("run the fidelity do-file in Stata", lines,
-                           ui.ask)
+    screen = child_screen.Screen()
+    screen.question(lines[0], lines[1:])
+    answer = screen.ask("Type yes to run Stata (Enter skips): ")
+    if heard is not None:
+        heard["answer"] = answer
+    return child_screen.is_yes(answer)
 
 
-def _refused(sentence: str) -> dict[str, Any]:
+def _refused(sentence: str, kind: str | None = None,
+             **details: Any) -> dict[str, Any]:
     return {"status": "refused", "refusal": sentence, "verdicts": {},
-            "report": None}
+            "report": None, "refusal_kind": kind, **details}
+
+
+class LogWatch:
+    """The block counter of a running Stata check.
+
+    It reads the new lines of the Stata log of this process and finds
+    the printed BEGIN markers, so the screen can say "block 20 of 23,
+    weight". It reads the marker lines only; no data value leaves the
+    log. A log that Stata has not written yet reads as no block.
+    """
+
+    def __init__(self, scratch: Path, order: list[str],
+                 started: float) -> None:
+        self.scratch = Path(scratch)
+        self.order = list(order)
+        self.started = started
+        self.path: Path | None = None
+        self.offset = 0
+        self.variable: str | None = None
+        self._rest = ""
+
+    def _find(self) -> Path | None:
+        pattern = f"guarded_*_{os.getpid()}_*.log"
+        try:
+            held = [path for path in self.scratch.glob(pattern)
+                    if path.stat().st_mtime >= self.started - 1]
+        except OSError:
+            return None
+        return max(held, key=lambda path: path.stat().st_mtime,
+                   default=None)
+
+    def read(self) -> tuple[int, str | None]:
+        """(the place of the running block, its variable), or (0, None)
+        before the first block."""
+        if self.path is None:
+            self.path = self._find()
+        if self.path is not None:
+            try:
+                with open(self.path, "r", encoding="utf-8",
+                          errors="replace") as handle:
+                    handle.seek(self.offset)
+                    text = handle.read()
+                    self.offset = handle.tell()
+            except OSError:
+                text = ""
+            lines = (self._rest + text).split("\n")
+            self._rest = lines.pop()
+            for line in lines:
+                held = _MARK.match(line.rstrip())
+                if held and held.group(2) == "BEGIN":
+                    self.variable = held.group(1)
+        if self.variable in self.order:
+            return self.order.index(self.variable) + 1, self.variable
+        return 0, None
 
 
 def _execution_cards(cards, survey_root):
@@ -629,7 +700,8 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
                  cards_dir: str | Path | None = None,
                  stata_exe: str | None = None,
                  confirm=None, say=print,
-                 timeout_seconds: float = stata_run.TIME_LIMIT_MINUTES * 60
+                 timeout_seconds: float = stata_run.TIME_LIMIT_MINUTES * 60,
+                 on_stata: Any = None
                  ) -> dict[str, Any]:
     """The fidelity run of one section, behind one typed yes.
 
@@ -643,7 +715,13 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
 
     Returns ``{"status", "verdicts", "diffs", "report", "do_sha256",
     "log", "refusal"}``. ``status`` is "ok", "declined" or "refused".
-    A declined run runs nothing and writes nothing.
+    A declined run runs nothing and writes nothing. A refusal also
+    carries ``refusal_kind`` and its details, so the screen can print
+    the sentence of the mock (section 14.4).
+
+    ``on_stata(event, watch)`` hears the Stata run: "start" with a
+    ``LogWatch`` just before Stata starts, and "end" after it stops.
+    The screen draws the block counter from it.
     """
     survey_root = Path(survey_root).resolve()
     if not survey_root.is_dir():
@@ -651,7 +729,7 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
                         f"{_durable(survey_root)}")
     if not cards:
         return _refused(f"the section {section} has no cards, so there "
-                        "is nothing to verify")
+                        "is nothing to verify", "no_cards")
     if assembled_path is None:
         assembled_path = (stata_run.durable_save_dir(survey_root)
                           / stata_run.DATA_NAME)
@@ -659,7 +737,7 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
     if not assembled_path.is_file():
         return _refused("the assembled dataset is missing: "
                         f"{_durable(assembled_path)}. Run prep-2's "
-                        "assembly first.")
+                        "assembly first.", "no_assembled")
     if cards_dir is None:
         cards_dir = cards_folder(survey_root)
 
@@ -690,7 +768,7 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
     exe = stata_exe or stata_exec.find_stata_exe()
     if not exe:
         return _refused("Stata is not installed here, so the fidelity "
-                        "run cannot happen")
+                        "run cannot happen", "no_stata")
     try:
         _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream)
     except (OSError, ValueError) as exc:
@@ -699,20 +777,37 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
     do_path.write_text(text, encoding="utf-8")
     roots = stata_run.data_roots(survey_root, None) \
         + [assembled_path.parent.resolve()]
-    run = stata_exec.run_guarded(survey_root, text, exe,
-                                 timeout_seconds=timeout_seconds,
-                                 data_roots=roots)
+    order = [line.split()[2] for line in text.splitlines()
+             if line.startswith(f'display "{MARKER} ')
+             and line.rstrip().endswith('BEGIN"')]
+    watch = LogWatch(scratch, order, time.time())
+    if on_stata is not None:
+        try:
+            on_stata("start", watch)
+        except Exception:  # noqa: BLE001 - a screen never stops Stata
+            pass
+    try:
+        run = stata_exec.run_guarded(survey_root, text, exe,
+                                     timeout_seconds=timeout_seconds,
+                                     data_roots=roots)
+    finally:
+        if on_stata is not None:
+            try:
+                on_stata("end", watch)
+            except Exception:  # noqa: BLE001 - a screen never stops Stata
+                pass
     log = str(run.get("log_path") or "")
     if run.get("refused"):
         flagged = run.get("flagged_lines") or []
+        reasons = "; ".join(str(f.get("reason")) for f in flagged)
         return _refused("the guard refused the fidelity do-file: "
-                        + "; ".join(str(f.get("reason"))
-                                    for f in flagged))
+                        + reasons, "guard", reasons=reasons)
     if run.get("error"):
-        return _refused(str(run["error"]))
+        return _refused(str(run["error"]), "error")
     if run.get("timed_out"):
         return _refused("Stata hit the time limit and was stopped. The "
-                        f"log is not interpreted. Log: {_durable(log)}")
+                        f"log is not interpreted. Log: {_durable(log)}",
+                        "timed_out", log=_durable(log))
 
     log_text = ""
     if log:
@@ -729,12 +824,18 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
         errors = "; ".join(parsed["error_lines"])
         return _refused(f"Stata hit {codes} while the block of {where} "
                         "was running. The log is not interpreted. "
-                        f"{errors}. Log: {_durable(log)}")
+                        f"{errors}. Log: {_durable(log)}", "r_code",
+                        code=str(parsed["r_codes"][0]),
+                        variable=parsed["error_variable"],
+                        error_line=(parsed["error_lines"] or [""])[0],
+                        log=_durable(log))
     absent = missing_markers(parsed, cards)
     if absent:
         return _refused("the log is missing the marker(s) "
                         + ", ".join(absent) + ", so the run is not "
-                        f"interpreted. Log: {_durable(log)}")
+                        f"interpreted. Log: {_durable(log)}", "markers",
+                        missing=sorted({item.split()[0] for item in absent}),
+                        log=_durable(log))
 
     try:
         _current_inputs(cards, survey_root, cards_dir, assembled_path, upstream)
@@ -783,7 +884,8 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
 
     return {"status": "ok", "refusal": None, "verdicts": verdicts,
             "diffs": diffs, "report": str(report_path),
-            "do_sha256": sha256, "log": log}
+            "do_sha256": sha256, "log": log,
+            "statistics": statistics_count(cards)}
 
 
 # ---------------------------------------------------------------------------
@@ -791,50 +893,265 @@ def run_fidelity(cards: list[dict], survey_root: str | Path, *,
 # ---------------------------------------------------------------------------
 
 
+_CHANGED_CARD = ("a required upstream approval is no longer current",
+                 "the supplied upstream card is not its current approved "
+                 "revision",
+                 "a newer coding attempt retired this card before fidelity",
+                 "the candidate coding block or input is not its current "
+                 "saved revision")
+
+
+def refusal_lines(result: dict[str, Any], screen: Any, *, section: str,
+                  quiet: bool) -> None:
+    """The lines of a refused Stata check, in the words of the mock
+    (section 14.4). Inside the pilot the pilot prints the stop block
+    after them, so the step prints the reason and its details only."""
+    import child_screen  # noqa: PLC0415
+
+    name = child_screen.section_words(section)
+    kind = result.get("refusal_kind")
+    refusal = str(result.get("refusal") or "")
+    log = result.get("log")
+    if kind == "r_code" and result.get("variable"):
+        variable = result["variable"]
+        screen.mark("fail", f"Stata stopped with error r({result['code']}) "
+                            f"in the block of {variable}.", whole=True)
+        if result.get("error_line"):
+            screen.dim(str(result["error_line"]), 4)
+        screen.line(f"Stata saved nothing, and the {name} cards have no "
+                    "Stata result yet.", 4)
+        if log:
+            screen.dim("log: " + child_screen.display_path(log), 4)
+        if not quiet:
+            screen.line(f"The Stata code of the {variable} card must change "
+                        "before this check can pass. Keep the log for the "
+                        "fix.", 4)
+        return
+    if kind == "r_code":
+        screen.mark("fail", "Stata could not open the assembled dataset: "
+                            f"error r({result['code']}).", whole=True)
+        screen.line("The next run prepares the data again.", 4)
+        if log:
+            screen.dim("log: " + child_screen.display_path(log), 4)
+        return
+    if kind == "guard":
+        screen.mark("fail", "The safety check refused the Stata code before "
+                            "Stata started.", whole=True)
+        screen.line(f"{result.get('reasons')}. Stata did not run.", 4)
+        return
+    if kind == "timed_out":
+        screen.mark("fail", f"Stata ran for {stata_run.TIME_LIMIT_MINUTES} "
+                            "minutes, the time limit, and the run stopped "
+                            "it.", whole=True)
+        screen.line("The run did not read the log.", 4)
+        if log:
+            screen.dim("log: " + child_screen.display_path(log), 4)
+        return
+    if kind == "markers":
+        missing = child_screen.and_words(result.get("missing") or [])
+        screen.mark("fail", f"Stata ended, but its log has no result for "
+                            f"{missing}.", whole=True)
+        screen.line("The run did not read the log.", 4)
+        if log:
+            screen.dim("log: " + child_screen.display_path(log), 4)
+        return
+    if kind == "no_stata":
+        screen.mark("fail", "Stata was not found on this machine.",
+                    whole=True)
+        screen.line("Set STATA_EXE with harmonization-readiness "
+                    "--configure.", 4)
+        return
+    if kind == "no_cards":
+        screen.mark("fail", f"{name} has no card yet, so the Stata check "
+                            "has nothing to check.", whole=True)
+        return
+    if any(head in refusal for head in _CHANGED_CARD):
+        screen.mark("fail", "A card changed after the Stata check started.",
+                    whole=True)
+        screen.line("The next run starts the check again.", 4)
+        return
+    held = child_screen.input_sentence(refusal)
+    screen.mark("fail", f"The Stata check of {name} stopped.", whole=True)
+    screen.line(held or (refusal[:1].upper() + refusal[1:]), 4)
+
+
+def result_lines(result: dict[str, Any], screen: Any, *, section: str,
+                 seconds: float | None) -> None:
+    """The one result line of a Stata check that ran.
+
+    "✓ Stata agrees on 9 of 9 migration cards · 45 statistics · 1:02",
+    or the red line of the cards where Stata differs, with the first
+    statistic of each (the mock, section 14.7).
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    name = child_screen.section_words(section)
+    verdicts = result.get("verdicts") or {}
+    differ = [variable for variable, held in verdicts.items() if not held]
+    statistics = result.get("statistics")
+    parts = [_count(statistics, "statistic")] if statistics is not None \
+        else []
+    if seconds is not None:
+        parts.append(progress.task_clock(seconds))
+    if not differ:
+        screen.mark("done", f"Stata agrees on {len(verdicts)} of "
+                            f"{len(verdicts)} {name} cards", detail=parts)
+        return
+    shown = [f"{variable} ({(result.get('diffs') or {}).get(variable, [{}])[0].get('statistic', '?')})"
+             for variable in differ[:5]]
+    if len(differ) > 5:
+        shown.append(f"and {len(differ) - 5} more")
+    screen.mark("fail", f"Stata differs on {len(differ)} of {len(verdicts)} "
+                        f"{name} cards: " + ", ".join(shown), whole=True)
+
+
+def section_label(cards: list[dict], given: str) -> str | None:
+    """The section label that the cards carry for ``given``, or None.
+
+    The cards carry the section code ("SUR"). A person can also give the
+    section name ("survey"), in any capitals. Both name the same
+    section."""
+    import child_screen  # noqa: PLC0415
+
+    labels = sorted({str(card.get("section")) for card in cards
+                     if card.get("section")})
+    if given in labels:
+        return given
+    want = str(given or "").strip().casefold()
+    for label in labels:
+        if label.casefold() == want \
+                or child_screen.section_words(label) == want:
+            return label
+    return None
+
+
+def _known_section(given: str) -> bool:
+    """True when ``given`` is a section code or a section name of GLD."""
+    import progress  # noqa: PLC0415
+
+    want = str(given or "").strip().casefold()
+    return any(want in (code.casefold(), name.casefold())
+               for code, name in progress.SECTION_NAMES.items())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="The Stata fidelity run of one section's cards.")
+        description="The Stata check of one section's cards.")
     parser.add_argument("survey_dir", type=Path,
                         help="the survey folder")
     parser.add_argument("--section", required=True,
-                        help="the section whose candidate cards run")
+                        help="the section whose cards Stata checks")
     parser.add_argument("--yes", action="store_true",
                         help="the typed consent for a run with no "
-                             "person; the panel is still shown")
+                             "person")
     args = parser.parse_args()
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
 
+    screen = child_screen.Screen()
+    quiet = progress.quiet()
+    name = child_screen.section_words(args.section)
     survey = args.survey_dir
     if not survey.is_dir():
-        sys.exit(f"the survey folder does not exist: {survey}")
+        screen.mark("fail", f"The survey folder {survey} does not exist.",
+                    whole=True)
+        sys.exit(1)
     folder = cards_folder(survey)
     if not folder.is_dir():
-        sys.exit(f"the cards folder is missing: {folder}. Build the "
-                 "cards first.")
+        screen.mark("fail", "The folder of the cards is missing: "
+                            f"{child_screen.display_path(_durable(folder))}.",
+                    whole=True)
+        screen.line("Code the variables first.", 4)
+        sys.exit(1)
     try:
         cards = load_cards(folder)
     except ValueError as exc:
-        sys.exit(str(exc))
-    candidates = [c for c in cards
-                  if str(c.get("section")) == args.section]
-    if not candidates:
-        sys.exit(f"the section {args.section} has no cards in {folder}")
+        screen.mark("fail", "The run cannot read a saved card.", whole=True)
+        screen.dim(str(exc), 4)
+        sys.exit(1)
+    label = section_label(cards, args.section)
+    if label is None:
+        if _known_section(args.section):
+            screen.mark("fail", f"{name} has no card yet, so the Stata check "
+                                "has nothing to check.", whole=True)
+        else:
+            screen.mark("fail", f"No section has the name {args.section}.",
+                        whole=True)
+            labels = sorted({str(c.get("section")) for c in cards
+                             if c.get("section")})
+            if labels:
+                screen.line("The cards name these sections: " + ", ".join(
+                    f"{held} ({child_screen.section_words(held)})"
+                    for held in labels) + ".", 4)
+        sys.exit(1)
+    # The section code and the section name both work (fix4).
+    args.section = label
+    candidates = [c for c in cards if str(c.get("section")) == label]
 
-    confirm = None
-    if args.yes:
-        def confirm(lines: list[str]) -> bool:
-            for line in lines:
-                print("   " + line)
-            print("   --yes was given, and that is the consent.")
-            return True
+    def ask_yes(lines: list[str]) -> bool:
+        if not quiet:
+            screen.question(lines[0], lines[1:])
+            screen.dim("You gave --yes, so Stata runs without a question.")
+        return True
+
+    heard: dict[str, Any] = {}
+
+    def ask_person(lines: list[str]) -> bool:
+        return _keyboard_confirm(lines, heard)
+
+    confirm = ask_yes if args.yes else ask_person
+    said = {"started": None}
+
+    def task(live) -> list[str]:
+        watch = said.get("watch")
+        place, variable = watch.read() if watch is not None else (0, None)
+        total = len(watch.order) if watch is not None else 0
+        block = (f"block {place} of {total}, {variable}" if place
+                 else "starting")
+        return ["Stata", block,
+                f"{live.clock()} of {stata_run.TIME_LIMIT_MINUTES}:00"]
+
+    live = child_screen.Live(screen, task, survey=survey)
+
+    def on_stata(event: str, watch: Any) -> None:
+        if event == "start":
+            said["watch"] = watch
+            said["started"] = time.monotonic()
+            if not quiet:
+                screen.running(
+                    f"Now running the Stata check for {name} "
+                    f"({_count(len(candidates), 'card')}, "
+                    f"{_count(statistics_count(candidates), 'statistic')}, "
+                    "free)...")
+            live.start()
+        else:
+            live.finish()
 
     result = run_fidelity(candidates, survey, section=args.section,
-                          confirm=confirm)
-    if result.get("refusal"):
-        sys.exit(result["refusal"])
-    if result.get("status") == "declined":
-        print(result.get("sentence"))
+                          confirm=confirm, say=lambda _line: None,
+                          on_stata=on_stata)
+    live.finish()
+    seconds = (time.monotonic() - said["started"]
+               if said["started"] is not None else None)
+    if result.get("status") == "refused":
+        refusal_lines(result, screen, section=args.section, quiet=quiet)
         sys.exit(1)
+    if result.get("status") == "declined":
+        # An Enter (or the end of input) skips the question. The person
+        # did not say no, so the line says so (the mock, screen 4.3).
+        if child_screen.skipped(heard.get("answer")):
+            screen.dim("You skipped it. Stata did not run.")
+        else:
+            screen.dim("You said no. Stata did not run.")
+        sys.exit(1)
+    result_lines(result, screen, section=args.section, seconds=seconds)
+    if not quiet and result.get("report"):
+        screen.dim("The report is here: " + child_screen.display_path(
+            _durable(result["report"])))
 
 
 if __name__ == "__main__":
-    main()
+    import child_screen  # noqa: E402
+
+    child_screen.guarded(main)

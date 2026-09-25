@@ -38,7 +38,14 @@ class WorkbookMetadataTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.survey = Path(self.temp.name) / "TST_2026"
         self.survey.mkdir()
-        self.path = self.survey / "Work" / "varprofile" / "raw_harmonizer_workbook.xlsx"
+        # CHANGED (2026-09-25, fix4): the workbook was
+        # Work/varprofile/raw_harmonizer_workbook.xlsx. The source search now
+        # reads only the exact path where prep writes the workbook (the
+        # owner's rule of 2026-09-25), so the tests put it there.
+        self.prep = self.survey / "Work" / "harmonization-prep" / "varprofile" / "output"
+        # The exact name that prep writes: build_profiles.output_stub gives
+        # "tst_2026_raw" for the folder TST_2026.
+        self.path = self.prep / "tst_2026_raw_harmonizer_workbook.xlsx"
 
     def load(self, variables=None, categories=None):
         write_book(self.path, variables, categories)
@@ -165,13 +172,19 @@ class WorkbookMetadataTests(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(snapshot))
 
     def test_multiple_raw_books_block_but_assembled_books_excluded(self):
+        # CHANGED (2026-09-25, fix4): a second raw workbook in the folder
+        # blocked the run. The run now reads one exact path, so a second
+        # workbook beside it is not read and does not block. An explicit
+        # assembled workbook still blocks.
         self.load([["p.dta", "age", "Age", "byte", "raw"]])
         assembled = self.survey / "Work" / "assembled-varprofile" / "output" / "assembled_harmonizer_workbook.xlsx"
         write_book(assembled)
         self.assertEqual("ready", wm.load_metadata(self.survey)["status"])
-        other = self.survey / "Work" / "other_harmonizer_workbook.xlsx"
+        other = self.prep / "other_harmonizer_workbook.xlsx"
         write_book(other)
-        self.assertEqual("blocked", wm.load_metadata(self.survey)["status"])
+        snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("ready", snapshot["status"])
+        self.assertEqual(self.path, Path(snapshot["path"]))
         self.assertEqual("ready", wm.load_metadata(self.survey, self.path)["status"])
         self.assertEqual("blocked", wm.load_metadata(self.survey, assembled)["status"])
 
@@ -276,6 +289,92 @@ class WorkbookMetadataTests(unittest.TestCase):
         snapshot = wm.load_metadata(self.survey)
         self.assertEqual([], wm.coverage_issues(snapshot, [self.coverage_check()]))
         self.assertEqual([], wm.assembly_issues(snapshot, {"outputs": []}))
+
+
+class BlockedWorkbookScreenTests(unittest.TestCase):
+    """The plain lines of a blocked workbook (fix4, 2026-09-25): the
+    problem, the workbook file names and the action. The lines never
+    hold a cell value."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.survey = Path(self.temp.name) / "TST_2026"
+        self.survey.mkdir()
+        self.prep = self.survey / "Work" / "harmonization-prep" / "varprofile" / "output"
+        # The exact name that prep writes: build_profiles.output_stub gives
+        # "tst_2026_raw" for the folder TST_2026.
+        self.path = self.prep / "tst_2026_raw_harmonizer_workbook.xlsx"
+
+    def blocked(self, snapshot):
+        with self.assertRaises(wm.WorkbookBlocked) as caught:
+            wm.assert_unchanged(snapshot)
+        # The recorded reason keeps its value-free words.
+        self.assertIn("workbook label metadata is blocked", str(caught.exception))
+        return caught.exception.lines
+
+    def test_a_second_workbook_in_the_prep_folder_is_not_read(self):
+        """The run reads one exact path, so the case of two workbooks
+        cannot block it."""
+        write_book(self.path, [["p.dta", "age", "Age", "byte", "raw"]])
+        write_book(self.prep / "old_harmonizer_workbook.xlsx",
+                   [["p.dta", "age", '=HYPERLINK("SECRET")', "byte", "raw"]])
+        snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("ready", snapshot["status"], snapshot["issues"])
+        self.assertEqual(self.path, Path(snapshot["path"]))
+        wm.assert_unchanged(snapshot)
+
+    def test_a_formula_cell_names_the_workbook_and_hides_the_formula(self):
+        write_book(self.path, [["p.dta", "age", '=HYPERLINK("SECRET")', "byte", "raw"]])
+        lines = self.blocked(wm.load_metadata(self.survey))
+        text = " ".join(lines)
+        self.assertIn("The label workbook tst_2026_raw_harmonizer_workbook.xlsx "
+                      "has a formula in a cell that the run reads.", text)
+        self.assertIn("Replace each formula", text)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("HYPERLINK", text)
+
+    def test_an_excel_lock_file_gives_the_close_it_sentence(self):
+        write_book(self.path, [["p.dta", "age", "Age", "byte", "raw"]])
+        (self.prep / "~$t_2026_raw_harmonizer_workbook.xlsx").write_bytes(b"lock")
+        # The lock file alone does not block: a workbook that reads well
+        # is ready. The sentence matters when the read fails.
+        self.assertEqual("ready", wm.load_metadata(self.survey)["status"])
+        self.path.write_bytes(b"not a workbook")
+        lines = self.blocked(wm.load_metadata(self.survey))
+        self.assertEqual(
+            ["The label workbook tst_2026_raw_harmonizer_workbook.xlsx could "
+             "not be read. It may be open in Excel.",
+             "Close it, then run the same command again."], lines)
+
+    def test_a_permission_error_gives_the_close_it_sentence(self):
+        from unittest import mock
+        write_book(self.path, [["p.dta", "age", "Age", "byte", "raw"]])
+        with mock.patch.object(wm, "_fingerprint",
+                               side_effect=PermissionError(13, "denied")):
+            snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("blocked", snapshot["status"])
+        lines = self.blocked(snapshot)
+        self.assertIn("It may be open in Excel.", lines[0])
+        self.assertIn("tst_2026_raw_harmonizer_workbook.xlsx", lines[0])
+
+    def test_a_clean_workbook_still_passes(self):
+        write_book(self.path, [["p.dta", "age", "Age", "byte", "raw"]])
+        snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("ready", snapshot["status"], snapshot["issues"])
+        wm.assert_unchanged(snapshot)
+
+    def test_a_leftover_readiness_workbook_no_longer_blocks(self):
+        write_book(self.path, [["p.dta", "age", "Age", "byte", "raw"]])
+        leftover = (self.survey / "Work" / "harmonization-readiness" / "varprofile"
+                    / "output" / "tst_2026_raw_harmonizer_workbook.xlsx")
+        write_book(leftover, [["p.dta", "age", "Old", "byte", "raw"]])
+        snapshot = wm.load_metadata(self.survey)
+        self.assertEqual("ready", snapshot["status"], snapshot["issues"])
+        self.assertEqual(self.path, Path(snapshot["path"]))
+        # Only the leftover: the run uses the dataset labels.
+        self.path.unlink()
+        self.assertEqual("missing", wm.load_metadata(self.survey)["status"])
 
 
 if __name__ == "__main__":

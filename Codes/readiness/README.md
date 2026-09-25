@@ -119,8 +119,16 @@ that needs a label, the model gets the name, the current label and up to
 The observed values are data values. The owner keeps them in the label
 proposals (2026-09-19), and `SECURITY.md` lists them.
 
-One yes covers the profile, the label check and the label proposals; the
-proposals ask nothing more. `--profile` answers yes and `--no-profile`
+Inside the harmonization run (`harmonization "<survey>"`), prep prints
+the short form of part 1 instead: the free workbook question first, then
+the label check table, then the label proposals in a yellow billable box
+that asks its own yes. Each billable step shows the yellow box and
+"Type yes to run it (Enter skips):". The Stata runs are free questions.
+Part 1 ends with the "part 1 done" block. The words and the prompts are
+the ones of the approved mock; `prep_screen.py` holds them.
+
+By hand, one yes covers the profile, the label check and the label
+proposals; the proposals ask nothing more. `--profile` answers yes and `--no-profile`
 answers no. A run with no person at the keyboard takes no. The labels never
 run without the profile. The owner brought the profile back on 2026-09-19,
 after its removal on 2026-09-18.

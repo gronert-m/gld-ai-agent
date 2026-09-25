@@ -615,15 +615,26 @@ def _now() -> str:
 
 
 def fetch_consent_lines(country: str, year: int | str) -> list[str]:
-    """What the person reads before the free web fetch."""
+    """The free question of the fetch and its two facts (the mock,
+    section 18). The fetch is free, so it gets no box."""
     return [
-        "This step fetches published benchmark rates from the web.",
-        "The fetch is free, but it is still a network call.", "",
-        f"  What leaves this machine: the country code {country} and "
-        f"the year {year},",
-        "  inside a URL to api.worldbank.org and to rplumber.ilo.org.",
-        "  No survey data leaves this machine.",
+        f"Fetch the benchmark rates for {country} {year}?",
+        f"It is free. It sends the country code {country} and the year "
+        f"{year} to api.worldbank.org",
+        "and rplumber.ilo.org. No survey data leaves this machine.",
     ]
+
+
+def _series_label(served: list[str]) -> str:
+    """The words for one ILOSTAT request: the label of its first row,
+    and how many more rows it serves."""
+    labels = [ROW_DEFINITIONS[row_id]["label"] for row_id in served
+              if row_id in ROW_DEFINITIONS]
+    if not labels:
+        return "a series"
+    if len(labels) == 1:
+        return labels[0]
+    return f"{labels[0]} and {len(labels) - 1} more"
 
 
 def _needed_series(rows: list[str]) -> dict[tuple, list[str]]:
@@ -640,47 +651,70 @@ def _needed_series(rows: list[str]) -> dict[tuple, list[str]]:
 
 def build_cache(survey_root: Path | str, *, country: str,
                 year: int | str, rows: list[str] | None = None,
-                opener=None, ask=None) -> dict[str, Any]:
+                opener=None, ask=None, on_request=None,
+                consented: bool = False) -> dict[str, Any]:
     """Fetch the WDI and ILOSTAT values and write benchmarks.json.
 
     The fetch runs only after a plain yes. A declined consent makes
     no web request and writes nothing. A source that fails or answers
     nothing stays None, an honest hole. A report source already in
     the cache file is kept, because its extraction was paid.
+
+    ``consented`` is the yes of --yes: the step asks nothing then.
+    ``on_request(number, total, words)`` hears each web request before
+    it is sent ("ILOSTAT unemployment rate, male"); the screen draws
+    its live line from it. The result counts the values that each
+    source answered (``counts``) and names the failed requests.
     """
     survey_root = Path(survey_root)
     rows = [row_id for row_id in (rows or list(ROW_DEFINITIONS))
             if row_id in ROW_DEFINITIONS]
     country = str(country).strip()
     lines = fetch_consent_lines(country, year)
-    ui = _ui()
-    ui.confirm_panel("free web fetch: the benchmark rates", lines)
-    try:
-        answer = (ask or ui.ask)("  Fetch the benchmarks? yes or no: ")
-    except EOFError:
-        answer = ""
-    if not ui.is_yes(answer):
-        return {"status": "declined", "consent": lines,
-                "sentence": "not confirmed. No web request was made "
-                            "and nothing was written."}
+    if not consented:
+        import child_screen  # noqa: PLC0415
+
+        screen = child_screen.Screen()
+        screen.question(lines[0], lines[1:])
+        answer = screen.ask("Type yes to fetch them (Enter skips): ", ask)
+        if not child_screen.is_yes(answer):
+            return {"status": "declined", "consent": lines,
+                    "sentence": "You said no. The step fetched nothing."}
     if opener is None:
         opener = _default_opener
 
+    def heard(number: int, total: int, words: str) -> None:
+        if on_request is None:
+            return
+        try:
+            on_request(number, total, words)
+        except Exception:  # noqa: BLE001 - a screen never stops a fetch
+            pass
+
     sentences: list[str] = []
+    failed = {"wdi": 0, "ilostat": 0}
     indicators = [ROW_DEFINITIONS[row_id]["wdi"] for row_id in rows
                   if ROW_DEFINITIONS[row_id]["wdi"]]
     indicators = list(dict.fromkeys(indicators))
+    series = _needed_series(rows)
+    requests = (1 if indicators else 0) + len(series)
+    number = 0
     wdi: dict[str, Any] = {"url": None, "values": {}}
     if indicators:
+        number += 1
+        heard(number, requests, f"WDI, {len(indicators)} rates")
         try:
             wdi = fetch_wdi(country, year, indicators, opener)
         except Exception as exc:  # noqa: BLE001 - transport or parse
             wdi = {"url": None,
                    "values": {ind: None for ind in indicators}}
             sentences.append(f"the WDI fetch failed: {exc}")
+            failed["wdi"] += 1
 
     ilostat: dict[str, Any] = {"urls": [], "values": {}, "notes": {}}
-    for (series_id, sex, classif1), served in _needed_series(rows).items():
+    for (series_id, sex, classif1), served in series.items():
+        number += 1
+        heard(number, requests, "ILOSTAT " + _series_label(served))
         try:
             found = fetch_ilostat(series_id, country, year, opener,
                                   sex=sex, classif1=classif1 or "")
@@ -689,16 +723,17 @@ def build_cache(survey_root: Path | str, *, country: str,
                 ilostat["values"][row_id] = None
             sentences.append(f"the ILOSTAT fetch for {series_id} "
                              f"failed: {exc}")
+            failed["ilostat"] += 1
             continue
         ilostat["urls"].append(found["url"])
         for row_id in served:
-            series = ROW_DEFINITIONS[row_id]["ilostat"]
-            if series["kind"] == "rate":
+            series_def = ROW_DEFINITIONS[row_id]["ilostat"]
+            if series_def["kind"] == "rate":
                 ilostat["values"][row_id] = _rate_value(found["rows"],
                                                        year)
             else:
                 value = _counts_share(found["rows"], year,
-                                      series["category"])
+                                      series_def["category"])
                 ilostat["values"][row_id] = value
                 if value is not None:
                     ilostat["notes"][row_id] = COUNTS_NOTE
@@ -727,8 +762,18 @@ def build_cache(survey_root: Path | str, *, country: str,
         # A hand-edited band survives a re-fetch.
         cache["band"] = prior["band"]
     _write_json(cache, path)
+    counts = {
+        "wdi": (sum(1 for value in wdi["values"].values()
+                    if value is not None), len(indicators)),
+        "ilostat": (sum(1 for row_id in ilostat["values"]
+                        if ilostat["values"][row_id] is not None),
+                    len(ilostat["values"])),
+    }
     return {"status": "written", "path": path, "cache": cache,
-            "consent": lines, "sentences": sentences}
+            "consent": lines, "sentences": sentences, "counts": counts,
+            "requests": requests,
+            "failed_requests": failed["wdi"] + failed["ilostat"]}
+
 
 
 # ---------------------------------------------------------------------------
@@ -738,34 +783,31 @@ def build_cache(survey_root: Path | str, *, country: str,
 
 def report_consent_lines(document: Path, total: int,
                          keys: list[str]) -> list[str]:
-    """What the person reads before the report pages are sent."""
+    """The billable box of the report step (the mock, section 18: the
+    report benchmarks use the same box shape), then the rates it asks
+    for. The first three lines go inside the box; the last line prints
+    under it, in dim."""
+    pages = f"{total:,} page" + ("" if total == 1 else "s")
     return [
-        "This step sends the survey report to the model and the call "
-        "is BILLABLE.", "",
-        f"  Document: {document.name}",
-        f"  Pages: {total}, each sent as a one-page PDF page image.",
-        "  The page images go to the World Bank gateway.",
-        "  No survey data is sent, and this step never opens a "
-        "dataset.", "",
-        "  The model returns, for each requested rate, the value, the",
-        "  page, a short quote and a sure flag. Only those fields are",
-        "  stored.", "",
-        "  Requested: " + ", ".join(keys),
+        f"{document.name} has {pages}. The model reads each page as a "
+        "page image.",
+        "It sends the pages to the model on the World Bank gateway. It "
+        "opens no dataset.",
+        "It makes 1 model call. The run keeps the value, the page and a "
+        "short quote of each rate.",
+        "The rates: " + ", ".join(keys),
     ]
 
 
 def _ask_report_consent(lines: list[str], ask=None) -> bool:
-    ui = _ui()
-    _on_path("readiness")
-    from run_readiness import CONSENT_CONTRACT  # noqa: PLC0415
+    import child_screen  # noqa: PLC0415
 
-    ui.confirm_panel(f"billable model calls: {CONSENT_ACTION}",
-                     [*lines, "", CONSENT_CONTRACT])
-    try:
-        answer = (ask or ui.ask)(f"  Type yes to {CONSENT_ACTION}: ")
-    except EOFError:
-        answer = ""
-    return ui.is_yes(answer)
+    screen = child_screen.Screen()
+    screen.box(CONSENT_ACTION, lines[:3])
+    for line in lines[3:]:
+        screen.dim(line)
+    answer = screen.ask("Type yes to run it (Enter skips): ", ask)
+    return child_screen.is_yes(answer)
 
 
 def validate_report_answer(obj: Any, keys: list[str]) -> None:
@@ -832,8 +874,7 @@ def extract_report(pdf_path: Path | str, keys: list[str], model,
     lines = report_consent_lines(pdf_path, total, list(keys))
     if not _ask_report_consent(lines, consent):
         return {"status": "declined", "consent": lines,
-                "sentence": "not confirmed. No model call was made "
-                            "and nothing was written."}
+                "sentence": "You said no. The step made no model call."}
 
     parts = question_index.page_parts(reader,
                                       list(range(1, total + 1)))
@@ -1289,6 +1330,48 @@ def _context_identity(survey_root: Path | str) -> tuple[str, str]:
     return country, year
 
 
+def fetch_result_lines(result: dict[str, Any], screen: Any, *,
+                       seconds: float | None = None) -> None:
+    """The one result line of the fetch, in the words of the mock.
+
+    "✓ benchmark rates: WDI 9 of 9 · ILOSTAT 11 of 11 · 0:09". A fetch
+    whose web requests all failed gets the yellow line of section
+    14.6; the run goes on, and the cards show a dash.
+    """
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
+
+    status = str(result.get("status"))
+    if status == "declined":
+        screen.dim(str(result.get("sentence")))
+        return
+    if status != "written":
+        screen.mark("flag", "benchmark rates: the fetch stopped with an "
+                            "error.", whole=True)
+        return
+    counts = result.get("counts") or {}
+    wdi = counts.get("wdi") or (0, 0)
+    ilostat = counts.get("ilostat") or (0, 0)
+    text = screen.join(f"benchmark rates: WDI {wdi[0]} of {wdi[1]}",
+                       f"ILOSTAT {ilostat[0]} of {ilostat[1]}")
+    detail = [progress.task_clock(seconds)] if seconds is not None else []
+    failed = int(result.get("failed_requests") or 0)
+    requests = int(result.get("requests") or 0)
+    if failed and failed >= requests:
+        screen.mark("flag", text + ". The web requests failed.", whole=True)
+    elif failed:
+        screen.mark("flag", screen.join(
+            text, progress.count(failed, "web request") + " failed"),
+            detail=detail)
+    else:
+        screen.mark("done", text, detail=detail)
+        return
+    for sentence in result.get("sentences") or []:
+        screen.dim(sentence[:1].upper() + sentence[1:], 4)
+    screen.dim("The cards show a dash in the benchmark columns. The next "
+               "run tries again.", 4)
+
+
 def main(argv: list[str] | None = None, *, opener=None,
          ask=None) -> int:
     """The fetch CLI: one consented web fetch into the survey's cache.
@@ -1296,31 +1379,66 @@ def main(argv: list[str] | None = None, *, opener=None,
     The country and the year come from the saved survey context, so
     the caller passes only the folder. ``--yes`` is the consent of a
     run with no person; without it the plain question is asked.
+    Inside the pilot the step prints its live line ("request 3 of 7 ·
+    ILOSTAT unemployment rate, male · 0:04") and one result line.
     """
     import argparse  # noqa: PLC0415
+    import child_screen  # noqa: PLC0415
+    import progress  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path,
-                        help="the survey folder whose benchmark cache "
-                             "is fetched")
+                        help="the survey folder whose benchmark rates "
+                             "are fetched")
     parser.add_argument("--yes", action="store_true",
                         help="the consent for a run with no person")
     args = parser.parse_args(argv)
+    screen = child_screen.Screen()
     try:
         country, year = _context_identity(args.survey_dir)
     except ValueError as exc:
-        print(exc)
+        screen.mark("fail", "The survey context cannot be read.", whole=True)
+        screen.line(str(exc), 4)
         return 1
-    consent = (lambda prompt: "yes") if args.yes else ask
-    result = build_cache(args.survey_dir, country=country, year=year,
-                         opener=opener, ask=consent)
+    if args.yes and not progress.quiet():
+        lines = fetch_consent_lines(country, year)
+        screen.question(lines[0], lines[1:])
+        screen.dim("You gave --yes, so the step fetches without a "
+                   "question.")
+    now = {"number": 0, "total": 0, "words": ""}
+
+    def task(live) -> list[str]:
+        if not now["number"]:
+            return ["starting", live.clock()]
+        return [f"request {now['number']} of {now['total']}", now["words"],
+                live.clock()]
+
+    live = child_screen.Live(screen, task, survey=args.survey_dir)
+
+    def heard(number: int, total: int, words: str) -> None:
+        now.update(number=number, total=total, words=words)
+        if number == 1:
+            if not progress.quiet():
+                screen.running("Now running the benchmark fetch from WDI "
+                               "and ILOSTAT (free)...")
+            live.start()
+        live.redraw()
+
+    try:
+        result = build_cache(args.survey_dir, country=country, year=year,
+                             opener=opener, ask=ask, on_request=heard,
+                             consented=args.yes)
+    finally:
+        live.finish()
+    fetch_result_lines(result, screen,
+                       seconds=live.elapsed() if now["number"] else None)
     status = str(result.get("status"))
     if status == "written":
-        print(f"benchmarks fetched: {cache_path(args.survey_dir)}")
         return 0
-    print(f"benchmark fetch {status}; nothing was written.")
     return 0 if status == "declined" else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import child_screen  # noqa: E402
+
+    raise SystemExit(child_screen.guarded(main))

@@ -72,29 +72,95 @@ UNSURE = "proposed (unsure)"
 
 # --- finding the workbook -------------------------------------------------
 
-def find_workbooks(survey_root: Path | str) -> list[Path]:
-    """Raw-data harmonizer workbooks under the survey's Work folder.
+# The one folder where harmonization-prep writes the raw workbook, under
+# the survey's Work folder: Work/harmonization-prep/varprofile/output
+# (run_harmonization_prep.build_the_profiles). prep_paths.PREP_DIRNAME
+# names the first folder.
+PREP_WORKBOOK_PARTS = ("harmonization-prep", "varprofile", "output")
 
-    The profiler writes into its own project folder, so a workbook only
-    reaches the survey when somebody copies it there. That is the layout
-    seen in practice: …_A_GLD/Work/<something>/<stub>_harmonizer_workbook.xlsx.
 
-    The separate assembled-varprofile workbook is never a raw-label target.
+def prep_workbook_folder(survey_root: Path | str) -> Path | None:
+    """The folder where harmonization-prep writes the raw workbook, or
+    None when the survey folder does not exist.
 
-    Returns a LIST on purpose. Zero means the profiler has not been run
-    for this survey, which is a plain skip and not a fault. More than one
-    is ambiguous, and guessing which workbook a person meant to edit is
-    exactly the wrong thing to do.
+    ``survey_root`` can be the survey folder, or its master or
+    harmonized folder (survey_paths.survey_folder_of climbs to the
+    survey folder, as prep does). The Work folder follows the GLD rule
+    of prep_paths.work_folder: the Work folder of the newest *_A_GLD
+    folder, else <survey>/Work. The path is not resolved, so it keeps
+    the spelling of ``survey_root``.
     """
-    root = Path(survey_root)
+    root = _survey_folder(survey_root)
     if not root.is_dir():
+        return None
+    harmonized = sorted(path for path in root.iterdir()
+                        if path.is_dir() and path.name.endswith("_A_GLD"))
+    work = (harmonized[-1] / "Work") if harmonized else (root / "Work")
+    return work.joinpath(*PREP_WORKBOOK_PARTS)
+
+
+def _survey_folder(survey_root: Path | str) -> Path:
+    readiness = str(Path(__file__).resolve().parent.parent / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    from survey_paths import survey_folder_of  # noqa: PLC0415
+
+    return survey_folder_of(Path(survey_root))
+
+
+def prep_workbook_path(survey_root: Path | str) -> Path | None:
+    """The one raw workbook of the survey: the exact path where
+    harmonization-prep writes it, or None when the survey folder does
+    not exist. The file itself may be missing.
+
+    The name comes from the build receipt of prep
+    (<stub>_build.json in the same folder) when the receipt names a
+    workbook file in that folder. Otherwise it is the name that prep
+    computes: build_profiles.workbook_path(<prep>/varprofile,
+    build_profiles.output_stub(<survey folder>)). The run never
+    searches the folders, so a leftover workbook in another place is
+    never read.
+    """
+    folder = prep_workbook_folder(survey_root)
+    if folder is None:
+        return None
+    import build_profiles  # noqa: PLC0415 - the one naming rule of prep
+
+    root = _survey_folder(survey_root)
+    stub = build_profiles.output_stub(root.resolve())
+    computed = build_profiles.workbook_path(folder.parent, stub)
+    try:
+        receipt = json.loads((folder / f"{stub}_build.json")
+                             .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return computed
+    name = receipt.get("workbook") if isinstance(receipt, dict) else None
+    if (not isinstance(name, str) or not name.endswith(WORKBOOK_GLOB.lstrip("*"))
+            or Path(name).name != name or "\\" in name):
+        return computed
+    recorded = folder / name
+    try:
+        if not recorded.resolve().is_relative_to(folder.resolve()):
+            return computed
+    except OSError:
+        return computed
+    return recorded
+
+
+def find_workbooks(survey_root: Path | str) -> list[Path]:
+    """The raw-data harmonizer workbook that harmonization-prep wrote,
+    as a list with one path, or an empty list.
+
+    The path is exact (``prep_workbook_path``): the run never searches
+    the folders, so a leftover workbook in another folder, for example
+    Work/harmonization-readiness from an earlier layout, is not read.
+    An empty list means that prep has not built the profile for this
+    survey, which is a plain skip and not a fault.
+    """
+    path = prep_workbook_path(survey_root)
+    if path is None or not path.is_file():
         return []
-    found = [path for path in root.rglob(WORKBOOK_GLOB)
-             if path.is_file()
-             and not path.name.startswith("~$")     # an Excel lock file
-             and "Work" in path.parts
-             and "assembled-varprofile" not in {part.casefold() for part in path.parts}]
-    return sorted(found)
+    return [path]
 
 
 # --- reading the proposals ------------------------------------------------
