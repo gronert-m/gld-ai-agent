@@ -1,0 +1,200 @@
+"""The terminal theme of the step screens: colors, glyphs, rules, boxes.
+
+The owner approved the look in "Environment Prepping/
+harmonization_theme_mock.md" on 2026-09-23 and the billable box on
+2026-09-25. The prep screens (prep_screen.py), the questionnaire
+encoder and the benchmark fetch print through it.
+
+The design rules:
+
+* Cyan is structure only: the section rules. Yellow, green and red
+  keep their judgment meanings. The border of a billable box is
+  yellow, because the box asks for a judgment about cost (the owner's
+  ruling of 2026-09-25).
+* The box and rule characters need a modern console. A pipe, a log,
+  GLD_PLAIN, GLD_THEME=plain and a console that refuses VT processing
+  all get the plain form.
+* The glyph set follows the console: Windows Terminal (which sets
+  WT_SESSION) and every other platform get the Unicode set, the older
+  Windows console gets the code page 437 set, and the plain form gets
+  words (ok, FAIL, flag). GLD_GLYPHS names the set when it is set.
+
+This module moved from Codes/harmonization to Codes/readiness on the
+harmonization-2 branch (2026-09-25). The card transformer and the run
+box of the removed pipeline stayed behind and were removed.
+
+No model call, no network call and no file write happens here.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from typing import Any
+
+# The width of a rule and of a billable box, in columns. It was the
+# card width of the removed pipeline (card.WIDTH), and it stays 68.
+WIDTH = 68
+
+# The colors. The judgment colors (yellow, green, red) are the ANSI
+# codes that card.colorize used.
+_CYAN = "\x1b[36m"
+_DIM = "\x1b[2m"
+_BOLD = "\x1b[1m"
+_RESET = "\x1b[0m"
+_YELLOW = "\x1b[33m"
+_GREEN = "\x1b[32m"
+_RED = "\x1b[31m"
+
+# The color tags of the mock: one role for each color.
+COLORS = {"c": _CYAN, "y": _YELLOW, "g": _GREEN, "r": _RED,
+          "dim": _DIM, "b": _BOLD}
+
+# The three glyph sets of the mock. "unicode" is for Windows Terminal
+# and every other platform, "cp437" for the older Windows console,
+# and "plain" for a pipe, a log and GLD_PLAIN.
+GLYPH_SETS: dict[str, dict[str, str]] = {
+    "unicode": {"done": "✓", "fail": "✗", "flag": "⚑", "live": "▶",
+                "arrow": "→", "breach": "⚠", "sep": "·",
+                "corners": "╭╮╰╯", "hline": "─", "vline": "│",
+                "bar_full": "█", "bar_empty": "░"},
+    "cp437": {"done": "√", "fail": "x", "flag": "!", "live": "►",
+              "arrow": "->", "breach": "!", "sep": "·",
+              "corners": "┌┐└┘", "hline": "─", "vline": "│",
+              "bar_full": "█", "bar_empty": "░"},
+    "plain": {"done": "ok", "fail": "FAIL", "flag": "flag", "live": "",
+              "arrow": "->", "breach": "⚠", "sep": ",",
+              "corners": "", "hline": "-", "vline": "",
+              "bar_full": "#", "bar_empty": "."},
+}
+
+
+def enable_vt() -> bool:
+    """Enable VT processing once. True when ANSI is safe to print.
+
+    On this platform family (not Windows) the answer is True. On
+    Windows the console mode gets ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    (0x0004) through ctypes. Any refusal or any exception answers
+    False, and the caller stays plain.
+    """
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes  # noqa: PLC0415
+
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        return bool(kernel.SetConsoleMode(handle, mode.value | 0x0004))
+    except Exception:
+        return False
+
+
+def stream_wants(stream: Any) -> bool:
+    """True when the stream is a terminal and GLD_PLAIN is not set.
+
+    This check is cheap and runs on every call. ``enable_vt`` is the
+    one-time part; ``active`` combines both for the loop start.
+    """
+    if os.environ.get("GLD_PLAIN", "").strip():
+        return False
+    if os.environ.get("GLD_THEME", "").strip().casefold() == "plain":
+        return False
+    try:
+        return bool(stream.isatty())
+    except Exception:
+        return False
+
+
+def active(stream: Any) -> bool:
+    """The one loop-start decision: theme on or plain.
+
+    On for a terminal without GLD_PLAIN whose console takes VT
+    processing. Off otherwise. Call it once per session; a failed
+    ``enable_vt`` means the whole session stays plain.
+    """
+    return stream_wants(stream) and enable_vt()
+
+
+# ---------------------------------------------------------------------------
+# the chrome builders: colors, glyphs, rules and boxes
+# ---------------------------------------------------------------------------
+
+
+def rule(title: str = "") -> str:
+    """One cyan section rule, padded to WIDTH. With a title the rule
+    reads "── title ──...", without one it is dashes only."""
+    head = "── " + str(title) + " " if str(title) else ""
+    return _CYAN + head + "─" * max(4, WIDTH - len(head)) + _RESET
+
+
+def paint(color: str, text: str) -> str:
+    """The text in one color of the mock: c (cyan), y (yellow), g
+    (green), r (red), dim, or b (bold). An unknown color leaves the
+    text as it is."""
+    code = COLORS.get(color)
+    return f"{code}{text}{_RESET}" if code and text else str(text)
+
+
+def glyph_set(stream: Any = None) -> str:
+    """The glyph set for a stream: "unicode", "cp437" or "plain".
+
+    A stream that stays plain (a pipe, GLD_PLAIN, GLD_THEME=plain)
+    gets "plain". Otherwise GLD_GLYPHS decides when the pilot set it.
+    Without it, the older Windows console (no WT_SESSION) gets
+    "cp437", and every other console gets "unicode".
+    """
+    if stream is None:
+        stream = sys.stdout
+    if not stream_wants(stream):
+        return "plain"
+    named = os.environ.get("GLD_GLYPHS", "").strip().casefold()
+    if named in GLYPH_SETS:
+        return named
+    if os.name == "nt" and not os.environ.get("WT_SESSION"):
+        return "cp437"
+    return "unicode"
+
+
+def glyphs(name: str | None = None) -> dict[str, str]:
+    """One glyph set by name; the default is ``glyph_set()``."""
+    return GLYPH_SETS.get(name or glyph_set(), GLYPH_SETS["plain"])
+
+
+def plain_rule(title: str = "") -> str:
+    """The ASCII rule of the plain form: "-- title ------"."""
+    head = "-- " + str(title) + " " if str(title) else ""
+    return head + "-" * max(4, WIDTH - len(head))
+
+
+def billable_box(title: str, lines: list[str], *,
+                 glyph_set_name: str | None = None) -> str:
+    """The yellow box of a billable step (the owner's ruling of
+    2026-09-25), 68 columns wide.
+
+    The title reads "billable step: <title>". The box holds at most
+    three lines; a longer line wraps inside the box. The plain form is
+    an ASCII rule with the same title and the same lines under it.
+    """
+    import textwrap  # noqa: PLC0415
+
+    name = glyph_set_name or glyph_set()
+    head = "billable step: " + str(title)
+    body: list[str] = []
+    for line in lines:
+        body += textwrap.wrap(str(line), WIDTH - 4) or [""]
+    if name == "plain":
+        return "\n".join([plain_rule(head)] + ["  " + line for line in body])
+    marks = glyphs(name)
+    top_left, top_right, bottom_left, bottom_right = marks["corners"]
+    hline, vline = marks["hline"], marks["vline"]
+    top = top_left + hline + " " + head + " "
+    top += hline * max(1, WIDTH - len(top) - 1) + top_right
+    rows = [_YELLOW + top + _RESET]
+    for line in body:
+        rows.append(_YELLOW + vline + _RESET + " "
+                    + line.ljust(WIDTH - 3) + _YELLOW + vline + _RESET)
+    rows.append(_YELLOW + bottom_left + hline * (WIDTH - 2)
+                + bottom_right + _RESET)
+    return "\n".join(rows)

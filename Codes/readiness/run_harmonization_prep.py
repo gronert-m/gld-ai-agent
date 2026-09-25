@@ -77,8 +77,10 @@ The steps, in order:
      yes. Pass --chat-only to open it again later on a survey that
      already has the reports, without running a single step.
 
-INSIDE THE HARMONIZATION RUN. The pilot starts this command with
-GLD_PILOT=1 and --no-chat. The steps then print the short form of part 1
+THE SHORT FORM (GLD_PILOT=1). The harmonization pilot started this
+command with GLD_PILOT=1 and --no-chat. The harmonization-2 branch
+removed the pilot on 2026-09-25, but GLD_PILOT=1 still selects the
+short form. The steps then print the short form of part 1
 in the mock of the redesigned run (prep_screen.py): a yellow box for
 each billable step with "Type yes to run it (Enter skips):", a free
 question with no box for each free step, the profile as two questions
@@ -2369,6 +2371,10 @@ def _pilot_end(args: argparse.Namespace, view, survey: Path,
     """The end of part 1 in the pilot. When the sections can use part 1,
     the "part 1 done" block prints. When part 1 stops, the pilot prints
     the stop block, so this child prints nothing more."""
+    # progress.prep_done takes Work/harmonization and reads the prep
+    # files in its sibling Work/harmonization-prep (durable_out_root).
+    # Nothing is read or written in Work/harmonization itself. The
+    # harmonization-2 branch (2026-09-25) keeps this call as it was.
     work = durable_out_root.parent / "harmonization"
     try:
         done = bool(view.progress.prep_done(work))

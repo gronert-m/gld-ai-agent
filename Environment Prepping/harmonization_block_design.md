@@ -1,5 +1,11 @@
 # The harmonization block: design note
 
+> **Removed on harmonization-2 (2026-09-25).** The harmonization-2 branch
+> removed the code that this note describes (Codes/harmonization), and
+> the design will restart. The questionnaire encoder moved to
+> Codes/questionnaire_index and the benchmark fetch to Codes/benchmarks.
+> This note stays as history.
+
 Status: design and implementation record, updated 2026-09-22. Builds
 1 to 6 exist: questionnaire encoding, schemas and briefs, the Python
 execution engine, Stata fidelity, one-variable agent sessions, and the

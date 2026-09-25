@@ -1,5 +1,11 @@
 # The harmonization block: build plan and handoff
 
+> **Removed on harmonization-2 (2026-09-25).** The harmonization-2 branch
+> removed the code that this note describes (Codes/harmonization), and
+> the design will restart. The questionnaire encoder moved to
+> Codes/questionnaire_index and the benchmark fetch to Codes/benchmarks.
+> This note stays as history.
+
 Written 2026-09-22 so any session can continue this work. The full
 design is in `harmonization_block_design.md`, in this folder. Read it
 before building anything; it is the specification, and section 7.1

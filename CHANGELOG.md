@@ -17,6 +17,56 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: harmonization-2 removes the harmonization pipeline to restart its design
+
+What changed: the branch harmonization-2 removes the harmonization
+pipeline, so that its design can start again from a clean base. It
+keeps every prep fix made since 2026-09-20.
+
+What stays:
+
+1. The readiness check (`harmonization-readiness`) and the readiness
+   chat, as they were.
+2. The data preparation (`harmonization-prep`) and its prep agent. The
+   screen modules that prep uses (`progress.py`, `child_screen.py` and
+   `theme.py`) moved from `Codes/harmonization` to `Codes/readiness`.
+3. The questionnaire encoder. It moved to
+   `Codes/questionnaire_index/question_index.py`. It still writes into
+   `Work/harmonization/question_index`, so a questionnaire that an
+   earlier run encoded (for example THA) stays valid and is not paid
+   for again.
+4. The benchmark fetch from WDI and ILOSTAT. It moved to
+   `Codes/benchmarks/benchmarks.py`, and the cache stays at
+   `Work/harmonization/benchmarks.json`. Without a saved survey
+   context, the fetch now takes the country and the year from the
+   folder name.
+5. The mailbox commands for readiness, prep, the survey board and the
+   setup of this machine.
+
+What is gone:
+
+1. The `harmonization "folder"` command, its autopilot, its run screens,
+   and the launchers `bin/harmonization` and `bin/harmonization.bat`.
+2. The source search (the section agent), the variable agent, the
+   variable cards and their review, the execution engine, the Stata
+   fidelity check, the email draft, the simulator, the request log and
+   the template builder, with their tests, prompts and schemas.
+3. The card parts of the benchmark code (the benchmark block on a card
+   and its sweep) and the billable extraction of rates from the survey
+   report.
+4. The mailbox commands `harmonization` and `harmonization-diagnose`.
+   The watcher now refuses them as unknown commands, and the shortcut
+   setup writes no launcher for them.
+
+Why: the owner wants to restart the full harmonization process from a
+clean base.
+
+What you will see differently: the `harmonization` command no longer
+exists. With `GLD_PILOT=1`, the run line of prep counts only the data
+preparation, the questionnaire calls and the benchmark fetch. The
+design notes in `Environment Prepping` stay as history and say at the
+top that the code was removed.
+
 ## 2026-09-25: New run screens for harmonization (hash: 00260c5)
 
 What changed: the `harmonization "folder"` run has new screens.

@@ -18,7 +18,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "harmonization" / "tests"))
 
 import protocol_fakes  # noqa: E402
 import readiness_chat as rc  # noqa: E402

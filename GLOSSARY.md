@@ -537,6 +537,9 @@ Changed sources need explicit --replace-index; the old index is
 archived. --replace-index acts on one document: it needs --document
 when more than one index exists.
 The questionnaire itself remains the human version.
+The encoder is `Codes/questionnaire_index/question_index.py` since
+harmonization-2 (2026-09-25). It still writes into
+`Work/harmonization/question_index`, so an earlier index stays valid.
 
 **Document slug.** The short name of one questionnaire document,
 made from its file name: lowercase, letters, digits and hyphens only.
@@ -558,6 +561,14 @@ of retries. A dropped duplicate entry gets its own line. The receipts
 are the money trail of the encoding, and they survive a stopped run.
 
 ## The variable card and the brief
+
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
+> **Benchmark row** and **Band** still apply to the benchmark fetch
+> (`Codes/benchmarks/benchmarks.py`) and its cache
+> `Work/harmonization/benchmarks.json`. **Breach** and **Benchmark sweep**
+> do not.
 
 **Variable card.** One record per harmonized variable: what it is,
 where its value comes from, the code, the numbers, the checker's
@@ -631,7 +642,7 @@ status. Written by a free pass over prep-2's outputs.
 **Benchmark row.** One line of the card's BENCHMARK block: a labeled
 rate, with our weighted value beside the WDI value, the ILOSTAT value
 and the survey report's value. The fixed table of rows lives in
-`benchmarks.py`. A source with no value shows a dash, which is an
+`Codes/benchmarks/benchmarks.py` (ROW_DEFINITIONS). A source with no value shows a dash, which is an
 honest hole and never a zero. The fetched values live in
 `Work/harmonization/benchmarks.json`, and a person may hand-edit that
 file.
@@ -658,6 +669,10 @@ line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
 error prints one warning line and never blocks the review.
 
 ## The entry command
+
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
 
 **Entry command.** The one front door of the harmonization block
 (`harmonize.py`). You type the command and the survey folder, and
@@ -736,6 +751,14 @@ optional, so "not fetched" never blocks the chain.
 
 ## The review loop and the simulator
 
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
+> **Theme** and **Plain form** still apply to the step screens:
+> `theme.py` moved to `Codes/readiness` and keeps the colors, the
+> glyph sets, the rules and the billable box, but not the card
+> transformer.
+
 **Review loop.** The keyboard session over one survey's current
 cards (`review.py`). It shows each card, reads one key, and stamps
 the decision into the card file at once, through the card revision
@@ -807,6 +830,10 @@ leaves the machine, and nothing writes outside the scratch folder.
 
 
 ## The variable agent
+
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
 
 **Variable agent.** One fresh model session per GLD variable
 (`Codes/harmonization/variable_agent.py`). Its input is one brief. It
@@ -895,6 +922,10 @@ Previous cards, including approved work, remain in revision history.
 
 ## The section agent
 
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
+
 **Section agent.** The supervisor that works one GLD section at a
 time. Its candidate phase proposes sources from the full inventory.
 Its later audit phase challenges the finished cards. The two phases
@@ -966,6 +997,10 @@ keeps the older history but cannot make it reviewable.
 
 ## Current inputs and revisions
 
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
+
 **Approved execution input.** The completed prep assembly and the
 specific upstream cards and crosswalks used by a variable run. Its
 record includes the assembly file hash, approved plan, unique row key
@@ -1000,6 +1035,10 @@ supervisor's checker flags. `checker.verdict = not_run` means the
 supervisor has not reviewed the card; a valid schema is not approval.
 
 ## The execution engine
+
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
 
 **Execution engine.** The code that runs a candidate coding against
 the data and computes every number a variable card shows
@@ -1049,6 +1088,10 @@ the statistic explicitly names the helper and says "before later
 transforms"; it does not claim to be the final target's statistic.
 
 ## The fidelity run
+
+> Removed on harmonization-2 (2026-09-25). The code that the terms of
+> this section name was removed with the harmonization pipeline, and
+> the design restarts. The terms stay as history.
 
 **Fidelity run.** Step 4 of the harmonization block
 (`Codes/harmonization/fidelity.py`). Once per section, the cards' own
@@ -1110,7 +1153,9 @@ The agent reads each of them with `read_run_log` (`data`, `doc` or
 A decline is recorded like an action, because a survey where somebody
 said "no" must not look like a survey nobody opened.
 
-**Request log.** The record of every model request that a section or
+**Request log.** Removed on harmonization-2 (2026-09-25) with the
+section and variable sessions that wrote it. The text below is
+history. The record of every model request that a section or
 variable session sends. It is a different record from the **run log**.
 The log is in the survey's durable Work folder, in
 `Work/harmonization/request-log/<day>.jsonl`, with one file per day

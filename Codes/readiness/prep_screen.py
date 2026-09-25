@@ -1,5 +1,10 @@
 """The data preparation inside the pilot: the short form of part 1.
 
+The harmonization-2 branch removed the pilot on 2026-09-25. The short
+form stays: GLD_PILOT=1 still selects it, and the words below still
+say "the pilot" for the caller that sets it. The screen modules
+(progress, child_screen, theme) are in this folder now.
+
 The pilot starts harmonization-prep as a child with GLD_PILOT=1
 (progress.quiet()). The child then prints the short form of part 1 in
 the mock of the redesigned run (version 3, screens 4.1 to 4.3), which
@@ -49,7 +54,6 @@ from typing import Any, Callable, Iterable
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
-HARMONIZATION = CODES / "harmonization"
 
 # The answer of a run with no person at the keyboard. The same words as
 # run_harmonization_prep.NO_KEYBOARD, so the prep log skips it.
@@ -91,12 +95,12 @@ STATA_MINUTES = 20
 
 
 def modules():
-    """(progress, child_screen, theme) of Codes/harmonization.
+    """(progress, child_screen, theme) of Codes/readiness.
 
-    The folder goes to the end of the import path, so a module of the
-    readiness family keeps its own name first."""
-    if str(HARMONIZATION) not in sys.path:
-        sys.path.append(str(HARMONIZATION))
+    The three modules moved here from Codes/harmonization on the
+    harmonization-2 branch (2026-09-25)."""
+    if str(HERE) not in sys.path:
+        sys.path.append(str(HERE))
     import progress  # noqa: PLC0415
     import child_screen  # noqa: PLC0415
     import theme  # noqa: PLC0415

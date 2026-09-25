@@ -125,12 +125,6 @@ def _launchers() -> dict[str, list[str]]:
         "harmonization-prep":
             [sys.executable,
              str(codes / "readiness" / "run_harmonization_prep.py")],
-        "harmonization":
-            [sys.executable,
-             str(codes / "harmonization" / "harmonize.py")],
-        "harmonization-diagnose":
-            [sys.executable,
-             str(codes / "harmonization" / "request_log.py")],
         "survey-board":
             [sys.executable,
              str(codes / "readiness" / "survey_board.py")],
@@ -157,9 +151,7 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setu
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
 NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
-                            "profile-identity-check",
-                            "harmonization",
-                            "harmonization-diagnose"}) | MAINTENANCE_COMMANDS
+                            "profile-identity-check"}) | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
@@ -175,10 +167,7 @@ LOCAL_REPORTS = "local_reports"
 # contributor root holding many surveys, so that sweep would push
 # every survey's reports and collapse same-named files onto one
 # target path. The board carries back only its own --out files.
-# The diagnosis prints everything it reads, so its console is the whole
-# result.
-NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check",
-                                                     "harmonization-diagnose"})
+NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -197,10 +186,6 @@ ALLOWED_REQUEST_FLAGS = {
     "harmonization-prep": frozenset({"--no-chat", "--force",
                                      "--profiles-only", "--no-labels",
                                      "--no-profile"}),
-    "harmonization": frozenset({"--plain"}),
-    # The diagnosis reads and prints. It needs no consent and takes no
-    # flag; the watcher adds --diagnose itself.
-    "harmonization-diagnose": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -1211,19 +1196,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         if name not in NO_CHAT_EXEMPT and "--no-chat" not in extra:
             # A chat with no keyboard is a hang, not a conversation.
             command.append("--no-chat")
-        if name == "harmonization":
-            # A requested run has no keyboard, so the front door runs
-            # headless. The consent flag rides ONLY when the request
-            # itself recorded the harmonization billable consent.
-            command.append("--headless")
-            if "harmonization" in _recorded_consents(request,
-                                                     "billable_ok"):
-                command.append("--consent-recorded")
-        if name == "harmonization-diagnose":
-            # The free, read-only diagnosis: the chain status, the
-            # failed attempts and the request log, printed to the
-            # console that rides back through git. No consent flag.
-            command.append("--diagnose")
         subdir = OUT_SUBDIR.get(name)
         reports: Path | None = None
         if subdir and "--out" not in extra:
@@ -1291,8 +1263,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                         _say(f"{status['id']}: report-collection status could not be saved: "
                              f"{type(exc).__name__}: {exc}; keeping the observed child exit.", err=True)
                     _copy_artifacts(survey, out_dir)
-            if name == "harmonization":
-                _write_chain_status(survey, out_dir, runner)
         else:
             local = out_dir / "console.local.log"
             if not streamed:
@@ -1302,31 +1272,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             if reports is not None:
                 status["note"] += ("; the command's own reports stay at "
                                    + str(reports))
-
-
-def _write_chain_status(survey: Path, out_dir: Path, runner) -> None:
-    """Copy the chain-status screen into the result as status.txt.
-
-    The mailbox reader then sees where the chain stands without
-    opening the survey. The capture goes through the same runner as
-    the main run, so a test's fake runner records it and nothing
-    real spawns. A capture problem writes one sentence and never
-    fails the run.
-    """
-    module = REPO / "Codes" / "harmonization" / "harmonize.py"
-    command = [sys.executable, str(module), str(survey),
-               "--status", "--plain"]
-    run = runner if runner is not None else subprocess.run
-    try:
-        completed = run(command, capture_output=True, text=True,
-                        encoding="utf-8", errors="replace",
-                        timeout=300, stdin=subprocess.DEVNULL)
-        text = completed.stdout or ""
-        if completed.stderr:
-            text += completed.stderr
-        (out_dir / "status.txt").write_text(text, encoding="utf-8")
-    except Exception as exc:  # noqa: BLE001 - the run already finished
-        _say(f"status.txt could not be written: {exc}", err=True)
 
 
 def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:

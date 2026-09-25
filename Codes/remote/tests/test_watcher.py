@@ -77,6 +77,25 @@ class WatcherCase(unittest.TestCase):
         self.assertTrue((self.results / "r1" / "status.json").exists(),
                         "a refusal is still an answered request")
 
+    def test_the_removed_harmonization_commands_are_refused(self):
+        # harmonization-2 (2026-09-25) removed the harmonization pipeline,
+        # so its two mailbox commands are unknown now. Prep still runs.
+        for name in ("harmonization", "harmonization-diagnose"):
+            called = []
+            status = watcher.run_request(
+                self.write_request(run_id=name, command=name,
+                                   billable_ok=["harmonization"]),
+                runner=lambda *a, **k: called.append(a))
+            self.assertEqual([], called, name)
+            self.assertIn("not a command", status["refused"], name)
+        seen = []
+        status = watcher.run_request(
+            self.write_request(run_id="prep", command="harmonization-prep"),
+            runner=lambda command, **k: seen.append(command) or mock.Mock(
+                returncode=0, stdout="", stderr=""))
+        self.assertEqual(0, status["exit_code"])
+        self.assertTrue(seen[0][1].endswith("run_harmonization_prep.py"))
+
     def test_a_missing_survey_is_refused_with_the_path(self):
         status = watcher.run_request(
             self.write_request(survey=str(self.survey / "nope")),
