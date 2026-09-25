@@ -1025,6 +1025,16 @@ def _deterministic_flags(card: dict) -> list[dict]:
             "agent_doubt",
             f"Variable-agent note ({note.get('about')}): {note.get('reason')}",
             "Resolve this recorded doubt during review."))
+    contract = card.get("contract_validation") or {}
+    if not contract:
+        flags.append(_checker_flag(
+            "source", "The card has no compiled-contract validation receipt.",
+            "Recompute the variable with the current GLD knowledge page."))
+    for check in contract.get("checks") or []:
+        if check.get("status") == "review_required":
+            flags.append(_checker_flag(
+                "source", f"Contract review: {check.get('message')}",
+                "Confirm the source judgment before approval."))
     return flags
 
 
@@ -2391,7 +2401,8 @@ def _validate_audit_card_receipts(survey: Path, cards_dir: Path,
                 f"the audit requires a current succeeded revision for {variable}")
         execution_context.validate_receipt(
             (card.get("provenance") or {}).get("input_revision"), survey,
-            upstream=approved, assembled_path=context.assembly_path)
+            upstream=approved, assembled_path=context.assembly_path,
+            contract_validation=card.get("contract_validation"))
 
 
 def _audit_inputs(survey: Path, section: str, gld_schema: Path) -> dict[str, Any]:

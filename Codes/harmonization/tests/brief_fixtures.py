@@ -96,17 +96,44 @@ CANDIDATES = {
     },
 }
 
-GLD_PAGE = """---
-variable_id: VAR-wage
-canonical_label: "Wage"
-variable_name: wage
+def gld_page(variable: str, label: str | None = None,
+             data_type: str = "numeric_continuous") -> str:
+    """One complete invented GLD page that the contract compiler accepts."""
+    label = label or variable.replace("_", " ").title()
+    return f"""---
+variable_id: VAR-{variable}
+canonical_label: "{label}"
+variable_name: {variable}
+module_id: MOD-LAB
+gld_version: "1.0"
+schema_version: "0.2"
+status: draft
+tier: "TO BE DEFINED"
+unit_of_analysis: individual
+mapping_role: atomic
+data_type: {data_type}
+value_codes: null
+allowed_range: null
+derived_from: []
+derives_to: []
+country_parameters: []
+prerequisites: []
+rules: []
+exceptions: []
+external_standards: []
+source_hints:
+  question_keywords: []
+  typical_section_names: []
 ---
 
 ## Definition
 
-`wage` is the GLD variable for the wage of the main job. This page is
+`{variable}` is the GLD variable for the wage of the main job. This page is
 an invented fixture.
 """
+
+
+GLD_PAGE = gld_page("wage", "Wage")
 
 PRIOR_CARD = {"variable": "age", "case": "A", "display_case": "A",
               "review": {"state": "approved", "history": [],

@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 import pandas as pd
+import pyreadstat
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent.parent
@@ -83,11 +84,259 @@ class TestHappyPathCaseA(AgentCase):
                             for entry in attempts))
         self.assertEqual(card["provenance"]["case_derived"], "A")
         self.assertEqual(card["provenance"]["facts"]["variable"], "wage")
+        self.assertEqual(card["contract_validation"]["status"], "pass")
+        self.assertEqual(card["contract_validation"]["variable"], "wage")
+        self.assertEqual(
+            card["contract_validation"]["contract_sha256"],
+            session.blocks["gld_knowledge"]["contract_sha256"])
         # The saved file is the returned card.
         saved_path = Path(self.paths["cards_dir"]) / "wage.json"
         self.assertTrue(saved_path.is_file())
         saved = json.loads(saved_path.read_text(encoding="utf-8"))
         self.assertEqual(saved, json.loads(json.dumps(card)))
+
+    def test_a_changed_brief_contract_is_refused_before_the_session(self):
+        packet = brief_mod.build_brief("wage", self.paths)
+        knowledge = next(block for block in packet["blocks"]
+                         if block["name"] == "gld_knowledge")
+        knowledge["contract"]["output"]["allowed_range"] = {"min": 0}
+        with self.assertRaisesRegex(ValueError, "contract hash"):
+            va.VariableSession(packet, self.reader,
+                               question_index=fx.QUESTION_INDEX)
+
+
+class TestExactSourceContract(AgentCase):
+    """Exact age is immutable and can pass through under its GLD name."""
+
+    def session(self, source_name: str, values=None):
+        frame = fx.persons_frame()
+        frame[source_name] = (list(values) if values is not None else
+                              [20 + number % 50
+                               for number in range(len(frame))])
+        labels = dict(fx.COLUMN_LABELS)
+        labels[source_name] = "Exact age in completed years"
+        pyreadstat.write_dta(
+            frame, str(self.paths["data_dir"] / "persons.dta"),
+            column_labels=labels,
+            variable_value_labels=fx.VALUE_LABELS)
+
+        candidates_path = Path(self.paths["candidates"])
+        candidates = json.loads(candidates_path.read_text(encoding="utf-8"))
+        candidates["entries"]["age"] = {
+            "components": [{"variable": source_name, "dataset": "D1"}],
+            "reason": "the column records exact age in completed years",
+        }
+        candidates_path.write_text(json.dumps(candidates, indent=2),
+                                   encoding="utf-8")
+
+        schema_dir = Path(self.paths["gld_schema"]) / "DEM"
+        schema_dir.mkdir(parents=True, exist_ok=True)
+        production_page = CODES.parent / "Environment Prepping" \
+            / "GLD Schema" / "DEM" / "VAR-age.md"
+        (schema_dir / "VAR-age.md").write_text(
+            production_page.read_text(encoding="utf-8"), encoding="utf-8")
+
+        reader = key_tools.DatasetReader(self.paths["data_dir"])
+        packet = brief_mod.build_brief("age", self.paths)
+        session = va.VariableSession(
+            packet, reader, question_index=fx.QUESTION_INDEX)
+        return session
+
+    @staticmethod
+    def classification(source_name: str):
+        return {
+            "variable": "age",
+            "facts": {
+                "provided_in_data": {
+                    "answer": False, "searched": ["D1"]},
+                "components_in_data": {
+                    "answer": True, "variables": [source_name],
+                    "quote": "Exact age in completed years"},
+                "asked_in_questionnaire": {
+                    "answer": False, "searched": ["question index"]},
+                "captured_exactly": {
+                    "answer": True, "variable": source_name},
+                "twins": {"answer": False},
+                "constant_from_identity": {"answer": False},
+            },
+            "expected_transforms": [],
+            "contract_source": {
+                "option": "exact_age_years", "variables": [source_name],
+                "higher_priority": []},
+            "sure": True,
+            "note": "the source records exact completed years",
+        }
+
+    @staticmethod
+    def answer(source_name: str, block: str, missing_tokens=None):
+        return {
+            "variable": "age", "transforms": [],
+            "mapping": {
+                "sources": [{"variable": source_name, "dataset": "D1",
+                             "question": None,
+                             "note": "exact completed years"}],
+                "evidence": "Exact age in completed years",
+                "alternatives_rejected": []},
+            "case_evidence": {},
+            "logic": {
+                "universe": "all persons", "stata_block": block,
+                "response_map": [],
+                "missing_tokens": list(missing_tokens or []),
+                "depends_on": [], "feeds": []},
+            "flag_reasons": [],
+        }
+
+    def test_changed_exact_age_is_refused_at_final_submission(self):
+        session = self.session("raw_age")
+        accepted = json.loads(session.submit_classification(
+            self.classification("raw_age")))
+        self.assertEqual(accepted["case"], "A")
+        reply = session.submit_coding(self.answer(
+            "raw_age", "gen age = raw_age + 10\n"
+                       "label var age \"Individual age\""))
+        self.assertIn("exact-source output", reply)
+        self.assertIsNone(session.card)
+
+    def test_existing_exact_age_accepts_and_keeps_a_label_only_block(self):
+        session = self.session("age")
+        accepted = json.loads(session.submit_classification(
+            self.classification("age")))
+        self.assertEqual(accepted["case"], "A")
+        block = 'label var age "Individual age"'
+        trial = json.loads(session.try_block(block))
+        self.assertEqual(trial["columns_created"], [])
+        self.assertEqual(trial["stats"]["age"]["n"], 60)
+
+        result = json.loads(session.submit_coding(
+            self.answer("age", block)))
+        self.assertTrue(result["accepted"])
+        self.assertEqual(session.card["logic"]["stata_block"], block)
+        self.assertEqual(session.last_labels["variables"]["age"],
+                         "Individual age")
+        checks = {row["check"]: row
+                  for row in session.card["contract_validation"]["checks"]}
+        self.assertEqual(checks["exact_source_output"]["status"], "pass")
+
+    def test_existing_exact_age_may_clean_a_declared_missing_code(self):
+        values = [99, *range(20, 79)]
+        session = self.session("age", values)
+        accepted = json.loads(session.submit_classification(
+            self.classification("age")))
+        self.assertEqual(accepted["case"], "A")
+        block = ('replace age = . if age == 99\n'
+                 'label var age "Individual age"')
+        result = json.loads(session.submit_coding(
+            self.answer("age", block, missing_tokens=[99])))
+        self.assertTrue(result["accepted"])
+        self.assertEqual(session.card["numbers"]["engine"]["missing"], 1)
+        checks = {row["check"]: row
+                  for row in session.card["contract_validation"]["checks"]}
+        self.assertEqual(checks["exact_source_output"]["status"], "pass")
+        self.assertEqual(
+            checks["exact_source_missing_tokens"]["status"],
+            "review_required")
+        self.assertEqual(
+            checks["exact_source_missing_tokens"]["recoded_missing_rows"], 1)
+
+    def test_existing_exact_age_rejects_undeclared_or_other_changes(self):
+        values = [99, *range(20, 79)]
+        cases = [
+            ('replace age = . if age == 99', [],
+             "after applying declared missing tokens"),
+            ('replace age = age + 1', [99],
+             "after applying declared missing tokens"),
+        ]
+        for block, tokens, expected in cases:
+            with self.subTest(block=block):
+                session = self.session("age", values)
+                accepted = json.loads(session.submit_classification(
+                    self.classification("age")))
+                self.assertEqual(accepted["case"], "A")
+                reply = session.submit_coding(
+                    self.answer("age", block,
+                                missing_tokens=tokens))
+                self.assertIn(expected, reply)
+                self.assertIsNone(session.card)
+
+    def test_digit_string_exact_age_is_normalized_without_a_transform(self):
+        values = ["DK", *[str(20 + number % 50)
+                           for number in range(59)]]
+        session = self.session("raw_age", values)
+        accepted = json.loads(session.submit_classification(
+            self.classification("raw_age")))
+        self.assertEqual(accepted["case"], "A")
+        block = ('gen age = real(raw_age)\n'
+                 'label var age "Individual age"')
+        result = json.loads(session.submit_coding(
+            self.answer("raw_age", block, missing_tokens=["DK"])))
+        self.assertTrue(result["accepted"])
+        self.assertEqual(session.card["transforms"], [])
+        self.assertEqual(session.card["numbers"]["engine"]["missing"], 1)
+        checks = {row["check"]: row
+                  for row in session.card["contract_validation"]["checks"]}
+        self.assertEqual(checks["exact_source_output"]["status"], "pass")
+        self.assertEqual(
+            checks["exact_source_output"]["representation_normalized_rows"],
+            59)
+        self.assertEqual(
+            checks["exact_source_missing_tokens"]["status"],
+            "review_required")
+
+    def test_undeclared_invalid_digit_string_exact_age_is_refused(self):
+        values = ["DK", *[str(20 + number % 50)
+                           for number in range(59)]]
+        session = self.session("raw_age", values)
+        session.submit_classification(self.classification("raw_age"))
+        reply = session.submit_coding(self.answer(
+            "raw_age", "gen age = real(raw_age)"))
+        self.assertIn("1 undeclared nonnumeric row", reply)
+        self.assertIsNone(session.card)
+
+    def test_fractional_digit_string_age_is_refused(self):
+        values = ["42.5", *[str(20 + number % 50)
+                             for number in range(59)]]
+        session = self.session("raw_age", values)
+        session.submit_classification(self.classification("raw_age"))
+        reply = session.submit_coding(self.answer(
+            "raw_age", "gen age = real(raw_age)"))
+        self.assertIn("1 non-integer populated row", reply)
+        self.assertIsNone(session.card)
+
+    def test_same_name_digit_string_age_can_be_cleaned_and_destringed(self):
+        values = ["DK", *[str(20 + number % 50)
+                           for number in range(59)]]
+        session = self.session("age", values)
+        accepted = json.loads(session.submit_classification(
+            self.classification("age")))
+        self.assertEqual(accepted["case"], "A")
+        block = ('replace age = "" if age == "DK"\n'
+                 'destring age, replace\n'
+                 'label var age "Individual age"')
+        result = json.loads(session.submit_coding(
+            self.answer("age", block, missing_tokens=["DK"])))
+        self.assertTrue(result["accepted"])
+        self.assertEqual(session.card["transforms"], [])
+        self.assertEqual(session.card["numbers"]["engine"]["missing"], 1)
+        checks = {row["check"]: row
+                  for row in session.card["contract_validation"]["checks"]}
+        self.assertEqual(checks["exact_source_output"]["status"], "pass")
+        self.assertEqual(
+            checks["exact_source_output"]["representation_normalized_rows"],
+            59)
+        self.assertEqual(
+            checks["exact_source_missing_tokens"]["status"],
+            "review_required")
+
+    def test_same_name_digit_string_age_refuses_undeclared_text(self):
+        values = ["DK", *[str(20 + number % 50)
+                           for number in range(59)]]
+        session = self.session("age", values)
+        session.submit_classification(self.classification("age"))
+        reply = session.submit_coding(self.answer(
+            "age", "destring age, replace"))
+        self.assertIn("1 nonempty value", reply)
+        self.assertIn("not finite numeric text", reply)
+        self.assertIsNone(session.card)
 
 
 class TestCaseB1(AgentCase):

@@ -313,8 +313,16 @@ class _StubReader:
 class SessionCase(TwoDocumentCase):
     def make_session(self, indexes):
         import variable_agent as va
+        import variable_contract as vc
 
-        brief = {"variable": "age", "survey": fixtures.SURVEY, "blocks": []}
+        page = (HERE.parents[2] / "Environment Prepping" / "GLD Schema"
+                / "DEM" / "VAR-age.md")
+        contract = vc.compile_page(page, source_name="DEM/VAR-age.md")
+        brief = {"variable": "age", "survey": fixtures.SURVEY,
+                 "blocks": [{"name": "gld_knowledge",
+                             "contract": contract,
+                             "contract_sha256": vc.contract_hash(contract),
+                             "guidance": ""}]}
         return va.VariableSession(brief, _StubReader(),
                                   question_index=indexes)
 

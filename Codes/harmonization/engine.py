@@ -20,13 +20,18 @@ The subset, and nothing more:
   plain numeric formats (``%9.0f``, ``%02.0f`` zero padding, ``%9.2f``
   and the ``%9.0g`` family; any other format refuses), ``+`` between
   two string values as concatenation, ``substr(s, start, length)``
-  with Stata's 1-based and negative-start rules, ``strlen(s)``, and
+  with Stata's 1-based and negative-start rules, ``strlen(s)``,
+  ``real(s)`` for finite numeric text (invalid text becomes missing), and
   ``gen str NAME = <string expression>`` (``gen NAME = <string
   expression>`` stores a string too, as Stata infers the type);
 * ``tostring NAME, replace`` with Stata's default format. Stata
   leaves the variable numeric when the conversion is not reversible;
   the engine refuses that line instead of running a silent no-op.
   The ``force`` option and the other tostring options refuse;
+* ``destring NAME, replace`` for a string containing only finite numeric
+  text and empty strings. Empty strings become numeric missing. Any other
+  nonempty value refuses the whole line; ``force``, ``ignore()`` and every
+  other destring form remain outside the subset;
 * ``merge m:1 KEY using "PATH", keep(master match)``, resolved against
   a fixtures folder, a mapping, or the reader's own folder, with the
   crosswalk inventory as an optional allow-list;
@@ -73,6 +78,7 @@ any input frame.
 """
 from __future__ import annotations
 
+import math
 import re
 import sys
 from pathlib import Path
@@ -209,7 +215,7 @@ _PREFIX_POWER = {"-": 60, "!": 80}
 
 _FUNCTIONS = ("missing", "mi", "inlist", "inrange", "cond", "int",
               "floor", "ceil", "round", "abs", "string", "substr",
-              "strlen")
+              "strlen", "real")
 
 
 class _Parser:
@@ -366,6 +372,8 @@ def _g_text(v: float, width: int) -> str:
 
 _F_FORMAT = re.compile(r"%(?P<zero>0?)(?P<width>\d+)\.(?P<decimals>\d+)f")
 _G_FORMAT = re.compile(r"%(?P<width>\d+)\.0g")
+_REAL_TEXT = re.compile(
+    r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
 
 def _format_text(v: float, fmt: str, line_no: int) -> str:
@@ -419,6 +427,29 @@ def _substr_one(s: str, start: float, length: float) -> str:
     if count <= 0:
         return ""
     return s[begin:begin + count]
+
+
+def _real_array(values: np.ndarray) -> np.ndarray:
+    """Convert string values using the finite numeric part of Stata real().
+
+    Surrounding whitespace is ignored.  Empty strings, malformed text,
+    infinities and values beyond Stata's nonmissing numeric range become the
+    ordinary dot missing.  Keeping this conversion in one helper lets the
+    binding-contract validator compare a string source with the numeric result
+    under exactly the same rule the interpreter executed.
+    """
+    out = np.full(len(values), DOT, dtype=np.float64)
+    for at, value in enumerate(values):
+        text = str(value).strip()
+        if not text or _REAL_TEXT.fullmatch(text) is None:
+            continue
+        try:
+            number = float(text)
+        except (OverflowError, ValueError):
+            continue
+        if math.isfinite(number) and abs(number) <= MAX_NONMISSING:
+            out[at] = number
+    return out
 
 
 def _truth(arr: np.ndarray) -> np.ndarray:
@@ -605,6 +636,10 @@ class _Evaluator:
             return _Value("num", np.array([float(len(text))
                                            for text in s],
                                           dtype=np.float64))
+        if name == "real":
+            _one_argument("real", args, line)
+            s = _string(args[0], line, "real()")
+            return _Value("num", _real_array(s))
         if name in ("missing", "mi"):
             if not args:
                 raise _refuse(line, f"{name}() takes at least one argument")
@@ -767,6 +802,8 @@ _ASSIGN = re.compile(r"^(?P<word>\S+)(?:\s+(?P<type>byte|int|long|float|"
                      r"[A-Za-z0-9_]*)\s*=(?P<rest>.*)$")
 _TOSTRING = re.compile(r"^tostring\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
                        r"\s*,(?P<options>.*)$")
+_DESTRING = re.compile(r"^destring\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+                       r"\s*,(?P<options>.*)$")
 _LABEL_VAR = re.compile(r"^label\s+var(?:i|ia|iab|iabl|iable)?\s+"
                         r"(?P<name>\S+)\s+\"(?P<text>[^\"]*)\"\s*$")
 _LABEL_DEFINE = re.compile(r"^label\s+def(?:i|in|ine)?\s+(?P<name>\S+)\s+"
@@ -912,6 +949,8 @@ class Interpreter:
             self._merge(state, line_no, code)
         elif word == "tostring":
             self._tostring(state, line_no, code)
+        elif word == "destring":
+            self._destring(state, line_no, code)
         elif word == "label":
             self._label(state, line_no, code)
         elif word in ("drop", "keep"):
@@ -1060,6 +1099,46 @@ class Interpreter:
             out[at] = text
         state.columns[name] = _Value("str", out)
         state.types[name] = "str"
+        if name not in state.changed:
+            state.changed.append(name)
+
+    # -- destring -----------------------------------------------------------
+
+    def _destring(self, state: _State, line_no: int, code: str) -> None:
+        """``destring NAME, replace`` without information-discarding options.
+
+        This is the storage conversion needed when an exact numeric source is
+        physically stored as text.  Unlike Stata's optional ``force`` and
+        ``ignore()`` paths, every nonempty source value must already be finite
+        numeric text under the same rule as ``real()``.
+        """
+        matched = _DESTRING.match(code)
+        if not matched:
+            raise _refuse(line_no, f"{code!r} is not a destring the engine "
+                          "can read: the form is destring NAME, replace")
+        name = matched.group("name")
+        options = matched.group("options").split()
+        if options != ["replace"]:
+            raise _refuse(line_no, "destring supports only the bare replace "
+                          "option; force, ignore() and other options can "
+                          "discard information")
+        value = state.columns.get(name)
+        if value is None:
+            raise _refuse(line_no, f"the variable {name} does not exist")
+        if value.kind != "str":
+            raise _refuse(line_no, f"the variable {name} is already numeric, "
+                          "so destring cannot change it")
+
+        converted = _real_array(value.arr)
+        nonempty = value.arr != ""
+        invalid = nonempty & _is_missing(converted)
+        if bool(np.any(invalid)):
+            raise _refuse(
+                line_no,
+                f"the variable {name} contains {int(np.sum(invalid))} "
+                "nonempty value(s) that are not finite numeric text")
+        state.columns[name] = _Value("num", converted)
+        state.types[name] = "double"
         if name not in state.changed:
             state.changed.append(name)
 
@@ -1548,6 +1627,9 @@ def sensitivity(frame: pd.DataFrame, bracket_column: str,
         raise Refusal(f"the variable {bracket_column} does not exist")
     rules = rules or {}
     factor = float(rules.get("top_factor", DEFAULT_TOP_FACTOR))
+    rounding = str(rules.get("rounding") or "none")
+    if rounding not in ("none", "floor_if_fractional"):
+        raise Refusal(f"unknown imputation rounding rule {rounding}")
     value = _to_value(frame[bracket_column])
     if value.kind != "num":
         raise Refusal(f"the bracket column {bracket_column} is a string")
@@ -1583,6 +1665,8 @@ def sensitivity(frame: pd.DataFrame, bracket_column: str,
                 chosen = high
             else:
                 chosen = (low + high) / 2.0
+                if rounding == "floor_if_fractional":
+                    chosen = math.floor(chosen)
             total += chosen * row_w
             total_w += row_w
         return total / total_w if total_w else None

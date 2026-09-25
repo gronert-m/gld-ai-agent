@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "1 digit occupational classification, primary job (12-mon ref p
 variable_name: occup_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -95,6 +95,8 @@ Follow this hierarchy when constructing `occup_year`:
 3. When the original classification cannot be mapped to at least two-digit ISCO, leave `occup_isco_year` missing and map `occup_orig_year` directly to the ten GLD occupational categories as closely as the documented source classification permits.
 4. When `occup_orig_year` cannot be mapped defensibly to the ten GLD occupational categories, leave `occup_year` missing and raise a concern. Do not use code 99 for unmappable, unknown, refused, or missing occupation information.
 
+When `occup_isco_year` is populated, derive `occup_year` from that same chosen and formatted source. Use a separate major-group or broad occupation variable only to check the result. Replace the detailed source only when it is unavailable, remains invalid after all supported formats, or conflicts with explicit source documentation. Document the reason and affected cases. If the only usable annual source is already one digit, populate `occup_year` directly and leave `occup_isco_year` missing.
+
 Use code 99 only for a genuine populated source category explicitly representing other or unspecified occupation.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
@@ -112,6 +114,7 @@ label values occup_year lbloccup_year
 
 - Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99.
 - When `occup_isco_year` is populated, `occup_year` must agree with its ISCO major group.
+- When `occup_isco_year` is populated, `occup_year` must use the same chosen classification source.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus_year = 1.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
@@ -126,6 +129,8 @@ label values occup_year lbloccup_year
 
 - Treating source placeholder codes as valid harmonized values.
 - Deriving `occup_year` directly from `occup_orig_year` when a two-digit ISCO mapping is available.
+- Deriving `occup_year` from a separate broad source that disagrees with a usable `occup_isco_year` source.
+- Creating `occup_isco_year` when the only usable source is already a one-digit major group.
 - Using code 99 for an occupation classification that cannot be mapped to the GLD categories.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
@@ -136,3 +141,4 @@ label values occup_year lbloccup_year
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added same-source derivation and one-digit-source rules | GLADA knowledge audit |

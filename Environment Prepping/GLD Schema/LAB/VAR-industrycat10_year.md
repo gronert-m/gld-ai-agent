@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "1 digit industry classification, primary job (12-mon ref perio
 variable_name: industrycat10_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -91,7 +91,9 @@ Follow this hierarchy when constructing `industrycat10_year`:
 1. When `industrycat_isic_year` is available, derive `industrycat10_year` from its ISIC section or division using the deterministic crosswalk below for the declared ISIC version.
 2. When `industry_orig_year` can be mapped defensibly to at least a two-digit ISIC code, or to an ISIC section letter, construct `industrycat_isic_year` first and then derive `industrycat10_year` from it.
 3. When the original classification cannot be mapped to a two-digit ISIC code or section letter, leave `industrycat_isic_year` missing. Map `industry_orig_year` directly only when all ten GLD categories can be identified defensibly.
-4. Otherwise, leave `industrycat10_year` missing and proceed to `industrycat4_year`. Do not use code 10 as a substitute for an unmappable classification.
+4. Otherwise, leave both `industrycat10_year` and its derived `industrycat4_year` missing and escalate the unsupported classification. Do not use code 10 as a substitute for an unmappable classification.
+
+When `industrycat_isic_year` is populated, derive `industrycat10_year` from that same chosen and formatted source. Use a separate broad source variable only to check the result. Replace the detailed source only when it is unavailable, remains invalid after all supported formats, or conflicts with explicit source documentation. Document the reason and affected cases.
 
 Use code 10 only for a genuine other-services or explicitly unspecified source category.
 
@@ -127,6 +129,7 @@ label values industrycat10_year lblindustrycat10_year
 
 - Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.
 - When `industrycat_isic_year` is populated, `industrycat10_year` must agree with the crosswalk for the declared ISIC version.
+- When `industrycat_isic_year` is populated, `industrycat10_year` must use the same chosen classification source.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus_year = 1.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
@@ -141,6 +144,7 @@ label values industrycat10_year lblindustrycat10_year
 
 - Treating source placeholder codes as valid harmonized values.
 - Deriving `industrycat10_year` directly when an ISIC mapping is available.
+- Deriving `industrycat10_year` from a separate broad source that disagrees with a usable `industrycat_isic_year` source.
 - Using code 10 for an unmappable classification.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
@@ -151,3 +155,4 @@ label values industrycat10_year lblindustrycat10_year
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added the same-source broad-classification rule | GLADA knowledge audit |

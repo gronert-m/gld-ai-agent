@@ -41,6 +41,37 @@ def _missing(value):
     return engine._is_missing(value.arr) if value.kind == "num" else value.arr == ""
 
 
+def _band_sensitivity(frame, source, value, brackets, rules, weight):
+    """Measure bracket scenarios for either numeric or exact string codes.
+
+    ``engine.sensitivity`` deliberately accepts numeric coded categories only.
+    For a string-coded survey question, translate the already verified exact
+    category identities to private numeric codes and retain the original
+    weight column.  Bounds and row membership have already been checked before
+    this helper runs, so the translation changes representation, not meaning.
+    """
+    if value.kind == "num":
+        return engine.sensitivity(frame, source, brackets, rules, weight=weight)
+
+    private_source = "__gld_verified_band_code__"
+    private_weight = "__gld_verified_band_weight__"
+    translated = np.full(len(frame), engine.DOT)
+    numeric_brackets = {}
+    for number, (code, pair) in enumerate(brackets.items(), start=1):
+        translated[value.arr == code] = float(number)
+        numeric_brackets[str(number)] = pair
+    held = frame.iloc[:, 0:0].copy()
+    held[private_source] = translated
+    measured_weight = None
+    if weight is not None:
+        if weight not in frame:
+            raise engine.Refusal(f"the weight column {weight} does not exist")
+        held[private_weight] = frame[weight]
+        measured_weight = private_weight
+    return engine.sensitivity(
+        held, private_source, numeric_brackets, rules, weight=measured_weight)
+
+
 def agreement(frame, left, right):
     """Counts only, including for high-cardinality or text columns."""
     a, b = _values(frame, left), _values(frame, right)
@@ -151,9 +182,21 @@ def _imputation(transform, answer, frame, labels, question_options):
     point = detail.get('point')
     if not source or not bounds or point not in ('lower', 'midpoint', 'upper'):
         raise ValueError('imputation requires source, brackets {code: [lower, upper or null]}, and point')
+    mapped_sources = {
+        row.get('execution_variable') or row.get('variable')
+        for row in (answer.get('mapping') or {}).get('sources') or []
+        if row.get('execution_variable') or row.get('variable')}
+    if source not in mapped_sources:
+        raise ValueError('the imputation source must be one of the grounded mapping sources')
     factor = detail.get('top_factor')
-    if not isinstance(factor, (int, float)) or not math.isfinite(factor) or factor <= 0:
+    if (isinstance(factor, bool) or not isinstance(factor, (int, float))
+            or not math.isfinite(factor) or factor <= 0):
         raise ValueError('imputation requires an explicit positive top_factor')
+    rounding = str(detail.get('rounding') or 'none')
+    if rounding not in ('none', 'floor_if_fractional'):
+        raise ValueError('imputation rounding must be none or floor_if_fractional')
+    if rounding != 'none' and point != 'midpoint':
+        raise ValueError('floor_if_fractional is valid only with midpoint imputation')
     for code, pair in bounds.items():
         if (not isinstance(pair, list) or len(pair) != 2
                 or not isinstance(pair[0], (float, int)) or not math.isfinite(pair[0])
@@ -164,26 +207,38 @@ def _imputation(transform, answer, frame, labels, question_options):
     if output != answer['variable'] and output not in _dependencies(
             answer['logic']['stata_block']).get(answer['variable'], set()):
         raise ValueError('the imputation output must feed the final harmonized variable')
-    verify_brackets(bounds, labels=labels.get(source, {}),
-                    question_options=question_options.get(source, []))
     v, out = _values(frame, source), _values(frame, output)
-    if v.kind != 'num' or out.kind != 'num':
-        raise ValueError('bracket imputation requires numeric source and output columns')
+    if out.kind != 'num':
+        raise ValueError('bracket imputation requires a numeric output column')
+    observed_codes = v.arr[~_missing(v)]
+    verify_brackets(bounds, labels=labels.get(source, {}),
+                    question_options=question_options.get(source, []),
+                    observed_codes=observed_codes, source_kind=v.kind)
     selected = ~_missing(out)
     expected = np.full(len(frame), engine.DOT)
-    canonical = {engine._code_text(float(k)): pair for k, pair in bounds.items()}
+    canonical = ({engine._code_text(float(k)): pair for k, pair in bounds.items()}
+                 if v.kind == 'num' else dict(bounds))
     for code, (low, high) in canonical.items():
         value = factor * low if high is None else {'lower': low, 'upper': high, 'midpoint': (low + high) / 2}[point]
+        if high is not None and rounding == 'floor_if_fractional':
+            value = math.floor(value)
         if not math.isfinite(value) or value < low:
             raise ValueError('the open-bracket imputation must be finite and at least its printed lower bound')
-        expected[v.arr == float(code)] = value
+        expected[v.arr == (float(code) if v.kind == 'num' else code)] = value
+    declared = np.zeros(len(frame), dtype=bool)
+    for code in canonical:
+        declared |= v.arr == (float(code) if v.kind == 'num' else code)
+    if np.any(declared & _missing(out)):
+        raise ValueError('the final code leaves an observed declared bracket unimputed')
     if np.any(selected & (_missing(v) | engine._is_missing(expected))):
         raise ValueError('the imputed output contains rows with no declared source bracket')
     if not np.allclose(out.arr[selected], expected[selected], rtol=1e-6, atol=1e-8):
         raise ValueError('the final code does not implement the declared bracket point and top_factor')
     # All three alternatives use exactly the rows the final code assigned.
-    measured = engine.sensitivity(frame.loc[selected], source, canonical,
-                                  {'top_factor': factor}, weight=detail.get('weight'))
+    measured = _band_sensitivity(
+        frame.loc[selected], source, _values(frame.loc[selected], source),
+        canonical, {'top_factor': factor, 'rounding': rounding},
+        weight=detail.get('weight'))
     if not measured['rows']:
         raise ValueError('the imputation has no coded observations to measure')
     detail['sensitivity'] = {k: measured[k] for k in ('statistic','lower','midpoint','upper')}
@@ -191,7 +246,8 @@ def _imputation(transform, answer, frame, labels, question_options):
         detail['sensitivity']['statistic'] += f' of {output}, before later transforms'
     share = measured['top_bracket']['share']
     detail['top_bracket'] = {'rule': measured['top_bracket']['rule'], 'share': f'{100 * share:.6g}%'}
-    return {'source': source, 'output': output, 'point': point, **measured}
+    return {'source': source, 'output': output, 'point': point,
+            'rounding': rounding, **measured}
 
 
 def _lookup_receipts(answer, frame, source_frame, using, inventory):

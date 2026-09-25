@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Reason for migrating"
 variable_name: migrated_reason
 module_id: MOD-MIG
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -68,7 +68,9 @@ This variable standardizes reason for migrating for comparable use across GLD su
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Read every source reason label before mapping. Group family reasons to 1, education reasons to 2, employment reasons to 3, and forced movement due to political events or natural disasters to 4. Map residual stated reasons to 5 only when they are valid responses, not missing-value codes.
+
+Populate this variable only for migrants. If the survey permits several reasons, use a source-designated main reason. Do not invent a priority among multiple selected reasons. Escalate when no main reason exists.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -85,18 +87,22 @@ label var migrated_reason "Reason for migrating"
 
 - Every populated value must be one of: 1, 2, 3, 4, 5.
 - Migration follow-up information applies only to migrants.
+- Each source reason must map by its label and meaning, not by its numeric order.
+- When several reasons can be selected, the chosen value must follow a documented main-reason rule.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- Several reasons are recorded and the source does not identify a main reason.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Assuming that source numeric codes have the same order as the GLD codes.
+- Treating a nonresponse category as code 5, "For other reasons."
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -104,3 +110,4 @@ label var migrated_reason "Reason for migrating"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added label-based reason mapping and multiple-response rules | GLADA knowledge audit |

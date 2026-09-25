@@ -18,6 +18,7 @@ The measured facts the goldens lock:
 * substr is 1-based; a negative start counts from the end; start 0,
   a start past either end and a zero or negative length give "";
 * the missing string is "", and "" + "a" is "a";
+* real() trims finite numeric text and maps invalid text to numeric missing;
 * tostring renders "5", "-5", "2.5" and "." and refuses a value it
   cannot convert reversibly, as Stata refuses without force.
 """
@@ -169,6 +170,89 @@ class TestGenStrAndTostring(unittest.TestCase):
         ran = run(frame, ["tostring w, replace",
                           'gen one = w == "1"'])
         self.assertEqual([1.0, 0.0, 1.0], list(ran["frame"]["one"]))
+
+
+class TestRealOfAString(unittest.TestCase):
+    def test_finite_numeric_text_is_converted_and_invalid_text_is_missing(self):
+        frame = pd.DataFrame({
+            "raw": ["42", " 17 ", "+3", "1e2", ".5", "", "DK",
+                    "1,000", "1e999"],
+        })
+        ran = run(frame, ["gen double parsed = real(raw)"])
+        values = ran["frame"]["parsed"].to_numpy()
+        np.testing.assert_array_equal(values[:5],
+                                      [42.0, 17.0, 3.0, 100.0, 0.5])
+        self.assertTrue(np.all(values[5:] == engine.DOT))
+
+    def test_real_requires_one_string_argument(self):
+        frame = pd.DataFrame({"number": [42.0], "raw": ["42"]})
+        for line, expected in (
+                ("gen bad = real(number)", "needs a string"),
+                ("gen bad = real()", "takes one argument"),
+                ("gen bad = real(raw, raw)", "takes one argument")):
+            with self.subTest(line=line):
+                with self.assertRaises(engine.Refusal) as caught:
+                    run(frame, [line])
+                self.assertIn(expected, caught.exception.sentence)
+
+
+class TestDestringInPlace(unittest.TestCase):
+    def test_bare_replace_converts_numeric_text_and_empty_strings(self):
+        frame = pd.DataFrame({
+            "raw": ["42", " 17 ", "+3", "1e2", ".5", ""],
+        })
+        ran = run(frame, ["destring raw, replace"])
+        values = ran["frame"]["raw"].to_numpy()
+        np.testing.assert_array_equal(values[:5],
+                                      [42.0, 17.0, 3.0, 100.0, 0.5])
+        self.assertEqual(values[5], engine.DOT)
+        self.assertEqual(ran["columns_changed"], ["raw"])
+        self.assertEqual(ran["columns_created"], [])
+
+    def test_a_placeholder_can_be_cleared_before_destring(self):
+        frame = pd.DataFrame({"age": ["42", "DK", ""]})
+        ran = run(frame, [
+            'replace age = "" if age == "DK"',
+            "destring age, replace",
+        ])
+        np.testing.assert_array_equal(
+            ran["frame"]["age"].to_numpy(),
+            [42.0, engine.DOT, engine.DOT])
+        self.assertEqual(ran["columns_changed"], ["age"])
+
+    def test_nonempty_invalid_text_refuses_the_whole_conversion(self):
+        frame = pd.DataFrame({"age": ["42", "DK", "17"]})
+        with self.assertRaises(engine.Refusal) as caught:
+            run(frame, ["destring age, replace"])
+        self.assertIn("line 1", caught.exception.sentence)
+        self.assertIn("1 nonempty value", caught.exception.sentence)
+        self.assertIn("not finite numeric text", caught.exception.sentence)
+
+    def test_other_forms_and_options_are_refused(self):
+        frame = pd.DataFrame({"age": ["42"]})
+        cases = (
+            ("destring age", "form is destring NAME, replace"),
+            ("destring age, force", "only the bare replace option"),
+            ("destring age, replace force", "only the bare replace option"),
+            ('destring age, replace ignore(",")',
+             "only the bare replace option"),
+        )
+        for line, expected in cases:
+            with self.subTest(line=line):
+                with self.assertRaises(engine.Refusal) as caught:
+                    run(frame, [line])
+                self.assertIn(expected, caught.exception.sentence)
+
+    def test_numeric_input_and_missing_variable_are_refused(self):
+        for frame, line, expected in (
+                (pd.DataFrame({"age": [42.0]}),
+                 "destring age, replace", "already numeric"),
+                (pd.DataFrame({"other": ["42"]}),
+                 "destring age, replace", "does not exist")):
+            with self.subTest(line=line, expected=expected):
+                with self.assertRaises(engine.Refusal) as caught:
+                    run(frame, [line])
+                self.assertIn(expected, caught.exception.sentence)
 
 
 class TestTheMotivatingBlock(unittest.TestCase):

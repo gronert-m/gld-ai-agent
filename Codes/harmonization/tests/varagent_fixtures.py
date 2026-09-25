@@ -130,44 +130,51 @@ CANDIDATES = {
     },
 }
 
-GLD_PAGES = {
-    "wage": """---
-variable_id: VAR-wage
-canonical_label: "Wage"
-variable_name: wage
+def gld_page(variable: str, label: str,
+             data_type: str = "numeric_continuous") -> str:
+    return f"""---
+variable_id: VAR-{variable}
+canonical_label: "{label}"
+variable_name: {variable}
+module_id: MOD-LAB
+gld_version: "1.0"
+schema_version: "0.2"
+status: draft
+tier: "TO BE DEFINED"
+unit_of_analysis: individual
+mapping_role: atomic
+data_type: {data_type}
+value_codes: null
+allowed_range: null
+derived_from: []
+derives_to: []
+country_parameters: []
+prerequisites: []
+rules: []
+exceptions: []
+external_standards: []
+source_hints:
+  question_keywords: []
+  typical_section_names: []
 ---
 
 ## Definition
 
-`wage` is the GLD variable for the wage of the main job. This page is
+`{variable}` is an invented GLD variable page used by the tests. This page is
 an invented fixture.
+"""
+
+
+GLD_PAGES = {
+    "wage": gld_page("wage", "Wage") + """
 
 ## Categories
 
 Continuous, local currency.
 """,
-    "empstat": """---
-variable_id: VAR-empstat
-canonical_label: "Employment status"
-variable_name: empstat
----
-
-## Definition
-
-`empstat` is the GLD employment status. This page is an invented
-fixture.
-""",
-    "contract": """---
-variable_id: VAR-contract
-canonical_label: "Written contract"
-variable_name: contract
----
-
-## Definition
-
-`contract` says whether the main job has a written contract. This page
-is an invented fixture.
-""",
+    "empstat": gld_page("empstat", "Employment status",
+                         "categorical_unordered"),
+    "contract": gld_page("contract", "Written contract", "binary"),
 }
 
 

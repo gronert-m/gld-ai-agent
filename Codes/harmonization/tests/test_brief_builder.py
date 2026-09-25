@@ -87,7 +87,12 @@ class TestBuildBrief(BriefCase):
         self.assertEqual(blocks["system"]["text"], brief_mod.SYSTEM_TEXT)
         self.assertIn("VAR-wage", blocks["gld_knowledge"]["file"])
         self.assertIn("GLD variable for the wage",
-                      blocks["gld_knowledge"]["text"])
+                      blocks["gld_knowledge"]["guidance"])
+        self.assertEqual(
+            blocks["gld_knowledge"]["contract"]["identity"]
+            ["variable_name"], "wage")
+        self.assertEqual(len(blocks["gld_knowledge"]["contract_sha256"]),
+                         64)
         self.assertEqual(blocks["survey_context"]["content"]["survey"],
                          fx.SURVEY)
         self.assertEqual(blocks["candidates"]["entry"]["provided"]
@@ -100,6 +105,9 @@ class TestBuildBrief(BriefCase):
         self.assertEqual(blocks["task_and_schemas"]
                          ["coding_answer_schema"]["title"],
                          "coding_answer")
+        self.assertEqual(blocks["task_and_schemas"]
+                         ["variable_contract_schema"]["title"],
+                         "variable_contract")
 
     def test_the_evidence_pack_cites_the_questions_and_pages(self):
         brief = brief_mod.build_brief("wage", self.paths)
@@ -185,6 +193,21 @@ class TestPromptParts(BriefCase):
         parts = brief_mod.prompt_parts(brief)
         self.assertNotIn("base64", json.dumps(parts))
 
+    def test_the_prompt_marks_contract_and_guidance_roles(self):
+        packet = brief_mod.build_brief("wage", self.paths)
+        part = next(item for item in brief_mod.prompt_parts(packet)
+                    if item.get("block") == "gld_knowledge")
+        self.assertIn("BINDING CONTRACT (machine-enforced)", part["text"])
+        self.assertIn("GUIDANCE (explanatory)", part["text"])
+
+    def test_the_task_prompt_includes_all_three_output_schemas(self):
+        packet = brief_mod.build_brief("wage", self.paths)
+        part = next(item for item in brief_mod.prompt_parts(packet)
+                    if item.get("block") == "task_and_schemas")
+        self.assertIn('"title": "classification_facts"', part["text"])
+        self.assertIn('"title": "coding_answer"', part["text"])
+        self.assertIn('"title": "variable_contract"', part["text"])
+
 
 class TestMissingArtifacts(BriefCase):
     def test_a_missing_candidates_file_names_the_file(self):
@@ -203,7 +226,7 @@ class TestMissingArtifacts(BriefCase):
 
     def test_a_variable_without_a_candidates_entry_refuses(self):
         (Path(self.paths["gld_schema"]) / "LAB"
-         / "VAR-empstat.md").write_text("a fixture page",
+         / "VAR-empstat.md").write_text(fx.gld_page("empstat"),
                                         encoding="utf-8")
         with self.assertRaises(ValueError) as caught:
             brief_mod.build_brief("empstat", self.paths)
@@ -212,7 +235,7 @@ class TestMissingArtifacts(BriefCase):
 
     def test_a_cited_question_missing_from_the_index_refuses(self):
         (Path(self.paths["gld_schema"]) / "LAB"
-         / "VAR-orphan.md").write_text("a fixture page",
+         / "VAR-orphan.md").write_text(fx.gld_page("orphan"),
                                        encoding="utf-8")
         with self.assertRaises(ValueError) as caught:
             brief_mod.build_brief("orphan", self.paths)

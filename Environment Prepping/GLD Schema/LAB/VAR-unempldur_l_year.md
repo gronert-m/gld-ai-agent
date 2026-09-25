@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Unemployment duration (months) lower bracket (12-mon ref perio
 variable_name: unempldur_l_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -33,6 +33,8 @@ country_parameters: []
 prerequisites:
   - variable_id: VAR-minlaborage
     condition: "Apply the labour-module age universe before constructing this variable."
+  - variable_id: VAR-lstatus_year
+    condition: "Populate annual unemployment-duration bounds only when lstatus_year = 2."
 
 # --- Cross-references ---
 rules: []
@@ -63,12 +65,17 @@ lower bracket (12-mon ref period) for comparable use across GLD surveys while pr
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Populate `unempldur_l_year` only when the questionnaire asks an explicit duration question for people classified as `lstatus_year = 2`. Do not copy the seven-day unemployment duration into this variable.
+
+Use the lower bound of the annual unemployment-duration interval and store the bound in months. Construct `unempldur_l_year` and `unempldur_u_year` from the same annual source response and the same unit conversion. For an exact duration in months, use the same value for both bounds. For a closed bracket, use the documented limits. For an open-ended highest bracket, populate the lower limit and leave `unempldur_u_year` missing.
+
+Construct the duration bounds after `lstatus_year`. Do not use either bound to assign or revise annual labour status.
 
 Template implementation:
 
 ```stata
 gen byte unempldur_l_year = .
+replace unempldur_l_year = . if lstatus_year != 2
 label var unempldur_l_year "Unemployment duration (months) lower bracket"
 ```
 
@@ -76,18 +83,27 @@ label var unempldur_l_year "Unemployment duration (months) lower bracket"
 
 - Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
+- Every populated value must have `lstatus_year = 2` and explicit annual duration evidence.
+- When both bounds are populated, `unempldur_l_year` must be less than or equal to `unempldur_u_year`.
+- Both annual bounds must use months and must come from the same source category.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The questionnaire has no explicit annual unemployment-duration question.
+- The source bracket limits or source time unit cannot be established.
+- The constructed lower bound is greater than the upper bound.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Carrying the seven-day unemployment duration into the annual variable.
+- Populating annual duration outside `lstatus_year = 2`.
+- Inventing an upper limit for an open-ended bracket.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mixing seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -95,3 +111,4 @@ label var unempldur_l_year "Unemployment duration (months) lower bracket"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added explicit annual evidence, unemployment universe, and paired-bracket rules | GLADA knowledge audit |

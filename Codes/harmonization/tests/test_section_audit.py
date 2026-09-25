@@ -136,6 +136,35 @@ def test_missing_fidelity_result_is_visible_instead_of_becoming_ok():
                for row in found["ranking"])
 
 
+def test_contract_source_judgment_is_a_mandatory_checker_flag():
+    cards = fx.audit_cards()
+    cards[1]["contract_validation"] = {
+        "status": "review_required",
+        "checks": [{"check": "source_precedence",
+                    "status": "review_required",
+                    "message": ("the agent says exact_age_years is "
+                                "unavailable")}]}
+    found = validate(cards=cards)
+    review = next(row for row in found["card_reviews"]
+                  if row["variable"] == "marital")
+    self_flags = review["checker"]["flags"]
+    assert review["checker"]["verdict"] == "flag"
+    assert any(flag["kind"] == "source"
+               and "Contract review" in flag["text"]
+               for flag in self_flags)
+
+
+def test_a_legacy_card_without_a_contract_receipt_is_flagged():
+    cards = fx.audit_cards()
+    del cards[0]["contract_validation"]
+    found = validate(cards=cards)
+    review = next(row for row in found["card_reviews"]
+                  if row["variable"] == "age")
+    assert review["checker"]["verdict"] == "flag"
+    assert any("no compiled-contract" in flag["text"]
+               for flag in review["checker"]["flags"])
+
+
 def test_apply_audit_changes_only_checker_and_preserves_agent_warnings(tmp_path):
     cards_dir = tmp_path / "cards"
     originals = fx.write_current_cards(cards_dir)

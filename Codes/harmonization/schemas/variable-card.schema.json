@@ -106,6 +106,13 @@
                   "upper"
                 ]
               },
+              "rounding": {
+                "enum": [
+                  "none",
+                  "floor_if_fractional"
+                ],
+                "description": "How a selected closed-interval point was made compatible with an integer target."
+              },
               "top_factor": {
                 "type": "number",
                 "exclusiveMinimum": 0
@@ -479,6 +486,40 @@
       "description": "The upstream receipt: one entry per upstream GLD variable the coding session used, named by logic.depends_on or referenced by the stata_block from the replayed cards. The value is the sha256 revision hash of that variable's card at coding time. Code writes it; the agent never does.",
       "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"},
       "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    },
+    "contract_validation": {
+      "type": "object",
+      "description": "The code-written receipt proving which compiled variable-contract checks ran. A review_required status means the machine checks passed but a semantic source judgment still needs the person.",
+      "additionalProperties": false,
+      "required": [
+        "contract_version",
+        "variable",
+        "contract_sha256",
+        "source_name",
+        "source_sha256",
+        "status",
+        "checks"
+      ],
+      "properties": {
+        "contract_version": {"const": 1},
+        "variable": {"type": "string", "minLength": 1},
+        "contract_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "source_name": {"type": "string", "minLength": 1},
+        "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "status": {"enum": ["pass", "review_required"]},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["check", "status", "message"],
+            "properties": {
+              "check": {"type": "string", "minLength": 1},
+              "status": {"enum": ["pass", "not_applicable", "review_required"]},
+              "message": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
     },
     "provenance": {
       "type": "object",

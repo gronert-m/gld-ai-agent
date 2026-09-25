@@ -200,6 +200,19 @@ class TestSensitivity(unittest.TestCase):
         self.assertAlmostEqual(210.0, found["lower"])
         self.assertEqual("2 x lower bound", found["top_bracket"]["rule"])
 
+    def test_lower_integer_median_and_open_lower_bound_share_one_rule(self):
+        frame = pd.DataFrame({"band": [1, 2, 3]})
+        brackets = {"1": [0, 4], "2": [25, 34], "3": [85, None]}
+        found = engine.sensitivity(
+            frame, "band", brackets,
+            rules={"top_factor": 1, "rounding": "floor_if_fractional"})
+        # The selected middle scenario is 2, 29 and 85. The 25-34
+        # midpoint is 29.5, so the integer contract chooses its lower
+        # median, 29.
+        self.assertAlmostEqual((2 + 29 + 85) / 3,
+                               found["midpoint"])
+        self.assertEqual("1 x lower bound", found["top_bracket"]["rule"])
+
     def test_the_result_fits_the_imputation_duty(self):
         sys.path.insert(0, str(CODES / "harmonization"))
         import card as card_mod  # noqa: PLC0415

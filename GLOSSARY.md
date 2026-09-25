@@ -559,11 +559,88 @@ are the money trail of the encoding, and they survive a stopped run.
 
 ## The variable card and the brief
 
+**GLD knowledge page.** One Markdown file in
+`Environment Prepping/GLD Schema`, named `VAR-<variable>.md`. It is the
+current per-variable rulebook that a variable agent receives: the target
+meaning and values, construction rules, checks, escalation conditions and
+common mistakes. Its YAML front matter supplies machine rules; its
+Markdown body supplies explanatory guidance.
+
+**Compiled variable contract.** The binding, machine-readable object that
+`variable_contract.py` builds deterministically from one GLD knowledge
+page's YAML front matter. Code validates it against
+`variable-contract.schema.json`, the fourth core per-variable schema. It
+records identity, output type and domain or range, construction role,
+dependencies, benchmarks, and any source or imputation policy. The
+compiler never turns Markdown prose into a duty. The Markdown can explain
+a rule to the model and person, but a rule must be in YAML before code can
+enforce it.
+
+**Source policy.** An ordered list of allowed source options in a compiled
+variable contract. When one exists, classification must name the chosen
+`contract_source` and the source names used by the verified facts. With an
+approved assembly these are materialized execution-column names; the coding
+map separately retains the original raw citation. Code resolves either
+spelling to one execution column, refuses ambiguous aliases, and requires the
+selected variables to be used by the final coding block. Selecting a fallback also requires one account of every
+higher-priority option: unavailable or unusable, where the agent searched,
+and why. A no-source option permits only an all-missing output. Code checks
+the order, evidence shape, dependencies, and allowed and required transforms.
+
+**Age interval policy.** The binding rule for `age`: prefer a usable exact
+age in completed years, followed by a supported calculation from birth and
+interview dates. Use an age band only after accounting for both preferred
+sources and cite its printed bounds. For a closed integer band, use the
+lower integer median, `floor((lower + upper) / 2)`; 25 to 34 becomes 29.
+For a final open upper band, use its lower bound; 85 and above becomes 85.
+An open lower band is forbidden. If no source form is usable, age remains
+missing. Every observed interval category must be declared, including the
+open final category. Exact age stored as numeric text can be converted only
+when every ordinary value converts losslessly; any nonnumeric placeholder must
+be declared and reviewed. Numeric and text band codes keep their source type
+and identity. The coding answer must declare any imputation and assumption.
+For the date-component path, machine checks prove that the selected components
+feed the output and that the output satisfies the age constraints. They do not
+interpret date roles, units or formats and do not prove completed-years calendar
+arithmetic. Those named duties remain `review_required` for the person.
+
+**GLADA knowledge.** Reviewed variable-coding guidance from the earlier
+`GLD-Harmonization` repository. It is a secondary source for filling gaps in
+a GLD knowledge page. It never overrides the current GLD manual, dictionary,
+harmonization template or a newer explicit decision in that page.
+
 **Variable card.** One record per harmonized variable: what it is,
 where its value comes from, the code, the numbers, the checker's
-verdict and the review state. Code builds it, the screen renders it,
-the file keeps it, and the approval is stamped into it. Its shape is
-frozen in `variable-card.schema.json`.
+verdict, the compiled-contract validation receipt and the review state.
+Code builds it, the screen renders it, the file keeps it, and the approval
+is stamped into it. Its shape is frozen in `variable-card.schema.json`.
+
+**Contract validation receipt.** The code-written
+`contract_validation` member on a variable card. It names the contract
+version and variable, records the canonical binding-contract SHA-256 and
+the source-page SHA-256 separately, and lists the checks run. An edit to
+explanatory Markdown changes the page hash without changing the binding
+hash. Output checks enforce
+presence, physical storage kind when declared or inferable, integer values
+where required, the allowed code domain, the inclusive range, and finite
+non-Boolean populated values. Canonical numeric codes must also carry their
+canonical value labels. The
+receipt keeps counts, not invalid cell values.
+
+**Stale contract.** A card whose recorded GLD knowledge page or compiled
+binding hash no longer matches the current page. Replay, fidelity and the
+section audit recompile the page and refuse the card. A legacy card with no
+contract receipt remains readable for compatibility and is shown as a checker
+flag. Recompute it before relying on the new binding guarantees.
+
+**Review required.** A contract receipt status used when executable checks
+passed but code cannot settle a semantic source judgment. Code cannot
+prove, for example, that an exact-age source is expressed in completed
+years. It can verify that an age-band fallback accounts for every preferred
+source, but it cannot prove the agent's claim that those sources were
+absent or unusable. `review_required` is neither a validation failure nor
+an approval. The card shows a CONTRACT block and asks the person to confirm
+the remaining judgment.
 
 **Source case.** One letter on the card that says where the value
 comes from: A direct, B1 provided and rebuilt, B2 provided only, C
@@ -585,7 +662,9 @@ transforms; an agent never writes it.
 before any code: six true-or-false facts about the source, each with
 its grounding. Code derives the case letter from the facts through
 one decision tree, so a wrong letter is impossible, only a wrong
-fact. Frozen in `classification.schema.json`.
+fact. When the variable contract defines a source policy, the same object
+also carries `contract_source` and its higher-priority fallback accounts.
+Frozen in `classification.schema.json`.
 
 **Coding answer.** The object a variable agent returns to fill the
 card: the mapping with its evidence, the case evidence, the logic
@@ -600,9 +679,10 @@ duty named.
 **Brief.** One variable agent's whole input, six blocks assembled
 from files on disk and saved as
 `Work/harmonization/briefs/<variable>.json`: the fixed system text,
-the GLD knowledge page, the survey context, the candidates entry, the
-evidence pack, and the task with the schemas. (The remote-run brief,
-`brief.md`, is a different thing; see Remote runs.)
+the GLD knowledge block with its compiled binding contract and separate
+Markdown guidance, the survey context, the candidates entry, the evidence
+pack, and the task with the schemas. (The remote-run brief, `brief.md`, is
+a different thing; see Remote runs.)
 
 **Candidates file.** The section agent's reading of one section: per
 GLD variable, the provided candidate, the component candidates, or

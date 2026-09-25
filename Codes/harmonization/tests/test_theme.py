@@ -241,9 +241,11 @@ class WithCards(unittest.TestCase):
                 raise EOFError
             return answers.pop(0)
 
-        review.ReviewLoop(self.survey, cards_dir=self.cards_dir,
-                          ask=ask, stream=stream, plain=plain,
-                          actor="the reviewer", legend={}).run()
+        loop = review.ReviewLoop(self.survey, cards_dir=self.cards_dir,
+                                 ask=ask, stream=stream, plain=plain,
+                                 actor="the reviewer", legend={})
+        loop._validate_binding_inputs = lambda *_args, **_kwargs: None
+        loop.run()
         return stream.getvalue()
 
 

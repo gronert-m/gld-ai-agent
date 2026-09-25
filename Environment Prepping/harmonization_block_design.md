@@ -1,16 +1,17 @@
 # The harmonization block: design note
 
-Status: design and implementation record, updated 2026-09-22. Builds
+Status: design and implementation record, updated 2026-09-24. Builds
 1 to 6 exist: questionnaire encoding, schemas and briefs, the Python
 execution engine, Stata fidelity, one-variable agent sessions, and the
 section supervisor contract for candidate selection, the critical gate
 and adversarial card audit. The integration corrections below bind them
-to the same approved input and measured evidence. Interactive approvals,
-template assembly, downstream change workflow, and the survey
-ground-truth run remain planned builds 7 to 9. This is not a complete
-harmonization pipeline. Open decisions are marked "ANGELO DECIDES".
-Every number in an illustrative screen is invented; tests compute their
-own results.
+to the same approved input and measured evidence. They also add the
+compiled per-variable contract that makes the machine-readable part of
+each GLD knowledge page binding. Interactive approvals, template assembly,
+downstream change workflow, and the survey ground-truth run remain planned
+builds 7 to 9. This is not a complete harmonization pipeline. Open
+decisions are marked "ANGELO DECIDES". Every number in an illustrative
+screen is invented; tests compute their own results.
 
 ## 1. What the block is
 
@@ -46,8 +47,8 @@ Four principles:
    skip, typed consents).
 2. Knowledge retrieval (question index, model-selected candidates,
    response cards, and original questionnaire pages).
-3. Output structuring (the agent schemas, the variable card, the
-   template builder).
+3. Output structuring (the agent schemas, the compiled variable
+   contract, the variable card, and the template builder).
 4. Agent orchestration (variable agents in parallel, the section agent
    as checker, the change agent, budgets per agent).
 5. The execution engine (the Python mirror, the statistics, the Stata
@@ -70,7 +71,9 @@ real questionnaire reading and variable reasoning remain billable.
 * **Variable agent.** One per hard variable, fresh bounded session,
   parallel. Input: one brief. Output: one schema object that fills the
   variable card. It maps the variable, groups the responses, writes the
-  Stata block, and names its case (section 7).
+  Stata block, and states the source facts from which code derives its
+  case (section 7). Code checks the answer and its executed output against
+  the compiled contract for that variable.
 * **Section agent.** The supervisor and the adversarial checker. It
   never writes a variable's code. Its candidate phase reads the full
   inventory, builds the question map leftovers and writes the candidates
@@ -224,16 +227,19 @@ set. The session has no request, turn or time budget (Angelo,
 panel says so.
 
 Building the brief is local lookup, with no model call. The brief holds
-the GLD definition, cited question entries, references to all source
-pages for a split question, response profiles, approved upstream
-variables, and the schemas. Profiles are shared within the build rather
-than rebuilt for every candidate from the same input. The variable agent
-receives English question text and can call read_question(id) or
+the GLD definition, its compiled binding contract, cited question
+entries, references to all source pages for a split question, response
+profiles, approved upstream variables, and the schemas. The compiler
+reads only the page's YAML front matter. The Markdown body remains
+explanatory guidance for the model and person; a prose sentence cannot
+silently become an executable rule. Profiles are shared within the build
+rather than rebuilt for every candidate from the same input. The variable
+agent receives English question text and can call read_question(id) or
 read_page(page), subject to the session's retrieval cap. read_page sends
 the original one-page PDF bytes through the gateway document interface;
 it does not substitute the extracted question entries for the page.
-A missing or changed source PDF is an explicit retrieval failure.
-The full questionnaire is not sent in the opening brief.
+A missing or changed source PDF is an explicit retrieval failure. The
+full questionnaire is not sent in the opening brief.
 
 ### 5.1 The prompt anatomy (what an agent is sent)
 
@@ -243,9 +249,12 @@ cache, the schema last:
 1. SYSTEM (~600 tokens, identical for every variable agent): the role,
    the rules (metadata and aggregates only, ground every claim with a
    quote, classify first, code second), the tools and their caps.
-2. GLD KNOWLEDGE (~400, same across surveys): this variable's
-   definition, categories, universe convention, and the manual's rules
-   cited by rule number (the codified manual keys this).
+2. GLD KNOWLEDGE (~400, same across surveys): first the binding contract
+   deterministically compiled from this variable page's YAML, then the
+   page's Markdown guidance. The contract carries the definition, output
+   type, values or range, dependencies and any ordered source and
+   imputation policy. The prose explains how to reason and cites manual
+   rules, but code does not parse it into duties.
 3. SURVEY CONTEXT (~200, same across the survey): country, year,
    currency, the dataset legend.
 4. THE CANDIDATES (~300): the section agent's reading, marked as an
@@ -256,7 +265,8 @@ cache, the schema last:
    exemplars and CSD slices on 2026-09-21. A later carry-forward feature
    may use our own approved cards from an earlier round.
 6. THE TASK AND THE SCHEMAS (~400): the classification facts object,
-   then the coding answer; the actual tools are submit_classification,
+   then the coding answer, plus the variable-contract schema that defines
+   what code enforces; the actual tools are submit_classification,
    try_block, crosstab, read_question, read_page, search_variables,
    read_manual, and submit_coding.
 
@@ -279,9 +289,11 @@ Approved upstream card summaries are part of the evidence pack.
 Retrieval sources, where the blocks come from: (1) the question index
 with its page images; (2) the variable inventory; (3) GLD knowledge:
 the Environment Prepping/GLD Schema folder (176 pages, one per
-template variable, verified complete on 2026-09-21; two filling passes
-pending: the 149 empty derivation graphs and the 114 boilerplate
-construction notes) plus the manual rule links; (4) the crosswalk
+template variable, verified complete on 2026-09-21; the reviewed GLADA
+pass on 2026-09-24 enriched 149 of the 176 pages and reduced the exact
+boilerplate construction notes from 114 to 22; a derivation pass
+remains, with 146 empty `derived_from` and 146 empty `derives_to`
+lists) plus the manual rule links; (4) the crosswalk
 inventory exported from prep-2's classification. Dropped by Angelo,
 2026-09-21: the adjacent-year exemplars, the CSD slice, and the
 benchmark cache (ILOSTAT/WDI deferred; the card's benchmark and
@@ -431,7 +443,8 @@ template generation remains build 7.
 
 Rendering rules: WHAT, SOURCE (one data/question table), UNIVERSE,
 LOGIC, MAP, NUMBERS, TRANSFORM when needed, AGENT NOTES when present,
-CHECKER, then the key row. Use a blank line between blocks. Tables
+CONTRACT when a semantic source judgment still needs review, CHECKER,
+then the key row. Use a blank line between blocks. Tables
 never wrap; a too-long table cell truncates, and the whole content
 lives in the card file. The LOGIC block always prints every line
 (Angelo, 2026-09-23: no line truncation in LOGIC). A MAP over the row
@@ -486,6 +499,11 @@ Core schema (shared by every case):
     "stata_agrees": null,
     "prior_year": null, "benchmark": null
   },
+  "contract_validation": {
+    "contract_version": 1, "variable": "...",
+    "contract_sha256": "...", "source_name": "...",
+    "source_sha256": "...", "status": "pass", "checks": []
+  },
   "agent_flags": [],
   "checker": {"verdict": "not_run", "flags": []},
   "review": {"state": "pending_review", "history": [],
@@ -504,7 +522,13 @@ recomputed version-2 statistics instead of guessing their meaning.
 
 Agent doubts are retained in agent_flags and shown as AGENT NOTES.
 checker.verdict defaults to not_run. A successful schema or statistics
-check is not a section supervisor review. provenance keeps the submitted
+check is not a section supervisor review. contract_validation is a
+code-written receipt. It names the contract version and variable, hashes
+both the canonical compiled contract and its source page, and records the
+checks that ran. A `pass` receipt means those executable checks passed; it
+is not human approval or a section-agent verdict. A `review_required`
+receipt adds the CONTRACT block and changes the approve text so the person
+confirms the remaining source judgment. provenance keeps the submitted
 answer, measured evidence, final block hash and input revision.
 
 The screens below illustrate cards whose checker has already returned
@@ -790,6 +814,47 @@ against expected_transforms at the end. A failed validation bounces
 to the agent once with the named fault; a second failure flags the
 variable for the person.
 
+A knowledge page may also declare an ordered source_policy. In that case
+classification owes a `contract_source` object in addition to the six
+facts. It names the selected option and the same source names used by the
+verified facts. With an approved assembly those are materialized execution
+columns; the coding map separately keeps the original raw citation and maps
+either spelling to that execution column. An ambiguous alias is refused. If it
+selects a fallback, it must account for every higher-priority option as unavailable
+or unusable, name where the agent searched, and explain why. Code verifies
+that the option exists, the order is complete, the selected variables are
+grounded in the facts and mapping, the final block actually depends on
+them, and the eventual transform is allowed. A no-source option requires
+an all-missing output. Code cannot prove a semantic evidence claim such as
+whether an exact age is expressed in completed years, or whether a usable
+preferred source does not exist. Those judgments are therefore carried to
+the card as `review_required`; the status does not mean the contract
+failed, and it does not approve the source.
+
+The age contract is the first policy with a strict fallback. A usable
+exact age in completed years comes first. Supported birth and interview
+dates come second. An age band may be used only after both preferred
+sources are accounted for. The interval bounds must come from a value
+label or linked questionnaire option, and the coding answer must declare
+the imputation. Every observed category whose value label or question
+option is an interval must appear in the declared brackets, so an omitted
+band cannot silently become missing. A closed integer band uses the lower integer median,
+`floor((lower + upper) / 2)`, so 25 to 34 becomes 29. A final open upper
+band uses its lower bound, so 85 and above becomes 85. An open lower band
+is forbidden. Exact age may arrive as numeric text: `real()` is allowed only
+as a lossless storage normalization, and undeclared nonnumeric values refuse.
+Age-band codes may be numeric or text; text identities match exactly and
+still require printed questionnaire or value-label evidence. If none of the
+source forms is usable, age remains missing.
+The reviewer confirms that an exact source is in completed years, or
+confirms the absence or unusability of each preferred source when a
+fallback was selected. For the date-component path, code proves only that
+every selected component feeds the output and that the output satisfies the
+age type and range. Its receipt remains `review_required`: the person must
+confirm the birth and interview roles, date units and formats, interview
+reference date, and completed-years calendar logic. The runtime does not
+claim to verify those calendar semantics.
+
 The source cases:
 
 **A. Direct.** One raw variable, one question. Example: age.
@@ -936,7 +1001,8 @@ is not a transform; it is the source case B.
 The build plan beside this note is the status record:
 
 1. Questionnaire encoder: every page goes to a model as a PDF.
-2. Schemas, card renderer, brief builder and free metadata passes.
+2. Four core schemas, the per-variable contract compiler, card renderer,
+   brief builder and free metadata passes.
 3. Python interpreter of the Stata subset and local statistics.
 4. Stata fidelity against the same input and code.
 5. One-variable model session with scripted fake coverage.
@@ -963,6 +1029,22 @@ The integration corrections to builds 1 to 5 enforce these contracts:
   match clear source value labels or linked questionnaire options; unclear
   wording needs clarified evidence. Numeric receipts identify the final
   code and input; model prose stays separate from measurements.
+* `variable_contract.py` compiles the binding part of every GLD knowledge
+  page from YAML alone and validates it against
+  `variable-contract.schema.json`, the fourth core per-variable schema.
+  It refuses malformed or unknown fields. The same contract is included
+  in the brief and enforced at classification, coding, trial execution
+  and final submission. Executed output must exist and match its declared
+  physical storage kind when the page declares or implies one, integer
+  duty, allowed codes, their canonical labels, and inclusive range;
+  Boolean and non-finite populated values are refused. The card receipt records
+  counts only and separately hashes the binding contract and its source
+  page; explanatory Markdown changes only the page hash.
+  Fidelity and section audit freshly compile that recorded page and refuse
+  a stale source or contract hash. A legacy card without a contract receipt
+  is explicitly flagged for recomputation.
+  All 176 knowledge pages compile under this contract while retaining
+  their Markdown as explanatory guidance.
 * Each variable has an explicit current attempt under
   Work/harmonization/revisions/<variable>/current.json. Starting a retry
   retires its former current result. A failed retry cannot expose the old
@@ -997,5 +1079,8 @@ build 9. External benchmark fetchers remain deferred.
    dup_seq).
 6. Whether the provided-versus-rebuilt default (rebuilt wins) holds for
    every case B variable.
-7. The default imputation transform rule when no GLD precedent
-   exists (midpoint? lower bound?), and the default top-bracket rule.
+7. The default imputation transform rule for a variable whose binding
+   contract and GLD precedent specify none (midpoint? lower bound?), and
+   the default top-bracket rule. Age is already fixed: lower integer
+   median for closed bands and the lower bound for the final open upper
+   band.

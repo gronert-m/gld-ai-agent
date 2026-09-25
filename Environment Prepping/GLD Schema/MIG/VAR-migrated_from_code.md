@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Code of migration area"
 variable_name: migrated_from_code
 module_id: MOD-MIG
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -59,7 +59,9 @@ This variable standardizes code of migration area for comparable use across GLD 
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Store the source code for the person's previous usual residence at the level represented by `migrated_from_cat`. When names are available, a readable value such as `"01 - Area name"` is preferred. A documented name-only or code-only string is also valid. Preserve meaningful leading zeros and include parent codes when local codes repeat across higher-level areas.
+
+Do not fabricate names or crosswalk an unclear code system. If the source origin level does not match the category in `migrated_from_cat`, leave this variable missing and document the raw source.
 
 Template implementation:
 
@@ -73,18 +75,22 @@ label var migrated_from_code "Code of migration area as subnatid level of migrat
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
 - Migration follow-up information applies only to migrants.
+- The stored geography level must agree with `migrated_from_cat`.
+- Each code or name must identify one origin area within the survey.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The code system, geographic level, or parent area cannot be established.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Dropping leading zeros or concatenating local codes without parent context when they repeat.
+- Inventing place names or using the code for current residence.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -92,3 +98,4 @@ label var migrated_from_code "Code of migration area as subnatid level of migrat
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added origin-level, code-format, and uniqueness rules | GLADA knowledge audit |

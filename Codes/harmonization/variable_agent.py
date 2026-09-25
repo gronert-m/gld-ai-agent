@@ -84,6 +84,7 @@ import engine  # noqa: E402
 import enumeration  # noqa: E402
 import evidence  # noqa: E402
 import repeat_guard  # noqa: E402
+import variable_contract as contract_mod  # noqa: E402
 import request_log  # noqa: E402
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
@@ -172,6 +173,14 @@ The rules of this session:
    approved assembly. Mapping citations keep the original dataset and
    variable names; code validates their execution aliases. Preserve all
    input and approved upstream columns; use new helper columns instead.
+8. The GLD KNOWLEDGE block carries a compiled binding contract. When it
+   defines source precedence, classification must name contract_source,
+   its selected names from the verified facts, and every preferred fallback.
+   With an approved assembly those are materialized execution-column names;
+   mapping citations retain the original raw names. An exact source must also
+   be named explicitly by captured_exactly. The mapping and final code must
+   actually use those selected variables. Contract failures refuse the
+   answer; review_required judgments stay visible.
 """
 
 
@@ -426,6 +435,22 @@ class VariableSession:
         self.blocks = {str(block.get("name")): block
                        for block in brief.get("blocks") or []}
         self.variable = str(brief.get("variable") or "")
+        knowledge = self.blocks.get("gld_knowledge") or {}
+        self.contract = knowledge.get("contract")
+        if self.contract is None:
+            raise ValueError("the variable brief has no compiled binding contract")
+        contract_mod.validate_contract(self.contract)
+        if (self.contract["identity"]["variable_name"]
+                != self.variable):
+            raise ValueError("the brief's binding contract names "
+                             f"{self.contract['identity']['variable_name']}, "
+                             f"not {self.variable}")
+        supplied_hash = str(knowledge.get("contract_sha256") or "")
+        measured_hash = contract_mod.contract_hash(self.contract)
+        if supplied_hash != measured_hash:
+            raise ValueError("the brief's binding contract hash does not "
+                             "match its contract")
+        self.contract_checks: list[dict[str, Any]] = []
         self.survey = str(brief.get("survey") or "")
         self.section = str((self.blocks.get("candidates") or {})
                            .get("section") or "")
@@ -568,13 +593,11 @@ class VariableSession:
     def definition(self) -> str:
         """The WHAT line: the canonical label of the GLD knowledge page,
         or the variable name when the page carries none."""
-        text = str((self.blocks.get("gld_knowledge") or {}).get("text")
-                   or "")
-        for line in text.splitlines():
-            if line.strip().startswith("canonical_label:"):
-                found = line.split(":", 1)[1].strip().strip('"')
-                if found:
-                    return found
+        if self.contract is not None:
+            found = str(self.contract["identity"].get("canonical_label")
+                        or "").strip()
+            if found:
+                return found
         return self.variable
 
     def _entries(self) -> list[dict]:
@@ -615,6 +638,31 @@ class VariableSession:
         self.last_labels = run["labels"]
         self._frame_block = block
 
+    def _direct_exact_target(self, answer: dict | None = None) -> bool:
+        """Whether the selected exact source is the existing GLD column.
+
+        A raw file may already call exact age ``age``.  In that case the
+        coding block normally owes only labels. It may also clean declared
+        placeholder tokens and convert numeric text to numeric storage in
+        place; generating a second ``age`` would be invalid Stata.
+        """
+        policy = (self.contract or {}).get("source_policy") or {}
+        selected = (self.classification or {}).get("contract_source") or {}
+        option = next((row for row in policy.get("options") or []
+                       if row.get("id") == selected.get("option")), None)
+        if not option or option.get("source_kind") != "exact":
+            return False
+        names = set(selected.get("variables") or [])
+        if answer is not None:
+            aliases = {
+                str(row.get("variable") or ""):
+                str(row.get("execution_variable") or row.get("variable") or "")
+                for row in (answer.get("mapping") or {}).get("sources") or []
+                if row.get("variable")}
+            names = {aliases.get(name, "") for name in names}
+        return (self.variable in names
+                and self.variable in self.reader.frame(self.dataset).columns)
+
     # -- stage one -----------------------------------------------------------
 
     def submit_classification(self, obj: Any) -> str:
@@ -647,10 +695,13 @@ class VariableSession:
             case = classification.derive_case(facts)
             classification.check_transforms_allowed(
                 case, obj.get("expected_transforms") or [])
+            contract_checks = (contract_mod.validate_classification_source(
+                self.contract, obj) if self.contract is not None else [])
         except ValueError as exc:
             return self._fault("classify", str(exc))
         self.classification = obj
         self.case = case
+        self.contract_checks = contract_checks
         return json.dumps({
             "case": case,
             "sentence": (f"the facts are verified and the case is {case}. "
@@ -742,21 +793,60 @@ class VariableSession:
         if run["refusal"]:
             self._record("try_block", "refused: " + run["refusal"], lines)
             return json.dumps({"refusal": run["refusal"]})
+        target_created = self.variable in run["columns_created"]
+        target_changed = self.variable in run["columns_changed"]
+        direct_exact = not target_created and self._direct_exact_target()
+        if self.contract is not None and (
+                target_created or target_changed or direct_exact):
+            try:
+                if direct_exact:
+                    checked_frame = self.reader.frame(self.dataset).copy()
+                    for name in run["columns"].columns:
+                        checked_frame[name] = run["columns"][name].to_numpy(
+                            copy=True)
+                else:
+                    checked_frame = run["columns"]
+                contract_checks = contract_mod.validate_output(
+                    self.contract, checked_frame, labels=run["labels"],
+                    classification=self.classification)
+            except ValueError as exc:
+                sentence = f"the binding contract refuses the block: {exc}"
+                self._record("try_block", "refused: " + sentence, lines)
+                return json.dumps({"refusal": sentence})
+        else:
+            contract_checks = []
         self._set_frame(block, run)
         self._runs[block] = (run["columns"], run["labels"])
         made = run["stats"].get(self.variable) \
             or next(iter(run["stats"].values()), {})
-        outcome = ("ran: created " + ", ".join(run["columns_created"])
-                   + (", changed " + ", ".join(run["columns_changed"])
-                      if run["columns_changed"] else "")
+        if target_changed or direct_exact:
+            made = engine.stats(checked_frame, self.variable,
+                                labels=run["labels"])
+        if target_changed:
+            action = f"changed {self.variable}"
+        elif direct_exact:
+            action = f"passed through {self.variable}"
+        else:
+            action = "created " + ", ".join(run["columns_created"])
+        other_changes = [name for name in run["columns_changed"]
+                         if not target_changed or name != self.variable]
+        outcome = ("ran: " + action
+                   + (", changed " + ", ".join(other_changes)
+                      if other_changes else "")
                    + f"; n {made.get('n', 0)}, missing "
                    f"{made.get('missing', 0)}")
         self._record("try_block", outcome, lines)
         safe = {name: self._stats_for_answer(name, found, run["columns"])
                 for name, found in run["stats"].items()}
-        return json.dumps({"columns_created": run["columns_created"],
+        if target_changed or direct_exact:
+            safe[self.variable] = self._stats_for_answer(
+                self.variable, made, checked_frame)
+        result = {"columns_created": run["columns_created"],
                            "columns_changed": run["columns_changed"],
-                           "stats": safe}, default=str)
+                           "stats": safe}
+        if contract_checks:
+            result["contract_checks"] = contract_checks
+        return json.dumps(result, default=str)
 
     def _measure_frame(self):
         """The frame as the last try_block left it: the base frame with
@@ -871,8 +961,8 @@ class VariableSession:
 
     def read_manual(self, section: Any = None) -> str:
         self.tool_counts["read_manual"] += 1
-        text = str((self.blocks.get("gld_knowledge") or {}).get("text")
-                   or "")
+        knowledge = self.blocks.get("gld_knowledge") or {}
+        text = str(knowledge.get("guidance") or knowledge.get("text") or "")
         wanted = str(section or "").strip()
         if not wanted:
             return text
@@ -935,6 +1025,10 @@ class VariableSession:
         answer = copy.deepcopy(answer)
         try:
             self._ground_mapping(answer)
+            coding_contract_checks = (
+                contract_mod.validate_coding(
+                    self.contract, self.classification, answer)
+                if self.contract is not None else [])
         except ValueError as exc:
             return self._fault("code", str(exc))
         block = str((answer.get("logic") or {}).get("stata_block") or "")
@@ -945,16 +1039,20 @@ class VariableSession:
                          "refused at submit: " + run["refusal"], lines)
             return self._fault("code", "the engine refuses the block: "
                                + run["refusal"])
-        if self.variable not in run["columns_created"]:
+        direct_exact = (self.variable not in run["columns_created"]
+                        and self._direct_exact_target(answer))
+        if self.variable not in run["columns_created"] and not direct_exact:
             self._record("try_block",
                          "ran at submit, but the block does not create "
                          f"{self.variable}", lines)
             return self._fault("code", "the block does not create the "
                                        f"variable {self.variable}.")
         changed_inputs = set(run["columns_changed"]) & set(self.reader.frame(self.dataset).columns)
-        if changed_inputs:
+        allowed_changed_inputs = ({self.variable} if direct_exact else set())
+        blocked_changes = changed_inputs - allowed_changed_inputs
+        if blocked_changes:
             return self._fault("code", "variable coding must preserve input and upstream columns; "
-                               "create helpers instead of replacing " + ", ".join(sorted(changed_inputs)))
+                               "create helpers instead of replacing " + ", ".join(sorted(blocked_changes)))
         self._set_frame(block, run)
         frame = self._measure_frame()
         fault = self._mapping_fault(answer, frame)
@@ -962,7 +1060,6 @@ class VariableSession:
             return self._fault("code", fault)
         source_frame = self.reader.frame(self.dataset)
         try:
-            self._require_disclosed_imputation(answer)
             using = self.using or self.reader.frame
             options = {}
             for source in answer['mapping']['sources']:
@@ -974,6 +1071,7 @@ class VariableSession:
                                if s == cited['document']]
                 question = matches[0][1] if len(matches) == 1 else {}
                 options.setdefault(name, []).extend(question.get('options', []))
+            self._require_disclosed_imputation(answer, options)
             answer, measured = evidence.measure(
                 answer, self.case, frame, source_frame,
                 self.classification["facts"], using=using,
@@ -983,8 +1081,25 @@ class VariableSession:
             numbers = engine.card_numbers(answer, frame,
                                           labels=run["labels"],
                                           source_frame=source_frame)
+            output_contract_checks = (
+                contract_mod.validate_output(
+                    self.contract, frame, labels=run["labels"],
+                    classification=self.classification)
+                if self.contract is not None else [])
+            source_output_checks = (
+                contract_mod.validate_source_output(
+                    self.contract, self.classification, answer, frame,
+                    source_frame=source_frame)
+                if self.contract is not None else [])
         except (ValueError, engine.Refusal) as exc:
             return self._fault("code", str(exc))
+
+        contract_receipt = None
+        if self.contract is not None:
+            contract_receipt = contract_mod.make_receipt(
+                self.contract,
+                [*self.contract_checks, *coding_contract_checks,
+                 *output_contract_checks, *source_output_checks])
 
         try:
             card = card_mod.build_card(
@@ -997,6 +1112,7 @@ class VariableSession:
                 logic=answer.get("logic") or {},
                 numbers=numbers,
                 agent_flags=answer.get("flag_reasons") or [],
+                contract_validation=contract_receipt,
                 review={"state": STATE_PENDING, "history": [],
                         "approved_by": None, "approved_at": None})
         except ValueError as exc:
@@ -1033,9 +1149,12 @@ class VariableSession:
             return card, ""
         import benchmarks  # noqa: PLC0415
 
-        rows = benchmarks.page_rows_text(
-            str((self.blocks.get("gld_knowledge") or {}).get("text")
-                or ""))
+        if self.contract is not None:
+            rows = list(self.contract.get("benchmarks") or [])
+        else:
+            rows = benchmarks.page_rows_text(
+                str((self.blocks.get("gld_knowledge") or {}).get("text")
+                    or ""))
         try:
             card, status = benchmarks.attach_if_declared(
                 card, self.survey_dir, self.benchmark_cards_dir, frame,
@@ -1147,7 +1266,9 @@ class VariableSession:
             return ""
         return ""
 
-    def _require_disclosed_imputation(self, answer: dict) -> None:
+    def _require_disclosed_imputation(
+            self, answer: dict,
+            question_options: dict[str, list[dict]] | None = None) -> None:
         """Reject a midpoint mapping disguised as a plain categorical recode.
 
         This narrow check uses actual value labels, not a model's asserted
@@ -1156,15 +1277,70 @@ class VariableSession:
         if any(t["type"] == "imputation" for t in answer.get("transforms", [])):
             return
         labels = self.reader.value_labels(self.dataset) or {}
-        source = next((row.get("execution_variable") or row.get("variable")
-                       for row in answer["mapping"]["sources"]
-                       if row.get("variable")), None)
-        actual = labels.get(source) or {}
+        sources = [row.get("execution_variable") or row.get("variable")
+                   for row in answer["mapping"]["sources"]
+                   if row.get("variable")]
+        printed_by_source = {}
+        for source in sources:
+            printed = [(code, str(text))
+                       for code, text in (labels.get(source) or {}).items()]
+            for option in (question_options or {}).get(source, []):
+                if isinstance(option, dict) and option.get("code") is not None:
+                    printed.append((option["code"],
+                                    str(option.get("label") or "")))
+            printed_by_source[source] = printed
         interval = re.compile(r"(?<![\d.])([0-9]+(?:\.[0-9]+)?)\s*[-–—]\s*([0-9]+(?:\.[0-9]+)?)(?![\d.])")
+        interval_policy = ((self.contract or {}).get("imputation_policy")
+                           if self.contract is not None else None)
+        from imputation_bounds import (  # noqa: PLC0415
+            open_lower_bound, printed_bounds)
+
+        # A response map is optional when a source is copied directly. Inspect
+        # the source metadata itself so an age-band column cannot evade the
+        # contract by leaving the map empty. Code 0 labelled "under 1" is the
+        # exact completed-years value for an infant, rather than an imputation.
+        if interval_policy is not None:
+            policy = (self.contract or {}).get("source_policy") or {}
+            selected = (getattr(self, "classification", None) or {}) \
+                .get("contract_source") or {}
+            chosen = next((row for row in policy.get("options") or []
+                           if row.get("id") == selected.get("option")), {})
+            exact = chosen.get("source_kind") == "exact"
+            for printed in printed_by_source.values():
+                for code, label in printed:
+                    lower_open = open_lower_bound(label)
+                    infant_exact = False
+                    if exact and lower_open == 1:
+                        try:
+                            infant_exact = float(code) == 0
+                        except (TypeError, ValueError):
+                            infant_exact = False
+                    if lower_open is not None and not infant_exact \
+                            and interval_policy.get(
+                                "open_lower_interval") == "forbidden":
+                        raise ValueError("the binding contract forbids an open "
+                                         "lower age interval")
+                    try:
+                        grounded_interval = printed_bounds(label)
+                    except ValueError as exc:
+                        raise ValueError(
+                            "the binding contract cannot verify ambiguous "
+                            f"interval metadata: {exc}") from None
+                    if grounded_interval is not None:
+                        raise ValueError(
+                            "the binding contract identifies an interval "
+                            "source: declare the required imputation")
+
+        source = sources[0] if sources else None
+        printed = printed_by_source.get(source, [])
         for row in answer["logic"].get("response_map") or []:
-            label = next((text for code, text in actual.items()
-                          if str(code) == str(row["raw"])
-                          or (isinstance(code, (float, int)) and isinstance(row["raw"], (float, int)) and float(code) == float(row["raw"]))), "")
+            def same_code(left, right):
+                try:
+                    return float(left) == float(right)
+                except (TypeError, ValueError):
+                    return str(left) == str(right)
+            label = next((text for code, text in printed
+                          if same_code(code, row["raw"])), "")
             match = interval.search(str(label))
             if not match or not isinstance(row["gld"], (int, float)):
                 continue
@@ -1580,8 +1756,19 @@ def run_step(survey_dir: Path | str, variable: str, *,
             for slug in sorted(documents)}
         context.receipt["candidates"] = {"path": _durable(str(paths["candidates"])),
                                         **execution_mod.file_fingerprint(paths["candidates"])}
+        knowledge_path, knowledge_text = brief_mod.knowledge_page(
+            variable, paths["gld_schema"])
+        knowledge_contract = contract_mod.compile_page(
+            knowledge_text,
+            source_name=f"{knowledge_path.parent.name}/{knowledge_path.name}")
+        context.receipt["gld_knowledge"] = {
+            "path": _durable(str(knowledge_path)),
+            **execution_mod.file_fingerprint(knowledge_path),
+            "contract_sha256": contract_mod.contract_hash(
+                knowledge_contract),
+        }
         for input_path in (*index_files.values(), paths["candidates"],
-                           *documents.values()):
+                           *documents.values(), knowledge_path):
             context._fingerprints[str(input_path)] = execution_mod.file_fingerprint(input_path)
         context.receipt["input_revision"] = revisions.fingerprint(
             {key: value for key, value in context.receipt.items() if key != "input_revision"})

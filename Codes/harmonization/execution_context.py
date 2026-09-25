@@ -120,8 +120,48 @@ def _metadata_fingerprint(meta):
     return revisions.fingerprint(stable({name: getattr(meta, name, None) for name in fields}))
 
 
-def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
-    """Refuse a saved coding input whose assembly, metadata or approvals changed."""
+def _validate_gld_knowledge(source, contract_validation):
+    """Bind a saved card to the current GLD page and compiled contract."""
+    if not isinstance(source, dict) or not source.get("path"):
+        raise ValueError("the coding receipt has no durable GLD knowledge source")
+    if not isinstance(contract_validation, dict):
+        raise ValueError("the card has no binding-contract validation receipt")
+
+    path = Path(source["path"])
+    expected_file = {key: source.get(key) for key in ("sha256", "size")}
+    before = file_fingerprint(path)
+    if before != expected_file:
+        raise ValueError("the GLD knowledge page changed since coding")
+
+    # Compile from the current page rather than trusting either saved hash.
+    # The relative module/name spelling is the stable source name written by
+    # brief.build_brief on every platform.
+    import variable_contract  # noqa: PLC0415
+    source_name = f"{path.parent.name}/{path.name}"
+    current = variable_contract.compile_page(path, source_name=source_name)
+    after = file_fingerprint(path)
+    if after != before:
+        raise ValueError("the GLD knowledge page changed while it was checked")
+
+    current_contract = variable_contract.contract_hash(current)
+    current_source = current["provenance"]["source_sha256"]
+    if contract_validation.get("source_name") != source_name:
+        raise ValueError("the card's binding-contract source does not match its GLD page")
+    if contract_validation.get("source_sha256") != current_source:
+        raise ValueError("the card's binding-contract source hash is stale")
+    if (source.get("contract_sha256") != current_contract
+            or contract_validation.get("contract_sha256") != current_contract):
+        raise ValueError("the card's binding-contract hash is stale or mismatched")
+
+
+def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None,
+                     contract_validation=None):
+    """Refuse a saved coding input whose assembly, metadata or approvals changed.
+
+    ``contract_validation`` is the card's code-written binding receipt. A
+    coding input that records a GLD knowledge page must match both that receipt
+    and a fresh compilation of the current page.
+    """
     if not isinstance(receipt, dict) or receipt.get("schema_version") != 1:
         raise ValueError("coding has no versioned input receipt; recompute and approve the card")
     payload = {key: value for key, value in receipt.items() if key != "input_revision"}
@@ -144,6 +184,11 @@ def validate_receipt(receipt, survey, *, upstream=(), assembled_path=None):
             expected = {key: one.get(key) for key in ("sha256", "size")}
             if file_fingerprint(Path(one["path"])) != expected:
                 raise ValueError("questionnaire or candidate evidence changed since coding")
+    knowledge = receipt.get("gld_knowledge")
+    if knowledge is not None:
+        _validate_gld_knowledge(knowledge, contract_validation)
+    elif contract_validation is not None:
+        raise ValueError("the binding-contract receipt has no recorded GLD knowledge input")
     paths = default_paths(survey)
     assembled = Path(assembled_path) if assembled_path else paths["assembled"]
     if assembled.resolve() != paths["assembled"].resolve():
@@ -493,7 +538,10 @@ def load(survey, *, cards_dir=None, target=None, crosswalks_path=None) -> Execut
     upstream = []
     replay_notes = []
     for card in candidates:
-        validate_receipt((card.get("provenance") or {}).get("input_revision"), survey, upstream=candidates)
+        validate_receipt(
+            (card.get("provenance") or {}).get("input_revision"), survey,
+            upstream=candidates,
+            contract_validation=card.get("contract_validation"))
         card_path = cards_dir / (card["variable"] + ".json")
         before[str(card_path)] = file_fingerprint(card_path)
         if revisions.fingerprint(_json(card_path)) != revisions.fingerprint(card):

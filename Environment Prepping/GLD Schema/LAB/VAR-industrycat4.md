@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "4-category industry classification, primary job (7-day ref per
 variable_name: industrycat4
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -33,7 +33,6 @@ allowed_range: null
 # --- Derivation graph ---
 derived_from:
   - VAR-industrycat10
-  - VAR-industry_orig
 derives_to: []
 
 # --- Country parameter declarations ---
@@ -80,11 +79,9 @@ primary job (7-day ref period) for comparable use across GLD surveys while prese
 
 ## Construction notes
 
-When `industrycat10` is populated, derive `industrycat4` from it using the inherited canonical recode: 1 to 1; 2-5 to 2; 6-9 to 3; and 10 to 4.
+`industrycat4` is a closed template derivation. Construct it only from `industrycat10` with this recode: 1 to 1; 2 through 5 to 2; 6 through 9 to 3; and 10 to 4. If `industrycat10` is missing, leave `industrycat4` missing.
 
-When `industrycat10` cannot be constructed because the source does not support all ten categories, map `industry_orig` directly to `industrycat4` only when every source category can be assigned defensibly to one of the four broad categories. If the four-category distinctions are also unsupported, leave `industrycat4` missing and escalate.
-
-Industry describes the economic activity of the employer, enterprise, establishment, or company. Do not classify the worker's own tasks or occupation as industry.
+Do not map `industrycat4` directly from `industry_orig`, `industrycat_isic`, or any raw broad-industry variable. Resolve source mapping and classification questions in the parent variables before this derivation.
 
 The inherited recode maps `industrycat10` code 10, "Other services, unspecified," to `industrycat4` code 4, "Other." Preserve this mapping for consistency with the existing GLD classification. Do not use code 4 as a catch-all for unknown or otherwise unmappable source categories.
 
@@ -103,27 +100,24 @@ label values industrycat4 lblindustrycat4
 ## Consistency checks
 
 - Every populated value must be one of: 1, 2, 3, 4.
-- When `industrycat10` is populated, `industrycat4` must agree with the canonical recode: 1 to 1, 2-5 to 2, 6-9 to 3, and 10 to 4.
-- When `industrycat10` is missing and `industrycat4` is mapped directly from `industry_orig`, retain documentation showing how every populated source category maps to the four-category classification.
+- `industrycat4` must agree with the canonical recode: 1 to 1, 2 through 5 to 2, 6 through 9 to 3, and 10 to 4.
+- `industrycat4` must be missing when `industrycat10` is missing or outside its canonical codes.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- `industrycat10` cannot be constructed and `industry_orig` cannot support all four broad categories.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- A populated `industrycat4` value does not agree with its `industrycat10` parent.
+- `industrycat4` is populated while `industrycat10` is missing or invalid.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Mapping `industrycat4` directly from `industry_orig` when `industrycat10` can be constructed.
-- Classifying the worker's occupation or tasks instead of the employer's or enterprise's economic activity.
+- Mapping `industrycat4` directly from any raw or original industry variable.
+- Constructing `industrycat4` when `industrycat10` is unavailable.
 - Using code 4 for an unknown or unmappable source category.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
 
@@ -131,3 +125,4 @@ label values industrycat4 lblindustrycat4
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Documented broad-industry hierarchy and concordance rules | GLD Team |
+| 2026-09-24 | 0.2     | Restricted construction to the closed industrycat10 template derivation | GLADA knowledge audit |

@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Marital status"
 variable_name: marital
 module_id: MOD-DEM
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -66,7 +66,9 @@ This variable standardizes marital status for comparable use across GLD surveys 
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Map categories by their documented marital or union meaning: married to 1, never married to 2, living together or consensual union to 3, divorced or separated to 4, and widowed to 5. Read the questionnaire wording and value labels; do not assume that the raw numeric order matches the GLD order.
+
+When the survey distinguishes legal marriage from consensual union, preserve that distinction between codes 1 and 3. When a source category combines two GLD categories, do not split it from household relationship or another proxy. Use a single mapping only when the documentation supports that interpretation, and record the combined alternative for review. Keep nonresponse, unknown, refused, and not-applicable categories missing.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -82,18 +84,23 @@ label values marital lblmarital
 ## Consistency checks
 
 - Every populated value must be one of: 1, 2, 3, 4, 5.
+- Every raw category used in the mapping must have a documented label or questionnaire meaning.
+- Divorced and separated categories must map to the shared code 4.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- A source category combines legal marriage and consensual union, or another pair of GLD categories, and the available documentation does not support one mapping.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Assuming the source code order matches the GLD code order.
+- Inferring marital status from relationship to household head or household composition.
+- Treating consensual union as legal marriage when the source distinguishes them.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -101,3 +108,4 @@ label values marital lblmarital
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added category mapping and combined-union safeguards | GLADA knowledge audit |

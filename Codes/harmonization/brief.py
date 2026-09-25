@@ -5,8 +5,9 @@ stable blocks first for the cache, the schemas last:
 
 1. SYSTEM: the role, the rules and the tools. One module constant,
    identical for every variable agent.
-2. GLD KNOWLEDGE: the variable's page from the GLD Schema folder,
-   front matter plus the sections, passed through, not parsed.
+2. GLD KNOWLEDGE: the binding contract deterministically compiled from
+   the variable page's YAML front matter, followed by its Markdown
+   guidance. Prose explains; the compiled contract is what code enforces.
 3. SURVEY CONTEXT: the survey_context.json that survey_context.py
    wrote.
 4. THE CANDIDATES: the section agent's entry for the variable from
@@ -48,6 +49,8 @@ CODES = HERE.parent
 
 CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
 CODING_SCHEMA_PATH = HERE / "schemas" / "coding-answer.schema.json"
+VARIABLE_CONTRACT_SCHEMA_PATH = (HERE / "schemas"
+                                 / "variable-contract.schema.json")
 
 BRIEFS_DIRNAME = "briefs"
 
@@ -76,6 +79,9 @@ The rules:
    your facts; you never pick a letter yourself.
 4. Say what you are unsure about in flag_reasons. An honest doubt is
    cheap; a wrong confident answer costs a review round.
+5. Follow the BINDING CONTRACT in the GLD KNOWLEDGE block. Markdown
+   guidance explains the rules; the contract is the machine-enforced
+   source for output type, values, source precedence and transforms.
 
 The callable tools are submit_classification(facts), try_block(stata_block),
 crosstab(a, b, stata_block?), read_question(id), read_page(page),
@@ -107,6 +113,15 @@ The task, in two answers:
 
 Each answer must fit its schema exactly. An answer the schema refuses
 comes back to you once with the fault named.
+
+When the binding contract defines source_policy, classification must
+include contract_source, including the selected names from the verified
+classification facts. With an approved assembly these are the materialized
+execution-column names; the coding map separately retains each original raw
+name. A fallback source must account for every higher-priority option. Code
+resolves either spelling through that map, checks the final code's
+dependencies, and refuses ambiguous aliases; the person reviews semantic
+claims about units and why a preferred source was unavailable or unusable.
 """
 
 
@@ -166,6 +181,10 @@ def knowledge_page(variable: str, root: Path | str) -> tuple[Path, str]:
     if not hits:
         raise ValueError(f"the brief for {variable} needs the GLD knowledge "
                          f"page {name}, and none exists under "
+                         f"{_durable(str(root))}")
+    if len(hits) > 1:
+        raise ValueError(f"the brief for {variable} found more than one "
+                         f"GLD knowledge page named {name} under "
                          f"{_durable(str(root))}")
     return hits[0], hits[0].read_text(encoding="utf-8")
 
@@ -360,6 +379,15 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
     """
     page_path, page_text = knowledge_page(variable,
                                           paths.get("gld_schema") or "")
+    import variable_contract as contract_mod  # noqa: PLC0415
+    _, page_guidance = contract_mod.split_page(page_text)
+    source_name = f"{page_path.parent.name}/{page_path.name}"
+    contract = contract_mod.compile_page(page_text,
+                                         source_name=source_name)
+    if contract["identity"]["variable_name"] != variable:
+        raise ValueError(f"the GLD knowledge page for {variable} compiles "
+                         "a contract for "
+                         f"{contract['identity']['variable_name']}")
     context = _load_json(variable, paths.get("survey_context"),
                          "the survey context file")
     candidates = _load_json(variable, paths.get("candidates"),
@@ -394,6 +422,24 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
     cache_key = None
     if execution is not None:
         execution.assert_unchanged()
+        # build_brief is also a public programmatic entry point. Bind the GLD
+        # page here so cards made through it carry the same durable input
+        # receipt as cards made through variable_agent's CLI path.
+        import execution_context as execution_mod  # noqa: PLC0415
+        import revisions  # noqa: PLC0415
+        page_fingerprint = execution_mod.file_fingerprint(page_path)
+        if page_path.read_text(encoding="utf-8") != page_text \
+                or execution_mod.file_fingerprint(page_path) != page_fingerprint:
+            raise ValueError("the GLD knowledge page changed while the brief "
+                             "was being built")
+        execution.receipt["gld_knowledge"] = {
+            "path": _durable(str(page_path)), **page_fingerprint,
+            "contract_sha256": contract_mod.contract_hash(contract),
+        }
+        execution._fingerprints[str(page_path)] = page_fingerprint
+        execution.receipt["input_revision"] = revisions.fingerprint({
+            key: value for key, value in execution.receipt.items()
+            if key != "input_revision"})
         context = deepcopy(context)
         context["execution"] = {key: deepcopy(execution.receipt[key])
                                 for key in ("dataset", "input_revision", "row_key", "rows")}
@@ -487,7 +533,9 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
             {"name": "system", "text": SYSTEM_TEXT},
             {"name": "gld_knowledge",
              "file": _durable(str(page_path)),
-             "text": page_text},
+             "contract_sha256": contract_mod.contract_hash(contract),
+             "contract": contract,
+             "guidance": page_guidance},
             {"name": "survey_context", "content": context},
             {"name": "candidates",
              "section": candidates.get("section"),
@@ -506,7 +554,9 @@ def build_brief(variable: str, paths: dict) -> dict[str, Any]:
              "classification_schema": json.loads(
                  CLASSIFICATION_SCHEMA_PATH.read_text(encoding="utf-8")),
              "coding_answer_schema": json.loads(
-                 CODING_SCHEMA_PATH.read_text(encoding="utf-8"))},
+                 CODING_SCHEMA_PATH.read_text(encoding="utf-8")),
+             "variable_contract_schema": json.loads(
+                 VARIABLE_CONTRACT_SCHEMA_PATH.read_text(encoding="utf-8"))},
         ],
     }
 
@@ -537,8 +587,13 @@ def prompt_parts(brief: dict) -> list[dict[str, Any]]:
             parts.append({"type": "text", "block": name,
                           "text": block.get("text") or ""})
         elif name == "gld_knowledge":
+            body = ("BINDING CONTRACT (machine-enforced)\n"
+                    + json.dumps(block.get("contract"), indent=2,
+                                 default=str)
+                    + "\n\nGUIDANCE (explanatory)\n"
+                    + str(block.get("guidance") or ""))
             parts.append({"type": "text", "block": name,
-                          "text": block.get("text") or ""})
+                          "text": body})
         elif name == "survey_context":
             parts.append({"type": "text", "block": name,
                           "text": json.dumps(block.get("content"),
@@ -563,6 +618,8 @@ def prompt_parts(brief: dict) -> list[dict[str, Any]]:
                     + json.dumps(block.get("classification_schema"),
                                  indent=2) + "\n"
                     + json.dumps(block.get("coding_answer_schema"),
+                                 indent=2) + "\n"
+                    + json.dumps(block.get("variable_contract_schema"),
                                  indent=2))
             parts.append({"type": "text", "block": name, "text": text})
     return parts

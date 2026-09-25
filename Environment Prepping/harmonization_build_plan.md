@@ -37,8 +37,12 @@ which is not a standing exemption for a new failure.
 1. DONE (02f9be1): the questionnaire encoder, question_index.py. The
    model reads every page as a one-page PDF; JSON out; consent first;
    never opens a dataset; resumable.
-2. DONE (e5ce9a5): the three frozen schemas, classification.py (the
-   facts object, derive_case, verify_facts, VALID_PAIRS), card.py
+2. DONE (e5ce9a5, with the 2026-09-24 contract correction): the four
+   core frozen schemas, including `variable-contract.schema.json`, and
+   `variable_contract.py`, which deterministically compiles the binding
+   contract from each GLD knowledge page's YAML front matter. The other
+   modules are classification.py (the facts object, derive_case,
+   verify_facts, VALID_PAIRS), card.py
    (duty tables SOURCE_REQUIREMENTS and TRANSFORM_REQUIREMENTS,
    build_card, render_card held to note 7.1 by golden tests),
    brief.py (the six prompt blocks from disk), survey_context.py and
@@ -69,6 +73,9 @@ which is not a standing exemption for a new failure.
    --gld-schema <folder> --candidates <file>. It now requires a current,
    completed approved assembly and a versioned questionnaire index.
    The one-variable CLI consumes the section agent's candidates file.
+   It now enforces the compiled variable contract at classification,
+   coding, trial execution and final submission. The saved card carries
+   the contract receipt and hashes.
 6. DONE: The section-agent contract, spec in
    build_specs/step6-section-agent.workflow.js. The candidate phase sees
    the FULL variable inventory (the model chooses candidates; no word
@@ -96,6 +103,55 @@ which is not a standing exemption for a new failure.
 
 ## Integration corrections to builds 1 to 5
 
+- A GLD knowledge page now has a hard boundary between machine rules and
+  explanation. `variable_contract.py` compiles only YAML front matter and
+  validates the result against `variable-contract.schema.json`; the
+  Markdown body remains guidance for the model and person. All 176 pages
+  compile through this path. The compiled contract in the brief binds
+  output presence, physical storage kind when declared or inferable,
+  integer duty, allowed code domain, canonical numeric value labels and
+  inclusive range. Boolean or non-finite populated outputs are refused.
+  The contract also carries dependencies and any ordered source and
+  imputation policy. Unknown or malformed rule fields fail closed.
+- When a contract declares ordered source options, classification must
+  name its selected `contract_source` and the source names used by the
+  verified facts. With an approved assembly these are materialized execution
+  columns; the mapping separately preserves the original raw citation. Code
+  resolves either spelling to one execution column, refuses ambiguous aliases,
+  and requires the selected variables to feed the final coding block. A no-source option can produce only an
+  all-missing output. A fallback must account for every
+  higher-priority option as unavailable or unusable, with the places
+  searched and a reason. Code checks that structural duty and the allowed
+  transforms. It cannot prove a semantic evidence claim such as the unit
+  of a selected source, or that a usable preferred source is absent, so
+  that claim produces `review_required`, not a pass or failure. The card's
+  code-written receipt contains counts-only checks,
+  the canonical binding-contract hash and source-page hash separately; an
+  explanatory Markdown edit changes only the latter. The review screen asks
+  the person to confirm the source judgment.
+- Age uses the first strict source policy: usable exact age in completed
+  years takes precedence, followed by supported birth and interview date
+  components. Only when both are unavailable or unusable may a documented
+  age band be imputed. If none is usable, age remains missing. Closed
+  integer bands use
+  `floor((lower + upper) / 2)`; a final open upper band uses its lower
+  bound; an open lower band is forbidden. The imputation and its bounds
+  evidence must be declared on the card, and every observed interval code
+  must be covered rather than silently left missing. Exact ages stored as
+  numeric text may be normalized only when every ordinary value converts
+  losslessly; declared placeholder tokens remain a human-review duty. Numeric
+  and text age-band codes are both supported, with exact type-preserving
+  category identity.
+  For the date-component path, code verifies that all selected components
+  feed the output and that the output satisfies the age constraints. It does
+  not verify calendar semantics. The card therefore names, as explicit
+  `review_required` duties, the birth/interview roles, date units and formats,
+  interview reference date, and completed-years calendar logic.
+- The GLD page fingerprint and compiled-contract hash are part of the coding
+  input. Replay, fidelity and section audit freshly compile the current page
+  and refuse stale or mismatched binding cards. A legacy card with no contract
+  receipt remains readable for compatibility and is surfaced as a checker
+  flag; recomputing it is required to gain the new binding guarantees.
 - `execution_context.py` binds the approved assembly, its unique row key,
   source-column mappings, approved crosswalks and upstream cards. The
   variable CLI no longer executes whichever raw file appears first in
@@ -142,10 +198,12 @@ retain that context.
 
 ## Pending small passes (no model, any time)
 
-- Review the 149 empty derivation graphs and 114 boilerplate construction
-  notes recorded at the initial inventory of "Environment Prepping/GLD
-  Schema" (DEM first). Direct variables may legitimately have no
-  dependencies; do not invent them merely to fill an empty field.
+- Review the 146 empty `derived_from` lists and 146 empty `derives_to`
+  lists in "Environment Prepping/GLD Schema". The reviewed GLADA pass
+  on 2026-09-24 enriched 149 of the 176 pages and reduced the exact
+  boilerplate construction notes from 114 to 22. Direct variables may
+  legitimately have no dependencies; do not invent them merely to fill
+  an empty field.
 - Replace the encoder's invented token-estimate constants with
   measured numbers after the first real run.
 
@@ -156,7 +214,9 @@ retain that context.
   printed pages; this calibrates everything downstream.
 - The open decisions in design note section 12 (fidelity timing,
   re-approval policy, batch-approve for clean cards, tolerance bands,
-  dup_seq name, case B default, default imputation rule).
+  dup_seq name, case B default, and the default imputation rule only where
+  a variable contract and GLD precedent specify none). Age's interval
+  rule is already binding.
 
 ## Standing constraints (do not relax)
 
