@@ -293,7 +293,7 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
-## 2026-09-24: ISIC and ISCO checks use the full official code lists (hash: pending)
+## 2026-09-24: ISIC and ISCO checks use the full official code lists (hash: 7ff875e)
 
 What changed: the industry and occupation checks now carry the GLD ISIC and
 ISCO reference lists with the code. For every source they report a match
