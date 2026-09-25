@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-25T18:31:12.317967+00:00",
-  "updated_at": "2026-09-25T18:31:12.471505+00:00",
-  "state": "running",
+  "updated_at": "2026-09-25T18:31:26.638030+00:00",
+  "state": "completed",
   "watcher_pid": 37096,
   "push_logs": true,
   "command": [
@@ -14,8 +14,12 @@
     "--diagnose"
   ],
   "pid": 23448,
-  "elapsed_seconds": 0.115,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 14.231,
+  "console_bytes": 5732,
+  "last_output_at": "2026-09-25T18:31:26+00:00",
+  "output_scan_truncated": false,
+  "last_output": "h\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\",\"submit_candidate_batch\"],\"outcomes\":[\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\",\"dispatched\"],\"empty_reply\":false,\"elapsed_seconds\":5.568,\"step\":\"candidates\",\"section\":\"SUR\",\"attempt_id\":\"3451067dd4e74c3f8b639f27461cb633\"}",
+  "last_output_truncated": true,
+  "exit_code": 0,
+  "finished_at": "2026-09-25T18:31:26.638030+00:00"
 }
