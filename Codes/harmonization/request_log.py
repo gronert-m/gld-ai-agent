@@ -535,6 +535,32 @@ def chain_line(survey: Path) -> str:
     return "chain status: " + "; ".join(parts) + "; " + ending
 
 
+# The token totals a failure record keeps. A record written before the
+# request log existed carries only these totals, and they still tell
+# the causes apart: many requests with few dispatched calls point to
+# cut-off replies, and a few requests point to text replies.
+SPEND_KEYS = ("requests", "input_tokens", "output_tokens",
+              "reasoning_tokens")
+
+
+def spend_numbers(details: Any) -> dict[str, int]:
+    """The whole numbers of a failure record's spend, nothing else."""
+    numbers: dict[str, int] = {}
+    spend = details.get("spend") if isinstance(details, dict) else None
+    if not isinstance(spend, dict):
+        return numbers
+    sources = [spend.get("transport"), spend]
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in SPEND_KEYS:
+            value = source.get(key)
+            if key not in numbers and isinstance(value, int) \
+                    and not isinstance(value, bool):
+                numbers[key] = value
+    return numbers
+
+
 def failed_section_attempts(work: Path) -> list[dict[str, Any]]:
     """Every current failed section attempt, value-free."""
     rows: list[dict[str, Any]] = []
@@ -564,6 +590,7 @@ def failed_section_attempts(work: Path) -> list[dict[str, Any]]:
                     failure.get("reason") or current.get("reason")),
                 "last_requests": [clean_record(record) for record in
                                   (last if isinstance(last, list) else [])],
+                "spend": spend_numbers(details),
             })
     return rows
 
@@ -661,6 +688,11 @@ def diagnose(survey: Path | str, *, lines: int = DIAGNOSE_LINES,
     out(f"failed section attempts: {len(sections)}")
     for row in sections:
         out(f"  {row['section']} {row['kind']}: {row['reason']}")
+        spend = row.get("spend") or {}
+        if spend:
+            out("    spend: " + ", ".join(
+                f"{spend[key]:,} {key.replace('_', ' ')}"
+                for key in SPEND_KEYS if key in spend))
         out(f"    last requests: {len(row['last_requests'])}")
         for record in row["last_requests"]:
             out("      " + json.dumps(record, ensure_ascii=True,

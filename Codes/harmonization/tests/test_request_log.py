@@ -916,3 +916,43 @@ def test_value_free_reason_keeps_code_words_only():
         "the agent repeated the same call three times: unknown_tool"
     assert free("Something With Capitals") == \
         "the session failed; the attempt record holds the reason"
+
+
+def test_the_diagnose_prints_the_spend_numbers_of_an_old_failure(tmp_path):
+    """A failure written before the request log existed still shows
+    its token totals, and only numbers leave the record."""
+    work = tmp_path / "Work" / "harmonization"
+    attempt = "a" * 32
+    folder = work / "section-revisions" / "sur" / "candidates"
+    (folder / attempt).mkdir(parents=True)
+    (folder / "current.json").write_text(json.dumps(
+        {"status": "failed", "attempt_id": attempt, "section": "sur",
+         "reason": "the section agent stopped calling tools"}),
+        encoding="utf-8")
+    (folder / attempt / "failure.json").write_text(json.dumps(
+        {"reason": "the section agent stopped calling tools",
+         "details": {"spend": {
+             "tool_calls": 0, "note": "SENTINEL-TEXT-9471",
+             "transport": {"requests": 48, "input_tokens": 1_250_000,
+                           "output_tokens": 196_608,
+                           "model": "SENTINEL-TEXT-9471"}}}}),
+        encoding="utf-8")
+    rows = request_log.failed_section_attempts(work)
+    assert rows[0]["spend"] == {"requests": 48, "input_tokens": 1_250_000,
+                                "output_tokens": 196_608}
+    lines: list[str] = []
+    request_log.diagnose(tmp_path, out=lines.append)
+    text = "\n".join(lines)
+    assert "spend: 48 requests, 1,250,000 input tokens, " \
+           "196,608 output tokens" in text
+    assert "SENTINEL-TEXT-9471" not in text
+
+
+def test_spend_numbers_keeps_only_whole_numbers():
+    numbers = request_log.spend_numbers({"spend": {
+        "requests": 4, "transport": {"output_tokens": 900, "requests": 5,
+                                     "input_tokens": "a lot",
+                                     "reasoning_tokens": True}}})
+    assert numbers == {"requests": 5, "output_tokens": 900}
+    assert request_log.spend_numbers(None) == {}
+    assert request_log.spend_numbers({"spend": "x"}) == {}

@@ -17,6 +17,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-25: New run screens for harmonization
+
+What changed: the `harmonization "folder"` run has new screens.
+
+1. Before the run, a plan box lists the four parts of the run: prepare
+   the data, the questionnaires, find the sources, and code the
+   sections. The billable steps are marked in yellow. One typed yes
+   starts the run.
+2. During the run, a progress line shows the percent of all tasks,
+   the variable that the run codes now, the elapsed time and the
+   elapsed tokens. The token count comes from the request log only. A
+   run with no request-log record shows no token count.
+3. After each section, the run stops and shows the counts, the Stata
+   check, the benchmarks and the cost. Press Enter to go on, or q to
+   stop. The next run starts where this one stopped.
+4. A stop shows the reason in plain words, the command that resumes
+   the run, and the command that runs the step by hand.
+5. The plain form (GLD_PLAIN, --plain, or output to a pipe) prints the
+   same words with no color, no box and no live lines.
+
+Why: the owner found the old screens hard to follow. They had too much
+text, no color and no white space, and they did not show what the run
+was doing or how far it was.
+
+What you will see: color, white space, a progress percent and a stop
+after each section. The rulings of the owner apply: the percent counts
+all tasks, a stop uses Enter, the run shows elapsed time and tokens,
+and the billable box is yellow.
+
 ## 2026-09-25: Stale cards, plain stop reasons and one label workbook
 
 What changed:
@@ -103,6 +132,22 @@ readiness folder, stopped the source search with no useful reason.
 What you will see: fewer cards marked for coding again, a stop before
 the plan when a source list was edited by hand, plain stop sentences
 that say what to do, and no stop from a leftover workbook.
+
+## 2026-09-25: The diagnosis shows the token totals of an old failure (hash: 4ec32bc)
+
+What changed: the harmonization diagnosis now prints the spend line of
+each failed section attempt: the requests, the input tokens and the
+output tokens that its failure record keeps. Only whole numbers leave
+the record.
+
+Why: the owner's THA failure was written before the request log
+existed, so the diagnosis showed no per-request records. The totals
+still tell the causes apart. Many requests with no work point to
+replies cut off at the output limit, and a few requests point to text
+replies.
+
+What you will see: a line such as "spend: 48 requests, 1,250,000
+input tokens, 196,608 output tokens" under a failed attempt.
 
 ## 2026-09-25: The autopilot codes variables after the critical gate (hash: 1f5f821)
 
