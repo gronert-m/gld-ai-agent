@@ -1,0 +1,11 @@
+{
+  "id": "20260925-182619-harmonization-diagnose",
+  "command": "harmonization-diagnose",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "Free diagnosis: spend and refusals of the THA source search that kept refusing answers",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-25T18:26:19.603118+00:00"
+}
