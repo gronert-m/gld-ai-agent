@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-25: harmonization-2 removes the harmonization pipeline to restart its design
+## 2026-09-25: harmonization-2 removes the harmonization pipeline to restart its design (hash: cf42b17)
 
 What changed: the branch harmonization-2 removes the harmonization
 pipeline, so that its design can start again from a clean base. It
