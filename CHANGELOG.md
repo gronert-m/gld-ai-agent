@@ -293,6 +293,55 @@ GEO trial needed hand work.
 What you will see: typing the one command carries a fresh survey all
 the way to the first section without any by-hand step. (hash: ca813e5)
 
+## 2026-09-24: ISIC and ISCO checks use the full official code lists (hash: 7ff875e)
+
+What changed: the industry and occupation checks now carry the GLD ISIC and
+ISCO reference lists with the code. For every source they report a match
+matrix across every supported revision and six code interpretations: unchanged,
+left padded, right padded, truncated, left padded then collapsed to two digits,
+and right padded then collapsed to two digits. The matrix counts distinct source
+codes and observations. It also reports whether one unmatched code, or all
+unmatched codes together, exceed one percent of nonmissing source observations.
+
+A documented crosswalk takes priority over the formatting tests. The check can
+read a crosswalk result already merged into the scratch data, so the model does
+not have to send a large mapping. It verifies coverage, checks every target
+against the declared revision, and confirms that the final output follows the
+crosswalk exactly. A source broad classification is a separate cross-check and
+never replaces the detailed result. A true one-digit occupation source cannot
+populate detailed ISCO or establish the ISCO revision.
+
+Why: a code can look plausible under several revisions or after the wrong kind
+of zero padding. Match percentages alone cannot distinguish a lost leading zero
+from a true two- or three-digit group, and an available official crosswalk is
+stronger evidence than either guess.
+
+What you will see: the variable card keeps aggregate match counts and the hash
+of the exact reference file used. A selected automatic format must cover the
+whole eligible source and is still sent for human review. A complete valid
+crosswalk can pass deterministically. No raw classification codes enter the
+receipt.
+
+## 2026-09-24: Variable agents receive fourteen domain checks (hash: 097d25f)
+
+What changed: the compiled GLD variable contract now carries a tool plan.
+One local registry provides fourteen checks for age, functional difficulty,
+household relationships, education, labor status, employment arrangements,
+wages, work time, ISIC, ISCO, weights, identifiers and panels, geography, and
+migration. A variable agent sees only the checks enabled for its variable.
+The agent calls them through one `run_variable_check` tool. A knowledge page
+can fix a check setting or make the check required.
+
+Why: some GLD rules need deterministic measurement against the assembled
+data. Prose alone cannot prove precedence, code coverage, uniqueness, routing,
+or consistency across related outputs.
+
+What you will see: 134 of the 176 GLD variable pages now compile with at least
+one domain check. A called check returns counts, flags and hashes only. It runs
+again against the final coding block, and its receipt is saved in the variable
+card. An unknown check, stale registry or invalid setting stops before code
+runs.
+
 ## 2026-09-24: GLD variable pages now bind the agent's output (hash: 28bf6bc)
 
 What changed: every GLD variable page now compiles into a structured

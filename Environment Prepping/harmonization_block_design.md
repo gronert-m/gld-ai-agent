@@ -74,6 +74,13 @@ real questionnaire reading and variable reasoning remain billable.
   Stata block, and states the source facts from which code derives its
   case (section 7). Code checks the answer and its executed output against
   the compiled contract for that variable.
+  For ISIC and ISCO the local check builds the full revision-by-format match
+  matrix from bundled official code lists. It separates lost-leading-zero and
+  true grouped-code interpretations, counts both distinct source codes and
+  affected observations, applies the one-percent review rule, and records the
+  reference-file hash. A documented crosswalk is authoritative after code
+  verifies its source coverage, revision targets and agreement with the final
+  output. A broad source classification only triangulates the result.
 * **Section agent.** The supervisor and the adversarial checker. It
   never writes a variable's code. Its candidate phase reads the full
   inventory, builds the question map leftovers and writes the candidates
@@ -268,7 +275,10 @@ cache, the schema last:
    then the coding answer, plus the variable-contract schema that defines
    what code enforces; the actual tools are submit_classification,
    try_block, crosstab, read_question, read_page, search_variables,
-   read_manual, and submit_coding.
+   read_manual, and submit_coding. When the compiled variable contract
+   enables a domain capability, the agent also receives one
+   `run_variable_check` tool. Its `check` field lists only the checks that
+   apply to the current GLD variable.
 
 The section agent's candidate prompt swaps blocks 4 and 5 for the FULL
 variable inventory plus the current question-index input, paid once and
@@ -1045,6 +1055,17 @@ The integration corrections to builds 1 to 5 enforce these contracts:
   is explicitly flagged for recomputation.
   All 176 knowledge pages compile under this contract while retaining
   their Markdown as explanatory guidance.
+* Every compiled variable contract also carries a versioned tool plan.
+  One registry maps 134 of the 176 variable pages to fourteen domain
+  capabilities: age, functional difficulty, household relationship,
+  education attainment, labor-force state, employment arrangement, wage,
+  work time, ISIC, ISCO, survey weights, identifiers and panels, geography,
+  and migration. A page can narrow a check or make it required through
+  `binding.checks`. The model names an enabled capability and supplies its
+  declared arguments; it never selects a Python function. Each check runs
+  locally against the scratch frame and returns only counts, flags and
+  hashes. A called check runs again against the final coding block before
+  its receipt enters the variable card.
 * Each variable has an explicit current attempt under
   Work/harmonization/revisions/<variable>/current.json. Starting a retry
   retires its former current result. A failed retry cannot expose the old

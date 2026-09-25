@@ -81,11 +81,14 @@ The rules:
    cheap; a wrong confident answer costs a review round.
 5. Follow the BINDING CONTRACT in the GLD KNOWLEDGE block. Markdown
    guidance explains the rules; the contract is the machine-enforced
-   source for output type, values, source precedence and transforms.
+   source for output type, values, source precedence, transforms, and
+   the domain checks available for this variable.
 
 The callable tools are submit_classification(facts), try_block(stata_block),
 crosstab(a, b, stata_block?), read_question(id), read_page(page),
-search_variables(query), read_manual(query), and submit_coding(answer).
+search_variables(query), read_manual(query), run_variable_check(check,
+arguments) when the contract enables a domain capability, and
+submit_coding(answer).
 The tool schemas define their exact arguments. The tools have no call
 cap. The same call a second time returns the earlier answer, and the same
 call a third time ends the session. Every pull lands in the log.
