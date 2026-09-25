@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-25: New run screens for harmonization
+## 2026-09-25: New run screens for harmonization (hash: 00260c5)
 
 What changed: the `harmonization "folder"` run has new screens.
 
@@ -46,7 +46,7 @@ after each section. The rulings of the owner apply: the percent counts
 all tasks, a stop uses Enter, the run shows elapsed time and tokens,
 and the billable box is yellow.
 
-## 2026-09-25: Stale cards, plain stop reasons and one label workbook
+## 2026-09-25: Stale cards, plain stop reasons and one label workbook (hash: 00260c5)
 
 What changed:
 
