@@ -689,19 +689,20 @@ entry command from anywhere. The `--status` flag of the removed
 version does not exist.
 
 **Plan page.** The plan page is the screen of the entry command
-(`plan_page.py`). It has the words and the layout of commit c104cea.
-It shows the run box, "what runs, in order", "what leaves this
-machine", "what needs you" and "the assembled dataset". It reads the
-survey folder, the GLD Schema pages and the **plan choices** each time
-it shows. It makes no model call and writes no file.
+(`plan_page.py`). It has the words and the layout of commit c104cea,
+without the row that encoded the questionnaires. It shows the run
+box, "what runs, in order", "what leaves this machine", "what needs
+you" and "the assembled dataset". It reads the survey folder, the GLD
+Schema pages and the **plan choices** each time it shows. It makes no
+model call and writes no file.
 
 **Plan agent.** The plan agent is the model session that answers any
 typed text other than yes on the **plan page** (`plan_agent.py`). It
 runs on the **bank gateway** and is billable. It lasts while the page
 is open, so a follow-up question keeps the context. It answers
 questions about the page, and it changes the **plan choices** when you
-ask. It can change a questionnaire, a GLD section, the benchmark fetch
-or the assembled dataset. It cannot start the run.
+ask. It can change a GLD section, the benchmark fetch or the assembled
+dataset. It cannot start the run.
 
 The plan agent gets the facts of the page: names, counts, states and
 paths. It never gets a data row, a data value or a value label. It
@@ -711,18 +712,16 @@ again only when you type again.
 
 **Plan choices.** The plan choices are the changes to the plan that
 you asked the **plan agent** for. They live in one file,
-`Work/harmonization/plan.json`. The file holds the skipped
-questionnaires, the skipped GLD sections, the benchmark fetch on or
-off, and a dataset that you chose. It also holds a history of each
-change: what changed, the old and the new value, and the UTC time. It
-never holds your typed text, the model's text or a data value.
+`Work/harmonization/plan.json`. The file holds the skipped GLD
+sections, the benchmark fetch on or off, and a dataset that you chose.
+It also holds a history of each change: what changed, the old and the
+new value, and the UTC time. It never holds your typed text, the
+model's text or a data value.
 
 One reader function (`plan_choices.read`) reads the file for the page
-and for the agent. Without the file the plan is the full plan of
-c104cea. A damaged file stops the page with one sentence that names
-the file. The file names each questionnaire by its key. The key is the
-slug of the file name, with a short suffix when two files have one
-slug.
+and for the agent. Without the file the page shows the full plan. A
+damaged file stops the page with one sentence that names the file. A file from milestone 1 can still hold skipped
+questionnaires. The reader ignores them.
 
 **Autopilot.** The driver behind the entry command (`pilot.py`). It runs
 the chain steps as child commands, in order, behind one run consent. The
@@ -1471,7 +1470,7 @@ a `Data` folder, so a .csv or .txt dataset kept outside `Data` sends its
 first rows (see Data rule). wba's `read_file` sends any file as raw text,
 and its `run_command` sends what a command prints. The reports the chats read hold
 values too. `describe_dataset` and `value_shapes` send no data value.
-The six tools of the **plan agent** send no data value.
+The five tools of the **plan agent** send no data value.
 
 **Data rule.** The rule on `inspect_file` that decides whether an answer
 may hold a file's content. A file under a `Data` folder, a file with a

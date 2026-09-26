@@ -3,19 +3,17 @@
 
 -- what runs, in order ---------------------------------------------
 11:23:45 1  prepare the data            done
-11:23:45 2  encode 3 questionnaires     billable, 23 pages, 7 model calls, about 90,000 tokens
-11:23:45        doc-review filed none. The run uses the 3 PDFs under Doc/Questionnaires.
-11:23:45 3  find the sources            billable, 7 sections, one model session each
-11:23:45 4  code 7 sections             billable, 176 variables, one model session each
+11:23:45 2  find the sources            billable, 7 sections, one model session each
+11:23:45 3  code 7 sections             billable, 176 variables, one model session each
 11:23:45        survey 23, geography 12, demography 12, education 9
 11:23:45        training 6, labor 105, migration 9
 11:23:45        A variable that fails gets a second session.
 11:23:45 In each section, the run codes each variable and checks the numbers in Stata.
 11:23:45 Then you review the cards.
 
-11:23:45 The run has 199 tasks. The percentage counts the finished tasks.
-11:23:45 1 data preparation, 7 questionnaire calls, 1 benchmark fetch, 7 source searches
-11:23:45 176 variables, 7 Stata checks
+11:23:45 The run has 192 tasks. The percentage counts the finished tasks.
+11:23:45 1 data preparation, 1 benchmark fetch, 7 source searches, 176 variables
+11:23:45 7 Stata checks
 
 -- what leaves this machine ----------------------------------------
 11:23:45 Variable names, labels, counts, question text and questionnaire pages go
@@ -23,11 +21,21 @@
 11:23:45 The saved files hold no data value.
 11:23:45 The benchmark fetch sends the country code GEO and the year 2024 to WDI
 11:23:45 and ILOSTAT.
+11:23:45 Your typed answer and the facts on this page go to the model on the World Bank gateway.
 
 -- what needs you --------------------------------------------------
-11:23:45 You answer yes or no for each questionnaire, and you review each section.
+11:23:45 You review each section.
 11:23:45 The run stops after each section. Press Enter to go on, or type q to stop.
+11:23:45 Any answer other than yes goes to an agent on the World Bank gateway (billable).
+11:23:45 The agent answers and can change the plan. Ctrl-C stops.
 11:23:45 A model session has no time limit. It ends when the model submits or the session fails.
-11:23:45 The token numbers are estimates. They show the size of the work.
 
-Type yes to start GEO_2024_LFS: no
+-- the assembled dataset -------------------------------------------
+11:23:45 The harmonization uses this assembled dataset:
+11:23:45 <root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta
+11:23:45 70,816 rows, 141 columns, one row per person
+11:23:45 master    LFS_Persons_2024.dta
+11:23:45 merged    LFS_Work_2024.dta, 1:1 on HouseholdID LineNo Quarter
+11:23:45 Prep assembled it on 2026-09-24.
+
+Type yes to start GEO_2024_LFS, any other responses spawns an agent. yes

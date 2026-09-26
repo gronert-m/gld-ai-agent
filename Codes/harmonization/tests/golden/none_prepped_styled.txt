@@ -5,10 +5,8 @@
 
 [36m── what runs, in order ─────────────────────────────────────────────[0m
   [36m1[0m  prepare the data            [32m✓ done[0m
-  [36m2[0m  encode the questionnaires   [33m⚑ none found[0m
-         [2mdoc-review filed none, and Doc/Questionnaires holds no PDF.[0m
-  [36m3[0m  find the sources            [2mwaits for a questionnaire[0m
-  [36m4[0m  code 7 sections             [2mwaits for a questionnaire[0m
+  [36m2[0m  find the sources            [2mwaits for a questionnaire[0m
+  [36m3[0m  code 7 sections             [2mwaits for a questionnaire[0m
          survey 23 · geography 12 · demography 12 · education 9
          training 6 · labor 105 · migration 9
   [2mIn each section, the run codes each variable and checks the numbers in Stata.[0m
@@ -24,8 +22,21 @@
   The saved files hold no data value.
   The benchmark fetch sends the country code GEO and the year 2024 to WDI
   and ILOSTAT.
+  Your typed answer and the facts on this page go to the model on the World Bank gateway.
 
 [36m── what needs you ──────────────────────────────────────────────────[0m
   You review each section.
   The run stops after each section. Press Enter to go on, or type q to stop.
+  Any answer other than yes goes to an agent on the World Bank gateway [33m(billable)[0m.
+  The agent answers and can change the plan. Ctrl-C stops.
   [2mA model session has no time limit. It ends when the model submits or the session fails.[0m
+
+[36m── the assembled dataset ───────────────────────────────────────────[0m
+  The harmonization uses this assembled dataset:
+  [2m<root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta[0m
+  70,816 rows [2m·[0m 141 columns [2m·[0m one row per person
+  master    LFS_Persons_2024.dta
+  merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
+  [2mPrep assembled it on 2026-09-24.[0m
+
+[1mType yes to start GEO_2024_LFS, any other responses spawns an agent. [0myes

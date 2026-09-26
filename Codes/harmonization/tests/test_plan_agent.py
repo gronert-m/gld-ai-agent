@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -95,12 +96,6 @@ def write_cut_label_dta(path: Path) -> Path:
     return path
 
 
-def short_hash(text: str) -> str:
-    import hashlib  # noqa: PLC0415
-
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
-
-
 class _Agent(unittest.TestCase):
     """A temp folder with the fixture schema, and an environment with
     no team name, no settings file and a ledger in the temp folder."""
@@ -147,15 +142,17 @@ class _Agent(unittest.TestCase):
         return json.loads(path.read_text(encoding="utf-8"))
 
     def page(self, survey: Path) -> list[str]:
-        """The plain page lines of one run that answers yes."""
+        """The plain page lines of one run that answers yes. The yes
+        must end the command."""
         held: list[str] = []
 
         def ask(shown: str) -> str:
             held.append(shown + "yes")
             return "yes"
 
-        code = harmonize.run(survey, gld_schema=self.schema, ask=ask,
-                             say=held.append)
+        with fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask, 1), say=held.append)
         self.assertEqual(0, code)
         return held
 
@@ -199,10 +196,14 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual([tool["input_schema"] for tool in plan_agent.TOOLS],
                          [tool["parameters"] for tool in sent])
 
-    def test_the_six_tools_of_the_spec(self):
-        self.assertEqual(("set_questionnaire", "set_section",
-                          "set_benchmarks", "set_dataset", "reset_dataset",
-                          "list_section_variables"), plan_agent.TOOL_NAMES)
+    def test_the_five_tools_of_the_spec(self):
+        # CHANGED (2026-09-26, no encode): the spec had six tools. The
+        # owner stopped the questionnaire encoding, so set_questionnaire
+        # is gone.
+        self.assertEqual(("set_section", "set_benchmarks", "set_dataset",
+                          "reset_dataset", "list_section_variables"),
+                         plan_agent.TOOL_NAMES)
+        self.assertNotIn("questionnaire", plan_agent.SYSTEM)
 
     def test_the_screen_words_have_no_em_dash(self):
         for name in dir(plan_agent):
@@ -218,7 +219,7 @@ class SchemaTests(unittest.TestCase):
 
 class ChoicesFileTests(_Agent):
 
-    def test_no_file_gives_the_plan_of_c104cea(self):
+    def test_no_file_gives_the_full_plan(self):
         survey = self.survey()
         held = plan_choices.read(survey)
         self.assertEqual(plan_choices.Choices(), held)
@@ -234,8 +235,9 @@ class ChoicesFileTests(_Agent):
         self.assertEqual(("MIG",), saved.skipped_sections)
         held = self.plan(survey)
         self.assertEqual(1, held["version"])
-        self.assertEqual({"skipped_questionnaires": [],
-                          "skipped_sections": ["MIG"],
+        # CHANGED (2026-09-26, no encode): the choices held
+        # "skipped_questionnaires": []. The owner removed that choice.
+        self.assertEqual({"skipped_sections": ["MIG"],
                           "benchmark_fetch": True, "dataset": None},
                          held["choices"])
         [entry] = held["history"]
@@ -252,15 +254,22 @@ class ChoicesFileTests(_Agent):
         survey = self.survey()
         path = plan_choices.plan_file(survey)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # CHANGED (2026-09-26, no encode): the good file held
+        # "skipped_questionnaires", and a bad case held a bad slug in it.
+        # The reader ignores that old field now
+        # (test_a_file_of_milestone_1_still_loads). An unknown field in
+        # the choices stays damaged.
         good = {"version": 1, "choices": {
-            "skipped_questionnaires": [], "skipped_sections": [],
-            "benchmark_fetch": True, "dataset": None}, "history": []}
+            "skipped_sections": [], "benchmark_fetch": True,
+            "dataset": None}, "history": []}
         bad = ["{", "[]", json.dumps({**good, "version": 2}),
                json.dumps({**good, "extra": 1}),
                json.dumps({**good, "choices": {
                    **good["choices"], "benchmark_fetch": "no"}}),
                json.dumps({**good, "choices": {
-                   **good["choices"], "skipped_questionnaires": ["A B"]}}),
+                   **good["choices"], "skipped_things": []}}),
+               json.dumps({**good, "choices": {
+                   "benchmark_fetch": True, "dataset": None}}),
                json.dumps({**good, "choices": {
                    **good["choices"], "dataset": "../outside.dta"}}),
                json.dumps({**good, "history": [{"what": "section"}]})]
@@ -272,6 +281,38 @@ class ChoicesFileTests(_Agent):
                 self.assertIn(str(path), held.exception.sentence())
         path.write_text(json.dumps(good), encoding="utf-8")
         self.assertTrue(plan_choices.read(survey).exists)
+
+    def test_a_file_of_milestone_1_still_loads(self):
+        """A plan.json of milestone 1 holds a questionnaire skip and its
+        history entry. It loads, the page shows no questionnaire, and a
+        save leaves the old field out."""
+        survey = self.survey()
+        path = plan_choices.plan_file(survey)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"at_utc": "2026-09-26T10:02:11Z", "what": "questionnaire",
+                 "item": "lfs-refusal-sheet", "old": "included",
+                 "new": "skipped"}
+        path.write_text(json.dumps({"version": 1, "choices": {
+            "skipped_questionnaires": ["lfs-refusal-sheet"],
+            "skipped_sections": ["MIG"], "benchmark_fetch": True,
+            "dataset": None}, "history": [entry]}), encoding="utf-8")
+        held = plan_choices.read(survey)
+        self.assertEqual(("MIG",), held.skipped_sections)
+        self.assertEqual((entry,), held.history)
+        lines = self.page(survey)
+        self.assertFalse(any("lfs-refusal-sheet" in line or
+                             "Refusal" in line for line in lines))
+        self.assertIn("       The run skips the section migration. You "
+                      "chose it.", lines)
+        facts = plan_agent.page_facts(survey, self.schema)
+        self.assertNotIn("refusal", json.dumps(facts).casefold())
+        saved = plan_choices.save(survey, replace(held, benchmark_fetch=False),
+                                  what="benchmark_fetch", item="", old="on",
+                                  new="off")
+        self.assertEqual({"skipped_sections": ["MIG"],
+                          "benchmark_fetch": False, "dataset": None},
+                         self.plan(survey)["choices"])
+        self.assertEqual(entry, saved.history[0])
 
     def test_save_never_writes_over_a_damaged_file(self):
         survey = self.survey()
@@ -290,8 +331,10 @@ class ChoicesFileTests(_Agent):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not json", encoding="utf-8")
         held: list[str] = []
-        code = harmonize.run(survey, gld_schema=self.schema,
-                             ask=lambda shown: "yes", say=held.append)
+        with fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(lambda shown: "yes", 1),
+                                 say=held.append)
         self.assertEqual(1, code)
         self.assertEqual([f"FAIL  The plan file {path} is damaged; fix it "
                           "or remove it, then run the command again."],
@@ -310,44 +353,9 @@ class ToolTests(_Agent):
         session.begin_turn()
         return session.dispatch(name, args)
 
-    def test_set_questionnaire(self):
-        survey = self.survey()
-        session = self.session(survey)
-        answer = self.call(session, "set_questionnaire",
-                           slug="lfs-refusal-sheet", include=False)
-        self.assertTrue(answer.startswith("done: the run now skips the "
-                                          "questionnaire lfs-refusal-sheet"),
-                        answer)
-        self.assertEqual(["lfs-refusal-sheet"], self.plan(
-            survey)["choices"]["skipped_questionnaires"])
-        # The file name gives the same slug.
-        answer = self.call(session, "set_questionnaire",
-                           slug="LFS-Refusal-Sheet.pdf", include=True)
-        self.assertTrue(answer.startswith("done: the run now includes"),
-                        answer)
-        self.assertEqual([], self.plan(
-            survey)["choices"]["skipped_questionnaires"])
-        answer = self.call(session, "set_questionnaire",
-                           slug="lfs-refusal-sheet", include=True)
-        self.assertTrue(answer.startswith("no change:"), answer)
-        self.assertEqual(2, len(self.plan(survey)["history"]))
-        for args, words in (
-                ({"slug": "lfs-travel", "include": False},
-                 "no questionnaire has the slug 'lfs-travel'; the slugs "
-                 "are: lfs-household-roster, lfs-main-questionnaire, "
-                 "lfs-refusal-sheet"),
-                ({"slug": "lfs-refusal-sheet", "include": "false"},
-                 "the argument include is not true or false"),
-                ({"slug": "lfs-refusal-sheet"},
-                 "the argument include is missing"),
-                ({"slug": "lfs-refusal-sheet", "include": False,
-                  "why": "x"}, "the tool has no argument 'why'")):
-            with self.subTest(args=args):
-                session.begin_turn()
-                answer = session.dispatch("set_questionnaire", args)
-                self.assertEqual(f"refused: {words}. Nothing changed.",
-                                 answer)
-        self.assertEqual(2, len(self.plan(survey)["history"]))
+    # CHANGED (2026-09-26, no encode): test_set_questionnaire and the
+    # two tests of the questionnaire keys are gone. The owner stopped
+    # the encoding, so the tool and the keys are gone.
 
     def test_set_section(self):
         survey = self.survey()
@@ -481,68 +489,6 @@ class ToolTests(_Agent):
         self.assertEqual((None, None),
                          plan_page._dta_shape(survey / "Garbage.dta"))
 
-    def test_questionnaire_keys_are_unique(self):
-        survey = self.survey()
-        folder = survey / fx.MASTER / "Doc" / "Questionnaires"
-        fx.write_pdf(folder / "LFS_Main_Questionnaire.pdf", 2)
-        cyrillic = "\u0410\u043d\u043a\u0435\u0442\u0430.pdf"
-        fx.write_pdf(folder / cyrillic, 3)
-        dash = "lfs-main-questionnaire-" + short_hash(
-            "LFS-Main-Questionnaire.pdf")
-        under = "lfs-main-questionnaire-" + short_hash(
-            "LFS_Main_Questionnaire.pdf")
-        empty = "q-" + short_hash(cyrillic)
-        facts = plan_agent.page_facts(survey, self.schema)
-        self.assertEqual(
-            {"LFS-Main-Questionnaire.pdf": dash,
-             "LFS_Main_Questionnaire.pdf": under, cyrillic: empty,
-             "LFS-Household-Roster.pdf": "lfs-household-roster",
-             "LFS-Refusal-Sheet.pdf": "lfs-refusal-sheet"},
-            {q["file"]: q["slug"] for q in facts["questionnaires"]})
-        session = self.session(survey)
-        # The slug of two files names no one file.
-        answer = self.call(session, "set_questionnaire",
-                           slug="lfs-main-questionnaire", include=False)
-        self.assertEqual(
-            f"refused: the slug 'lfs-main-questionnaire' names 2 "
-            f"questionnaires: {dash} (LFS-Main-Questionnaire.pdf), "
-            f"{under} (LFS_Main_Questionnaire.pdf); give one of these "
-            "slugs. Nothing changed.", answer)
-        self.assertIsNone(self.plan(survey))
-        # One key skips one file.
-        answer = self.call(session, "set_questionnaire", slug=under,
-                           include=False)
-        self.assertTrue(answer.startswith("done: the run now skips the "
-                                          f"questionnaire {under}"), answer)
-        # The file name of the Cyrillic file gives its key.
-        answer = self.call(session, "set_questionnaire", slug=cyrillic,
-                           include=False)
-        self.assertTrue(answer.startswith("done: the run now skips the "
-                                          f"questionnaire {empty}"), answer)
-        self.assertEqual(tuple(sorted([under, empty])),
-                         plan_choices.read(survey).skipped_questionnaires)
-        lines = self.page(survey)
-        self.assertIn(f"       The run skips LFS_Main_Questionnaire.pdf and "
-                      f"{cyrillic}. You chose it.", lines)
-        self.assertEqual([], [line for line in lines
-                              if "skips LFS-Main-Questionnaire.pdf" in line])
-
-    def test_questionnaire_keys_of_one_name_in_two_folders(self):
-        survey = self.survey()
-        one = survey / fx.MASTER / "Doc" / "A" / "Form.pdf"
-        two = survey / fx.MASTER / "Doc" / "B" / "Form.pdf"
-        plain = survey / fx.MASTER / "Doc" / "A" / "Roster.pdf"
-        keys = plan_choices.questionnaire_keys(survey, [one, two, plain])
-        name = "form-" + short_hash("Form.pdf")
-        self.assertEqual(
-            [f"{name}-{short_hash(f'{fx.MASTER}/Doc/A/Form.pdf')}",
-             f"{name}-{short_hash(f'{fx.MASTER}/Doc/B/Form.pdf')}",
-             "roster"], keys)
-        # Without a collision the key is the slug, as before.
-        self.assertEqual(["form", "roster"],
-                         plan_choices.questionnaire_keys(survey,
-                                                         [one, plain]))
-
     def test_list_section_variables(self):
         survey = self.survey()
         session = self.session(survey)
@@ -591,41 +537,24 @@ class PageTests(_Agent):
         answer = self.session(survey).dispatch(name, args)
         self.assertTrue(answer.startswith("done:"), answer)
 
-    def test_a_skipped_questionnaire(self):
-        survey = self.survey()
-        self.change(survey, "set_questionnaire", slug="lfs-refusal-sheet",
-                    include=False)
-        lines = self.page(survey)
-        self.assertIn("2  encode 2 questionnaires     billable, 17 pages, 5 "
-                      "model calls, about 66,000 tokens", lines)
-        self.assertIn("       The run skips LFS-Refusal-Sheet.pdf. You "
-                      "chose it.", lines)
-        self.assertIn("The run has 197 tasks. The percentage counts the "
-                      "finished tasks.", lines)
-
-    def test_every_questionnaire_skipped(self):
-        survey = self.survey()
-        for name in fx.PDF_PAGES:
-            self.change(survey, "set_questionnaire", slug=name,
-                        include=False)
-        lines = self.page(survey)
-        self.assertIn("2  encode the questionnaires   you skipped each "
-                      "questionnaire", lines)
-        self.assertNotIn(plan_page.TOKEN_SENTENCE, lines)
-        self.assertIn(plan_page.ANSWER_LEAVES, lines)
+    # CHANGED (2026-09-26, no encode): test_a_skipped_questionnaire and
+    # test_every_questionnaire_skipped are gone with the questionnaire
+    # choice. test_a_file_of_milestone_1_still_loads checks an old skip.
 
     def test_a_skipped_section(self):
+        # CHANGED (2026-09-26, no encode): the rows were 3 and 4, and the
+        # run had 188 tasks. The encode row and its 7 tasks are gone.
         survey = self.survey()
         self.change(survey, "set_section", code="MIG", include=False)
         lines = self.page(survey)
-        self.assertIn("3  find the sources            billable, 6 sections, "
+        self.assertIn("2  find the sources            billable, 6 sections, "
                       "one model session each", lines)
-        self.assertIn("4  code 6 sections             billable, 167 "
+        self.assertIn("3  code 6 sections             billable, 167 "
                       "variables, one model session each", lines)
         self.assertIn("       training 6, labor 105", lines)
         self.assertIn("       The run skips the section migration. You "
                       "chose it.", lines)
-        self.assertIn("The run has 188 tasks. The percentage counts the "
+        self.assertIn("The run has 181 tasks. The percentage counts the "
                       "finished tasks.", lines)
 
     def test_every_section_skipped(self):
@@ -633,9 +562,11 @@ class PageTests(_Agent):
         for code in fx.SECTION_SIZES:
             self.change(survey, "set_section", code=code, include=False)
         lines = self.page(survey)
-        self.assertIn("3  find the sources            you skipped each "
+        # CHANGED (2026-09-26, no encode): the rows were 3 and 4. The
+        # encode row is gone.
+        self.assertIn("2  find the sources            you skipped each "
                       "section", lines)
-        self.assertIn("4  code the sections           you skipped each "
+        self.assertIn("3  code the sections           you skipped each "
                       "section", lines)
         # No billable work is left, but the agent line stays.
         leaves = lines.index("-- what leaves this machine " + "-" * 40)
@@ -648,9 +579,11 @@ class PageTests(_Agent):
         self.assertIn(plan_page.FETCH_OFF, lines)
         self.assertFalse(any("benchmark fetch sends" in line
                              for line in lines))
-        self.assertIn("1 data preparation, 7 questionnaire calls, 7 source "
-                      "searches, 176 variables", lines)
-        self.assertIn("The run has 198 tasks. The percentage counts the "
+        # CHANGED (2026-09-26, no encode): the count had 7
+        # questionnaire calls and 198 tasks. The encoding is gone.
+        self.assertIn("1 data preparation, 7 source searches, 176 "
+                      "variables, 7 Stata checks", lines)
+        self.assertIn("The run has 191 tasks. The percentage counts the "
                       "finished tasks.", lines)
 
     def section(self, lines):
@@ -691,7 +624,11 @@ class PageTests(_Agent):
     def test_a_plan_file_with_the_default_choices_keeps_the_golden_page(
             self):
         """A change and its undo leave plan.json with the default
-        choices: the page is the golden page of c104cea again."""
+        choices: the screen is the golden screen again."""
+        # CHANGED (2026-09-26, no encode): the golden files were the
+        # c104cea pages, and the test took the owner's additions out
+        # first. The golden files are the whole expected screens now,
+        # so the test compares every line.
         import test_plan_page  # noqa: PLC0415
 
         for state in ("prepped", "partial"):
@@ -705,17 +642,9 @@ class PageTests(_Agent):
                     session.dispatch("set_benchmarks", {"fetch": include})
                 self.assertEqual(4, len(self.plan(survey)["history"]))
                 for form in ("plain", "styled"):
-                    golden = (test_plan_page.GOLDEN / f"{state}_{form}.txt") \
-                        .read_text(encoding="utf-8").split("\n")[:-1]
-                    _, text = test_plan_page.run_page(survey, self.schema,
-                                                      form)
-                    lines = [line for line in test_plan_page
-                             .without_assembled(text.split("\n"))
-                             if test_plan_page.visible(line)
-                             not in test_plan_page.ADDED]
-                    page, _ = test_plan_page.split_at_prompt(lines)
-                    old_page, _ = test_plan_page.split_at_prompt(golden)
-                    self.assertEqual(old_page, page, f"{state} {form}")
+                    test_plan_page.golden_screen(self.root, survey,
+                                                 self.schema, state, form,
+                                                 self)
 
 
 # ---------------------------------------------------------------------------
@@ -741,23 +670,22 @@ class SessionTests(_Agent):
         self.assertIsNone(self.plan(survey))
 
     def test_a_change_prints_one_green_line_per_saved_change(self):
+        # CHANGED (2026-09-26, no encode): the first change skipped a
+        # questionnaire. That tool is gone, so it skips a section.
         survey = self.survey()
         lines, gateway, _ = self.turns(survey, [
-            ("calls", [("set_questionnaire", {"slug": "lfs-refusal-sheet",
-                                              "include": False}),
+            ("calls", [("set_section", {"code": "MIG", "include": False}),
                        ("set_benchmarks", {"fetch": False})]),
             ("text", "I made two changes.")],
-            "skip the refusal sheet and the fetch")
+            "skip MIG and the fetch")
         self.assertEqual([
             "I made two changes.",
             "this reply: 2,000 input tokens, 100 output tokens",
-            "ok    the run skips the questionnaire lfs-refusal-sheet "
-            "(you asked)",
+            "ok    the run skips the section MIG (migration) (you asked)",
             "ok    the benchmark fetch is off (you asked)"],
             self.block(lines))
         held = self.plan(survey)
-        self.assertEqual(["lfs-refusal-sheet"],
-                         held["choices"]["skipped_questionnaires"])
+        self.assertEqual(["MIG"], held["choices"]["skipped_sections"])
         self.assertFalse(held["choices"]["benchmark_fetch"])
         self.assertEqual(2, len(held["history"]))
 
@@ -800,7 +728,7 @@ class SessionTests(_Agent):
             ("text", "It has 7 sections."),
             ("calls", [("set_section", {"code": "MIG", "include": False})]),
             ("text", "The run skips MIG."),
-            ("text", "It has 188 tasks now.")],
+            ("text", "It has 181 tasks now.")],
             "how many tasks?", "how many sections?", "skip MIG",
             "how many tasks now?")
         texts = gateway.user_texts()
@@ -813,7 +741,9 @@ class SessionTests(_Agent):
         # The change made the facts new, so the next turn sends them.
         self.assertTrue(texts[3].startswith("The page facts changed."))
         facts = json.loads(texts[3].split("\n")[1])
-        self.assertEqual(188, facts["tasks"]["total"])
+        # CHANGED (2026-09-26, no encode): the total was 188. The 7
+        # questionnaire calls are no task now.
+        self.assertEqual(181, facts["tasks"]["total"])
         self.assertEqual(["MIG"], facts["choices"]["skipped_sections"])
         # One chain: every request after the first names the reply
         # before it.
@@ -828,12 +758,12 @@ class SessionTests(_Agent):
         _, gateway, _ = self.turns(survey, [("text", "ok")], "hello")
         facts = json.loads(gateway.user_texts()[0].split("\n")[1])
         self.assertEqual("GEO_2024_LFS", facts["survey"])
-        self.assertEqual(
-            [("lfs-main-questionnaire", "not started", "included"),
-             ("lfs-household-roster", "part done, 5 pages left",
-              "included")],
-            [(q["slug"], q["encode"], q["run"])
-             for q in facts["questionnaires"]])
+        # CHANGED (2026-09-26, no encode): the facts listed the
+        # questionnaires with their encode state. The facts mirror the
+        # page, and the page shows no questionnaire now.
+        self.assertEqual(["survey", "prep", "sections", "benchmarks",
+                          "dataset", "tasks", "choices"], list(facts))
+        self.assertNotIn("questionnaire", json.dumps(facts).casefold())
         self.assertEqual({"fetch": "on", "rates_saved": False,
                           "country": "XKX", "year": "2023"},
                          facts["benchmarks"])
@@ -844,10 +774,11 @@ class SessionTests(_Agent):
     def test_the_stuck_stop_after_3_refusals_in_one_reply(self):
         survey = self.survey()
         lines, gateway, _ = self.turns(survey, [
+            # CHANGED (2026-09-26, no encode): the third refused call
+            # was set_questionnaire. That tool is gone.
             ("calls", [("set_section", {"code": "XA", "include": False}),
                        ("set_section", {"code": "XB", "include": False}),
-                       ("set_questionnaire", {"slug": "nope",
-                                              "include": False}),
+                       ("set_section", {"code": "XC", "include": False}),
                        ("set_benchmarks", {"fetch": False})]),
             ("text", "never sent")], "skip things")
         self.assertEqual(1, len(gateway.requests))
@@ -1264,8 +1195,9 @@ class CommandTests(_Agent):
             held.append(shown + answer)
             return answer
 
-        with agent_fakes.connected(gateway) as client:
-            code = harmonize.run(survey, gld_schema=self.schema, ask=ask,
+        with agent_fakes.connected(gateway) as client, fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask, len(answers) + 1),
                                  say=held.append)
         return code, held, client
 
@@ -1361,9 +1293,9 @@ class CommandTests(_Agent):
             held.append(shown + answer)
             return answer
 
-        with agent_fakes.connected(gateway):
-            code = harmonize.run(survey, gld_schema=self.schema, ask=ask,
-                                 say=held.append)
+        with agent_fakes.connected(gateway), fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask, 2), say=held.append)
         sentence = (f"FAIL  The plan file {path} is damaged; fix it or "
                     "remove it, then run the command again.")
         self.assertEqual(1, code)
@@ -1404,11 +1336,12 @@ class ValueFreeTests(_Agent):
                 / "assembled.dta")
         write_dta(prep, sentinel=True)
         before = _snapshot(self.root)
+        # CHANGED (2026-09-26, no encode): the first reply also skipped a
+        # questionnaire. That tool is gone, so it skips a section.
         gateway = agent_fakes.Gateway([
             ("calls", [("set_dataset", {"path": relative}),
                        ("list_section_variables", {"code": "LAB"}),
-                       ("set_questionnaire", {"slug": "lfs-refusal-sheet",
-                                              "include": False})]),
+                       ("set_section", {"code": "MIG", "include": False})]),
             ("text", f"Done. {MODEL_WORDS}"),
             ("calls", [("set_dataset", {"path": "LFS_Work_2024.dta"}),
                        ("reset_dataset", {}),
@@ -1426,9 +1359,9 @@ class ValueFreeTests(_Agent):
             stream.write(shown + answer + "\n")
             return answer
 
-        with agent_fakes.connected(gateway):
-            code = harmonize.run(survey, gld_schema=self.schema, ask=ask,
-                                 stream=stream)
+        with agent_fakes.connected(gateway), fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask, 4), stream=stream)
         self.assertEqual(0, code)
         self.assertEqual([], gateway.rejections)
         after = _snapshot(self.root)

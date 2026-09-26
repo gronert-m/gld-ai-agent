@@ -1,13 +1,17 @@
 """Tests for the plan page of milestone 1 (plan_page.py).
 
-The golden files in golden/ are the pages of c104cea for the fixture
-surveys of plan_fixtures.py (make_golden.py wrote them). The page of
-milestone 1 must match them line for line, in the plain form and in the
-styled form. The owner changed four parts on 2026-09-26, and the
-comparison takes them out first: the assembled dataset section, the
-two lines about the plan agent in "what needs you", the line about the
-typed answer in "what leaves this machine", and the prompt. Other tests
-check each of the four.
+The golden files in golden/ are the expected screens for the fixture
+surveys of plan_fixtures.py, in the plain form and in the styled form.
+Each screen is one run that answers yes: the page, the prompt and the
+yes. The page must match its file line for line. The temporary folder
+of the test shows as <root> in the files.
+
+CHANGED (2026-09-26, no encode): the golden files were the pages of
+c104cea (make_golden.py wrote them from the c104cea code). The test
+took the owner's additions out of the page before it compared them.
+The owner stopped the questionnaire encoding, so the page is no longer
+the c104cea page. The new files hold the whole expected screen, the
+additions too. The check is stronger: it compares every line.
 
 The whole module runs under a refusing socket, and it checks that no
 model module was imported. Every survey, file name and number in here
@@ -34,6 +38,8 @@ import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
 
 GOLDEN = HERE / "golden"
+# The temporary folder of a test, as the golden files show it.
+ROOT_MARK = "<root>"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 YELLOW_BILLABLE = "\x1b[33mbillable\x1b[0m"
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
@@ -75,7 +81,8 @@ def run_page(survey: Path, schema: Path, form: str,
     stream got, with each prompt and each typed answer. No answer is
     the end of input."""
     stream = fx.Capture(tty=form == "styled")
-    with mock.patch.dict(os.environ, _theme_env(), clear=True):
+    with mock.patch.dict(os.environ, _theme_env(), clear=True), \
+            fx.no_process():
         code = harmonize.run(survey, gld_schema=schema,
                              ask=fx.answering(stream, *answers),
                              stream=stream, plain=form == "plain",
@@ -83,33 +90,23 @@ def run_page(survey: Path, schema: Path, form: str,
     return code, stream.getvalue()
 
 
-def visible(line: str) -> str:
-    """The words of one line: no color, no clock time, no indent."""
-    text = ANSI.sub("", line)
-    if text.startswith(fx.CLOCK + " "):
-        text = text[len(fx.CLOCK) + 1:]
-    return text.strip()
+def rooted(text: str, root: Path) -> str:
+    """The screen with the temporary folder replaced by ROOT_MARK."""
+    for form in (str(Path(root).resolve()), str(root)):
+        text = text.replace(form, ROOT_MARK)
+    return text
 
 
-def without_assembled(lines: list[str]) -> list[str]:
-    """The lines with the assembled dataset section taken out: the
-    blank line and the rule before it, up to the next blank line."""
-    for index, text in enumerate(lines):
-        if plan_page.ASSEMBLED_RULE in ANSI.sub("", text):
-            end = index + 1
-            while end < len(lines) and lines[end] != "":
-                end += 1
-            return lines[:index - 1] + lines[end:]
-    raise AssertionError("the page has no assembled dataset section")
-
-
-def split_at_prompt(lines: list[str]) -> tuple[list[str], list[str]]:
-    """The page before the blank line of the prompt, and the rest from
-    the prompt line. A page with no prompt is all page."""
-    for index, text in enumerate(lines):
-        if "Type yes to " in text:
-            return lines[:index - 1], lines[index:]
-    return list(lines), []
+def golden_screen(root: Path, survey: Path, schema: Path, state: str,
+                  form: str, case: unittest.TestCase) -> None:
+    """Check the screen of one run that answers yes against its golden
+    file."""
+    golden = (GOLDEN / f"{state}_{form}.txt").read_text(encoding="utf-8")
+    code, text = run_page(survey, schema, form, "yes")
+    case.assertEqual(0, code)
+    case.assertEqual(golden, rooted(text, root),
+                     f"{state} {form}: the screen differs from the golden "
+                     "file")
 
 
 class _Survey(unittest.TestCase):
@@ -126,47 +123,30 @@ class _Survey(unittest.TestCase):
 
     def plain_lines(self, survey: Path) -> list[str]:
         """The plain lines of one run, with the prompt line and the
-        typed answer "yes"."""
+        typed answer "yes". The yes must end the command."""
         held: list[str] = []
 
         def ask(shown: str) -> str:
             held.append(shown + "yes")
             return "yes"
 
-        code = harmonize.run(survey, gld_schema=self.schema, ask=ask,
-                             say=held.append)
+        with fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask, 1), say=held.append)
         self.assertEqual(0, code)
         return held
 
 
 # ---------------------------------------------------------------------------
-# the page of c104cea, line for line
+# the expected screen, line for line
 # ---------------------------------------------------------------------------
 
 
 class GoldenPageTests(_Survey):
 
     def check(self, state: str, form: str) -> None:
-        golden = (GOLDEN / f"{state}_{form}.txt").read_text(
-            encoding="utf-8").split("\n")[:-1]
-        code, text = run_page(self.survey(state), self.schema, form)
-        self.assertEqual(0, code)
-        lines = [line for line in without_assembled(text.split("\n"))
-                 if visible(line) not in ADDED]
-        page, rest = split_at_prompt(lines)
-        old_page, old_rest = split_at_prompt(golden)
-        self.assertEqual(old_page, page,
-                         f"{state} {form}: the page differs from c104cea")
-        # The owner's prompt replaces the prompts of c104cea. c104cea
-        # asked no question when no questionnaire exists and part 1 is
-        # done; the owner's prompt shows in every state.
-        self.assertEqual(PROMPT, visible(rest[0]) + " ")
-        self.assertEqual(["Nothing ran.", ""],
-                         [visible(line) for line in rest[1:]])
-        if state == "none_prepped":
-            self.assertEqual([], old_rest)
-        else:
-            self.assertTrue(visible(old_rest[0]).startswith("Type yes to "))
+        golden_screen(self.root, self.survey(state), self.schema, state,
+                      form, self)
 
     def test_every_state_in_the_plain_form(self):
         for state in fx.STATES:
@@ -181,12 +161,17 @@ class GoldenPageTests(_Survey):
                 self.check(state, "styled")
 
     def test_the_golden_prepped_page_is_the_geo_capture(self):
-        """The prepped fixture has the numbers of the GEO capture
-        (dec/screen.txt): 23 pages, 7 model calls, 199 tasks."""
+        """The prepped fixture has the sections and the country of the
+        GEO capture (dec/screen.txt)."""
+        # CHANGED (2026-09-26, no encode): the test asserted the encode
+        # row (23 pages, 7 model calls) and 199 tasks. The owner stopped
+        # the encoding, so the row and its 7 tasks are gone.
         text = (GOLDEN / "prepped_plain.txt").read_text(encoding="utf-8")
-        self.assertIn("2  encode 3 questionnaires     billable, 23 pages, "
-                      "7 model calls, about 90,000 tokens", text)
-        self.assertIn("The run has 199 tasks.", text)
+        self.assertIn("2  find the sources            billable, 7 sections, "
+                      "one model session each", text)
+        self.assertIn("3  code 7 sections             billable, 176 "
+                      "variables, one model session each", text)
+        self.assertIn("The run has 192 tasks.", text)
         self.assertIn("country code GEO and the year 2024", text)
 
 
@@ -238,8 +223,10 @@ class AdditionTests(_Survey):
 class FactTests(_Survey):
 
     def test_the_styled_page_keeps_the_yellow_billable_marks(self):
+        # CHANGED (2026-09-26, no encode): the count was 3. The encode
+        # row had the third mark, and the owner removed the row.
         _, text = run_page(self.survey("prepped"), self.schema, "styled")
-        self.assertEqual(3, text.count(YELLOW_BILLABLE))
+        self.assertEqual(2, text.count(YELLOW_BILLABLE))
         self.assertIn("\x1b[32m✓ done\x1b[0m", text)
         self.assertIn("\x1b[36m╔", text)
 
@@ -250,14 +237,26 @@ class FactTests(_Survey):
         self.assertIn(f"{fx.CLOCK} GLD HARMONIZATION - GEO_2024_LFS - plan",
                       text)
 
-    def test_an_encoded_questionnaire_shows_as_done(self):
-        """The state of THA: each questionnaire is encoded, so row 2 is
-        done and has no billable mark."""
-        lines = self.plain_lines(self.survey("encoded"))
-        row = [line for line in lines if line.startswith("2  ")]
-        self.assertEqual(["2  encode the questionnaires   done"], row)
-        self.assertNotIn(plan_page.TOKEN_SENTENCE, lines)
-        self.assertIn("You review each section.", lines)
+    def test_no_state_shows_the_encoding(self):
+        """The owner stopped the questionnaire encoding (2026-09-26).
+        No state shows the encode row or a line that only the encoding
+        had, and the rows are 1 to 3."""
+        # CHANGED (2026-09-26, no encode): this test replaces
+        # test_an_encoded_questionnaire_shows_as_done. That test checked
+        # the encode row, which the owner removed.
+        gone = ("encode", "questionnaire call", "doc-review",
+                "The token numbers", "You answer yes or no")
+        for state in fx.STATES:
+            with self.subTest(state=state):
+                self.setUp()
+                lines = self.plain_lines(self.survey(state))
+                for words in gone:
+                    self.assertFalse(any(words in line for line in lines),
+                                     words)
+                self.assertIn("You review each section.", lines)
+                self.assertEqual(["1", "2", "3"],
+                                 [line[0] for line in lines
+                                  if re.match(r"\d  \S", line)])
 
     def test_the_saved_benchmark_rates_remove_the_fetch_lines(self):
         lines = self.plain_lines(self.survey("encoded"))
@@ -272,12 +271,13 @@ class FactTests(_Survey):
                           "ZZZ"], plan_page.section_codes(self.schema))
 
     def test_the_task_count_reads_the_schema_pages(self):
+        # CHANGED (2026-09-26, no encode): the count had 7 questionnaire
+        # calls and 199 tasks. The run encodes no questionnaire now.
         tasks = plan_page.PlanTasks(self.survey("prepped"), self.schema)
-        self.assertEqual({"data preparation": 1, "questionnaire call": 7,
-                          "benchmark fetch": 1, "source search": 7,
-                          "variable": 176, "Stata check": 7},
-                         tasks.breakdown())
-        self.assertEqual(199, tasks.total())
+        self.assertEqual({"data preparation": 1, "benchmark fetch": 1,
+                          "source search": 7, "variable": 176,
+                          "Stata check": 7}, tasks.breakdown())
+        self.assertEqual(192, tasks.total())
         self.assertEqual(1, tasks.done())
 
     def test_the_page_imports_no_model_module(self):

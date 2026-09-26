@@ -12,10 +12,17 @@ refuses every socket and every import of a model module, on a pipe and
 on a pseudo-terminal. A hash of the survey folder before and after
 proves that the command writes nothing there. Every survey, file name
 and number in here is invented.
+
+Two guards keep a wrong yes from a silent pass or a hang. A run that
+starts a process fails: plan_fixtures.no_process in this process, and
+an audit hook in the sitecustomize of the real command. Each scripted
+prompt has a limit, so a yes that does not end the command fails at
+once. The pseudo-terminal runs fail at a prompt after the last key.
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import select
@@ -36,6 +43,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import harmonize  # noqa: E402
 import plan_agent  # noqa: E402
+import plan_choices  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
 
@@ -51,7 +59,8 @@ REFUSED_MODULES = plan_agent.CANNOT_LOAD.format(name="ImportError")
 
 _HELD_SOCKET = None
 
-# The sitecustomize of the subprocess tests: no socket, no model module.
+# The sitecustomize of the subprocess tests: no socket, no model module
+# and no process start.
 _GUARD = textwrap.dedent('''
     import socket
     import sys
@@ -71,6 +80,16 @@ _GUARD = textwrap.dedent('''
             return None
 
     sys.meta_path.insert(0, _NoModel())
+
+    _STARTS = {"subprocess.Popen", "os.system", "os.exec",
+               "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
+               "os.startfile"}
+
+    def _no_process(event, args):
+        if event in _STARTS:
+            raise RuntimeError("the test refused a process start: " + event)
+
+    sys.addaudithook(_no_process)
 ''')
 
 
@@ -148,8 +167,11 @@ class _Survey(unittest.TestCase):
             held.append(shown + answer)
             return answer
 
-        code = harmonize.run(survey, gld_schema=self.schema,
-                             ask=ask or default_ask, say=held.append)
+        with fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 ask=fx.limited(ask or default_ask,
+                                                len(answers) + 1),
+                                 say=held.append)
         return code, held
 
     def subprocess(self, survey: Path | str, stdin: str,
@@ -234,28 +256,31 @@ class AnswerTests(_Survey):
                          seen)
 
     def test_the_page_reads_the_disk_again_after_the_agent(self):
-        """The agent can change the plan: here it stands for a change on
-        disk (the questionnaires get encoded), and the second page shows
-        row 2 as done."""
+        """The agent can change the plan. Here it stands for a change on
+        disk, a skipped section in plan.json. The second page shows row
+        3 with one section less."""
+        # CHANGED (2026-09-26, no encode): the stand-in encoded the
+        # questionnaires, and the test checked the encode row. The owner
+        # removed that row, so the stand-in skips a section.
         survey = fx.build_survey(self.root, "prepped")
-        questionnaires = survey / fx.MASTER / "Doc" / "Questionnaires"
         held = plan_agent.respond
 
-        def encode_all(folder, text, screen):
-            for name, pages in fx.PDF_PAGES.items():
-                fx.plant_index(folder, questionnaires / name, pages)
-            screen.dim("The agent encoded the questionnaires.")
+        def skip_mig(folder, text, screen):
+            plan_choices.save(folder, plan_choices.Choices(
+                skipped_sections=("MIG",)), what="section", item="MIG",
+                old="included", new="skipped")
+            screen.dim("The agent skipped MIG.")
 
-        plan_agent.respond = encode_all
+        plan_agent.respond = skip_mig
         try:
-            code, lines = self.lines(survey, "encode them", "yes")
+            code, lines = self.lines(survey, "skip MIG", "yes")
         finally:
             plan_agent.respond = held
         self.assertEqual(0, code)
-        rows = [line for line in lines if line.startswith("2  ")]
+        rows = [line for line in lines if line.startswith("3  ")]
         self.assertEqual(2, len(rows))
-        self.assertTrue(rows[0].startswith("2  encode 3 questionnaires"))
-        self.assertEqual("2  encode the questionnaires   done", rows[1])
+        self.assertTrue(rows[0].startswith("3  code 7 sections"))
+        self.assertTrue(rows[1].startswith("3  code 6 sections"))
 
     def test_no_line_names_the_status_command(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -348,7 +373,11 @@ class CommandTests(_Survey):
         done = self.subprocess(survey, "yes\n")
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertEqual("", done.stderr)
-        self.assertTrue(done.stdout.endswith(PROMPT), done.stdout[-200:])
+        # CHANGED (2026-09-26, no encode): the output ended with the
+        # prompt. On a pipe the prompt line now ends after the answer
+        # (later-list item 4), so the shell prompt starts on a new line.
+        self.assertTrue(done.stdout.endswith(PROMPT + "\n"),
+                        done.stdout[-200:])
         self.assertEqual(before, folder_hash(survey))
 
     def test_the_pipe_gets_the_plain_form(self):
@@ -383,6 +412,9 @@ class CommandTests(_Survey):
         self.assertNotIn("Traceback", done.stdout + done.stderr)
         self.assertEqual(2, done.stdout.count(BOX))
         self.assertTrue(done.stdout.rstrip().endswith("Nothing ran."))
+        # The prompt line ends after the answer, and a blank line comes
+        # before the agent rule, as on a terminal.
+        self.assertIn(PROMPT + "\n\n" + AGENT_RULE + "\n", done.stdout)
 
     def test_a_missing_folder_exits_1(self):
         done = self.subprocess(self.root / "NOPE_2024_LFS", "")
@@ -390,6 +422,16 @@ class CommandTests(_Survey):
         self.assertIn("does not exist.", done.stdout)
         self.assertIn("Check the path and the quotes. Nothing ran.",
                       done.stdout)
+
+    def test_the_guard_refuses_a_process_start(self):
+        """The guard of the real command has teeth: a process start
+        fails."""
+        done = subprocess.run(
+            [sys.executable, "-c", "import os; os.system('exit 0')"],
+            capture_output=True, text=True, env=self.env(), timeout=60)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn("the test refused a process start: os.system",
+                      done.stderr)
 
     def test_the_status_flag_does_not_exist(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -434,6 +476,14 @@ class TerminalTests(_Survey):
                     os.killpg(child.pid, signal.SIGINT)
                 elif sent < len(keys):
                     os.write(leader, keys[sent])
+                else:
+                    # A prompt after the last key: the last answer did
+                    # not end the command. Fail now, with no wait.
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=30)
+                    os.close(leader)
+                    raise AssertionError("the command asked again after "
+                                         "the last scripted key")
                 sent += 1
             if child.poll() is not None and not ready:
                 break
@@ -471,6 +521,16 @@ class TerminalTests(_Survey):
         self.assertNotIn("Traceback", text)
         self.assertTrue(ANSI.sub("", text).rstrip().endswith("Nothing ran."))
 
+    def test_a_prompt_after_the_last_key_fails_at_once(self):
+        """The limit of the scripted keys has teeth: text that is not yes
+        makes the command ask again, and the run fails at once."""
+        survey = fx.build_survey(self.root, "prepped")
+        started = time.monotonic()
+        with self.assertRaises(AssertionError) as held:
+            self.terminal(survey, [b"no\r"])
+        self.assertIn("asked again", str(held.exception))
+        self.assertLess(time.monotonic() - started, 60)
+
     def test_plain_on_the_terminal_with_the_flag_and_with_gld_plain(self):
         survey = fx.build_survey(self.root, "prepped")
         for extra, env in (((), {"GLD_PLAIN": "1"}), (("--plain",), {})):
@@ -483,8 +543,108 @@ class TerminalTests(_Survey):
 
 
 # ---------------------------------------------------------------------------
+# the input is not a terminal
+# ---------------------------------------------------------------------------
+
+
+class PipeTests(_Survey):
+    """Later-list item 4: on a pipe nothing echoes the answer and its
+    line end. The prompt line then ends after the answer."""
+
+    def run_piped(self, typed: str) -> tuple[int, str]:
+        survey = fx.build_survey(self.root, "prepped")
+        stdout = fx.Capture(tty=False)
+        with mock.patch.object(sys, "stdin", io.StringIO(typed)), \
+                mock.patch.object(sys, "stdout", stdout), fx.no_process():
+            code = harmonize.run(survey, gld_schema=self.schema,
+                                 plain=True, clock=lambda: fx.CLOCK)
+        return code, stdout.getvalue()
+
+    def test_the_prompt_line_ends_after_an_answer(self):
+        code, text = self.run_piped("what is this?\nyes\n")
+        self.assertEqual(0, code)
+        self.assertIn(PROMPT + "\n\n" + AGENT_RULE + "\n", text)
+        self.assertTrue(text.endswith(PROMPT + "\n"), text[-200:])
+        self.assertEqual(2, text.count(PROMPT + "\n"))
+
+    def test_the_no_team_line_stays_within_99_columns(self):
+        code, text = self.run_piped("what is this?\nyes\n")
+        self.assertEqual(0, code)
+        line = f"{fx.CLOCK} flag  {plan_agent.NO_TEAM}"
+        self.assertIn(line, text.split("\n"))
+        self.assertLessEqual(len(line), 99)
+
+    def test_the_end_of_input_still_ends_the_line_once(self):
+        code, text = self.run_piped("")
+        self.assertEqual(0, code)
+        self.assertTrue(text.endswith(f"{PROMPT}\n{fx.CLOCK} Nothing ran.\n"),
+                        text[-200:])
+
+
+# ---------------------------------------------------------------------------
+# the guards of the scripted answers
+# ---------------------------------------------------------------------------
+
+
+class GuardTests(_Survey):
+    """The guards of later-list item 2 fail a wrong yes, and they let a
+    right yes pass (every yes test above)."""
+
+    def test_a_yes_that_starts_a_process_fails(self):
+        survey = fx.build_survey(self.root, "prepped")
+
+        def starts(screen, page):
+            try:
+                os.system("exit 0")
+            except Exception:  # noqa: BLE001 - the guard still sees it
+                pass
+            return 0
+
+        with mock.patch.object(harmonize, "on_yes", starts):
+            with self.assertRaises(AssertionError) as held:
+                self.lines(survey, "yes")
+        self.assertIn("os.system", str(held.exception))
+
+    def test_a_yes_that_does_not_end_the_command_fails(self):
+        survey = fx.build_survey(self.root, "prepped")
+        answers: list[str] = []
+
+        def always_yes(shown: str) -> str:
+            answers.append(shown)
+            return "yes"
+
+        def asks_again(screen, page):
+            return harmonize.ask_until_answer(screen, page.prompt())
+
+        with mock.patch.object(harmonize, "on_yes", asks_again):
+            with self.assertRaises(AssertionError) as held:
+                harmonize.run(survey, gld_schema=self.schema,
+                              ask=fx.limited(always_yes, 1),
+                              say=lambda line: None)
+        self.assertIn("asked 2 times", str(held.exception))
+        self.assertEqual(1, len(answers))
+
+
+# ---------------------------------------------------------------------------
 # the launchers
 # ---------------------------------------------------------------------------
+
+
+def errorlevel_in_block(text: str) -> list[str]:
+    """The lines of a batch file that read %ERRORLEVEL% inside a
+    parenthesized block. cmd.exe expands them when it reads the block,
+    before the commands of the block run."""
+    held: list[str] = []
+    depth = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(")"):
+            depth -= 1
+        if depth > 0 and "%ERRORLEVEL%" in stripped.upper():
+            held.append(stripped)
+        if stripped.endswith("("):
+            depth += 1
+    return held
 
 
 class LauncherTests(unittest.TestCase):
@@ -507,6 +667,22 @@ class LauncherTests(unittest.TestCase):
                      'python "%DOOR%" %*'):
             self.assertIn(call, text)
         self.assertLess(text.index("py -3"), text.index("python3 \""))
+
+    def test_the_bat_launcher_returns_the_exit_code_of_the_run(self):
+        """Later-list item 1: each exit line reads %ERRORLEVEL% after
+        its Python run, outside any parenthesized block."""
+        text = (REPO / "bin" / "harmonization.bat").read_text(
+            encoding="ascii")
+        self.assertEqual([], errorlevel_in_block(text))
+        lines = [line.strip() for line in text.splitlines()]
+        for call in ('py -3 "%DOOR%" %*', 'python3 "%DOOR%" %*',
+                     'python "%DOOR%" %*'):
+            self.assertEqual("exit /b %ERRORLEVEL%",
+                             lines[lines.index(call) + 1], call)
+        # The check finds the fault of the launcher of c70cc32.
+        old = ('if %ERRORLEVEL%==0 (\r\n    py -3 "%DOOR%" %*\r\n'
+               '    exit /b %ERRORLEVEL%\r\n)\r\n')
+        self.assertEqual(["exit /b %ERRORLEVEL%"], errorlevel_in_block(old))
 
 
 if __name__ == "__main__":

@@ -17,6 +17,54 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-26: the plan page shows no questionnaire encoding
+
+What changed: the owner stopped the questionnaire encoding. The run will
+have 8 agents, and each agent gets the full questionnaire. The plan page
+is now the page of c104cea without the encode row. It keeps the
+assembled dataset section and the owner's question.
+
+1. The row "encode the questionnaires" is gone, so the rows after it
+   are now rows 2 and 3. The lines that existed only for the encoding
+   are gone too. These are the doc-review line under the row, the
+   questionnaire calls in the task count and the token sentence. The
+   line "You answer yes or no for each questionnaire" is gone as well.
+   The page adds no new line. For GEO the task count goes from 199 to
+   192 tasks.
+2. The plan agent has five tools now. The tool that skipped a
+   questionnaire is gone. The page facts that the model gets hold no
+   questionnaire list and no encode work. For GEO the page facts are
+   318 tokens. The first message with a short question is 340 tokens.
+3. The plan choices in `plan.json` hold no questionnaire skip now. A
+   file from milestone 1 that still holds one loads with no error. The
+   page and the agent ignore that skip. The next saved change leaves it
+   out of the file.
+4. `bin/harmonization.bat` now returns the exit code of the run.
+   Before, it returned 0 after an error. The reason: cmd.exe read the
+   exit code when it read the whole `if` block, before the run. The
+   launcher that the shortcut setup writes does not have this fault. A
+   test now checks the text of both launchers.
+5. When the answer comes from a pipe, the question line now ends after
+   the answer. So the next text starts on a new line. The line about a
+   missing WB_TEAM_NAME is shorter, so it fits in 99 columns in the
+   plain form.
+6. The tests now fail at once when a yes does not end the command, and
+   when a yes starts a process. Before, such a fault could make a test
+   hang.
+7. The encoder code in `Codes/questionnaire_index` stays in the
+   repository. The page does not run it.
+
+Why: the owner ruled on 2026-09-26 that the run encodes no
+questionnaire. The questionnaire will show in a later confirmation of
+the general payload, and not on this page. Items 4 to 6 fix known
+faults of milestone 1.
+
+What you will see differently: "what runs, in order" has three rows.
+The page shows no questionnaire encoding, no page count and no token
+estimate for questionnaires. The agent cannot skip a questionnaire. On
+Windows, a failed run through `harmonization.bat` now returns its
+error code.
+
 ## 2026-09-26: harmonization shows its plan page again (milestone 1) (hash: 0bac65f)
 
 What changed: the command `harmonization "folder"` exists again on the
@@ -92,7 +140,8 @@ runs after the answer.
      It never gets a data row, a data value or a value label.
    - No saved file holds your typed text, the model's text or a data
      value.
-   - For GEO the facts at the start of a session are 462 tokens.
+   - For GEO the page facts are 440 tokens. The first message with a
+     short question is 462 tokens.
 10. A .dta file with a label that ends in a cut UTF-8 character now
     shows its rows and columns. The code reads the header again with
     the latin1 encoding and keeps only the two counts. Two GEO files

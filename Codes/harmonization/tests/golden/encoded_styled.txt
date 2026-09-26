@@ -5,27 +5,37 @@
 
 [36m── what runs, in order ─────────────────────────────────────────────[0m
   [36m1[0m  prepare the data            [32m✓ done[0m
-  [36m2[0m  encode the questionnaires   [32m✓ done[0m
-  [36m3[0m  find the sources            [33mbillable[0m [2m· 7 sections · one model session each[0m
-  [36m4[0m  code 7 sections             [33mbillable[0m [2m· 176 variables · one model session each[0m
+  [36m2[0m  find the sources            [33mbillable[0m [2m· 7 sections · one model session each[0m
+  [36m3[0m  code 7 sections             [33mbillable[0m [2m· 176 variables · one model session each[0m
          survey 23 · geography 12 · demography 12 · education 9
          training 6 · labor 105 · migration 9
          [2mA variable that fails gets a second session.[0m
   [2mIn each section, the run codes each variable and checks the numbers in Stata.[0m
   [2mThen you review the cards.[0m
 
-  The run has 199 tasks. The percentage counts the finished tasks.
-  [2m1 data preparation · 7 questionnaire calls · 1 benchmark fetch · 7 source searches[0m
-  [2m176 variables · 7 Stata checks[0m
+  The run has 192 tasks. The percentage counts the finished tasks.
+  [2m1 data preparation · 1 benchmark fetch · 7 source searches · 176 variables[0m
+  [2m7 Stata checks[0m
 
 [36m── what leaves this machine ────────────────────────────────────────[0m
   Variable names, labels, counts, question text and questionnaire pages go
   to the model on the World Bank gateway. The model gets no data row.
   The saved files hold no data value.
+  Your typed answer and the facts on this page go to the model on the World Bank gateway.
 
 [36m── what needs you ──────────────────────────────────────────────────[0m
   You review each section.
   The run stops after each section. Press Enter to go on, or type q to stop.
+  Any answer other than yes goes to an agent on the World Bank gateway [33m(billable)[0m.
+  The agent answers and can change the plan. Ctrl-C stops.
   [2mA model session has no time limit. It ends when the model submits or the session fails.[0m
 
-[1mType yes to start GEO_2024_LFS: [0mno
+[36m── the assembled dataset ───────────────────────────────────────────[0m
+  The harmonization uses this assembled dataset:
+  [2m<root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta[0m
+  70,816 rows [2m·[0m 141 columns [2m·[0m one row per person
+  master    LFS_Persons_2024.dta
+  merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
+  [2mPrep assembled it on 2026-09-24.[0m
+
+[1mType yes to start GEO_2024_LFS, any other responses spawns an agent. [0myes

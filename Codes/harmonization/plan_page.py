@@ -1,6 +1,6 @@
 """The plan page of `harmonization "<folder>"` (harmonization-2, milestone 1).
 
-The owner set the first milestone on 2026-09-26: the command shows the
+The owner set the first milestone on 2026-09-26. The command shows the
 plan page that the harmonization branch showed at c104cea, and it asks
 for one typed yes. Nothing runs after the yes.
 
@@ -9,16 +9,21 @@ and the plain form of c104cea (pilot.py: plan, plan_fresh, plan_leaves
 and plan_needs). The facts come from the disk in the same way:
 
 * progress.Tasks (Codes/readiness) gives the data preparation, the
-  questionnaires with their encode state, the doc-review filed list and
-  the saved benchmark rates. An encoded questionnaire shows as done.
-* The GLD Schema folder gives the sections and their variables: one
-  section for each folder with a VAR page, and one variable for each
-  VAR page. The section order is the order of the review loop at
+  questionnaires found and the saved benchmark rates.
+* The GLD Schema folder gives the sections and their variables. Each
+  folder with a VAR page is one section, and each VAR page is one
+  variable. The section order is the order of the review loop at
   c104cea.
 
-The owner changed four parts on 2026-09-26, and c104cea did not have
+The owner changed five parts on 2026-09-26, and c104cea did not have
 them:
 
+* The row "encode the questionnaires" is gone, and the rows after it
+  moved up. The owner stopped the questionnaire encoding. The lines
+  that existed only for the encoding are gone too. These are the
+  doc-review line, the questionnaire calls of the task count and the
+  token sentence. The questionnaire answers of "what needs you" are
+  gone as well.
 * The section "the assembled dataset", directly above the prompt. It
   names the dataset of part 1 from the records of prep only, and it
   prints no data value.
@@ -29,27 +34,25 @@ them:
 * One line in "what leaves this machine": the typed answer and the
   facts on the page go to the model on the World Bank gateway.
 
-The facts that c104cea read from removed code stay out: the source
-lists of the section agent, the variable cards, the stale marks, the
-resume plan, the reopened cards and the check of the saved dataset.
-Each section therefore counts its source search, each variable and its
-Stata check as open tasks.
+Some facts of c104cea came from removed code, and they stay out. These
+are the source lists of the section agent, the variable cards and the
+stale marks. They are also the resume plan, the reopened cards and the
+check of the saved dataset. So each section counts its source search,
+each variable and its Stata check as open tasks.
 
 The plan choices (plan_choices.py, <Work>/harmonization/plan.json) come
 through the one reader, plan_choices.read. The plan agent writes them
 when the owner asks. The page shows each choice in its place:
 
-* A skipped questionnaire leaves the encode row and the task count,
-  and a dim line under row 2 names it.
-* A skipped section leaves rows 3 and 4 and the task count, and a dim
-  line under the section list names it.
+* A skipped section leaves rows 2 and 3 and the task count. A dim line
+  under the section list names it.
 * The benchmark fetch off leaves the task count, and "what leaves this
   machine" says that nothing goes to WDI and ILOSTAT.
 * A dataset that the owner chose replaces the dataset of prep in "the
-  assembled dataset". The page says that the owner chose it, and that
-  prep did not assemble it unless it is prep's own file.
+  assembled dataset". The page says that the owner chose it. It also
+  says that prep did not assemble it, unless it is prep's own file.
 
-Without plan.json the page is the page of c104cea, line for line.
+Without plan.json the page shows the full plan.
 
 No model call, no network call and no file write happens here.
 """
@@ -89,8 +92,6 @@ DEFAULT_SCHEMA = ROOT / GLD_SCHEMA
 # run part 1 only: " and the review-only prompt. Keep the wording.
 PROMPT = "Type yes to start {name}, any other responses spawns an agent. "
 
-TOKEN_SENTENCE = ("The token numbers are estimates. They show the size "
-                  "of the work.")
 SESSION_SENTENCE = ("A model session has no time limit. It ends when "
                     "the model submits or the session fails.")
 
@@ -101,11 +102,6 @@ AGENT_HEAD = ("Any answer other than yes goes to an agent on the World "
 AGENT_TAIL = "The agent answers and can change the plan. Ctrl-C stops."
 ANSWER_LEAVES = ("Your typed answer and the facts on this page go to the "
                  "model on the World Bank gateway.")
-
-# The encoder's token estimate (question_index.py). Both numbers are
-# scale numbers, and the plan says so.
-_PAGE_TOKENS = 3000
-_CALL_TOKENS = 3000
 
 # The schema section codes and the names a person reads.
 SECTION_NAMES = {"SUR": "survey", "GEO": "geography",
@@ -239,35 +235,24 @@ class Section:
 class PlanTasks:
     """The tasks of the plan, read from the disk once.
 
-    progress.Tasks gives the data preparation, the questionnaire calls
-    and the benchmark fetch. The GLD Schema folder gives one source
-    search for each section, one task for each variable and one Stata
-    check for each section, as at c104cea. The source lists and the
-    cards of c104cea came from removed code, so these tasks are open.
+    progress.Tasks gives the data preparation and the benchmark fetch.
+    The GLD Schema folder gives one source search and one Stata check
+    for each section, and one task for each variable, as at c104cea.
+    The source lists and the cards of c104cea came from removed code,
+    so these tasks are open. The run encodes no questionnaire, so the
+    questionnaire calls of progress.Tasks are no task here.
 
     The plan choices come from plan_choices.read (``choices``). A
-    skipped questionnaire, a skipped section and the benchmark fetch
-    off leave the tasks. A damaged plan.json raises
-    plan_choices.PlanFileError.
+    skipped section and the benchmark fetch off leave the tasks. A
+    damaged plan.json raises plan_choices.PlanFileError.
     """
 
     def __init__(self, survey: Path | str, gld_schema: Path | str) -> None:
         self.choices = plan_choices.read(survey)
         self.base = progress.Tasks(survey, skipped=())
-        # The choice names questionnaire keys (plan_choices.
-        # questionnaire_keys). progress.Tasks marks a skipped
-        # questionnaire on its record, and its counts leave it out.
-        skipped = set(self.choices.skipped_questionnaires)
-        found = self.base.questionnaires(with_skipped=True)
-        paths = [held.path for held in found]
-        self.keys = dict(zip(paths, plan_choices.questionnaire_keys(
-            survey, paths)))
-        for held in found:
-            held.skipped = self.keys[held.path] in skipped
         self.survey = self.base.survey
         self.work = self.base.work
         self.prep_done = self.base.prep_done
-        self.filed_by_doc_review = self.base.filed_by_doc_review
         self.benchmarks_fetched = self.base.benchmarks_fetched
         self.benchmark_fetch = self.choices.benchmark_fetch
         self.all_sections = [
@@ -278,18 +263,10 @@ class PlanTasks:
         self._sections = [section for section in self.all_sections
                           if section.code not in skipped_sections]
 
-    def questionnaires(self) -> list[progress.Questionnaire]:
-        """The questionnaires that the run encodes (not skipped)."""
-        return self.base.questionnaires()
-
-    def all_questionnaires(self) -> list[progress.Questionnaire]:
-        """Every questionnaire found, the skipped ones too."""
-        return self.base.questionnaires(with_skipped=True)
-
-    def questionnaire_key(self, questionnaire: progress.Questionnaire
-                          ) -> str:
-        """The key of one questionnaire in plan.json."""
-        return self.keys[questionnaire.path]
+    def questionnaires_found(self) -> bool:
+        """True when the survey holds a questionnaire. Rows 2 and 3 wait
+        for one, as at c104cea."""
+        return bool(self.base.questionnaires())
 
     def sections(self) -> list[Section]:
         """The sections that the run codes (not skipped)."""
@@ -301,8 +278,9 @@ class PlanTasks:
 
     def items(self) -> list[tuple[str, str, bool]]:
         """Every task as (kind, name, done), in run order."""
-        held = [item for item in self.base.items()
-                if self.benchmark_fetch or item[0] != "benchmark fetch"]
+        held = [("data preparation", "", self.prep_done)]
+        if self.benchmark_fetch:
+            held.append(("benchmark fetch", "", self.benchmarks_fetched))
         for section in self._sections:
             held.append(("source search", section.code, False))
         for section in self._sections:
@@ -329,10 +307,9 @@ class PlanTasks:
         return (100 * self.done()) // total if total else 0
 
     def billable_left(self) -> bool:
-        """A billable task waits: a questionnaire to encode, or a section
-        to search and code. Each section waits in this milestone."""
-        return (any(not q.encoded for q in self.questionnaires())
-                or bool(self._sections))
+        """A billable task waits: a section to search and code. Each
+        section waits in this milestone."""
+        return bool(self._sections)
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +333,9 @@ class Screen:
                  clock: Callable[[], str] | None = None) -> None:
         self._say = say
         self._ask = ask or input
+        # The built-in input leaves the prompt line open when the input
+        # is not a terminal. ``ask`` then ends the line.
+        self._reads_input = ask is None
         self.stream = stream if stream is not None else sys.stdout
         if say is not None or plain:
             self.styled = False
@@ -445,7 +425,11 @@ class Screen:
                   else theme.plain_box(title))
 
     def ask(self, prompt: str) -> str | None:
-        """One typed line. None at the end of input."""
+        """One typed line. None at the end of input.
+
+        When the input is not a terminal, nothing echoes the answer and
+        its line end. The prompt line then ends here, so the next text
+        starts on a new line."""
         shown = self.c("b", prompt) if self.styled else prompt
         self.asking = True
         try:
@@ -453,7 +437,18 @@ class Screen:
         except EOFError:
             answer = None
         self.asking = False
+        if answer is not None and self._reads_input \
+                and not _terminal(sys.stdin):
+            self.end_prompt_line()
         return answer
+
+
+def _terminal(stream: Any) -> bool:
+    """True when the stream is a terminal."""
+    try:
+        return bool(stream.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -543,14 +538,15 @@ def _left_out(plan: dict[str, Any]) -> list[tuple[str, str]]:
 def assembly_facts(survey: Path | str) -> dict[str, Any]:
     """The facts of the assembled dataset, from the records of prep only.
 
-    ``state`` is "assembled", "none" (no assembly plan), "not_assembled"
-    (the plan status is not "assembled") or "missing" (the plan says
-    assembled, but the dataset file is missing). The other keys: the
-    dataset ``path``, ``rows``, ``columns``, ``level``, the ``steps`` as
-    (word, dataset, detail), ``left_out`` as (dataset, status words) and
-    the ``day`` of the assembly. The counts come from the Stata result
-    that the plan records, and from the .dta header only when the plan
-    lacks them. No data value is read.
+    ``state`` is "assembled", "none", "not_assembled" or "missing".
+    "none" means no assembly plan. "not_assembled" means that the plan
+    status is not "assembled". "missing" means that the plan says
+    assembled, but the dataset file is missing. The other keys are the
+    dataset ``path``, ``rows``, ``columns`` and ``level``. They are also
+    the ``steps`` as (word, dataset, detail), ``left_out`` as (dataset,
+    status words) and the ``day`` of the assembly. The counts come from
+    the Stata result that the plan records, and from the .dta header
+    only when the plan lacks them. No data value is read.
     """
     import prep_paths  # noqa: PLC0415
 
@@ -716,12 +712,7 @@ class PlanPage:
         s = self.screen
         tasks = self.tasks
         sections = tasks.sections()
-        docs = tasks.questionnaires()
-        # The rows that wait for a questionnaire look at every
-        # questionnaire found. A skipped one still exists.
-        found = tasks.all_questionnaires()
-        skipped_docs = [q.name for q in found if q.skipped]
-        where = os.path.join("Doc", "Questionnaires")
+        found = tasks.questionnaires_found()
         s.rule("what runs, in order")
         done = s.c("g", s.marks["done"] + " done") if s.styled \
             else "done"
@@ -729,62 +720,29 @@ class PlanPage:
         self.row(1, "prepare the data", done if tasks.prep_done
                  else s.c("dim", "free, with billable steps that ask "
                                  "their own yes"))
-        pending = [q for q in docs if not q.encoded]
-        if not found:
-            self.row(2, "encode the questionnaires",
-                     s.c("y", s.marks["flag"] + " none found"))
-            s.dim("doc-review filed none, and " + where + " holds no PDF.",
-                  9)
-        elif not docs:
-            self.row(2, "encode the questionnaires",
-                     s.c("dim", "you skipped each questionnaire"))
-        elif not pending:
-            self.row(2, "encode the questionnaires", done)
-        else:
-            label = "encode " + progress.count(len(pending),
-                                               "questionnaire")
-            pages = [len(q.unread_pages) if q.partial else q.pages
-                     for q in pending]
-            if all(pages):
-                calls = sum(q.calls - q.calls_done for q in pending)
-                tokens = calls * _CALL_TOKENS + sum(pages) * _PAGE_TOKENS
-                text = self.detail(bill, [
-                    progress.count(sum(pages), "page"),
-                    progress.count(calls, "model call"),
-                    f"about {tokens:,} tokens"])
-            else:
-                text = bill
-            self.row(2, label, text)
-            if not tasks.filed_by_doc_review:
-                s.dim(f"doc-review filed none. The run uses the "
-                      f"{progress.count(len(docs), 'PDF')} under "
-                      f"{where}.", 9)
-        if skipped_docs:
-            self.chosen_lines(f"The run skips {_and(skipped_docs)}. You "
-                              "chose it.")
         waits = s.c("dim", "waits for a questionnaire")
         none_left = s.c("dim", "you skipped each section")
         # No source list is read in this milestone, so the source search
         # of each section waits.
         if not found:
-            self.row(3, "find the sources", waits)
+            self.row(2, "find the sources", waits)
         elif not sections:
-            self.row(3, "find the sources", none_left)
+            self.row(2, "find the sources", none_left)
         else:
-            self.row(3, "find the sources", self.detail(bill, [
+            self.row(2, "find the sources", self.detail(bill, [
                 progress.count(len(sections), "section"),
                 "one model session each"]))
         variables = sum(len(sp.targets) for sp in sections)
         label = ("code " + progress.count(len(sections), "section")
                  if sections else "code the sections")
         if not found:
-            self.row(4, label, waits)
+            self.row(3, label, waits)
         elif not sections:
-            self.row(4, label, none_left)
+            self.row(3, label, none_left)
         else:
-            # The row stays within 99 columns: "a second after a failure"
+            # The row stays within 99 columns. "A second after a failure"
             # prints on the dim line under the section names.
-            self.row(4, label, self.detail(bill, [
+            self.row(3, label, self.detail(bill, [
                 progress.count(variables, "variable"),
                 "one model session each"]))
         row: list[str] = []
@@ -811,8 +769,6 @@ class PlanPage:
                "The percentage counts the finished tasks.")
         words = {"data preparation": ("data preparation",
                                       "data preparations"),
-                 "questionnaire call": ("questionnaire call",
-                                        "questionnaire calls"),
                  "benchmark fetch": ("benchmark fetch",
                                      "benchmark fetches"),
                  "source search": ("source search", "source searches"),
@@ -868,21 +824,14 @@ class PlanPage:
 
     def needs(self) -> None:
         s = self.screen
-        unencoded = any(not q.encoded for q in self.tasks.questionnaires())
         s.rule("what needs you")
-        if unencoded:
-            s.line("You answer yes or no for each questionnaire, and you "
-                   "review each section.")
-        else:
-            s.line("You review each section.")
+        s.line("You review each section.")
         s.line("The run stops after each section. Press Enter to go on, "
                "or type q to stop.")
         s.line(AGENT_HEAD + " " + s.c("y", "(billable)") + ".")
         s.line(AGENT_TAIL)
         if self.tasks.billable_left():
             s.dim(SESSION_SENTENCE)
-        if unencoded:
-            s.dim(TOKEN_SENTENCE)
 
     # -- the assembled dataset (the owner's addition of 2026-09-26) -----
 

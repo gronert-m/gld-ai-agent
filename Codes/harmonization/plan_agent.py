@@ -22,17 +22,19 @@ The session (PlanSession):
   observer=...). The runner sends each reply's id as
   previous_response_id, so a later turn sends only its new items.
 * The first turn sends the page facts as compact JSON (``page_facts``),
-  then the typed text. A later turn sends the typed text alone. When
-  the facts changed since the model last saw them (a change, or a new
-  prep output on disk), the turn sends the new facts again. The facts
-  hold names, counts, states and paths relative to the survey folder.
-  They hold no data row, no data value and no value label.
-* Six tools (TOOLS), each with a plain object schema. Five change the
-  plan choices through plan_choices.save, and one lists the variables
-  of a section from the GLD Schema pages. The code checks every
-  argument and refuses an unknown slug, code or path with a plain
-  reason. No tool runs a billable step. No tool writes a file other
-  than plan.json.
+  then the typed text. A later turn sends the typed text alone. The
+  facts can change after the model saw them, for example after a change
+  or a new prep output on disk. Then the turn sends the new facts
+  again. The facts hold names, counts, states and paths relative to the
+  survey folder. They hold no data row, no data value and no value
+  label.
+* Five tools (TOOLS), each with a plain object schema. Four change the
+  plan choices through plan_choices.save. One lists the variables of a
+  section from the GLD Schema pages. The code checks every argument,
+  and it refuses an unknown code or path with a plain reason. No tool
+  runs a billable step. No tool writes a file other than plan.json.
+  The owner stopped the questionnaire encoding on 2026-09-26, so no
+  tool changes a questionnaire.
 
 The rules of the lessons of 2026-09-25:
 
@@ -47,7 +49,7 @@ The rules of the lessons of 2026-09-25:
 * The repeat guard: the same call a second time in one turn never
   runs again. "The same call" is the same tool on the same target (a
   code in small letters and the code in capitals are one target). The
-  guard keeps every call of the turn, also after a saved change, so a
+  guard keeps every call of the turn, also after a saved change. So a
   model that turns one choice on and off stops at the stuck stop. The
   answer quotes the earlier answer only when the plan did not change
   after it.
@@ -67,8 +69,8 @@ The rules of the lessons of 2026-09-25:
 * The token line shows the numbers of the runner's own request
   records (the gateway's usage). Without usage numbers it shows none.
   The runner also adds the token counts of each request to the usage
-  ledger in the home folder (usage_ledger.py), as every model call of
-  the readiness tooling does. The ledger holds numbers only.
+  ledger in the home folder (usage_ledger.py). Every model call of the
+  readiness tooling does the same. The ledger holds numbers only.
 * A green line shows only a change that plan.json holds when the turn
   ends: the session reads the file back. No model text and no data
   value goes into a file.
@@ -78,9 +80,9 @@ working..." (plain form: one line that stays). Then the agent block: a
 cyan rule, the reply, a dim token line, and one green line for each
 saved change. Then harmonize.py shows the page again from the disk.
 
-A Ctrl-C (KeyboardInterrupt) passes through: the session clears the
-live line and prints the green lines of the changes that it saved,
-then harmonize.py prints "Nothing ran." and exits 130.
+A Ctrl-C (KeyboardInterrupt) passes through. The session clears the
+live line and prints the green lines of the changes that it saved.
+Then harmonize.py prints "Nothing ran." and exits 130.
 """
 from __future__ import annotations
 
@@ -119,11 +121,11 @@ You do two things:
 1. Answer questions about the page and the plan. Use the facts and the \
 tool list_section_variables.
 2. Change the plan, but only when the person asks for a change. The tools \
-can include or skip a questionnaire for encoding, include or skip a GLD \
-section in parts 3 and 4, turn the WDI and ILOSTAT benchmark fetch on or \
-off, choose another assembled dataset (a .dta file inside the survey \
-folder), or go back to the assembled dataset of prep. You cannot change \
-anything else. If the person asks for another change, say so.
+can include or skip a GLD section in parts 2 and 3, turn the WDI and \
+ILOSTAT benchmark fetch on or off, choose another assembled dataset (a \
+.dta file inside the survey folder), or go back to the assembled dataset \
+of prep. You cannot change anything else. If the person asks for another \
+change, say so.
 
 A tool answer that starts with "done" saved the change. An answer that \
 starts with "refused", "no change" or "repeat" changed nothing. Report \
@@ -135,31 +137,19 @@ voice, and a few sentences only. Do not use em-dashes."""
 
 def _object(properties: dict[str, dict], required: list[str]) -> dict:
     """A plain object schema that the Responses API accepts for a
-    function: "type": "object" at the root, the properties, the
-    required names and no other property."""
+    function. It has "type": "object" at the root, the properties and
+    the required names, and no other property."""
     return {"type": "object", "properties": properties,
             "required": required, "additionalProperties": False}
 
 
-_SLUG = {"type": "string",
-         "description": "the questionnaire slug from the page facts, for "
-                        "example lfs-main-questionnaire"}
 _CODE = {"type": "string",
          "description": "the GLD section code from the page facts, for "
                         "example LAB"}
 
 TOOLS: list[dict[str, Any]] = [
-    {"name": "set_questionnaire",
-     "description": "Include or skip one questionnaire for encoding. Use "
-                    "it only when the person asks for this change.",
-     "input_schema": _object({
-         "slug": _SLUG,
-         "include": {"type": "boolean",
-                     "description": "true: the run encodes it; false: "
-                                    "the run skips it"}},
-         ["slug", "include"])},
     {"name": "set_section",
-     "description": "Include or skip one GLD section in parts 3 and 4 "
+     "description": "Include or skip one GLD section in parts 2 and 3 "
                     "(find the sources, code the section). Use it only "
                     "when the person asks for this change.",
      "input_schema": _object({
@@ -206,7 +196,9 @@ TOOL_NAMES = tuple(tool["name"] for tool in TOOLS)
 
 AGENT_RULE = "agent"
 WORKING = "The agent is working..."
-NO_TEAM = ("Set WB_TEAM_NAME (Codes/readiness/SETUP.md), then type again. "
+# The plain form puts 15 columns before a flag line. This line keeps the
+# whole line within 99 columns.
+NO_TEAM = ("Set WB_TEAM_NAME (Codes/readiness/SETUP.md) and type again. "
            "No model call went out.")
 CANNOT_LOAD = ("The agent cannot load its modules ({name}). Update the "
                "repository, then type again.")
@@ -256,9 +248,6 @@ _REPLY_WIDTH = 88
 def change_line(entry: dict) -> str:
     """The green line of one saved change (one history entry)."""
     what, item, new = entry["what"], entry["item"], entry["new"]
-    if what == "questionnaire":
-        verb = "skips" if new == plan_choices.SKIPPED else "includes"
-        return f"the run {verb} the questionnaire {item} (you asked)"
     if what == "section":
         verb = "skips" if new == plan_choices.SKIPPED else "includes"
         name = plan_page.section_name(item)
@@ -298,28 +287,6 @@ def page_facts(survey: Path, gld_schema: Path) -> dict[str, Any]:
     damaged plan.json raises plan_choices.PlanFileError."""
     survey = Path(survey).resolve()
     tasks = plan_page.PlanTasks(survey, gld_schema)
-    questionnaires = []
-    for q in tasks.all_questionnaires():
-        if q.encoded:
-            encode = "done"
-        elif q.partial:
-            encode = f"part done, {len(q.unread_pages)} pages left"
-        else:
-            encode = "not started"
-        questionnaires.append({
-            "slug": tasks.questionnaire_key(q), "file": q.name,
-            "pages": q.pages, "encode": encode,
-            "run": "skipped" if q.skipped else "included"})
-    pending = [q for q in tasks.questionnaires() if not q.encoded]
-    encode_work = None
-    pages = [len(q.unread_pages) if q.partial else q.pages for q in pending]
-    if pending and all(pages):
-        calls = sum(q.calls - q.calls_done for q in pending)
-        encode_work = {
-            "questionnaires": len(pending), "pages": sum(pages),
-            "model_calls": calls,
-            "tokens_estimate": (calls * plan_page._CALL_TOKENS
-                                + sum(pages) * plan_page._PAGE_TOKENS)}
     skipped = {section.code for section in tasks.skipped_sections()}
     sections = [{"code": section.code, "name": section.name,
                  "variables": len(section.targets),
@@ -343,10 +310,6 @@ def page_facts(survey: Path, gld_schema: Path) -> dict[str, Any]:
     return {
         "survey": survey.name,
         "prep": "done" if tasks.prep_done else "not done",
-        "questionnaire_list": ("doc-review" if tasks.filed_by_doc_review
-                               else "Doc/Questionnaires"),
-        "questionnaires": questionnaires,
-        "encode_work": encode_work,
         "sections": sections,
         "benchmarks": {"fetch": "on" if tasks.benchmark_fetch else "off",
                        "rates_saved": tasks.benchmarks_fetched,
@@ -499,9 +462,9 @@ class PlanSession:
         # number of saved changes after it ran.
         self._answers: dict[str, tuple[str, int]] = {}
         self._changes = 0
-        # The stuck count: the count when the reply started, and the
-        # result (accepted or not) of each call that this reply gave
-        # to dispatch, in order.
+        # The stuck count keeps the count when the reply started. It also
+        # keeps the result (accepted or not) of each call that this reply
+        # gave to dispatch, in order.
         self._row_at_reply = 0
         self._results: list[bool] = []
         self._saved: list[dict] = []
@@ -552,7 +515,7 @@ class PlanSession:
         """One value-free record per model request (readiness_chat).
 
         The record lists one outcome per call of the reply, in order.
-        The stuck count is counted again here in that order: a call
+        The stuck count is counted again here in that order. A call
         that dispatch ran gives its own result, and a malformed call
         counts as refused. The runner answers a malformed call by
         itself, so dispatch never sees it. A cut-off or skipped call
@@ -615,8 +578,8 @@ class PlanSession:
 
     def _call_key(self, name: str, args: Any) -> str:
         """The key of the repeat guard: the tool and the target that the
-        arguments name. Two spellings of one target (a code in small
-        letters, a file name for a questionnaire slug) give one key.
+        arguments name. Two spellings of one target give one key, for
+        example a code in small letters and the code in capitals.
         Arguments that name no known target keep their own text."""
         raw = json.dumps([name, args], sort_keys=True, default=str)
         tool = next((t for t in TOOLS if t["name"] == name), None)
@@ -625,8 +588,6 @@ class PlanSession:
         try:
             if name in ("set_section", "list_section_variables"):
                 target = self._section_code(args["code"])
-            elif name == "set_questionnaire":
-                target = self._questionnaire_target(args["slug"])[0]
             elif name == "set_dataset":
                 found = self._dataset_target(args["path"])[0]
                 target = (None if found is None else
@@ -638,7 +599,7 @@ class PlanSession:
         if target is None:
             return raw
         rest = {key: value for key, value in args.items()
-                if key not in ("code", "slug", "path")}
+                if key not in ("code", "path")}
         return json.dumps([name, target, rest], sort_keys=True)
 
     def _run(self, name: str, args: Any) -> tuple[bool, str, bool]:
@@ -670,39 +631,6 @@ class PlanSession:
             self._saved.append(dict(saved.history[-1]))
         return saved
 
-    def _questionnaires(self) -> list[tuple[str, str]]:
-        """(key, file name) of every questionnaire found. The keys come
-        from plan_choices.questionnaire_keys, as on the page."""
-        import progress  # noqa: PLC0415
-
-        documents, _ = progress.questionnaire_documents(self.survey)
-        keys = plan_choices.questionnaire_keys(self.survey, documents)
-        return [(key, path.name) for key, path in zip(keys, documents)]
-
-    def _questionnaire_target(self, text: str) -> tuple[str | None, str]:
-        """(the key, "") of the questionnaire that the text names, or
-        (None, the reason of the refusal). The text can be the key, the
-        file name, or a slug that only one file has."""
-        known = self._questionnaires()
-        wanted = str(text).strip()
-        for key, name in known:
-            if wanted == key or wanted.casefold() == name.casefold():
-                return key, ""
-        base = plan_choices.slug(wanted)
-        keys = [key for key, _ in known]
-        if base and base in keys:
-            return base, ""
-        same = [(key, name) for key, name in known
-                if base and plan_choices.slug(name) == base]
-        if len(same) > 1:
-            listed = ", ".join(f"{key} ({name})" for key, name in same)
-            return None, (f"the slug {base!r} names {len(same)} "
-                          f"questionnaires: {listed}; give one of these "
-                          "slugs")
-        listed = ", ".join(sorted(set(keys))) if keys else "none"
-        return None, (f"no questionnaire has the slug {str(text)[:80]!r}; "
-                      f"the slugs are: {listed}")
-
     def _section_code(self, text: str) -> str | None:
         """The schema code for a code or a section name, or None."""
         wanted = str(text).strip()
@@ -714,28 +642,6 @@ class PlanSession:
             if plan_page.section_name(code).casefold() == wanted.casefold():
                 return code
         return None
-
-    def _tool_set_questionnaire(self, slug: str, include: bool
-                                ) -> tuple[bool, str, bool]:
-        wanted, reason = self._questionnaire_target(slug)
-        if wanted is None:
-            return _refused(reason)
-        choices = self._read()
-        skipped = set(choices.skipped_questionnaires)
-        verb = "includes" if include else "skips"
-        if (wanted not in skipped) == include:
-            return (True, f"no change: the run already {verb} the "
-                          f"questionnaire {wanted}.", False)
-        after = (skipped - {wanted}) if include else (skipped | {wanted})
-        old, new = ((plan_choices.SKIPPED, plan_choices.INCLUDED) if include
-                    else (plan_choices.INCLUDED, plan_choices.SKIPPED))
-        saved = self._save(replace(choices, skipped_questionnaires=tuple(
-            sorted(after))), what="questionnaire", item=wanted, old=old,
-            new=new)
-        if (wanted not in saved.skipped_questionnaires) != include:
-            return _refused("plan.json did not keep the change")
-        return (True, f"done: the run now {verb} the questionnaire "
-                      f"{wanted}. plan.json saved it.", True)
 
     def _tool_set_section(self, code: str, include: bool
                           ) -> tuple[bool, str, bool]:
@@ -899,9 +805,9 @@ class PlanSession:
         self._saved = []
 
     def message(self, text: str) -> tuple[str, str]:
-        """The user message of this turn and the facts text in it: the
-        facts when the model has not seen them as they are now, then
-        the typed text. The caller records the facts text as sent only
+        """The user message of this turn and the facts text in it. The
+        message holds the facts when the model has not seen them as they
+        are now. Then it holds the typed text. The caller records the facts text as sent only
         when the turn goes to the runner."""
         facts = page_facts(self.survey, self.schema)
         shown = facts_text(facts)

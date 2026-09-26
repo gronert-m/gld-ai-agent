@@ -1,16 +1,23 @@
 """The fixture surveys of the plan page tests.
 
 Every survey, file name and number in here is invented. The module
-imports no code of the repository, so make_golden.py can build the same
-surveys for the c104cea code in another process.
+imports no code of the repository.
 
 A survey has the GLD layout: a master folder with the questionnaire
 PDFs and a harmonized folder (_A_GLD) whose Work folder holds the
 records of prep, the encoded questionnaires and the saved benchmark
-rates. The PDFs are real, with known page counts: 8, 9 and 6 pages,
-which give 23 pages and 7 model calls, the numbers of the GEO capture.
+rates. The PDFs are real, with known page counts: 8, 9 and 6 pages.
+These are the 23 pages of the GEO capture.
 The fixture GLD Schema folder has the section sizes of the GEO capture
 too: 176 variables in 7 sections.
+
+The owner stopped the questionnaire encoding on 2026-09-26. The page
+shows no questionnaire now. The states keep their files, so each state
+still tests the page on the same disk.
+
+The scripted answers of the tests have two guards. ``limited`` gives
+each scripted prompt a limit, so a yes that does not end the command
+fails at once. ``no_process`` fails a run that starts a process.
 
 The states:
 
@@ -26,9 +33,11 @@ The states:
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
+import sys
 from pathlib import Path
 
 SURVEY = "GEO_2024_LFS"
@@ -70,11 +79,27 @@ class Capture(io.StringIO):
         return self._tty
 
 
+def limited(ask, limit: int):
+    """The scripted ``ask`` with a limit of ``limit`` prompts. One more
+    prompt raises AssertionError. So a yes that does not end the command
+    fails the test at once, and the test never hangs."""
+    count = [0]
+
+    def held(shown: str) -> str:
+        count[0] += 1
+        if count[0] > limit:
+            raise AssertionError(f"the command asked {count[0]} times; "
+                                 f"the limit of the test is {limit}")
+        return ask(shown)
+    return held
+
+
 def answering(stream: io.StringIO, *answers: str | None):
     """An ``ask`` that echoes the prompt and the answer on the stream,
     the way a terminal shows them, and returns the answer. The answers
     come in order. None is the end of input: the prompt stays on its
-    line and the ask raises EOFError, as ``input`` does."""
+    line and the ask raises EOFError, as ``input`` does. The ask has a
+    limit: the answers and one end of input."""
     held = list(answers)
 
     def ask(shown: str) -> str:
@@ -84,7 +109,38 @@ def answering(stream: io.StringIO, *answers: str | None):
             raise EOFError
         stream.write(shown + answer + "\n")
         return answer
-    return ask
+    return limited(ask, len(answers) + 1)
+
+
+# The audit events of a process start.
+_STARTS = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn",
+           "os.spawn", "os.fork", "os.forkpty", "os.startfile")
+_REFUSING = {"on": False, "hooked": False, "started": []}
+
+
+def _refuse_start(event: str, _args: tuple) -> None:
+    if _REFUSING["on"] and event in _STARTS:
+        _REFUSING["started"].append(event)
+        raise AssertionError(f"the command started a process ({event})")
+
+
+@contextlib.contextmanager
+def no_process():
+    """Refuse every process start while the block runs. An audit hook
+    sees each start, also one that the code catches. So the block also
+    fails at its end when the code started a process."""
+    if not _REFUSING["hooked"]:
+        sys.addaudithook(_refuse_start)
+        _REFUSING["hooked"] = True
+    _REFUSING["started"] = []
+    _REFUSING["on"] = True
+    try:
+        yield
+    finally:
+        _REFUSING["on"] = False
+    if _REFUSING["started"]:
+        raise AssertionError("the command started a process: "
+                             + ", ".join(_REFUSING["started"]))
 
 
 def build_schema(root: Path) -> Path:

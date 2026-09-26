@@ -52,6 +52,18 @@ class ShortcutCase(unittest.TestCase):
                                                   str(script)),
                          (self.target / "harmonization.bat").read_text())
 
+    def test_the_launcher_text_returns_the_exit_code_of_the_run(self):
+        """A launcher reads no %ERRORLEVEL% inside a parenthesized block.
+        cmd.exe expands it when it reads the block, before the run. The
+        run is the last line, so cmd.exe returns its exit code."""
+        text = setup_shortcuts.bat_text("C:\\py\\python.exe",
+                                        "C:\\repo\\harmonize.py")
+        lines = text.splitlines()
+        self.assertEqual(['@echo off',
+                          '"C:\\py\\python.exe" "C:\\repo\\harmonize.py" %*'],
+                         lines)
+        self.assertFalse(any(line.rstrip().endswith("(") for line in lines))
+
     def test_harmonization_is_not_a_mailbox_command(self):
         import request_run
         import watch_and_run

@@ -6,41 +6,42 @@ choices live in one file, <Work>/harmonization/plan.json:
     {
       "version": 1,
       "choices": {
-        "skipped_questionnaires": ["lfs-refusal-sheet"],
         "skipped_sections": ["MIG"],
         "benchmark_fetch": false,
         "dataset": "GEO_2024_LFS_V01_M/Data/Stata/LFS_Work_2024.dta"
       },
       "history": [
-        {"at_utc": "2026-09-26T10:02:11Z", "what": "questionnaire",
-         "item": "lfs-refusal-sheet", "old": "included", "new": "skipped"}
+        {"at_utc": "2026-09-26T10:02:11Z", "what": "section",
+         "item": "MIG", "old": "included", "new": "skipped"}
       ]
     }
 
-* ``skipped_questionnaires``: the keys of the questionnaires that the
-  run does not encode. A key is ``slug(file name)``, and
-  ``questionnaire_keys`` makes each key unique.
-* ``skipped_sections``: the GLD section codes that parts 3 and 4 skip.
+* ``skipped_sections``: the GLD section codes that parts 2 and 3 skip.
 * ``benchmark_fetch``: false turns the WDI/ILOSTAT fetch off.
 * ``dataset``: an assembled dataset that the owner chose, as a path
   relative to the survey folder. null means the dataset of prep.
 
 The history holds one entry for each saved change: what changed, the
 item, the old and the new value, and the UTC time. Each value comes
-from a fixed word list, a known slug, a known section code or a path
-that the plan agent checked. The file never holds the owner's typed
-text, the model's text or a data value.
+from a fixed word list, a known section code or a path that the plan
+agent checked. The file never holds the owner's typed text, the
+model's text or a data value.
+
+The owner stopped the questionnaire encoding on 2026-09-26. A file of
+milestone 1 can still hold ``skipped_questionnaires`` and history
+entries about a questionnaire. The reader ignores that field, and
+``save`` leaves it out. The old history entries stay as they are.
 
 ``read`` is the one reader. The plan page (plan_page.PlanTasks) and the
-plan agent both read the choices through it, so the page always shows
-what the file holds. A missing file gives the default choices, and the
-page is then the page of c104cea. A damaged file raises PlanFileError,
-and its ``sentence`` names the file.
+plan agent both read the choices through it. So the page always shows
+what the file holds. A missing file gives the default choices, and
+then the page shows the full plan. A damaged file raises
+PlanFileError, and its ``sentence`` names the file.
 
 ``save`` is the one writer. It reads the file first, so it never
 writes over a damaged file. It writes a temporary file beside
-plan.json and replaces plan.json with it, then reads the file back and
-returns what the reader sees. The caller claims only that.
+plan.json and replaces plan.json with it. Then it reads the file back
+and returns what the reader sees. The caller claims only that.
 
 No model call and no network call happens here. ``save`` writes only
 plan.json and its temporary file, and it creates <Work>/harmonization
@@ -48,12 +49,10 @@ when it does not exist.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import sys
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,7 +67,8 @@ for _folder in (CODES / "readiness", CODES / "questionnaire_index"):
 FILE_NAME = "plan.json"
 VERSION = 1
 
-# The words of a history entry.
+# The words of a history entry. No tool writes "questionnaire" now, but
+# a file of milestone 1 can hold it.
 WHAT = ("questionnaire", "section", "benchmark_fetch", "dataset")
 INCLUDED, SKIPPED = "included", "skipped"
 ON, OFF = "on", "off"
@@ -78,8 +78,9 @@ PREP = "prep"
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _CODE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-_CHOICE_KEYS = ("skipped_questionnaires", "skipped_sections",
-                "benchmark_fetch", "dataset")
+_CHOICE_KEYS = ("skipped_sections", "benchmark_fetch", "dataset")
+# The removed choice of milestone 1. The reader ignores it.
+_OLD_CHOICE = "skipped_questionnaires"
 _ENTRY_KEYS = ("at_utc", "what", "item", "old", "new")
 
 
@@ -99,11 +100,10 @@ class PlanFileError(Exception):
 
 @dataclass(frozen=True)
 class Choices:
-    """The plan choices that plan.json holds. The defaults are the plan
-    of c104cea: every questionnaire, every section, the benchmark fetch
-    on, and the dataset of prep."""
+    """The plan choices that plan.json holds. The defaults are the full
+    plan: every section, the benchmark fetch on, and the dataset of
+    prep."""
 
-    skipped_questionnaires: tuple[str, ...] = ()
     skipped_sections: tuple[str, ...] = ()
     benchmark_fetch: bool = True
     dataset: str | None = None
@@ -112,60 +112,9 @@ class Choices:
 
     def as_json(self) -> dict[str, Any]:
         """The choices part of plan.json (and of the agent's facts)."""
-        return {"skipped_questionnaires": list(self.skipped_questionnaires),
-                "skipped_sections": list(self.skipped_sections),
+        return {"skipped_sections": list(self.skipped_sections),
                 "benchmark_fetch": self.benchmark_fetch,
                 "dataset": self.dataset}
-
-
-def slug(name: str) -> str:
-    """The slug of a questionnaire file name (question_index.slugify),
-    for example "lfs-refusal-sheet" for "LFS-Refusal-Sheet.pdf"."""
-    import question_index  # noqa: PLC0415
-
-    return question_index.slugify(name)
-
-
-def _short_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
-
-
-def questionnaire_keys(survey: Path | str,
-                       paths: list[Path]) -> list[str]:
-    """The key of each questionnaire in plan.json, in the order of
-    ``paths``. The page and the plan agent both get the keys here.
-
-    The key is the slug of the file name. Two rules make each key
-    unique, and each key fits the slug check of the reader:
-
-    * A name with no ASCII letter or digit has an empty slug. Its key
-      is "q-" and the first 8 hex digits of the SHA-256 of the name.
-    * Two files with one slug (for example LFS-Main.pdf and
-      LFS_Main.pdf) each get "-" and the 8 hex digits of the name.
-      Two files with one name in two folders then get "-" and the 8
-      hex digits of the path relative to the survey folder.
-
-    A new file with the same slug changes the key of the older file.
-    A skip that plan.json holds for the old key then names no file,
-    and the page shows the file as included.
-    """
-    survey = Path(survey).resolve()
-
-    def relative(path: Path) -> str:
-        try:
-            return Path(path).resolve().relative_to(survey).as_posix()
-        except ValueError:
-            return Path(path).as_posix()
-
-    keys = [slug(path.name) or "q-" + _short_hash(path.name)
-            for path in paths]
-    for source in (lambda path: path.name, relative):
-        counts = Counter(keys)
-        if all(count == 1 for count in counts.values()):
-            break
-        keys = [f"{key}-{_short_hash(source(path))}" if counts[key] > 1
-                else key for key, path in zip(keys, paths)]
-    return keys
 
 
 def plan_file(survey: Path | str) -> Path:
@@ -238,11 +187,11 @@ def _problem(held: Any) -> str | None:
     if held["version"] != VERSION or isinstance(held["version"], bool):
         return f"its version is not {VERSION}"
     choices = held["choices"]
-    if not isinstance(choices, dict) or sorted(choices) != sorted(
-            _CHOICE_KEYS):
-        return "its choices do not have the four fields"
-    if not _strings(choices["skipped_questionnaires"], _SLUG):
-        return "skipped_questionnaires is not a list of slugs"
+    # A file of milestone 1 holds the old choice too. Its value is not
+    # checked, because nothing reads it.
+    if not isinstance(choices, dict) or sorted(
+            set(choices) - {_OLD_CHOICE}) != sorted(_CHOICE_KEYS):
+        return "its choices do not have the three fields"
     if not _strings(choices["skipped_sections"], _CODE):
         return "skipped_sections is not a list of section codes"
     if not isinstance(choices["benchmark_fetch"], bool):
@@ -262,7 +211,6 @@ def _problem(held: Any) -> str | None:
 def _choices(held: dict) -> Choices:
     choices = held["choices"]
     return Choices(
-        skipped_questionnaires=tuple(choices["skipped_questionnaires"]),
         skipped_sections=tuple(choices["skipped_sections"]),
         benchmark_fetch=choices["benchmark_fetch"],
         dataset=choices["dataset"],
@@ -311,7 +259,7 @@ def save(survey: Path | str, choices: Choices, *, what: str, item: str,
 
     It reads the file first, so a damaged file raises PlanFileError
     and stays as it is. It checks the new file with the reader's own
-    checks before it writes, then replaces plan.json in one step, and
+    checks before it writes. Then it replaces plan.json in one step and
     returns the choices that it reads back from the disk.
     """
     current = read(survey)
@@ -319,8 +267,6 @@ def save(survey: Path | str, choices: Choices, *, what: str, item: str,
              "new": new}
     held = {"version": VERSION,
             "choices": {
-                "skipped_questionnaires": sorted(
-                    set(choices.skipped_questionnaires)),
                 "skipped_sections": sorted(set(choices.skipped_sections)),
                 "benchmark_fetch": bool(choices.benchmark_fetch),
                 "dataset": choices.dataset},

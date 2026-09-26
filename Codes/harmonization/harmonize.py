@@ -3,8 +3,8 @@
     python3 Codes/harmonization/harmonize.py <survey folder>
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
 
-Milestone 1 (the owner's rulings of 2026-09-26): the command shows the
-plan page of c104cea (plan_page.py) and asks the owner's prompt, "Type
+Milestone 1 follows the owner's rulings of 2026-09-26. The command
+shows the plan page (plan_page.py) and asks the owner's prompt: "Type
 yes to start <survey>, any other responses spawns an agent. ".
 
 * Yes (in any case, with the spaces at its ends removed): the command
@@ -12,7 +12,7 @@ yes to start <survey>, any other responses spawns an agent. ".
 * An empty line: the prompt shows again. Nothing else happens.
 * Any other text: plan_agent.respond gets the survey folder, the text
   and the screen. After the reply, the command reads the survey folder
-  again and shows the page again with the prompt, because the agent
+  again. Then it shows the page and the prompt again, because the agent
   can change the plan choices (plan_choices.py, plan.json). One agent
   session lasts while the page is open (plan_agent.start_page).
 * The end of input (a closed pipe): "Nothing ran.", and exit 0.
@@ -22,9 +22,9 @@ yes to start <survey>, any other responses spawns an agent. ".
   and exit 1. A damaged plan.json: one sentence that names the file,
   and exit 1.
 
---plain, GLD_PLAIN=1 and output to a pipe give the plain form: the
-same words with no color, no box glyph, and the clock time before each
-line.
+--plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
+the same words with no color and no box glyph, and the clock time
+before each line.
 
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
@@ -34,8 +34,8 @@ writes no file. The plan agent is the one part that may call the
 model, and only after a typed answer other than yes. The agent writes
 plan.json, and only when the owner asks for a change. Each model
 request also adds its token counts to the usage ledger in the home
-folder (usage_ledger.py), as every model call of the readiness tooling
-does. The ledger holds numbers only.
+folder (usage_ledger.py). Every model call of the readiness tooling
+does the same. The ledger holds numbers only.
 """
 from __future__ import annotations
 
