@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-26: the plan page drops two sections
+## 2026-09-26: the plan page drops two sections (hash: 3b4988c)
 
 What changed: the plan page no longer shows "what leaves this machine"
 and "what needs you". Every line of the two sections is gone, in every
