@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-26: the plan page opens the planning agent and saves the dataset
+## 2026-09-26: the plan page opens the planning agent and saves the dataset (hash: 1fb7571)
 
 What changed: any answer other than yes on the plan page now opens the
 planning agent. It is the prep agent's program with the new stage
