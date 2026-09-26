@@ -8,18 +8,24 @@ shows the plan page (plan_page.py) and asks the owner's prompt: "Type
 yes to start <survey>, any other responses spawns an agent. ".
 
 * Yes (in any case, with the spaces at its ends removed): the command
-  exits 0 and prints nothing more. Nothing runs after the yes.
+  saves the assembled dataset that the page shows as the confirmed
+  dataset, in <Work>/harmonization/plan.json (plan_choices.py). Then it
+  exits 0 and prints nothing more. Every later harmonization step uses
+  only that dataset (plan_choices.confirmed_dataset). Without an
+  assembled dataset on the page, the command prints NO_DATASET, saves
+  nothing and exits 1.
 * An empty line: the prompt shows again. Nothing else happens.
-* Any other text: plan_agent.respond gets the survey folder, the text
-  and the screen. After the reply, the command reads the survey folder
-  again. Then it shows the page and the prompt again, because the agent
-  can change the plan choices (plan_choices.py, plan.json). One agent
-  session lasts while the page is open (plan_agent.start_page).
+* Any other text: the planning agent opens as a child process, and the
+  command waits for it. The planning agent is the prep agent's program
+  (readiness_chat.py) with the stage "plan": the prep tools, the prep
+  prompt and a note on its role. Its first question is the page in the
+  plain form, then the typed text. A Ctrl-C while it runs goes to the
+  agent. When the agent ends, the command reads the survey folder
+  again, and it shows the page and the prompt again.
 * The end of input (a closed pipe): "Nothing ran.", and exit 0.
-* Ctrl-C: "Nothing ran.", and exit 130 with no traceback.
+* Ctrl-C at the prompt: "Nothing ran.", and exit 130 with no traceback.
 * A survey folder that does not exist: the two lines of c104cea, and
   exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
-  and exit 1. A damaged plan.json: one sentence that names the file,
   and exit 1.
 
 --plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
@@ -29,18 +35,17 @@ before each line.
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
 
-The command itself makes no model call and no network call, and it
-writes no file. The plan agent is the one part that may call the
-model, and only after a typed answer other than yes. The agent writes
-plan.json, and only when the owner asks for a change. Each model
-request also adds its token counts to the usage ledger in the home
-folder (usage_ledger.py). Every model call of the readiness tooling
-does the same. The ledger holds numbers only.
+The command itself makes no model call and no network call. It writes
+one file, plan.json, and only after a yes. The planning agent is the
+one part that may call the model, and only after a typed answer other
+than yes.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -49,9 +54,9 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import plan_agent  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
+import prep_screen  # noqa: E402  (Codes/readiness, through plan_page)
 
 GLD_SCHEMA = plan_page.GLD_SCHEMA
 
@@ -61,6 +66,15 @@ INTERRUPTED = 130
 NOTHING_RAN = "Nothing ran."
 WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
                 "The run has already stopped.")
+
+# The line of a yes when the page shows no assembled dataset.
+NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
+              "saved.")
+
+# The two lines before the planning agent opens: the lines of prep
+# (prep_screen.part_done), with "planning agent".
+AGENT_COST = prep_screen.AGENT_COST.replace("prep agent", "planning agent")
+AGENT_CAN = prep_screen.AGENT_CAN
 
 
 def _on_windows() -> bool:
@@ -76,8 +90,16 @@ def missing_folder_text(survey: Path | str) -> tuple[str, str]:
 
 
 def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
-    """The answer was yes. Milestone 1 runs nothing after the yes and
-    prints nothing more."""
+    """The answer was yes. Save the assembled dataset that the page
+    showed as the confirmed dataset, and print nothing more. Without an
+    assembled dataset, print NO_DATASET and save nothing."""
+    facts = page.facts or {}
+    dataset = Path(facts["path"]) if facts.get("state") == "assembled" \
+        else None
+    if dataset is None or not dataset.is_file():
+        screen.line(NO_DATASET)
+        return 1
+    plan_choices.save_dataset(page.tasks.survey, dataset)
     return 0
 
 
@@ -101,6 +123,67 @@ def ask_until_answer(screen: plan_page.Screen,
             return None
         if answer.strip():
             return answer.strip()
+
+
+# ---------------------------------------------------------------------------
+# the planning agent
+# ---------------------------------------------------------------------------
+
+
+def opening(page: plan_page.PlanPage, answer: str) -> str:
+    """The first question of the planning agent: the page in the plain
+    form, then the typed text. The page prints no data value."""
+    lines: list[str] = []
+    plan_page.PlanPage(plan_page.Screen(say=lines.append), page.tasks,
+                       page.survey_name).show()
+    shown = "\n".join(lines).strip("\n")
+    return (f"The person sees this plan page:\n{shown}\n\n"
+            f"The person typed:\n{answer}")
+
+
+def agent_command(survey: Path, first: str) -> list[str]:
+    """The command line of the planning agent: the prep agent's command
+    (run_harmonization_prep.build_chat_command) with the stage "plan"
+    and the durable prep folder, then --ask with the first question."""
+    import prep_paths  # noqa: PLC0415
+    import run_harmonization_prep as prep  # noqa: PLC0415
+
+    prep_dir = prep_paths.prep_folder(survey)
+    readiness = prep_dir.parent / prep.OUT_DIRNAME
+    return prep.build_chat_command(readiness / "metadata",
+                                   readiness / "docreview", survey,
+                                   stage="plan", prep_dir=prep_dir) \
+        + ["--ask", first]
+
+
+def _agent_has_ctrl_c(signum: int, frame: Any) -> None:
+    """The SIGINT handler while the planning agent runs: the Ctrl-C
+    belongs to the agent, so the page does nothing."""
+
+
+def run_agent(command: list[str]) -> int:
+    """Run the planning agent and wait for its end. The return value is
+    its exit code.
+
+    A Ctrl-C while it runs stops the agent's turn or the agent, and the
+    page stays. The handler is a function and not SIG_IGN, because a
+    child keeps an ignored signal, and the agent needs its own Ctrl-C.
+    """
+    held = signal.signal(signal.SIGINT, _agent_has_ctrl_c)
+    try:
+        return subprocess.run(command).returncode
+    finally:
+        signal.signal(signal.SIGINT, held)
+
+
+def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
+               answer: str) -> None:
+    """The two lines of prep, then the planning agent with the page and
+    the typed text."""
+    screen.blank()
+    screen.line(screen.c("y", AGENT_COST))
+    screen.line(AGENT_CAN)
+    run_agent(agent_command(page.tasks.survey, opening(page, answer)))
 
 
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
@@ -136,18 +219,10 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                         "run " + plan_page.front_door(survey_argument)
                         + " again. Nothing ran.", 4)
             return 1
-        # One agent session for this page: a follow-up answer keeps the
-        # context, and a new command starts a new session.
-        plan_agent.start_page(survey, schema)
         while True:
-            # The page reads the disk each time it shows: the agent can
-            # change the plan.
-            try:
-                tasks = plan_page.PlanTasks(survey, schema)
-            except plan_choices.PlanFileError as exc:
-                screen.mark("fail", plan_page.durable(exc.sentence()),
-                            whole=True)
-                return 1
+            # The page reads the disk each time it shows: the planning
+            # agent can change the assembly.
+            tasks = plan_page.PlanTasks(survey, schema)
             page = plan_page.PlanPage(screen, tasks, survey.name)
             page.show()
             screen.blank()
@@ -157,7 +232,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                 return 0
             if answer.casefold() == "yes":
                 return on_yes(screen, page)
-            plan_agent.respond(survey, answer, screen)
+            open_agent(screen, page, answer)
     except KeyboardInterrupt:
         nothing_ran(screen, cut=screen.asking)
         if _on_windows():

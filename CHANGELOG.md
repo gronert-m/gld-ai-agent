@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-26: the plan page opens the planning agent and saves the dataset
+
+What changed: any answer other than yes on the plan page now opens the
+planning agent. It is the prep agent's program with the new stage
+"plan". It has the prep tools and the prep prompt, with a short note
+on its role. The separate plan agent and its plan choices are gone. A
+yes now saves the assembled dataset of the page in
+`Work/harmonization/plan.json`, with its size and its sha256.
+`plan_choices.confirmed_dataset` gives that path back only while the
+file is the same.
+
+Why: the owner ruled on 2026-09-26 that the harmonization uses only
+the dataset that the page shows. He also ruled that the agent is the
+prep agent, with the role of harmonization planning.
+
+What you will see differently: after a typed answer, the two lines of
+prep come, then the planning agent opens with your question. Type exit
+or press Ctrl-C to go back to the page. A yes with no assembled
+dataset prints one line and exits 1. The chat has a new option,
+`--ask TEXT`, for its first question.
+
 ## 2026-09-26: the plan page drops two sections (hash: 3b4988c)
 
 What changed: the plan page no longer shows "what leaves this machine"

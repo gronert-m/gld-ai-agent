@@ -37,25 +37,16 @@ stale marks. They are also the resume plan, the reopened cards and the
 check of the saved dataset. So each section counts its source search,
 each variable and its Stata check as open tasks.
 
-The plan choices (plan_choices.py, <Work>/harmonization/plan.json) come
-through the one reader, plan_choices.read. The plan agent writes them
-when the owner asks. The page shows each choice in its place:
-
-* A skipped section leaves rows 2 and 3 and the task count. A dim line
-  under the section list names it.
-* The benchmark fetch off leaves the task count.
-* A dataset that the owner chose replaces the dataset of prep in "the
-  assembled dataset". The page says that the owner chose it. It also
-  says that prep did not assemble it, unless it is prep's own file.
-
-Without plan.json the page shows the full plan.
+The page always shows the full plan and the assembled dataset of prep.
+The plan choices of milestone 1 (a skipped section, the benchmark fetch
+off and a chosen dataset) are gone with the plan agent, and the page
+does not read plan.json. The planning agent changes the assembly with
+the prep tools, and the page reads the records of prep again after it.
 
 No model call, no network call and no file write happens here.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
 import sys
 import textwrap
@@ -73,11 +64,6 @@ if str(READINESS) not in sys.path:
 
 import progress  # noqa: E402
 import theme  # noqa: E402
-
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
-
-import plan_choices  # noqa: E402
 
 # The GLD Schema folder of the repository, relative to its root.
 GLD_SCHEMA = Path("Environment Prepping") / "GLD Schema"
@@ -114,15 +100,6 @@ NOT_ASSEMBLED = ("Prep has not finished the assembled dataset, so part 1 "
                  "prepares the data first.")
 DATASET_MISSING = ("The assembled dataset file is missing, so part 1 "
                    "prepares the data first.")
-# The words for a dataset that the owner chose (the plan agent).
-CHOSEN_LEAD = "The harmonization uses this dataset. You chose it:"
-CHOSEN_PREP_LEAD = ("The harmonization uses this assembled dataset. You "
-                    "chose it:")
-CHOSEN_MISSING = "The dataset that you chose is missing:"
-CHOSEN_MISSING_ACTION = ("Ask the agent for another dataset, or for the "
-                         "assembled dataset of prep.")
-NOT_BY_PREP = "Prep did not assemble this dataset."
-NOT_FINISHED_BY_PREP = "Prep has not finished the records of this dataset."
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -222,27 +199,18 @@ class PlanTasks:
     The source lists and the cards of c104cea came from removed code,
     so these tasks are open. The run encodes no questionnaire, so the
     questionnaire calls of progress.Tasks are no task here.
-
-    The plan choices come from plan_choices.read (``choices``). A
-    skipped section and the benchmark fetch off leave the tasks. A
-    damaged plan.json raises plan_choices.PlanFileError.
     """
 
     def __init__(self, survey: Path | str, gld_schema: Path | str) -> None:
-        self.choices = plan_choices.read(survey)
         self.base = progress.Tasks(survey, skipped=())
         self.survey = self.base.survey
         self.work = self.base.work
         self.prep_done = self.base.prep_done
         self.benchmarks_fetched = self.base.benchmarks_fetched
-        self.benchmark_fetch = self.choices.benchmark_fetch
-        self.all_sections = [
+        self._sections = [
             Section(code=code, name=section_name(code),
                     targets=schema_variables(gld_schema, code))
             for code in section_codes(gld_schema)]
-        skipped_sections = set(self.choices.skipped_sections)
-        self._sections = [section for section in self.all_sections
-                          if section.code not in skipped_sections]
 
     def questionnaires_found(self) -> bool:
         """True when the survey holds a questionnaire. Rows 2 and 3 wait
@@ -250,18 +218,13 @@ class PlanTasks:
         return bool(self.base.questionnaires())
 
     def sections(self) -> list[Section]:
-        """The sections that the run codes (not skipped)."""
+        """The sections that the run codes."""
         return list(self._sections)
-
-    def skipped_sections(self) -> list[Section]:
-        return [section for section in self.all_sections
-                if section not in self._sections]
 
     def items(self) -> list[tuple[str, str, bool]]:
         """Every task as (kind, name, done), in run order."""
-        held = [("data preparation", "", self.prep_done)]
-        if self.benchmark_fetch:
-            held.append(("benchmark fetch", "", self.benchmarks_fetched))
+        held = [("data preparation", "", self.prep_done),
+                ("benchmark fetch", "", self.benchmarks_fetched)]
         for section in self._sections:
             held.append(("source search", section.code, False))
         for section in self._sections:
@@ -461,14 +424,6 @@ def _dta_shape(path: Path) -> tuple[int | None, int | None]:
     return None, None
 
 
-def _and(names: list[str]) -> str:
-    """"a", "a and b", "a, b and c"."""
-    names = [str(name) for name in names]
-    if len(names) <= 1:
-        return "".join(names)
-    return ", ".join(names[:-1]) + " and " + names[-1]
-
-
 def _names(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return " ".join(str(part) for part in value if str(part))
@@ -578,65 +533,6 @@ def assembly_facts(survey: Path | str) -> dict[str, Any]:
     return facts
 
 
-def _same_file(one: Path, two: Path) -> bool:
-    try:
-        return os.path.samefile(one, two)
-    except OSError:
-        return Path(one).resolve() == Path(two).resolve()
-
-
-def dataset_facts(survey: Path | str,
-                  choices: plan_choices.Choices) -> dict[str, Any]:
-    """The facts of the dataset that the harmonization uses.
-
-    Without a choice of the owner these are the facts of prep
-    (assembly_facts), with ``chosen_by`` "prep". With a choice,
-    ``chosen_by`` is "owner", and:
-
-    * prep's own assembled dataset keeps the facts of prep;
-    * another file gives the state "chosen", or "chosen_missing" when
-      the file is gone, with the rows and the columns from its .dta
-      header only. ``prep_file`` says that the path is prep's own
-      assembled path, which prep has not finished.
-    """
-    facts = assembly_facts(survey)
-    facts["chosen_by"] = "prep"
-    facts["prep_file"] = False
-    if choices.dataset is None:
-        return facts
-    chosen = plan_choices.dataset_path(survey, choices.dataset)
-    prep_file = _same_file(chosen, facts["path"])
-    if prep_file and facts["state"] == "assembled":
-        facts["chosen_by"] = "owner"
-        facts["prep_file"] = True
-        return facts
-    present = chosen.is_file()
-    rows, columns = _dta_shape(chosen) if present else (None, None)
-    return {"state": "chosen" if present else "chosen_missing",
-            "path": chosen, "rows": rows, "columns": columns, "level": "",
-            "steps": [], "left_out": [], "day": None, "chosen_by": "owner",
-            "prep_file": prep_file}
-
-
-def country_year(work: Path, survey_name: str) -> tuple[str | None,
-                                                         str | None]:
-    """The country and the year that the benchmark fetch sends: the
-    saved survey context first, then the folder name."""
-    context = Path(work) / "survey_context.json"
-    try:
-        held = json.loads(context.read_text(encoding="utf-8"))
-        country = str(held.get("country") or "").strip() or None
-        year = str(held.get("year") or "").strip() or None
-        if country and year:
-            return country, year
-    except (OSError, ValueError, AttributeError):
-        pass
-    match = re.match(r"([A-Za-z]{3})_(\d{4})_", survey_name)
-    if match:
-        return match.group(1).upper(), match.group(2)
-    return None, None
-
-
 # ---------------------------------------------------------------------------
 # the page
 # ---------------------------------------------------------------------------
@@ -651,6 +547,9 @@ class PlanPage:
         self.screen = screen
         self.tasks = tasks
         self.survey_name = survey_name
+        # The facts of the assembled dataset that the page showed
+        # (assembly_facts). A yes saves this dataset.
+        self.facts: dict[str, Any] | None = None
 
     def show(self) -> None:
         s = self.screen
@@ -673,12 +572,6 @@ class PlanPage:
 
     # -- what runs, in order -------------------------------------------
 
-    def chosen_lines(self, text: str) -> None:
-        """One dim note about a choice of the owner, under a row, within
-        LINE_LIMIT columns."""
-        for part in textwrap.wrap(text, LINE_LIMIT - 11):
-            self.screen.dim(part, 9)
-
     def fresh(self) -> None:
         s = self.screen
         tasks = self.tasks
@@ -692,13 +585,10 @@ class PlanPage:
                  else s.c("dim", "free, with billable steps that ask "
                                  "their own yes"))
         waits = s.c("dim", "waits for a questionnaire")
-        none_left = s.c("dim", "you skipped each section")
         # No source list is read in this milestone, so the source search
         # of each section waits.
         if not found:
             self.row(2, "find the sources", waits)
-        elif not sections:
-            self.row(2, "find the sources", none_left)
         else:
             self.row(2, "find the sources", self.detail(bill, [
                 progress.count(len(sections), "section"),
@@ -708,8 +598,6 @@ class PlanPage:
                  if sections else "code the sections")
         if not found:
             self.row(3, label, waits)
-        elif not sections:
-            self.row(3, label, none_left)
         else:
             # The row stays within 99 columns. "A second after a failure"
             # prints on the dim line under the section names.
@@ -726,12 +614,6 @@ class PlanPage:
             s.line(" · ".join(row) if s.styled else ", ".join(row), 9)
         if found and sections:
             s.dim("A variable that fails gets a second session.", 9)
-        skipped = tasks.skipped_sections()
-        if skipped:
-            noun = "section" if len(skipped) == 1 else "sections"
-            self.chosen_lines(f"The run skips the {noun} "
-                              f"{_and([sp.name for sp in skipped])}. You "
-                              "chose it.")
         s.dim("In each section, the run codes each variable and checks "
               "the numbers in Stata.")
         s.dim("Then you review the cards.")
@@ -783,27 +665,15 @@ class PlanPage:
 
     def assembled(self) -> None:
         s = self.screen
-        facts = dataset_facts(self.tasks.survey, self.tasks.choices)
+        facts = assembly_facts(self.tasks.survey)
+        self.facts = facts
         s.rule(ASSEMBLED_RULE)
         state = facts["state"]
-        if state == "chosen_missing":
-            s.line(CHOSEN_MISSING)
-            s.dim(durable(str(facts["path"])))
-            s.line(CHOSEN_MISSING_ACTION)
-            return
-        if state == "chosen":
-            s.line(CHOSEN_LEAD)
-            s.dim(durable(str(facts["path"])))
-            self.shape(facts)
-            s.line(NOT_FINISHED_BY_PREP if facts["prep_file"]
-                   else NOT_BY_PREP)
-            return
         if state != "assembled":
             s.line({"none": NO_ASSEMBLY, "not_assembled": NOT_ASSEMBLED,
                     "missing": DATASET_MISSING}[state])
         else:
-            s.line(CHOSEN_PREP_LEAD if facts["chosen_by"] == "owner"
-                   else ASSEMBLED_LEAD)
+            s.line(ASSEMBLED_LEAD)
             # The path stays whole on its own line, with the separators
             # of this machine.
             s.dim(durable(str(facts["path"])))

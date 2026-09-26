@@ -21,3 +21,4 @@
   No assembled dataset exists yet, so part 1 prepares the data first.
 
 [1mType yes to start GEO_2024_LFS, any other responses spawns an agent. [0myes
+  There is no assembled dataset to confirm, so nothing was saved.

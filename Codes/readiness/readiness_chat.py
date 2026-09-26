@@ -567,12 +567,28 @@ A change to the pipeline's own code belongs to harmonization-prep or wba.
 You have no tool for it here. Point the person to one of them."""
 
 
+# The role of the plan stage. The harmonization command opens this chat
+# from its plan page. The chat has the prep stage's tools and prompt, and
+# this note comes after that prompt.
+PLAN_STAGE_NOTE = """
+
+THE ROLE IN THIS CHAT. This chat is the harmonization planning stage. It
+has the tools of harmonization-prep. The person is on the plan page of the
+harmonization command, and they decide whether to type yes there. The
+first message holds the page as they see it, then their words. Help them
+confirm the plan and the assembled dataset, and answer their questions.
+When they ask for a change to the assembly, make it with the prep tools.
+After they type yes on the page, the harmonization uses only that
+assembled dataset."""
+
+
 def system_text_for(stage: str, has_survey: bool,
                     code_changes: bool = False) -> str:
     """The system prompt for one chat, by stage.
 
     The prep stage adds its own note. It adds the code-change note only
-    when the chat mounts the code-change tools. The readiness stage adds
+    when the chat mounts the code-change tools. The plan stage is the
+    whole prep prompt, then PLAN_STAGE_NOTE. The readiness stage adds
     the stage note and one sentence that sends a code change to prep or
     wba.
     """
@@ -581,7 +597,8 @@ def system_text_for(stage: str, has_survey: bool,
         return text + READINESS_STAGE_NOTE + READINESS_CODE_CHANGE_NOTE
     if has_survey:
         text += prep_stage_note()
-    return text + (code_change.PROMPT_NOTE if code_changes else "")
+    text += code_change.PROMPT_NOTE if code_changes else ""
+    return text + (PLAN_STAGE_NOTE if stage == "plan" else "")
 
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
@@ -603,12 +620,13 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     the files inside that folder, plus the proposals log. ``stage`` names the
     pipeline stage that opened the chat: "readiness" removes the prep
     tools and answers them with a pointer to prep. "prep" carries the full
-    prep chat. Neither stage has free-form Stata: run_stata,
+    prep chat. "plan" (the plan page of harmonization) gets exactly the
+    tools of "prep". No stage has free-form Stata: run_stata,
     record_hypothesis and record_outcome answer with RETIRED_STATA_REPLY
-    in both. ``code_changes`` mounts the code-change tools, in the prep
-    stage only. Without it, and in the readiness stage, they answer with
-    code_change.STAGE_REPLY. The caller asks for them on purpose, so a
-    chat that only reads reports never carries them.
+    in each. ``code_changes`` mounts the code-change tools, in the prep
+    and plan stages only. Without it, and in the readiness stage, they
+    answer with code_change.STAGE_REPLY. The caller asks for them on
+    purpose, so a chat that only reads reports never carries them.
     """
 
     known: dict[str, Path] = {}
@@ -1833,15 +1851,21 @@ def main() -> None:
     parser.add_argument("--survey", type=Path, default=None,
                         help="the survey root folder; adds read-only tools "
                              "that open the survey's own files")
-    parser.add_argument("--stage", choices=("prep", "readiness"),
+    parser.add_argument("--stage", choices=("prep", "readiness", "plan"),
                         default=None,
                         help="which pipeline stage opened this chat. "
                              "readiness removes the merge-investigation "
                              "verbs and answers them with a pointer to "
                              "harmonization-prep. With no --stage the chat "
                              "is a prep chat. Only --stage prep, as "
-                             "harmonization-prep passes it, also mounts the "
-                             "code-change tools.")
+                             "harmonization-prep passes it, and --stage plan "
+                             "also mount the code-change tools. plan is the "
+                             "planning agent of the harmonization plan page: "
+                             "the tools of prep and the prep prompt with a "
+                             "note on its role.")
+    parser.add_argument("--ask", default=None, metavar="TEXT",
+                        help="send TEXT as the first question and print the "
+                             "reply, then go on with the chat")
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -1863,9 +1887,10 @@ def main() -> None:
         sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     # The doc-check agent opens this chat with no --stage. It stays a prep
-    # chat as before, but the code-change tools need --stage prep by name.
+    # chat as before, but the code-change tools need --stage prep (or plan)
+    # by name.
     stage = args.stage or "prep"
-    code_changes = args.stage == "prep"
+    code_changes = args.stage in ("prep", "plan")
     # A prep run hands over its prep folder through the drive alias it
     # holds. The alias serves this chat's reads and writes, and every line
     # on the screen names the durable folder instead.
@@ -1891,13 +1916,19 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
     except wb_auth.CompanyAuthError as exc:
         sys.exit(f"company access failed: {exc}")
 
-    stage_name = ("Readiness chat" if stage == "readiness"
-                  else "Harmonization-prep agent")
+    stage_name = {"readiness": "Readiness chat",
+                  "plan": "Harmonization planning agent"}.get(
+                      stage, "Harmonization-prep agent")
     ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the World Bank "
           "gateway.\n")
+    if getattr(args, "ask", None):
+        # The first question comes from the command line (the plan page
+        # sends its facts and the typed text). The reply prints as any
+        # other reply, and then the chat goes on.
+        _answer(runner, args.ask)
     while True:
         try:
             user = ui.ask("you> ").strip()
@@ -1913,14 +1944,20 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
             continue
         if not user:
             continue
-        try:
-            reply = runner.run_turn(user)
-        except Exception as exc:
-            print(f"\n[error] {type(exc).__name__}: {exc}\n"
-                  "If this is a 401, the bank token has expired - restart the "
-                  "chat to sign in again.\n")
-            continue
-        ui.chat_reply(reply)
+        _answer(runner, user)
+
+
+def _answer(runner: ChatRunner, text: str) -> None:
+    """One turn of the chat: send the text and print the reply, or print
+    the error and go on."""
+    try:
+        reply = runner.run_turn(text)
+    except Exception as exc:
+        print(f"\n[error] {type(exc).__name__}: {exc}\n"
+              "If this is a 401, the bank token has expired - restart the "
+              "chat to sign in again.\n")
+        return
+    ui.chat_reply(reply)
 
 
 if __name__ == "__main__":

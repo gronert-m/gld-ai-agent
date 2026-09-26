@@ -671,8 +671,8 @@ error prints one warning line and never blocks the review.
 ## The entry command
 
 > The entry command came back on harmonization-2 on 2026-09-26
-> (milestone 1). **Entry command**, **Plan page**, **Plan agent** and
-> **Plan choices** describe it now. The other terms of this section
+> (milestone 1). **Entry command**, **Plan page**, **Planning agent**
+> and **Confirmed dataset** describe it now. The other terms of this section
 > name code that was removed on 2026-09-25 with the harmonization
 > pipeline. They stay as history.
 
@@ -680,11 +680,13 @@ error prints one warning line and never blocks the review.
 (`harmonize.py`). You type `harmonization "<survey folder>"`. The
 command shows the **plan page** and asks the owner's question: "Type
 yes to start <survey>, any other responses spawns an agent. " Yes
-ends the command. In milestone 1 nothing runs after the yes.
+saves the **confirmed dataset** and ends the command. In milestone 1
+nothing runs after the yes.
 
-An empty line at the question asks again and calls no model. Any other text goes to the **plan
-agent**, and then the page shows again. Ctrl-C and the end of input
-print "Nothing ran.". The launcher `bin/harmonization` starts the
+An empty line at the question asks again and calls no model. Any other
+text opens the **planning agent**, and after it the page shows again.
+Ctrl-C at the question and the end of input print "Nothing ran.". The
+launcher `bin/harmonization` starts the
 entry command from anywhere. The `--status` flag of the removed
 version does not exist.
 
@@ -692,35 +694,34 @@ version does not exist.
 (`plan_page.py`). It has the words and the layout of commit c104cea,
 without the row that encoded the questionnaires. It shows the run
 box, "what runs, in order" and "the assembled dataset". It reads the
-survey folder, the GLD Schema pages and the **plan choices** each time
-it shows. It makes no model call and writes no file.
+survey folder and the GLD Schema pages each time it shows. It makes no
+model call and writes no file.
 
-**Plan agent.** The plan agent is the model session that answers any
-typed text other than yes on the **plan page** (`plan_agent.py`). It
-runs on the **bank gateway** and is billable. It lasts while the page
-is open, so a follow-up question keeps the context. It answers
-questions about the page, and it changes the **plan choices** when you
-ask. It can change a GLD section, the benchmark fetch or the assembled
-dataset. It cannot start the run.
+**Planning agent.** The planning agent answers any typed text other
+than yes on the **plan page**. It is the prep agent's program
+(`readiness_chat.py`) with the stage "plan". It has the same tools as
+the prep agent, the code-change tools too. Its prompt is the prep
+prompt, then a short note on its role. It helps you confirm the plan
+and the assembled dataset, and it changes the assembly when you ask. It runs
+on the **bank gateway** and is billable, and some of its answers send
+data values, as in prep.
 
-The plan agent gets the facts of the page: names, counts, states and
-paths. It never gets a data row, a data value or a value label. It
-stops a turn after 3 refused tool calls in a row. A repeated call and
-a call with malformed arguments count as refused. It calls the model
-again only when you type again.
+The page starts it as a child process and waits. Its first question
+is the page in the plain form, then your typed text (the option
+`--ask`). Type exit or press Ctrl-C to go back to the page. The
+separate plan agent of milestone 1 (`plan_agent.py`) and its plan
+choices are gone.
 
-**Plan choices.** The plan choices are the changes to the plan that
-you asked the **plan agent** for. They live in one file,
-`Work/harmonization/plan.json`. The file holds the skipped GLD
-sections, the benchmark fetch on or off, and a dataset that you chose.
-It also holds a history of each change: what changed, the old and the
-new value, and the UTC time. It never holds your typed text, the
-model's text or a data value.
-
-One reader function (`plan_choices.read`) reads the file for the page
-and for the agent. Without the file the page shows the full plan. A
-damaged file stops the page with one sentence that names the file. A file from milestone 1 can still hold skipped
-questionnaires. The reader ignores them.
+**Confirmed dataset.** The confirmed dataset is the assembled dataset
+that the **plan page** showed when you typed yes. The yes saves its
+path, its size in bytes, its sha256 and the UTC time in
+`Work/harmonization/plan.json`. With no assembled dataset, the yes
+saves nothing and exits 1. Every later harmonization step must get its
+dataset from `plan_choices.confirmed_dataset`. That function gives the
+path only while the file has the saved size and sha256. Otherwise it
+stops with one sentence that names the file. A plan.json of the plan
+agent holds no confirmed dataset. The function ignores its old fields,
+and a yes replaces the file.
 
 **Autopilot.** The driver behind the entry command (`pilot.py`). It runs
 the chain steps as child commands, in order, behind one run consent. The
@@ -1469,7 +1470,6 @@ a `Data` folder, so a .csv or .txt dataset kept outside `Data` sends its
 first rows (see Data rule). wba's `read_file` sends any file as raw text,
 and its `run_command` sends what a command prints. The reports the chats read hold
 values too. `describe_dataset` and `value_shapes` send no data value.
-The five tools of the **plan agent** send no data value.
 
 **Data rule.** The rule on `inspect_file` that decides whether an answer
 may hold a file's content. A file under a `Data` folder, a file with a

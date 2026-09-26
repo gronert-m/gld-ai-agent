@@ -49,6 +49,9 @@ CLOCK = "11:23:45"
 
 STATES = ("fresh", "prepped", "encoded", "partial", "none",
           "none_prepped")
+# The states with an assembled dataset (plant_prep). A yes saves it and
+# exits 0. In the other states a yes saves nothing and exits 1.
+ASSEMBLED_STATES = ("prepped", "encoded", "partial", "none_prepped")
 
 # The section sizes of the GEO capture (176 variables).
 SECTION_SIZES = {"SUR": 23, "GEO": 12, "DEM": 12, "EDU": 9, "TRN": 6,

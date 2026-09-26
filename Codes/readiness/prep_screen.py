@@ -78,6 +78,12 @@ REPORTS_LINES = ("The reports are in {folder}.",
                  "The assembly plan keeps the sha256 of each do-file that "
                  "Stata ran.")
 
+# The two lines before the prep agent opens. The plan page of the
+# harmonization command prints them too, with "planning agent".
+AGENT_COST = ("The prep agent is billable, and some of its answers send "
+              "data values.")
+AGENT_CAN = "It can explain or change the keys and the joins."
+
 # The phrases of the classification notes that the screen says in the
 # words of the mock. The report keeps the words of the code.
 _NOTE_WORDS = (("It is not relevant to GLD (X): ", "GLD does not need it: "),)
@@ -1508,9 +1514,8 @@ def part_done(view: PilotView, *,
         v.blank()
         v.line(run_line)
     v.blank()
-    v.line(v.c("y", "The prep agent is billable, and some of its answers "
-                    "send data values."))
-    v.line("It can explain or change the keys and the joins.")
+    v.line(v.c("y", AGENT_COST))
+    v.line(AGENT_CAN)
     if v.styled:
         v.line(f"{v.c('b', '[Enter]')} go on to the questionnaires   "
                f"{v.c('b', '[a]')} open the prep agent first")

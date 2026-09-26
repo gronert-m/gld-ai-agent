@@ -6,6 +6,12 @@ Each screen is one run that answers yes: the page, the prompt and the
 yes. The page must match its file line for line. The temporary folder
 of the test shows as <root> in the files.
 
+CHANGED (2026-09-26, planning agent): a yes now saves the assembled
+dataset in plan.json. A state with no assembled dataset ("fresh" and
+"none") prints one more line after the yes and exits 1. The golden
+files of these two states hold that line, and the tests expect exit 1
+there. The other golden files did not change.
+
 CHANGED (2026-09-26, no encode): the golden files were the pages of
 c104cea (make_golden.py wrote them from the c104cea code). The test
 took the owner's additions out of the page before it compared them.
@@ -93,13 +99,20 @@ def rooted(text: str, root: Path) -> str:
     return text
 
 
+def yes_code(state: str) -> int:
+    """The exit code of a yes: 0 when the state has an assembled dataset
+    to save, 1 otherwise."""
+    return 0 if state in fx.ASSEMBLED_STATES else 1
+
+
 def golden_screen(root: Path, survey: Path, schema: Path, state: str,
                   form: str, case: unittest.TestCase) -> None:
     """Check the screen of one run that answers yes against its golden
     file."""
     golden = (GOLDEN / f"{state}_{form}.txt").read_text(encoding="utf-8")
     code, text = run_page(survey, schema, form, "yes")
-    case.assertEqual(0, code)
+    # CHANGED (2026-09-26, planning agent): the code was 0 in each state.
+    case.assertEqual(yes_code(state), code)
     case.assertEqual(golden, rooted(text, root),
                      f"{state} {form}: the screen differs from the golden "
                      "file")
@@ -117,9 +130,13 @@ class _Survey(unittest.TestCase):
     def survey(self, state: str) -> Path:
         return fx.build_survey(self.root, state)
 
-    def plain_lines(self, survey: Path) -> list[str]:
+    def plain_lines(self, survey: Path, code: int = 0) -> list[str]:
         """The plain lines of one run, with the prompt line and the
-        typed answer "yes". The yes must end the command."""
+        typed answer "yes". The yes must end the command with ``code``.
+
+        CHANGED (2026-09-26, planning agent): the code was always 0. A
+        yes with no assembled dataset now exits 1 with NO_DATASET as the
+        last line, and the helper checks that line too."""
         held: list[str] = []
 
         def ask(shown: str) -> str:
@@ -127,9 +144,12 @@ class _Survey(unittest.TestCase):
             return "yes"
 
         with fx.no_process():
-            code = harmonize.run(survey, gld_schema=self.schema,
-                                 ask=fx.limited(ask, 1), say=held.append)
-        self.assertEqual(0, code)
+            exit_code = harmonize.run(survey, gld_schema=self.schema,
+                                      ask=fx.limited(ask, 1),
+                                      say=held.append)
+        self.assertEqual(code, exit_code)
+        if code:
+            self.assertEqual(harmonize.NO_DATASET, held[-1])
         return held
 
 
@@ -243,7 +263,8 @@ class FactTests(_Survey):
         for state in fx.STATES:
             with self.subTest(state=state):
                 self.setUp()
-                lines = self.plain_lines(self.survey(state))
+                lines = self.plain_lines(self.survey(state),
+                                         yes_code(state))
                 for words in gone:
                     self.assertFalse(any(words in line for line in lines),
                                      words)
@@ -300,10 +321,11 @@ class FactTests(_Survey):
 
 class AssembledDatasetTests(_Survey):
 
-    def section(self, survey: Path) -> list[str]:
+    def section(self, survey: Path, code: int = 0) -> list[str]:
         """The plain lines of the section, from its rule up to the
-        blank line before the prompt."""
-        lines = self.plain_lines(survey)
+        blank line before the prompt. ``code`` is the exit code of the
+        yes (see plain_lines)."""
+        lines = self.plain_lines(survey, code)
         start = next(index for index, text in enumerate(lines)
                      if plan_page.ASSEMBLED_RULE in text)
         end = start + 1
@@ -346,7 +368,7 @@ class AssembledDatasetTests(_Survey):
     def test_no_assembly_yet(self):
         self.assertEqual(["-- the assembled dataset " + "-" * 43,
                           plan_page.NO_ASSEMBLY],
-                         self.section(self.survey("fresh")))
+                         self.section(self.survey("fresh"), 1))
 
     def test_a_plan_that_is_not_assembled(self):
         survey = self.survey("prepped")
@@ -356,7 +378,7 @@ class AssembledDatasetTests(_Survey):
         self.assertEqual(["-- the assembled dataset " + "-" * 43,
                           plan_page.NOT_ASSEMBLED,
                           "left out  LFS_Travel_2024.dta, no join"],
-                         self.section(survey))
+                         self.section(survey, 1))
 
     def test_a_missing_dataset_file(self):
         survey = self.survey("prepped")
@@ -364,7 +386,7 @@ class AssembledDatasetTests(_Survey):
          / "assembled.dta").unlink()
         self.assertEqual(["-- the assembled dataset " + "-" * 43,
                           plan_page.DATASET_MISSING],
-                         self.section(survey))
+                         self.section(survey, 1))
 
     def test_a_left_out_dataset(self):
         survey = self.survey("prepped")

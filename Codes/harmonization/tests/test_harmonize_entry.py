@@ -1,17 +1,28 @@
 """Tests for the entry command of milestone 1 (harmonize.py).
 
-The answers of the owner's prompt (2026-09-26): yes exits 0 with
-nothing more; an empty line asks again; any other text goes to
-plan_agent.respond, and then the page shows again from the disk; the
-end of input prints "Nothing ran." and exits 0; Ctrl-C prints "Nothing
-ran." and exits 130 with no traceback.
+The answers of the owner's prompt (2026-09-26): yes saves the assembled
+dataset of the page in plan.json and exits 0 with nothing more (with
+no assembled dataset it prints NO_DATASET and exits 1); an empty line
+asks again; any other text opens the planning agent as a child process,
+and then the page shows again from the disk; the end of input prints
+"Nothing ran." and exits 0; Ctrl-C at the prompt prints "Nothing ran."
+and exits 130 with no traceback.
 
-The in-process tests call harmonize.run under a refusing socket. The
-subprocess tests start the real command with a sitecustomize that
+The in-process tests call harmonize.run under a refusing socket. A
+fake stands in for harmonize.run_agent there, so no process starts.
+The subprocess tests start the real command with a sitecustomize that
 refuses every socket and every import of a model module, on a pipe and
-on a pseudo-terminal. A hash of the survey folder before and after
-proves that the command writes nothing there. Every survey, file name
-and number in here is invented.
+on a pseudo-terminal. With GLD_TEST_AGENT=1 the sitecustomize lets the
+command start the planning agent (readiness_chat.py) and nothing else,
+and a fake runner stands in for readiness_chat.build_runner in that
+child. A snapshot of the survey folder before and after proves that a
+yes writes plan.json and no other file. The other answers write
+nothing. Every survey, file name and number in here is invented.
+
+CHANGED (2026-09-26, planning agent): the plan agent (plan_agent.py)
+is gone. The tests of a typed answer now check the planning agent.
+They check the two lines of prep, the child command and the next page.
+A yes now writes plan.json, so the yes tests allow that one file.
 
 Two guards keep a wrong yes from a silent pass or a hang. A run that
 starts a process fails: plan_fixtures.no_process in this process, and
@@ -23,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 import select
@@ -42,7 +54,6 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import harmonize  # noqa: E402
-import plan_agent  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
@@ -53,15 +64,31 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ")
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
 BOX = "GLD HARMONIZATION - GEO_2024_LFS - plan"
-AGENT_RULE = "-- agent " + "-" * 59
-# The line of the plan agent when the guard refuses its modules.
-REFUSED_MODULES = plan_agent.CANNOT_LOAD.format(name="ImportError")
+# The two lines before the planning agent opens.
+AGENT_LINES = ("The planning agent is billable, and some of its answers "
+               "send data values.",
+               "It can explain or change the keys and the joins.")
+# The survey-relative paths of plan.json and of the assembled dataset.
+PLAN_JSON = f"{fx.HARMONIZED}/Work/harmonization/plan.json"
+DATASET = f"{fx.HARMONIZED}/Work/harmonization-prep/assembly/assembled.dta"
+UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+# The real start of the planning agent. The tests put a fake in its
+# place (_Survey.setUp); one test runs the real one.
+REAL_RUN_AGENT = harmonize.run_agent
 
 _HELD_SOCKET = None
 
 # The sitecustomize of the subprocess tests: no socket, no model module
-# and no process start.
+# and no process start. GLD_TEST_AGENT=1 lets the page start the
+# planning agent (the readiness_chat.py child) and no other process, and
+# it lets the modules of that chat load. In the child a fake runner
+# stands in for readiness_chat.build_runner. It writes each question
+# that it gets to GLD_TEST_ASKED, and its reply names the last line.
+# CHANGED (2026-09-26, planning agent): the agent mode is new. Without
+# GLD_TEST_AGENT the guard is the same as before.
 _GUARD = textwrap.dedent('''
+    import json
+    import os
     import socket
     import sys
 
@@ -71,8 +98,12 @@ _GUARD = textwrap.dedent('''
 
     socket.socket = _NoNetwork
 
+    _AGENT = os.environ.get("GLD_TEST_AGENT") == "1"
+    _CHAT = os.path.basename(sys.argv[0]) == "readiness_chat.py"
+
     class _NoModel:
-        BLOCKED = {"openai", "model_adapter", "wb_auth"}
+        BLOCKED = ({"openai", "model_adapter"} if _AGENT
+                   else {"openai", "model_adapter", "wb_auth"})
 
         def find_spec(self, name, path=None, target=None):
             if name.split(".")[0] in self.BLOCKED:
@@ -85,11 +116,46 @@ _GUARD = textwrap.dedent('''
                "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
                "os.startfile"}
 
+    def _planning_agent(event, args):
+        return (_AGENT and not _CHAT and event == "subprocess.Popen"
+                and any(str(part).endswith("readiness_chat.py")
+                        for part in (args[1] or ())))
+
     def _no_process(event, args):
-        if event in _STARTS:
+        if event in _STARTS and not _planning_agent(event, args):
             raise RuntimeError("the test refused a process start: " + event)
 
     sys.addaudithook(_no_process)
+
+    if _AGENT and _CHAT:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+        import wb_auth
+
+        class _FakeRunner:
+            model = "fake-model"
+
+            def __init__(self, system_text, tools):
+                self.system_text = system_text
+                self.tools = [tool["name"] for tool in tools]
+
+            def run_turn(self, text):
+                with open(os.environ["GLD_TEST_ASKED"], "a",
+                          encoding="utf-8") as handle:
+                    handle.write(json.dumps({
+                        "argv": sys.argv[1:], "text": text,
+                        "system_text": self.system_text,
+                        "tools": self.tools}) + "\\n")
+                return "FAKE REPLY to: " + text.strip().splitlines()[-1]
+
+        def _team_name():
+            # main() asks for the team name after the script defined
+            # build_runner, so the fake takes its place here.
+            sys.modules["__main__"].build_runner = (
+                lambda provider, system_text, tools, dispatch, **kwargs:
+                _FakeRunner(system_text, tools))
+            return "fixture-team"
+
+        wb_auth.team_name = _team_name
 ''')
 
 
@@ -121,6 +187,40 @@ def folder_hash(folder: Path) -> str:
     return digest.hexdigest()
 
 
+def snapshot(folder: Path) -> tuple[dict[str, tuple], set[str]]:
+    """Every file under the folder with its size, time and sha256, and
+    every folder under it."""
+    files: dict[str, tuple] = {}
+    folders: set[str] = set()
+    for path in sorted(Path(folder).rglob("*")):
+        name = path.relative_to(folder).as_posix()
+        if path.is_dir():
+            folders.add(name)
+            continue
+        stat = path.stat()
+        files[name] = (stat.st_size, stat.st_mtime_ns,
+                       hashlib.sha256(path.read_bytes()).hexdigest())
+    return files, folders
+
+
+def check_only_plan_json(case: unittest.TestCase, before: tuple,
+                         folder: Path) -> None:
+    """The yes guard: the run wrote plan.json and no other file. It may
+    also create the folder of plan.json. It removed nothing."""
+    after = snapshot(folder)
+    changed = {name for name in set(before[0]) | set(after[0])
+               if before[0].get(name) != after[0].get(name)}
+    case.assertEqual({PLAN_JSON}, changed)
+    case.assertTrue(before[1] <= after[1])
+    case.assertTrue(after[1] - before[1] <= {PLAN_JSON.rsplit("/", 1)[0]})
+
+
+def page_dataset(lines: list[str]) -> str:
+    """The dataset path that the page shows: the line after the lead of
+    the assembled dataset section (plain lines, no clock time)."""
+    return lines[lines.index(plan_page.ASSEMBLED_LEAD) + 1]
+
+
 class _Survey(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -128,9 +228,9 @@ class _Survey(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.schema = fx.build_schema(self.root)
-        # The plan agent reads the team name. No team name and no
-        # settings file here, so a typed answer never builds a gateway
-        # client, on any machine.
+        # The chat reads the team name. No team name and no settings
+        # file here, so no process of a test builds a gateway client,
+        # on any machine.
         environment = mock.patch.dict(os.environ, {
             "GLD_READINESS_CONFIG": str(self.root / "no-settings.json"),
             "GLD_USAGE_LEDGER": str(self.root / "ledger.json")})
@@ -141,6 +241,36 @@ class _Survey(unittest.TestCase):
         self.guard.mkdir()
         (self.guard / "sitecustomize.py").write_text(_GUARD,
                                                      encoding="utf-8")
+        # In this process a fake stands in for the start of the planning
+        # agent: it keeps each command, runs ``agent_effect`` (a change
+        # on the disk, for example) and returns ``agent_code``.
+        self.agent_commands: list[list[str]] = []
+        self.agent_effect = None
+        self.agent_code = 0
+
+        def fake_run_agent(command: list[str]) -> int:
+            self.agent_commands.append(list(command))
+            if self.agent_effect is not None:
+                self.agent_effect()
+            return self.agent_code
+
+        runner = mock.patch.object(harmonize, "run_agent", fake_run_agent)
+        runner.start()
+        self.addCleanup(runner.stop)
+        self.asked = self.root / "asked.jsonl"
+
+    def agent_env(self, **extra: str) -> dict[str, str]:
+        """The environment of a real command that may open the planning
+        agent with the fake runner (see _GUARD)."""
+        return {"GLD_TEST_AGENT": "1", "GLD_TEST_ASKED": str(self.asked),
+                **extra}
+
+    def asked_turns(self) -> list[dict]:
+        """What the fake runner of the child got, one entry per turn."""
+        if not self.asked.exists():
+            return []
+        return [json.loads(line) for line in
+                self.asked.read_text(encoding="utf-8").splitlines()]
 
     def env(self, **extra: str) -> dict[str, str]:
         held = {key: value for key, value in os.environ.items()
@@ -192,11 +322,14 @@ class AnswerTests(_Survey):
 
     def test_yes_exits_0_and_prints_nothing_more(self):
         survey = fx.build_survey(self.root, "prepped")
-        before = folder_hash(survey)
+        before = snapshot(survey)
         code, held = self.lines(survey, "yes")
         self.assertEqual(0, code)
         self.assertEqual(PROMPT + "yes", held[-1])
-        self.assertEqual(before, folder_hash(survey))
+        # CHANGED (2026-09-26, planning agent): the folder hash was the
+        # same after the yes. A yes now saves the confirmed dataset, so
+        # the check allows plan.json and no other file.
+        check_only_plan_json(self, before, survey)
 
     def test_yes_in_any_case_and_with_spaces_counts(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -220,67 +353,102 @@ class AnswerTests(_Survey):
         self.assertEqual([PROMPT, "Nothing ran."], held[-2:])
         self.assertEqual(before, folder_hash(survey))
 
-    def test_other_text_goes_to_the_agent_and_the_page_shows_again(self):
+    def test_other_text_opens_the_agent_and_the_page_shows_again(self):
+        # CHANGED (2026-09-26, planning agent): this test replaces
+        # test_other_text_goes_to_the_agent_and_the_page_shows_again.
+        # The plan agent printed its block in this process. Now the two
+        # lines of prep come, then the planning agent runs as a child,
+        # and then the page shows again. The run ends at the end of
+        # input and not with a yes, because a yes now writes plan.json,
+        # and the folder hash proves that a typed answer writes nothing.
         survey = fx.build_survey(self.root, "prepped")
         before = folder_hash(survey)
         for text in ("no", "y", "what does it cost?"):
             with self.subTest(text=text):
-                code, held = self.lines(survey, f" {text} ", "yes")
+                self.agent_commands.clear()
+                code, held = self.lines(survey, f" {text} ", None)
                 self.assertEqual(0, code)
                 first = held.index(PROMPT + f" {text} ")
-                # CHANGED (2026-09-26, milestone 1): the plan agent is
-                # built. Before, the stand-in printed NOT_BUILT. Here no
-                # team name is set, so the agent block holds the one
-                # NO_TEAM line and no model call goes out.
-                self.assertEqual(["", AGENT_RULE,
-                                  "flag  " + plan_agent.NO_TEAM],
+                self.assertEqual(["", *AGENT_LINES],
                                  held[first + 1:first + 4])
+                self.assertEqual(1, len(self.agent_commands))
                 # The page shows again, with the prompt at its end.
                 self.assertEqual(2, held.count(BOX))
                 self.assertEqual(BOX, held[first + 5])
-                self.assertEqual(PROMPT + "yes", held[-1])
+                self.assertEqual([PROMPT, "Nothing ran."], held[-2:])
         self.assertEqual(before, folder_hash(survey))
 
-    def test_the_agent_gets_the_folder_the_text_and_the_screen(self):
+    def test_the_agent_command_is_the_prep_agent_with_the_plan_stage(self):
+        """The child is readiness_chat.py with --stage plan, the survey,
+        the durable prep folder and --ask. The first question holds the
+        page in the plain form, then the typed text."""
+        # CHANGED (2026-09-26, planning agent): this test replaces
+        # test_the_agent_gets_the_folder_the_text_and_the_screen, which
+        # checked the arguments of plan_agent.respond.
         survey = fx.build_survey(self.root, "prepped")
-        seen: list = []
-        held = plan_agent.respond
-        plan_agent.respond = lambda folder, text, screen: seen.append(
-            (folder, text, type(screen).__name__))
-        try:
-            code, _ = self.lines(survey, "  change the plan  ", None)
-        finally:
-            plan_agent.respond = held
+        code, held = self.lines(survey, "  change the plan  ", None)
         self.assertEqual(0, code)
-        self.assertEqual([(survey.resolve(), "change the plan", "Screen")],
-                         seen)
+        self.assertEqual(1, len(self.agent_commands))
+        command = self.agent_commands[0]
+        self.assertEqual(sys.executable, command[0])
+        self.assertEqual(REPO / "Codes" / "readiness" / "readiness_chat.py",
+                         Path(command[1]))
+
+        def value(flag: str) -> str:
+            return command[command.index(flag) + 1]
+
+        self.assertEqual(str(survey.resolve()), value("--survey"))
+        self.assertEqual("plan", value("--stage"))
+        self.assertEqual("company", value("--provider"))
+        self.assertEqual(fx.work_folder(survey.resolve())
+                         / "harmonization-prep", Path(value("--prep")))
+        # The readiness folders of this survey do not exist.
+        self.assertNotIn("--data", command)
+        self.assertNotIn("--docs", command)
+        self.assertEqual("--ask", command[-2])
+        first = command[-1]
+        self.assertTrue(first.startswith("The person sees this plan page:\n"))
+        self.assertTrue(first.endswith("\n\nThe person typed:\n"
+                                       "change the plan"))
+        page = held[:held.index(PROMPT + "  change the plan  ")]
+        # The page lines of the first question are the lines of the page
+        # on the screen, from the box to the last line of the section.
+        body = [line for line in page if line]
+        for line in body:
+            self.assertIn(line + "\n", first + "\n")
+        for words in ("1  prepare the data", "3  code 7 sections",
+                      "survey 23, geography 12", "The run has 192 tasks.",
+                      plan_page.ASSEMBLED_LEAD, page_dataset(held),
+                      "70,816 rows, 141 columns, one row per person"):
+            self.assertIn(words, first)
+        self.assertNotIn("\x1b", first)
+        self.assertNotIn(fx.CLOCK, first)
 
     def test_the_page_reads_the_disk_again_after_the_agent(self):
-        """The agent can change the plan. Here it stands for a change on
-        disk, a skipped section in plan.json. The second page shows row
-        3 with one section less."""
-        # CHANGED (2026-09-26, no encode): the stand-in encoded the
-        # questionnaires, and the test checked the encode row. The owner
-        # removed that row, so the stand-in skips a section.
+        """The agent can change the assembly with the prep tools. Here
+        a stand-in adds an append step to the assembly plan. The second
+        page shows the new step."""
+        # CHANGED (2026-09-26, planning agent): the stand-in skipped a
+        # section in plan.json. The section choice is gone with the plan
+        # agent, so the stand-in changes the records of prep.
         survey = fx.build_survey(self.root, "prepped")
-        held = plan_agent.respond
 
-        def skip_mig(folder, text, screen):
-            plan_choices.save(folder, plan_choices.Choices(
-                skipped_sections=("MIG",)), what="section", item="MIG",
-                old="included", new="skipped")
-            screen.dim("The agent skipped MIG.")
+        def add_step():
+            plan = fx.assembly_plan(steps=[
+                {"n": 1, "operation": "append", "input": "LFS_Q2_2024.dta",
+                 "key": list(fx.KEY), "expected": "rows add"}])
+            (fx.work_folder(survey) / "harmonization-prep"
+             / "assembly-plan.json").write_text(json.dumps(plan),
+                                                encoding="utf-8")
 
-        plan_agent.respond = skip_mig
-        try:
-            code, lines = self.lines(survey, "skip MIG", "yes")
-        finally:
-            plan_agent.respond = held
+        self.agent_effect = add_step
+        code, lines = self.lines(survey, "append Q2", "yes")
         self.assertEqual(0, code)
-        rows = [line for line in lines if line.startswith("3  ")]
-        self.assertEqual(2, len(rows))
-        self.assertTrue(rows[0].startswith("3  code 7 sections"))
-        self.assertTrue(rows[1].startswith("3  code 6 sections"))
+        appended = [line for line in lines
+                    if line.startswith("appended  LFS_Q2_2024.dta")]
+        self.assertEqual(1, len(appended))
+        self.assertGreater(lines.index(appended[0]),
+                           lines.index(PROMPT + "append Q2"))
 
     def test_no_line_names_the_status_command(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -293,7 +461,153 @@ class AnswerTests(_Survey):
                 self.setUp()
                 survey = fx.build_survey(self.root, state)
                 code, held = self.lines(survey, "yes")
-                self.assertEqual((0, PROMPT + "yes"), (code, held[-1]))
+                # CHANGED (2026-09-26, planning agent): each state exited
+                # 0 with the prompt as the last line. "none" has no
+                # assembled dataset, so its yes exits 1 after NO_DATASET.
+                if state == "none":
+                    self.assertEqual((1, PROMPT + "yes", harmonize.NO_DATASET),
+                                     (code, held[-2], held[-1]))
+                else:
+                    self.assertEqual((0, PROMPT + "yes"), (code, held[-1]))
+
+
+# ---------------------------------------------------------------------------
+# the confirmed dataset
+# ---------------------------------------------------------------------------
+
+
+class ConfirmTests(_Survey):
+    """A yes saves the dataset of the page in plan.json, and
+    plan_choices.confirmed_dataset gives it back while it is the same
+    file."""
+
+    def prepped(self, data: bytes = b"invented dataset bytes") -> Path:
+        survey = fx.build_survey(self.root, "prepped")
+        (survey / DATASET).write_bytes(data)
+        return survey
+
+    def test_yes_saves_the_dataset_of_the_page(self):
+        survey = self.prepped()
+        before = snapshot(survey)
+        code, held = self.lines(survey, "yes")
+        self.assertEqual(0, code)
+        self.assertEqual(PROMPT + "yes", held[-1])
+        check_only_plan_json(self, before, survey)
+        saved = json.loads((survey / PLAN_JSON).read_text(encoding="utf-8"))
+        self.assertEqual(["dataset"], list(saved))
+        entry = saved["dataset"]
+        self.assertEqual({"path", "bytes", "sha256", "confirmed_at_utc"},
+                         set(entry))
+        self.assertEqual(page_dataset(held), entry["path"])
+        self.assertEqual(str((survey / DATASET).resolve()), entry["path"])
+        data = (survey / DATASET).read_bytes()
+        self.assertEqual(len(data), entry["bytes"])
+        self.assertEqual(hashlib.sha256(data).hexdigest(), entry["sha256"])
+        self.assertRegex(entry["confirmed_at_utc"], UTC)
+        self.assertEqual(Path(entry["path"]),
+                         plan_choices.confirmed_dataset(survey))
+
+    def test_yes_with_no_assembled_dataset_saves_nothing(self):
+        def fresh():
+            return fx.build_survey(self.root, "fresh")
+
+        def not_assembled():
+            survey = fx.build_survey(self.root, "prepped")
+            (fx.work_folder(survey) / "harmonization-prep"
+             / "assembly-plan.json").write_text(json.dumps(
+                 fx.assembly_plan(status="incomplete")), encoding="utf-8")
+            return survey
+
+        def missing():
+            survey = fx.build_survey(self.root, "prepped")
+            (survey / DATASET).unlink()
+            return survey
+
+        for build in (fresh, not_assembled, missing):
+            with self.subTest(case=build.__name__):
+                self.setUp()
+                survey = build()
+                before = folder_hash(survey)
+                code, held = self.lines(survey, "yes")
+                self.assertEqual(1, code)
+                self.assertEqual([PROMPT + "yes", harmonize.NO_DATASET],
+                                 held[-2:])
+                self.assertEqual(before, folder_hash(survey))
+                self.assertFalse((survey / PLAN_JSON).exists())
+
+    def test_the_reader_refuses_a_missing_plan_file(self):
+        survey = self.prepped()
+        with self.assertRaises(plan_choices.DatasetError) as held:
+            plan_choices.confirmed_dataset(survey)
+        self.assertEqual(f"The plan file {plan_choices.plan_file(survey)} "
+                         "does not exist, so no dataset is confirmed.",
+                         str(held.exception))
+
+    def test_the_reader_refuses_a_missing_dataset(self):
+        survey = self.prepped()
+        self.assertEqual(0, self.lines(survey, "yes")[0])
+        (survey / DATASET).unlink()
+        with self.assertRaises(plan_choices.DatasetError) as held:
+            plan_choices.confirmed_dataset(survey)
+        self.assertEqual(f"The confirmed dataset "
+                         f"{(survey / DATASET).resolve()} is missing.",
+                         str(held.exception))
+
+    def test_the_reader_refuses_a_changed_dataset(self):
+        """A change of the bytes with the same size, and a change of the
+        size, both fail. The same bytes again pass."""
+        survey = self.prepped(b"abcdef")
+        self.assertEqual(0, self.lines(survey, "yes")[0])
+        path = (survey / DATASET).resolve()
+        for data in (b"abcdeX", b"abcdefg"):
+            with self.subTest(data=data):
+                path.write_bytes(data)
+                with self.assertRaises(plan_choices.DatasetError) as held:
+                    plan_choices.confirmed_dataset(survey)
+                self.assertEqual(f"The confirmed dataset {path} changed "
+                                 "after the yes on the plan page.",
+                                 str(held.exception))
+        path.write_bytes(b"abcdef")
+        self.assertEqual(path, plan_choices.confirmed_dataset(survey))
+
+    def test_an_old_plan_file_still_loads_and_its_choices_do_nothing(self):
+        """A plan.json of the plan agent (a skipped section, the fetch
+        off, a chosen dataset) changes nothing on the page. The reader
+        finds no confirmed dataset in it, and a yes replaces it."""
+        survey = self.prepped()
+        old = survey / PLAN_JSON
+        old.parent.mkdir(parents=True)
+        old.write_text(json.dumps({
+            "version": 1,
+            "choices": {"skipped_sections": ["MIG"],
+                        "benchmark_fetch": False,
+                        "dataset": "GEO_2024_LFS_V01_M/Data/Other.dta",
+                        "skipped_questionnaires": []},
+            "history": [{"at_utc": "2026-09-26T10:02:11Z",
+                         "what": "section", "item": "MIG",
+                         "old": "included", "new": "skipped"}]}),
+            encoding="utf-8")
+        with self.assertRaises(plan_choices.DatasetError) as held:
+            plan_choices.confirmed_dataset(survey)
+        self.assertEqual(f"The plan file {plan_choices.plan_file(survey)} "
+                         "holds no confirmed dataset.", str(held.exception))
+        code, lines = self.lines(survey, "yes")
+        self.assertEqual(0, code)
+        self.assertTrue(any(line.startswith("3  code 7 sections")
+                            for line in lines))
+        self.assertIn("The run has 192 tasks. The percentage counts the "
+                      "finished tasks.", lines)
+        self.assertFalse(any("skip" in line or "You chose" in line
+                             for line in lines))
+        self.assertEqual(page_dataset(lines),
+                         str(plan_choices.confirmed_dataset(survey)))
+        self.assertEqual(["dataset"], list(json.loads(
+            old.read_text(encoding="utf-8"))))
+
+    def test_the_reader_says_that_every_later_step_uses_it(self):
+        self.assertIn("Every later harmonization step must get its dataset "
+                      "from this", " ".join(
+                          plan_choices.confirmed_dataset.__doc__.split()))
 
 
 # ---------------------------------------------------------------------------
@@ -314,20 +628,37 @@ class StopTests(_Survey):
         self.assertEqual("Nothing ran.", held[-1])
         self.assertFalse(any("stopped" in line for line in held))
 
-    def test_ctrl_c_in_the_agent_exits_130_with_nothing_ran(self):
+    def test_an_agent_that_ends_with_ctrl_c_gives_the_page_again(self):
+        """The owner's ruling: when the planning agent ends, also by a
+        Ctrl-C inside it, the page and the prompt show again."""
+        # CHANGED (2026-09-26, planning agent): this test replaces
+        # test_ctrl_c_in_the_agent_exits_130_with_nothing_ran. The plan
+        # agent ran in this process, so its Ctrl-C ended the command.
+        # The planning agent is a child now, and a Ctrl-C inside it
+        # ends the child only (exit code 130 here).
         survey = fx.build_survey(self.root, "prepped")
-        held = plan_agent.respond
+        self.agent_code = 130
+        code, lines = self.lines(survey, "hello", None)
+        self.assertEqual(0, code)
+        self.assertEqual(2, lines.count(BOX))
+        self.assertEqual([PROMPT, "Nothing ran."], lines[-2:])
 
-        def stopped(folder, text, screen):
-            raise KeyboardInterrupt
-
-        plan_agent.respond = stopped
-        try:
-            code, lines = self.lines(survey, "hello")
-        finally:
-            plan_agent.respond = held
-        self.assertEqual(130, code)
-        self.assertEqual([PROMPT + "hello", "Nothing ran."], lines[-2:])
+    @unittest.skipUnless(os.name == "posix", "the test sends SIGINT")
+    def test_a_ctrl_c_while_the_agent_runs_belongs_to_the_agent(self):
+        """The real run_agent: a SIGINT to the page while the child runs
+        raises nothing here. The child gets the default Ctrl-C of
+        Python, so a Ctrl-C can stop it. After the child, the handler
+        of the page is back."""
+        held = signal.getsignal(signal.SIGINT)
+        child = ("import os, signal, time\n"
+                 "os.kill(os.getppid(), signal.SIGINT)\n"
+                 "time.sleep(0.5)\n"
+                 "ok = signal.getsignal(signal.SIGINT) is "
+                 "signal.default_int_handler\n"
+                 "raise SystemExit(7 if ok else 8)\n")
+        code = REAL_RUN_AGENT([sys.executable, "-c", child])
+        self.assertEqual(7, code)
+        self.assertIs(held, signal.getsignal(signal.SIGINT))
 
     def test_a_missing_folder_prints_the_two_lines(self):
         missing = self.root / "NOPE_2024_LFS"
@@ -367,9 +698,14 @@ class StopTests(_Survey):
 
 class CommandTests(_Survey):
 
-    def test_yes_on_a_pipe_exits_0_writes_nothing_and_opens_no_socket(self):
+    def test_yes_on_a_pipe_exits_0_writes_only_plan_json_and_no_socket(self):
+        # CHANGED (2026-09-26, planning agent): the test was
+        # test_yes_on_a_pipe_exits_0_writes_nothing_and_opens_no_socket,
+        # and it checked that the folder hash did not change. A yes now
+        # saves the confirmed dataset, so plan.json is the one file that
+        # the yes may write.
         survey = fx.build_survey(self.root, "prepped")
-        before = folder_hash(survey)
+        before = snapshot(survey)
         done = self.subprocess(survey, "yes\n")
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertEqual("", done.stderr)
@@ -378,7 +714,7 @@ class CommandTests(_Survey):
         # (later-list item 4), so the shell prompt starts on a new line.
         self.assertTrue(done.stdout.endswith(PROMPT + "\n"),
                         done.stdout[-200:])
-        self.assertEqual(before, folder_hash(survey))
+        check_only_plan_json(self, before, survey)
 
     def test_the_pipe_gets_the_plain_form(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -401,20 +737,36 @@ class CommandTests(_Survey):
         self.assertEqual(before, folder_hash(survey))
 
     def test_text_then_the_end_of_input_on_a_pipe(self):
+        # CHANGED (2026-09-26, planning agent): the plan agent printed
+        # one line here, because the guard refused wb_auth. Now the
+        # planning agent opens as a child with the fake runner (the
+        # agent mode of the guard). It answers the --ask question, meets
+        # the end of input at its own prompt and ends. Then the page
+        # shows again and meets the end of input.
         survey = fx.build_survey(self.root, "prepped")
-        done = self.subprocess(survey, "no\n")
+        before = folder_hash(survey)
+        done = self.subprocess(survey, "no\n", **self.agent_env())
         self.assertEqual(0, done.returncode, done.stderr)
-        # CHANGED (2026-09-26, milestone 1): the plan agent is built.
-        # Before, the stand-in printed NOT_BUILT. The guard of this test
-        # refuses the import of wb_auth, so the agent prints its one
-        # line and the command goes on without a crash.
-        self.assertIn(REFUSED_MODULES, done.stdout)
         self.assertNotIn("Traceback", done.stdout + done.stderr)
         self.assertEqual(2, done.stdout.count(BOX))
         self.assertTrue(done.stdout.rstrip().endswith("Nothing ran."))
         # The prompt line ends after the answer, and a blank line comes
-        # before the agent rule, as on a terminal.
-        self.assertIn(PROMPT + "\n\n" + AGENT_RULE + "\n", done.stdout)
+        # before the two lines of prep, as on a terminal.
+        self.assertRegex(done.stdout, re.escape(PROMPT) + r"\n\n"
+                         + r"\d\d:\d\d:\d\d " + re.escape(AGENT_LINES[0])
+                         + r"\n\d\d:\d\d:\d\d " + re.escape(AGENT_LINES[1])
+                         + r"\n")
+        self.assertIn("Harmonization planning agent", done.stdout)
+        self.assertIn("FAKE REPLY to: no", done.stdout)
+        turns = self.asked_turns()
+        self.assertEqual(1, len(turns))
+        argv = turns[0]["argv"]
+        self.assertEqual("plan", argv[argv.index("--stage") + 1])
+        self.assertTrue(turns[0]["text"].endswith("The person typed:\nno"))
+        self.assertIn("harmonization planning stage",
+                      turns[0]["system_text"])
+        self.assertIn("set_assembly_step", turns[0]["tools"])
+        self.assertEqual(before, folder_hash(survey))
 
     def test_a_missing_folder_exits_1(self):
         done = self.subprocess(self.root / "NOPE_2024_LFS", "")
@@ -425,13 +777,17 @@ class CommandTests(_Survey):
 
     def test_the_guard_refuses_a_process_start(self):
         """The guard of the real command has teeth: a process start
-        fails."""
-        done = subprocess.run(
-            [sys.executable, "-c", "import os; os.system('exit 0')"],
-            capture_output=True, text=True, env=self.env(), timeout=60)
-        self.assertNotEqual(0, done.returncode)
-        self.assertIn("the test refused a process start: os.system",
-                      done.stderr)
+        fails. In the agent mode it fails too, unless the process is the
+        planning agent."""
+        for env in ({}, self.agent_env()):
+            with self.subTest(agent=bool(env)):
+                done = subprocess.run(
+                    [sys.executable, "-c", "import os; os.system('exit 0')"],
+                    capture_output=True, text=True, env=self.env(**env),
+                    timeout=60)
+                self.assertNotEqual(0, done.returncode)
+                self.assertIn("the test refused a process start: os.system",
+                              done.stderr)
 
     def test_the_status_flag_does_not_exist(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -445,9 +801,15 @@ class TerminalTests(_Survey):
     """The real command on a pseudo-terminal."""
 
     def terminal(self, survey: Path, keys: list[bytes], *extra: str,
-                 interrupt: bool = False, **env: str) -> tuple[int, str]:
+                 interrupt: bool = False, chat_interrupt: bool = False,
+                 **env: str) -> tuple[int, str]:
         """Run the command; at the n-th prompt, type ``keys[n]``. With
-        ``interrupt``, the first prompt gets a SIGINT instead."""
+        ``interrupt``, the first prompt gets a SIGINT instead. At each
+        prompt of the planning agent ("you> "), type exit, or send a
+        SIGINT with ``chat_interrupt``.
+
+        CHANGED (2026-09-26, planning agent): the prompt of the planning
+        agent is new, so the helper answers it too."""
         import pty  # noqa: PLC0415
 
         leader, follower = pty.openpty()
@@ -460,6 +822,7 @@ class TerminalTests(_Survey):
         os.close(follower)
         out = b""
         sent = 0
+        chat = 0
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             ready, _, _ = select.select([leader], [], [], 0.2)
@@ -485,6 +848,12 @@ class TerminalTests(_Survey):
                     raise AssertionError("the command asked again after "
                                          "the last scripted key")
                 sent += 1
+            if out.count(b"you> ") > chat:
+                if chat_interrupt:
+                    os.killpg(child.pid, signal.SIGINT)
+                else:
+                    os.write(leader, b"exit\r")
+                chat += 1
             if child.poll() is not None and not ready:
                 break
         code = child.wait(timeout=30)
@@ -493,26 +862,50 @@ class TerminalTests(_Survey):
 
     def test_the_terminal_gets_the_styled_page_and_yes_ends_it(self):
         survey = fx.build_survey(self.root, "prepped")
-        before = folder_hash(survey)
+        before = snapshot(survey)
         code, text = self.terminal(survey, [b"yes\r"])
         self.assertEqual(0, code, text)
         self.assertIn("\x1b[33mbillable\x1b[0m", text)
         self.assertIn("\x1b[36m╔", text)
         plain = ANSI.sub("", text).rstrip()
         self.assertTrue(plain.endswith(PROMPT + "yes"), plain[-200:])
-        self.assertEqual(before, folder_hash(survey))
+        # CHANGED (2026-09-26, planning agent): the folder hash did not
+        # change. A yes now writes plan.json and no other file.
+        check_only_plan_json(self, before, survey)
 
     def test_an_empty_line_then_text_then_yes_on_the_terminal(self):
         survey = fx.build_survey(self.root, "prepped")
-        code, text = self.terminal(survey, [b"\r", b"no\r", b"yes\r"])
+        code, text = self.terminal(survey, [b"\r", b"no\r", b"yes\r"],
+                                   **self.agent_env())
         self.assertEqual(0, code, text)
         plain = ANSI.sub("", text)
         self.assertEqual(3, plain.count("Type yes to "))
         self.assertEqual(2, plain.count("GLD HARMONIZATION · GEO_2024_LFS"))
-        # CHANGED (2026-09-26, milestone 1): the plan agent is built.
-        # Before, the stand-in printed NOT_BUILT. The guard refuses the
-        # import of wb_auth, so the agent prints its one line.
-        self.assertIn(REFUSED_MODULES, plain)
+        # CHANGED (2026-09-26, planning agent): the plan agent printed
+        # one line here, because the guard refused wb_auth. Now the two
+        # lines of prep come (the first in yellow), then the planning
+        # agent with the fake runner. It answers the question, the
+        # helper types exit, and the page shows again.
+        self.assertIn("\x1b[33m" + AGENT_LINES[0] + "\x1b[0m", text)
+        self.assertIn(AGENT_LINES[1], plain)
+        self.assertIn("Harmonization planning agent", plain)
+        self.assertIn("FAKE REPLY to: no", plain)
+        self.assertLess(plain.index("FAKE REPLY to: no"),
+                        plain.rindex("GLD HARMONIZATION · GEO_2024_LFS"))
+        self.assertEqual(1, len(self.asked_turns()))
+
+    def test_ctrl_c_in_the_agent_gives_the_page_again(self):
+        """The owner's ruling: a Ctrl-C inside the planning agent ends
+        the agent, and the page and the prompt show again."""
+        survey = fx.build_survey(self.root, "prepped")
+        code, text = self.terminal(survey, [b"no\r", b"yes\r"],
+                                   chat_interrupt=True, **self.agent_env())
+        self.assertEqual(0, code, text)
+        plain = ANSI.sub("", text)
+        self.assertIn("FAKE REPLY to: no", plain)
+        self.assertEqual(2, plain.count("Type yes to "))
+        self.assertNotIn("Nothing ran.", plain)
+        self.assertNotIn("Traceback", plain)
 
     def test_ctrl_c_on_the_terminal_exits_130_with_no_traceback(self):
         survey = fx.build_survey(self.root, "prepped")
@@ -524,10 +917,13 @@ class TerminalTests(_Survey):
     def test_a_prompt_after_the_last_key_fails_at_once(self):
         """The limit of the scripted keys has teeth: text that is not yes
         makes the command ask again, and the run fails at once."""
+        # CHANGED (2026-09-26, planning agent): the run has the agent
+        # mode of the guard, so the typed no opens the planning agent
+        # with the fake runner. The helper types exit in it.
         survey = fx.build_survey(self.root, "prepped")
         started = time.monotonic()
         with self.assertRaises(AssertionError) as held:
-            self.terminal(survey, [b"no\r"])
+            self.terminal(survey, [b"no\r"], **self.agent_env())
         self.assertIn("asked again", str(held.exception))
         self.assertLess(time.monotonic() - started, 60)
 
@@ -563,16 +959,25 @@ class PipeTests(_Survey):
     def test_the_prompt_line_ends_after_an_answer(self):
         code, text = self.run_piped("what is this?\nyes\n")
         self.assertEqual(0, code)
-        self.assertIn(PROMPT + "\n\n" + AGENT_RULE + "\n", text)
+        # CHANGED (2026-09-26, planning agent): the agent rule of the
+        # plan agent came after the blank line. Now the first of the two
+        # lines of prep comes there.
+        self.assertIn(PROMPT + "\n\n" + f"{fx.CLOCK} {AGENT_LINES[0]}\n",
+                      text)
         self.assertTrue(text.endswith(PROMPT + "\n"), text[-200:])
         self.assertEqual(2, text.count(PROMPT + "\n"))
 
-    def test_the_no_team_line_stays_within_99_columns(self):
+    def test_the_two_agent_lines_stay_within_99_columns(self):
+        # CHANGED (2026-09-26, planning agent): this test replaces
+        # test_the_no_team_line_stays_within_99_columns. The NO_TEAM line
+        # was a line of the plan agent. The page prints the two lines of
+        # prep now, and the chat prints its own lines.
         code, text = self.run_piped("what is this?\nyes\n")
         self.assertEqual(0, code)
-        line = f"{fx.CLOCK} flag  {plan_agent.NO_TEAM}"
-        self.assertIn(line, text.split("\n"))
-        self.assertLessEqual(len(line), 99)
+        for words in AGENT_LINES:
+            line = f"{fx.CLOCK} {words}"
+            self.assertIn(line, text.split("\n"))
+            self.assertLessEqual(len(line), 99)
 
     def test_the_end_of_input_still_ends_the_line_once(self):
         code, text = self.run_piped("")
