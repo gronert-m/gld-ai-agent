@@ -17,21 +17,6 @@
   [2m1 data preparation · 1 benchmark fetch · 7 source searches · 176 variables[0m
   [2m7 Stata checks[0m
 
-[36m── what leaves this machine ────────────────────────────────────────[0m
-  Variable names, labels, counts, question text and questionnaire pages go
-  to the model on the World Bank gateway. The model gets no data row.
-  The saved files hold no data value.
-  The benchmark fetch sends the country code XKX and the year 2023 to WDI
-  and ILOSTAT.
-  Your typed answer and the facts on this page go to the model on the World Bank gateway.
-
-[36m── what needs you ──────────────────────────────────────────────────[0m
-  You review each section.
-  The run stops after each section. Press Enter to go on, or type q to stop.
-  Any answer other than yes goes to an agent on the World Bank gateway [33m(billable)[0m.
-  The agent answers and can change the plan. Ctrl-C stops.
-  [2mA model session has no time limit. It ends when the model submits or the session fails.[0m
-
 [36m── the assembled dataset ───────────────────────────────────────────[0m
   The harmonization uses this assembled dataset:
   [2m<root>/GEO_2024_LFS/GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta[0m

@@ -15,22 +15,6 @@
 11:23:45 1 data preparation, 1 benchmark fetch, 7 source searches, 176 variables
 11:23:45 7 Stata checks
 
--- what leaves this machine ----------------------------------------
-11:23:45 Variable names, labels, counts, question text and questionnaire pages go
-11:23:45 to the model on the World Bank gateway. The model gets no data row, except
-11:23:45 in two optional steps that ask their own yes: the label proposals and the
-11:23:45 prep agent. The saved files hold no data value.
-11:23:45 The benchmark fetch sends the country code GEO and the year 2024 to WDI
-11:23:45 and ILOSTAT.
-11:23:45 Your typed answer and the facts on this page go to the model on the World Bank gateway.
-
--- what needs you --------------------------------------------------
-11:23:45 You review each section.
-11:23:45 The run stops after each section. Press Enter to go on, or type q to stop.
-11:23:45 Any answer other than yes goes to an agent on the World Bank gateway (billable).
-11:23:45 The agent answers and can change the plan. Ctrl-C stops.
-11:23:45 A model session has no time limit. It ends when the model submits or the session fails.
-
 -- the assembled dataset -------------------------------------------
 11:23:45 No assembled dataset exists yet, so part 1 prepares the data first.
 

@@ -5,8 +5,8 @@ plan page that the harmonization branch showed at c104cea, and it asks
 for one typed yes. Nothing runs after the yes.
 
 This module builds the page. It keeps the words, the layout, the colors
-and the plain form of c104cea (pilot.py: plan, plan_fresh, plan_leaves
-and plan_needs). The facts come from the disk in the same way:
+and the plain form of c104cea (pilot.py: plan and plan_fresh). The
+facts come from the disk in the same way:
 
 * progress.Tasks (Codes/readiness) gives the data preparation, the
   questionnaires found and the saved benchmark rates.
@@ -15,24 +15,21 @@ and plan_needs). The facts come from the disk in the same way:
   variable. The section order is the order of the review loop at
   c104cea.
 
-The owner changed five parts on 2026-09-26, and c104cea did not have
+The owner changed four parts on 2026-09-26, and c104cea did not have
 them:
 
 * The row "encode the questionnaires" is gone, and the rows after it
   moved up. The owner stopped the questionnaire encoding. The lines
   that existed only for the encoding are gone too. These are the
   doc-review line, the questionnaire calls of the task count and the
-  token sentence. The questionnaire answers of "what needs you" are
-  gone as well.
+  token sentence.
+* The sections "what leaves this machine" and "what needs you" are
+  gone, with every line in them. The owner wants a short page.
 * The section "the assembled dataset", directly above the prompt. It
   names the dataset of part 1 from the records of prep only, and it
   prints no data value.
 * The prompt, in the owner's words: "Type yes to start <survey>, any
   other responses spawns an agent. " It is the same in every state.
-* Two lines in "what needs you": any answer other than yes goes to an
-  agent on the World Bank gateway (billable), and Ctrl-C stops.
-* One line in "what leaves this machine": the typed answer and the
-  facts on the page go to the model on the World Bank gateway.
 
 Some facts of c104cea came from removed code, and they stay out. These
 are the source lists of the section agent, the variable cards and the
@@ -46,8 +43,7 @@ when the owner asks. The page shows each choice in its place:
 
 * A skipped section leaves rows 2 and 3 and the task count. A dim line
   under the section list names it.
-* The benchmark fetch off leaves the task count, and "what leaves this
-  machine" says that nothing goes to WDI and ILOSTAT.
+* The benchmark fetch off leaves the task count.
 * A dataset that the owner chose replaces the dataset of prep in "the
   assembled dataset". The page says that the owner chose it. It also
   says that prep did not assemble it, unless it is prep's own file.
@@ -92,17 +88,6 @@ DEFAULT_SCHEMA = ROOT / GLD_SCHEMA
 # run part 1 only: " and the review-only prompt. Keep the wording.
 PROMPT = "Type yes to start {name}, any other responses spawns an agent. "
 
-SESSION_SENTENCE = ("A model session has no time limit. It ends when "
-                    "the model submits or the session fails.")
-
-# The lines about the plan agent (the owner's addition of 2026-09-26).
-# "(billable)" prints in the yellow billable style.
-AGENT_HEAD = ("Any answer other than yes goes to an agent on the World "
-              "Bank gateway")
-AGENT_TAIL = "The agent answers and can change the plan. Ctrl-C stops."
-ANSWER_LEAVES = ("Your typed answer and the facts on this page go to the "
-                 "model on the World Bank gateway.")
-
 # The schema section codes and the names a person reads.
 SECTION_NAMES = {"SUR": "survey", "GEO": "geography",
                  "DEM": "demography", "EDU": "education",
@@ -138,10 +123,6 @@ CHOSEN_MISSING_ACTION = ("Ask the agent for another dataset, or for the "
                          "assembled dataset of prep.")
 NOT_BY_PREP = "Prep did not assemble this dataset."
 NOT_FINISHED_BY_PREP = "Prep has not finished the records of this dataset."
-# The line of "what leaves this machine" when the owner turned the
-# benchmark fetch off.
-FETCH_OFF = ("You turned the benchmark fetch off, so nothing goes to WDI "
-             "and ILOSTAT.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -305,11 +286,6 @@ class PlanTasks:
     def percent(self) -> int:
         total = self.total()
         return (100 * self.done()) // total if total else 0
-
-    def billable_left(self) -> bool:
-        """A billable task waits: a section to search and code. Each
-        section waits in this milestone."""
-        return bool(self._sections)
 
 
 # ---------------------------------------------------------------------------
@@ -680,11 +656,6 @@ class PlanPage:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
         self.fresh()
-        # c104cea showed this section only with billable work left. The
-        # typed answer goes to the model in every state, so the section
-        # shows always; without billable work it keeps its other lines.
-        self.leaves()
-        self.needs()
         self.assembled()
 
     # -- the pieces of a row -------------------------------------------
@@ -782,56 +753,6 @@ class PlanPage:
         s.dim(glue.join(parts[:4]))
         if parts[4:]:
             s.dim(glue.join(parts[4:]))
-
-    # -- what leaves this machine --------------------------------------
-
-    def country_year(self) -> tuple[str | None, str | None]:
-        """The country and the year that the benchmark fetch sends
-        (the module function country_year)."""
-        return country_year(self.tasks.work, self.survey_name)
-
-    def leaves(self) -> None:
-        s = self.screen
-        s.rule("what leaves this machine")
-        if self.tasks.billable_left():
-            s.line("Variable names, labels, counts, question text and "
-                   "questionnaire pages go")
-            if self.tasks.prep_done:
-                s.line("to the model on the World Bank gateway. The model "
-                       "gets no data row.")
-                s.line("The saved files hold no data value.")
-            else:
-                s.line("to the model on the World Bank gateway. The model "
-                       "gets no data row, except")
-                s.line("in two optional steps that ask their own yes: the "
-                       "label proposals and the")
-                s.line("prep agent. The saved files hold no data value.")
-        if not self.tasks.benchmark_fetch:
-            s.line(FETCH_OFF)
-        elif not self.tasks.benchmarks_fetched:
-            country, year = self.country_year()
-            if country and year:
-                s.line(f"The benchmark fetch sends the country code "
-                       f"{country} and the year {year} to WDI")
-                s.line("and ILOSTAT.")
-            else:
-                s.line("The benchmark fetch sends the country code and "
-                       "the year of the survey to WDI")
-                s.line("and ILOSTAT.")
-        s.line(ANSWER_LEAVES)
-
-    # -- what needs you ------------------------------------------------
-
-    def needs(self) -> None:
-        s = self.screen
-        s.rule("what needs you")
-        s.line("You review each section.")
-        s.line("The run stops after each section. Press Enter to go on, "
-               "or type q to stop.")
-        s.line(AGENT_HEAD + " " + s.c("y", "(billable)") + ".")
-        s.line(AGENT_TAIL)
-        if self.tasks.billable_left():
-            s.dim(SESSION_SENTENCE)
 
     # -- the assembled dataset (the owner's addition of 2026-09-26) -----
 

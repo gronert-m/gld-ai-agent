@@ -691,10 +691,9 @@ version does not exist.
 **Plan page.** The plan page is the screen of the entry command
 (`plan_page.py`). It has the words and the layout of commit c104cea,
 without the row that encoded the questionnaires. It shows the run
-box, "what runs, in order", "what leaves this machine", "what needs
-you" and "the assembled dataset". It reads the survey folder, the GLD
-Schema pages and the **plan choices** each time it shows. It makes no
-model call and writes no file.
+box, "what runs, in order" and "the assembled dataset". It reads the
+survey folder, the GLD Schema pages and the **plan choices** each time
+it shows. It makes no model call and writes no file.
 
 **Plan agent.** The plan agent is the model session that answers any
 typed text other than yes on the **plan page** (`plan_agent.py`). It

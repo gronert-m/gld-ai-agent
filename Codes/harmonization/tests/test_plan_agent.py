@@ -568,15 +568,18 @@ class PageTests(_Agent):
                       "section", lines)
         self.assertIn("3  code the sections           you skipped each "
                       "section", lines)
-        # No billable work is left, but the agent line stays.
-        leaves = lines.index("-- what leaves this machine " + "-" * 40)
-        self.assertEqual(plan_page.ANSWER_LEAVES, lines[leaves + 1])
+        # CHANGED (2026-09-26, short intro): the test also asserted the
+        # typed-answer line under "what leaves this machine". The owner
+        # removed that section.
 
     def test_the_benchmark_fetch_off(self):
         survey = self.survey()
         self.change(survey, "set_benchmarks", fetch=False)
         lines = self.page(survey)
-        self.assertIn(plan_page.FETCH_OFF, lines)
+        # CHANGED (2026-09-26, short intro): the test also asserted the
+        # line "You turned the benchmark fetch off, ..." of "what leaves
+        # this machine". The owner removed that section. The task count
+        # below still shows the fetch off.
         self.assertFalse(any("benchmark fetch sends" in line
                              for line in lines))
         # CHANGED (2026-09-26, no encode): the count had 7

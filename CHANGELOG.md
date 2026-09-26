@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-26: the plan page drops two sections
+
+What changed: the plan page no longer shows "what leaves this machine"
+and "what needs you". Every line of the two sections is gone, in every
+state and in the plain form. The code that built only these sections
+is gone too. The page adds no new line.
+
+Why: the owner asked for a short page on 2026-09-26.
+
+What you will see differently: "the assembled dataset" now comes
+directly after the task count. For GEO the page is 13 lines shorter.
+The question and the answers work as before.
+
 ## 2026-09-26: the plan page shows no questionnaire encoding (hash: 168365b)
 
 What changed: the owner stopped the questionnaire encoding. The run will

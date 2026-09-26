@@ -44,10 +44,6 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 YELLOW_BILLABLE = "\x1b[33mbillable\x1b[0m"
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
 
-# The lines that the owner added on 2026-09-26, as a person reads them.
-ADDED = (plan_page.AGENT_HEAD + " (billable).", plan_page.AGENT_TAIL,
-         plan_page.ANSWER_LEAVES)
-
 _HELD_SOCKET = None
 
 
@@ -172,7 +168,9 @@ class GoldenPageTests(_Survey):
         self.assertIn("3  code 7 sections             billable, 176 "
                       "variables, one model session each", text)
         self.assertIn("The run has 192 tasks.", text)
-        self.assertIn("country code GEO and the year 2024", text)
+        # CHANGED (2026-09-26, short intro): the test also asserted the
+        # line "country code GEO and the year 2024". That line was in
+        # "what leaves this machine", and the owner removed the section.
 
 
 # ---------------------------------------------------------------------------
@@ -188,31 +186,27 @@ class AdditionTests(_Survey):
         _, text = run_page(self.survey("prepped"), self.schema, "styled")
         self.assertIn("\x1b[1m" + PROMPT + "\x1b[0m", text)
 
-    def test_the_agent_lines_follow_the_stop_line(self):
-        lines = self.plain_lines(self.survey("prepped"))
-        stop = lines.index("The run stops after each section. Press Enter "
-                           "to go on, or type q to stop.")
-        self.assertEqual([plan_page.AGENT_HEAD + " (billable).",
-                          plan_page.AGENT_TAIL], lines[stop + 1:stop + 3])
-
-    def test_billable_in_the_agent_line_is_yellow(self):
-        _, text = run_page(self.survey("prepped"), self.schema, "styled")
-        self.assertIn(plan_page.AGENT_HEAD + " \x1b[33m(billable)\x1b[0m.",
-                      text)
-
-    def test_the_typed_answer_line_ends_what_leaves_this_machine(self):
-        for state in ("prepped", "encoded"):
-            with self.subTest(state=state):
-                self.setUp()
-                lines = self.plain_lines(self.survey(state))
-                needs = next(index for index, line in enumerate(lines)
-                             if "what needs you" in line)
-                self.assertEqual([plan_page.ANSWER_LEAVES, ""],
-                                 lines[needs - 2:needs])
-
-    def test_the_new_lines_stay_within_99_columns(self):
-        for text in ADDED:
-            self.assertLessEqual(2 + len(text), 99, text)
+    def test_no_state_shows_the_two_removed_sections(self):
+        """The owner removed "what leaves this machine" and "what needs
+        you" (2026-09-26). No state and no form shows their lines."""
+        # CHANGED (2026-09-26, short intro): this test replaces
+        # test_the_agent_lines_follow_the_stop_line,
+        # test_billable_in_the_agent_line_is_yellow,
+        # test_the_typed_answer_line_ends_what_leaves_this_machine and
+        # test_the_new_lines_stay_within_99_columns. They checked lines
+        # of the two sections, and the owner removed the sections.
+        gone = ("what leaves this machine", "what needs you",
+                "World Bank gateway", "benchmark fetch sends",
+                "You review each section", "Press Enter to go on",
+                "Ctrl-C stops", "no time limit", "(billable)")
+        for state in fx.STATES:
+            for form in ("plain", "styled"):
+                with self.subTest(state=state, form=form):
+                    self.setUp()
+                    _, text = run_page(self.survey(state), self.schema,
+                                       form, "yes")
+                    for words in gone:
+                        self.assertNotIn(words, text)
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +247,10 @@ class FactTests(_Survey):
                 for words in gone:
                     self.assertFalse(any(words in line for line in lines),
                                      words)
-                self.assertIn("You review each section.", lines)
+                # CHANGED (2026-09-26, short intro): the test also
+                # asserted the line "You review each section.". That
+                # line was in "what needs you", and the owner removed
+                # the section.
                 self.assertEqual(["1", "2", "3"],
                                  [line[0] for line in lines
                                   if re.match(r"\d  \S", line)])
