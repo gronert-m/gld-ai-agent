@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-26: the plan page shows no questionnaire encoding
+## 2026-09-26: the plan page shows no questionnaire encoding (hash: 168365b)
 
 What changed: the owner stopped the questionnaire encoding. The run will
 have 8 agents, and each agent gets the full questionnaire. The plan page
