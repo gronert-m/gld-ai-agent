@@ -1,0 +1,31 @@
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · GEO_2024_LFS · plan                         ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+[36m── what runs, in order ─────────────────────────────────────────────[0m
+  [36m1[0m  prepare the data            [32m✓ done[0m
+  [36m2[0m  encode the questionnaires   [33m⚑ none found[0m
+         [2mdoc-review filed none, and Doc/Questionnaires holds no PDF.[0m
+  [36m3[0m  find the sources            [2mwaits for a questionnaire[0m
+  [36m4[0m  code 7 sections             [2mwaits for a questionnaire[0m
+         survey 23 · geography 12 · demography 12 · education 9
+         training 6 · labor 105 · migration 9
+  [2mIn each section, the run codes each variable and checks the numbers in Stata.[0m
+  [2mThen you review the cards.[0m
+
+  The run has 192 tasks. The percentage counts the finished tasks.
+  [2m1 data preparation · 1 benchmark fetch · 7 source searches · 176 variables[0m
+  [2m7 Stata checks[0m
+
+[36m── what leaves this machine ────────────────────────────────────────[0m
+  Variable names, labels, counts, question text and questionnaire pages go
+  to the model on the World Bank gateway. The model gets no data row.
+  The saved files hold no data value.
+  The benchmark fetch sends the country code GEO and the year 2024 to WDI
+  and ILOSTAT.
+
+[36m── what needs you ──────────────────────────────────────────────────[0m
+  You review each section.
+  The run stops after each section. Press Enter to go on, or type q to stop.
+  [2mA model session has no time limit. It ends when the model submits or the session fails.[0m

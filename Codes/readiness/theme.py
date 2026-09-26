@@ -20,8 +20,11 @@ The design rules:
   words (ok, FAIL, flag). GLD_GLYPHS names the set when it is set.
 
 This module moved from Codes/harmonization to Codes/readiness on the
-harmonization-2 branch (2026-09-25). The card transformer and the run
-box of the removed pipeline stayed behind and were removed.
+harmonization-2 branch (2026-09-25). The card transformer of the
+removed pipeline stayed behind and was removed. Milestone 1 of
+harmonization-2 (2026-09-26) brought back the run box (``box`` and
+``plain_box``) as it was at c104cea, because the plan page of
+``harmonization "<folder>"`` prints it.
 
 No model call, no network call and no file write happens here.
 """
@@ -166,6 +169,23 @@ def plain_rule(title: str = "") -> str:
     """The ASCII rule of the plain form: "-- title ------"."""
     head = "-- " + str(title) + " " if str(title) else ""
     return head + "-" * max(4, WIDTH - len(head))
+
+
+def box(title: str) -> str:
+    """The run box, three lines, cyan. ``title`` is chrome the caller
+    builds from what it knows, for example the survey name. The box is
+    the one of c104cea."""
+    body = "  " + str(title)
+    inner = max(WIDTH - 2, len(body) + 2)
+    top = "╔" + "═" * inner + "╗"
+    mid = "║" + body.ljust(inner) + "║"
+    bottom = "╚" + "═" * inner + "╝"
+    return "\n".join(_CYAN + line + _RESET for line in (top, mid, bottom))
+
+
+def plain_box(title: str) -> str:
+    """The plain form of the run box: one line, " - " for " · "."""
+    return str(title).replace(" · ", " - ")
 
 
 def billable_box(title: str, lines: list[str], *,

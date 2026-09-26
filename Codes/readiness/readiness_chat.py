@@ -1684,7 +1684,16 @@ class ChatRunner:
             kwargs["clock"] = clock
         self._control.configure(**kwargs)
 
-    def run_turn(self, text: str) -> str:
+    def run_turn(self, text: str, *, retry_text=None) -> str:
+        """Run one user turn.
+
+        ``retry_text`` is optional. It is a function with no argument
+        that returns the user message for the retry after a lost chain.
+        The lost chain took the earlier turns with it, so the caller
+        can send its context again. The retry then sends that message
+        alone, because the items that wait in the history belong to
+        the lost chain. Without ``retry_text`` the retry is as before.
+        """
         if self._repair is not None:
             self.repaired += int(self._repair() or 0)
         self._history.append({"role": "user", "content": text})
@@ -1705,6 +1714,10 @@ class ChatRunner:
                 # The gateway forgot the conversation chain. The recover
                 # call reset it, so this turn opens a fresh one.
                 self.recovered += 1
+                if retry_text is not None:
+                    fresh = retry_text()
+                    self._history[:] = [{"role": "user", "content": fresh}]
+                    return self._turn(fresh)
                 return self._turn(text)
             raise
 

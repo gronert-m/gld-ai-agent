@@ -11,6 +11,10 @@ review loop wiring, the bar and the stop rule left this file. The
 harmonization-2 branch removed that code with the pipeline. The tests
 of the Windows VT path, the billable box and the glyph sets stay as
 they were.
+
+Milestone 1 of harmonization-2 (2026-09-26) brought back the run box
+for the plan page of harmonization, and the run box gets its own tests.
+No existing assertion changed.
 """
 from __future__ import annotations
 
@@ -160,6 +164,35 @@ class TestTheBillableBox(unittest.TestCase):
                                  glyph_set_name="unicode")
         for row in box.split("\n"):
             self.assertEqual(len(_ANSI.sub("", row)), theme.WIDTH)
+
+
+class TestTheRunBox(unittest.TestCase):
+    """The run box of the plan page (c104cea): three cyan lines, 68
+    columns, and one plain line with " - " for " · "."""
+
+    def test_the_box_is_cyan_and_68_columns_wide(self):
+        rows = theme.box("GLD HARMONIZATION · GEO_2024_LFS · plan") \
+            .split("\n")
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertTrue(row.startswith(CYAN) and row.endswith(
+                theme._RESET), row)
+            self.assertEqual(len(_ANSI.sub("", row)), theme.WIDTH)
+        self.assertEqual(_ANSI.sub("", rows[1]),
+                         "║  GLD HARMONIZATION · GEO_2024_LFS · plan"
+                         + " " * 25 + "║")
+        self.assertTrue(_ANSI.sub("", rows[0]).startswith("╔═"))
+        self.assertTrue(_ANSI.sub("", rows[2]).startswith("╚═"))
+
+    def test_a_long_title_widens_the_box(self):
+        title = "GLD HARMONIZATION · " + "X" * 70 + " · plan"
+        rows = [_ANSI.sub("", row) for row in theme.box(title).split("\n")]
+        self.assertEqual({len(row) for row in rows}, {len(title) + 6})
+
+    def test_the_plain_form_is_one_line(self):
+        self.assertEqual(theme.plain_box("GLD HARMONIZATION · GEO_2024_LFS "
+                                         "· plan"),
+                         "GLD HARMONIZATION - GEO_2024_LFS - plan")
 
 
 class TestTheGlyphSets(unittest.TestCase):

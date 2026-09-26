@@ -623,6 +623,76 @@ class TestALostServerChainStartsAFreshOne(unittest.TestCase):
             runner.run_turn("go")
         self.assertEqual("resp_old", state["previous_id"])
 
+    def watched(self, turns, state):
+        """A runner whose turn keeps a copy of the history that each
+        try would send."""
+        sys.path.insert(0, str(CODES / "readiness"))
+        import readiness_chat as rc  # noqa: PLC0415
+
+        history = [{"type": "function_call_output", "call_id": "c_old",
+                    "output": "an answer of the lost chain"}]
+        seen = []
+
+        def recover(exc):
+            if not rc._lost_server_state(exc):
+                return False
+            state["previous_id"] = None
+            return True
+
+        def turn(text):
+            seen.append([dict(item) for item in history])
+            outcome = turns.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        runner = rc.ChatRunner("company", "m", history, turn,
+                               recover=recover)
+        return runner, seen
+
+    def test_retry_text_gives_the_message_of_the_retry(self):
+        """The plan agent sends its page facts again after a lost chain
+        (milestone 1 of harmonization-2). The retry sends the new
+        message alone: the waiting items belong to the lost chain."""
+        state = {"previous_id": "resp_old"}
+        gone = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner, seen = self.watched(
+            [gone("Previous response with id 'resp_old' not found."),
+             "answered"], state)
+        asked = []
+
+        def retry_text():
+            asked.append(True)
+            return "the facts again\n\ngo"
+
+        self.assertEqual("answered", runner.run_turn(
+            "go", retry_text=retry_text))
+        self.assertEqual(1, len(asked))
+        self.assertEqual(1, runner.recovered)
+        self.assertEqual({"role": "user", "content": "go"}, seen[0][-1])
+        self.assertEqual([{"role": "user", "content": "the facts again"
+                                                      "\n\ngo"}], seen[1])
+
+    def test_without_retry_text_the_retry_is_as_before(self):
+        state = {"previous_id": "resp_old"}
+        gone = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner, seen = self.watched(
+            [gone("Previous response with id 'resp_old' not found."),
+             "answered"], state)
+        self.assertEqual("answered", runner.run_turn("go"))
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual({"role": "user", "content": "go"}, seen[1][-1])
+
+    def test_retry_text_is_not_asked_without_a_lost_chain(self):
+        state = {"previous_id": "resp_old"}
+        bad = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner, _ = self.watched([bad("the schema was refused")], state)
+        asked = []
+        with self.assertRaises(Exception):
+            runner.run_turn("go", retry_text=lambda: asked.append(1) or "x")
+        self.assertEqual([], asked)
+        self.assertEqual("resp_old", state["previous_id"])
+
 
 class TestTheGatewayAddressGuard(unittest.TestCase):
 

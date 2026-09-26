@@ -1,0 +1,32 @@
+
+11:23:45 GLD HARMONIZATION - GEO_2024_LFS - plan
+
+-- what runs, in order ---------------------------------------------
+11:23:45 1  prepare the data            done
+11:23:45 2  encode 2 questionnaires     billable, 13 pages, 4 model calls, about 51,000 tokens
+11:23:45 3  find the sources            billable, 7 sections, one model session each
+11:23:45 4  code 7 sections             billable, 176 variables, one model session each
+11:23:45        survey 23, geography 12, demography 12, education 9
+11:23:45        training 6, labor 105, migration 9
+11:23:45        A variable that fails gets a second session.
+11:23:45 In each section, the run codes each variable and checks the numbers in Stata.
+11:23:45 Then you review the cards.
+
+11:23:45 The run has 197 tasks. The percentage counts the finished tasks.
+11:23:45 1 data preparation, 5 questionnaire calls, 1 benchmark fetch, 7 source searches
+11:23:45 176 variables, 7 Stata checks
+
+-- what leaves this machine ----------------------------------------
+11:23:45 Variable names, labels, counts, question text and questionnaire pages go
+11:23:45 to the model on the World Bank gateway. The model gets no data row.
+11:23:45 The saved files hold no data value.
+11:23:45 The benchmark fetch sends the country code XKX and the year 2023 to WDI
+11:23:45 and ILOSTAT.
+
+-- what needs you --------------------------------------------------
+11:23:45 You answer yes or no for each questionnaire, and you review each section.
+11:23:45 The run stops after each section. Press Enter to go on, or type q to stop.
+11:23:45 A model session has no time limit. It ends when the model submits or the session fails.
+11:23:45 The token numbers are estimates. They show the size of the work.
+
+Type yes to start GEO_2024_LFS: no

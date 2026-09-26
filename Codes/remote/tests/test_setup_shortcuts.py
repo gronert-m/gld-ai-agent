@@ -24,7 +24,13 @@ class ShortcutCase(unittest.TestCase):
         # CHANGED (2026-09-25, harmonization-2): the harmonization and
         # harmonization-diagnose launchers left the list, because the
         # branch removed their mailbox commands and their modules.
-        self.assertEqual(["harmonization-prep.bat",
+        # CHANGED (2026-09-26, milestone 1): harmonization.bat comes
+        # back, because harmonize.py exists again as a command that a
+        # person types. It is not a mailbox command, so the test below
+        # checks that the watcher still refuses it.
+        # harmonization-diagnose stays out.
+        self.assertEqual(["harmonization.bat",
+                          "harmonization-prep.bat",
                           "harmonization-readiness.bat",
                           "survey-board.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()
@@ -34,6 +40,26 @@ class ShortcutCase(unittest.TestCase):
         self.assertNotIn("setup-shortcuts",
                          [p.stem for p in self.target.iterdir()],
                          "the writer does not shortcut itself")
+
+    def test_the_harmonization_launcher_calls_harmonize_py(self):
+        """The launcher text of c104cea: the full Python path, then the
+        full path of Codes/harmonization/harmonize.py."""
+        setup_shortcuts.write_launchers(self.target)
+        script = (setup_shortcuts.REPO / "Codes" / "harmonization"
+                  / "harmonize.py")
+        self.assertTrue(script.is_file())
+        self.assertEqual(setup_shortcuts.bat_text(sys.executable,
+                                                  str(script)),
+                         (self.target / "harmonization.bat").read_text())
+
+    def test_harmonization_is_not_a_mailbox_command(self):
+        import request_run
+        import watch_and_run
+
+        for name in ("harmonization", "harmonization-diagnose"):
+            self.assertNotIn(name, watch_and_run._launchers())
+            self.assertNotIn(name, watch_and_run.ALLOWED_REQUEST_FLAGS)
+            self.assertNotIn(name, request_run.COMMANDS)
 
     def test_rewriting_is_idempotent(self):
         setup_shortcuts.write_launchers(self.target)

@@ -17,6 +17,105 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-26: harmonization shows its plan page again (milestone 1)
+
+What changed: the command `harmonization "folder"` exists again on the
+harmonization-2 branch. It shows the plan page that the harmonization
+branch showed before the coding started. It asks one question. Nothing
+runs after the answer.
+
+1. The page has the same words, layout, colors and plain form as
+   before. It shows the box, "what runs, in order", "what leaves this
+   machine", "what needs you" and the task count. The facts come from
+   the survey folder and the GLD Schema pages. They are the data
+   preparation, the questionnaires with their encode state, and the
+   doc-review list. They also include the saved benchmark rates and
+   the sections with their variable counts.
+2. A questionnaire that an earlier run encoded shows as done, so THA
+   shows no billable encode.
+3. A new section, "the assembled dataset", comes just before the
+   question. It names the dataset that prep assembled. It shows the
+   full path, the rows, the columns and the level. It also shows the
+   master, each merged or appended dataset, and the date. It reads
+   only the records of prep and never a data value. Without an
+   assembled dataset, it says that part 1 prepares the data first.
+4. The question is in the owner's words: "Type yes to start <survey>,
+   any other responses spawns an agent. " Yes ends the command, and
+   nothing runs. An empty line asks again and calls no model. Other
+   text goes to the **plan agent**, and then the page shows again. The
+   end of input and Ctrl-C print "Nothing ran.". Only Ctrl-C leaves the
+   page while you still want to type.
+5. The launchers `bin/harmonization` and `bin/harmonization.bat` are
+   back. The shortcut setup writes `harmonization.bat` again. The
+   mailbox commands `harmonization` and `harmonization-diagnose` stay
+   removed.
+6. The plan agent answers questions about the page, and it changes the
+   plan when you ask. It is one model session on the World Bank
+   gateway, and it is billable. It lasts while the page is open, so a
+   follow-up question keeps the context. It cannot start the run. The
+   code checks each change and refuses an unknown questionnaire,
+   section or file with a plain reason. The agent can do six things:
+   - It includes or skips a questionnaire for encoding.
+   - It includes or skips a GLD section.
+   - It turns the WDI and ILOSTAT benchmark fetch on or off.
+   - It uses another .dta file inside the survey folder as the
+     assembled dataset.
+   - It goes back to the assembled dataset of prep.
+   - It lists the variables of a section from the GLD Schema pages.
+7. The **plan choices** live in one file,
+   `Work/harmonization/plan.json`. The page reads the file each time it
+   shows. A skipped questionnaire, a skipped section, the benchmark
+   fetch off and a dataset that you chose show in their place on the
+   page. Without the file the page is the same as before. A damaged
+   file stops the page with one sentence that names the file.
+8. Each questionnaire has its own key in plan.json. The key is the
+   slug of the file name, for example `lfs-refusal-sheet`. Two files
+   with one slug each get a short suffix from the file name. A name
+   with no ASCII letter or digit gets a key that starts with `q-`.
+9. The agent keeps the rules of the losses of 2026-09-25:
+   - It stops a turn after 3 refused tool calls in a row. A call that
+     the code refuses counts. A repeated call and a call with
+     malformed arguments count too.
+   - The same call a second time in one turn does not run again. This
+     is also true after a saved change, so a model that turns one
+     choice on and off stops.
+   - A reply that is cut off or empty prints one line. The model is
+     called again only when you type again.
+   - Without a connection (no WB_TEAM_NAME, a refused sign-in, a
+     gateway error) it prints one line and asks again.
+   - The gateway can lose the chain of the session. The one retry
+     then sends the page facts again with your typed text.
+   - The token line shows the gateway's own numbers. It shows no line
+     when the gateway gives none.
+   - A green line shows only a change that plan.json holds.
+   - The model gets the page facts: names, counts, states and paths.
+     It never gets a data row, a data value or a value label.
+   - No saved file holds your typed text, the model's text or a data
+     value.
+   - For GEO the facts at the start of a session are 462 tokens.
+10. A .dta file with a label that ends in a cut UTF-8 character now
+    shows its rows and columns. The code reads the header again with
+    the latin1 encoding and keeps only the two counts. Two GEO files
+    had this problem. One of them is the assembled dataset of prep.
+
+Why: the owner set this page as the first milestone of harmonization-2
+on 2026-09-26. He ruled the same day that any answer other than yes
+goes to an agent. The agent answers questions and changes the plan when
+he asks. He also ruled that only Ctrl-C leaves the page, and that
+nothing runs after yes.
+
+What you will see differently: `harmonization "folder"` shows the plan
+page and asks the question. The page leaves out the parts that came
+from the removed code. These are the source lists, the cards, the
+resume plan, and the checks of the model connection, Stata and
+readiness before the plan.
+
+After a typed question or request, the line "The agent is working..."
+shows. Then the reply of the agent shows
+under the rule "agent", with a dim line for the tokens of the reply.
+One green line shows for each change that the agent saved. Then the
+page shows again with the change in its place.
+
 ## 2026-09-25: harmonization-2 removes the harmonization pipeline to restart its design (hash: cf42b17)
 
 What changed: the branch harmonization-2 removes the harmonization

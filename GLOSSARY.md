@@ -670,19 +670,59 @@ error prints one warning line and never blocks the review.
 
 ## The entry command
 
-> Removed on harmonization-2 (2026-09-25). The code that the terms of
-> this section name was removed with the harmonization pipeline, and
-> the design restarts. The terms stay as history.
+> The entry command came back on harmonization-2 on 2026-09-26
+> (milestone 1). **Entry command**, **Plan page**, **Plan agent** and
+> **Plan choices** describe it now. The other terms of this section
+> name code that was removed on 2026-09-25 with the harmonization
+> pipeline. They stay as history.
 
 **Entry command.** The one front door of the harmonization block
-(`harmonize.py`). You type the command and the survey folder, and
-the autopilot starts. With `--status` the command instead shows the
-chain status for that folder and exits. The status screen reads
-only and starts no billable step: for a paid step it prints the
-command with the word "billable", and you run that command
-yourself. When cards exist, the enter key on the status screen
-opens the review loop, which is free and offline. The launcher
-`bin/harmonization` starts the entry command from anywhere.
+(`harmonize.py`). You type `harmonization "<survey folder>"`. The
+command shows the **plan page** and asks the owner's question: "Type
+yes to start <survey>, any other responses spawns an agent. " Yes
+ends the command. In milestone 1 nothing runs after the yes.
+
+An empty line at the question asks again and calls no model. Any other text goes to the **plan
+agent**, and then the page shows again. Ctrl-C and the end of input
+print "Nothing ran.". The launcher `bin/harmonization` starts the
+entry command from anywhere. The `--status` flag of the removed
+version does not exist.
+
+**Plan page.** The plan page is the screen of the entry command
+(`plan_page.py`). It has the words and the layout of commit c104cea.
+It shows the run box, "what runs, in order", "what leaves this
+machine", "what needs you" and "the assembled dataset". It reads the
+survey folder, the GLD Schema pages and the **plan choices** each time
+it shows. It makes no model call and writes no file.
+
+**Plan agent.** The plan agent is the model session that answers any
+typed text other than yes on the **plan page** (`plan_agent.py`). It
+runs on the **bank gateway** and is billable. It lasts while the page
+is open, so a follow-up question keeps the context. It answers
+questions about the page, and it changes the **plan choices** when you
+ask. It can change a questionnaire, a GLD section, the benchmark fetch
+or the assembled dataset. It cannot start the run.
+
+The plan agent gets the facts of the page: names, counts, states and
+paths. It never gets a data row, a data value or a value label. It
+stops a turn after 3 refused tool calls in a row. A repeated call and
+a call with malformed arguments count as refused. It calls the model
+again only when you type again.
+
+**Plan choices.** The plan choices are the changes to the plan that
+you asked the **plan agent** for. They live in one file,
+`Work/harmonization/plan.json`. The file holds the skipped
+questionnaires, the skipped GLD sections, the benchmark fetch on or
+off, and a dataset that you chose. It also holds a history of each
+change: what changed, the old and the new value, and the UTC time. It
+never holds your typed text, the model's text or a data value.
+
+One reader function (`plan_choices.read`) reads the file for the page
+and for the agent. Without the file the plan is the full plan of
+c104cea. A damaged file stops the page with one sentence that names
+the file. The file names each questionnaire by its key. The key is the
+slug of the file name, with a short suffix when two files have one
+slug.
 
 **Autopilot.** The driver behind the entry command (`pilot.py`). It runs
 the chain steps as child commands, in order, behind one run consent. The
@@ -1431,6 +1471,7 @@ a `Data` folder, so a .csv or .txt dataset kept outside `Data` sends its
 first rows (see Data rule). wba's `read_file` sends any file as raw text,
 and its `run_command` sends what a command prints. The reports the chats read hold
 values too. `describe_dataset` and `value_shapes` send no data value.
+The six tools of the **plan agent** send no data value.
 
 **Data rule.** The rule on `inspect_file` that decides whether an answer
 may hold a file's content. A file under a `Data` folder, a file with a

@@ -34,14 +34,31 @@ BEGIN = "# >>> gld-ai-agent shortcuts (managed by setup_shortcuts.py) >>>"
 END = "# <<< gld-ai-agent shortcuts <<<"
 
 
+def local_commands() -> dict[str, list[str]]:
+    """The commands that a person types on this machine but that the
+    mailbox does not run.
+
+    harmonization is one. Up to c104cea the launcher list came from the
+    mailbox commands of watch_and_run, and harmonization was one of
+    them. harmonization-2 removed that mailbox command, and milestone 1
+    (2026-09-26) brings back only the command that a person types. The
+    launcher calls the same file with the full Python path, as before.
+    """
+    codes = REPO / "Codes"
+    return {"harmonization":
+            [sys.executable, str(codes / "harmonization" / "harmonize.py")]}
+
+
 def commands() -> dict[str, list[str]]:
     from watch_and_run import (  # noqa: PLC0415 - same folder
         MAINTENANCE_COMMANDS, _launchers)
 
     # Setup and fixed mailbox diagnostics are not survey pipeline commands.
-    return {name: launcher for name, launcher in _launchers().items()
+    held = {name: launcher for name, launcher in _launchers().items()
             if name not in MAINTENANCE_COMMANDS
             and name not in {"verify-folder-alias", "profile-identity-check"}}
+    held.update(local_commands())
+    return held
 
 
 def bat_text(exe: str, script: str) -> str:
