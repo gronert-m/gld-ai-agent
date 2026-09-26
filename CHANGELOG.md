@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-26: harmonization shows its plan page again (milestone 1)
+## 2026-09-26: harmonization shows its plan page again (milestone 1) (hash: 0bac65f)
 
 What changed: the command `harmonization "folder"` exists again on the
 harmonization-2 branch. It shows the plan page that the harmonization
