@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-27: questionnaire detail appears only where it changes coding (hash: pending)
+## 2026-09-27: questionnaire detail appears only where it changes coding (hash: 665ff90)
 
 What changed: the output schemas include questions, response bindings and
 question-based conditions only for labor status, the six priority education
