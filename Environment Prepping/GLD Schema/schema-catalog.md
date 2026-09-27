@@ -44,6 +44,15 @@ matching contract to prevent the two files from drifting. A future model adapter
 must check its own structured-output dialect; this catalog does not claim that
 every API supports recursive Draft-07 schemas unchanged.
 
+Version 2 of the output envelope starts after dataset assembly. Every proposal
+has an `input_revision` that identifies and hashes both the approved assembly
+manifest and the assembled dataset. A source record contains only `id`, `kind`
+and `missing_codes`; `id` is the exact column name used for execution. Raw file,
+original-column and rename provenance belongs in the assembly manifest and is
+not repeated as a second naming layer in every variable proposal. Consequently,
+synthetic aliases such as `src_sex` have no role unless that is literally a
+column in the approved assembled dataset.
+
 ## Construction strategies
 
 The eight canonical strategies keep their agreed meanings:
@@ -76,10 +85,12 @@ The agent selects relevant question wording, options, reference periods and
 applicability from the original questionnaire. It does not need a global question
 index or a manually defined dictionary of concepts such as "recent search."
 
-`bindings` connect questions/options to source columns/stored codes. A question
+`bindings` connect questions/options to assembled source columns/stored codes. A question
 can map to several columns, and a missing answer column is an explicit binding
 status. Numeric and date questions do not need fabricated categorical options.
 An input reference distinguishes `question_id`, `source_id` and `gld_variable`.
+Every `source_id` is therefore a direct reference to a source record whose `id`
+is an assembled column name; it is not a private alias chosen by an agent.
 
 For multi-question construction, one authoritative `construction.routes` array
 holds the relevant questionnaire paths. Each path has a nested `when` condition,
@@ -122,7 +133,14 @@ They are illustrations of proposal structure, not real survey harmonizations.
 ## Validation and limits
 
 `Codes/harmonization/schema_catalog.py` checks the complete output schema and
-internal references. It catches nonexistent referenced IDs, invented categorical
+internal references. When its caller supplies the approved assembly's column
+inventory, it also refuses raw answers and provided classifications that do not
+exist there. Derived sources may come from approved upstream cards and are
+checked when those cards are materialized. The caller must verify the known
+manifest and dataset against the hashes and size in `input_revision` before
+passing that inventory; the validator never opens a proposal-controlled path.
+
+The validator catches nonexistent referenced IDs, invented categorical
 question codes, missing age-source precedence declarations, invalid interval
 bounds, inconsistent date-input roles, malformed classification literals and
 provided-variable alias collisions. Missing questionnaire bindings are returned
@@ -153,5 +171,8 @@ python Codes/harmonization/schema_catalog.py --validate Codes/harmonization/test
 python -m unittest discover -s Codes/harmonization/tests -p test_schema_catalog.py -v
 ```
 
-Changing a policy or pinned guidance requires rebuilding both schema folders and
-rerunning the catalog tests. The existing harmonization CLI is unchanged.
+Changing a policy, pinned guidance or the shared proposal envelope requires
+rebuilding both schema folders and rerunning the catalog tests. Version 1
+proposal sources used `dataset_id`, `source_variable` and `execution_variable`;
+they must be migrated to version 2 by resolving the actual assembled column and
+using it as `id`. The existing harmonization CLI is unchanged.

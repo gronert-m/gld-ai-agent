@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-27: variable proposals use assembled column names (hash: pending)
+
+What changed: version 2 of every variable output schema now starts from the
+approved assembled dataset. A source names the exact assembled column and keeps
+only its role and missing codes. The old repeated dataset name, raw variable
+name and execution-variable alias are gone. Every proposal records the approved
+assembly manifest and assembled dataset with their sha256 values, and the
+dataset record also includes its size. The validator can check direct source
+names against the approved assembly's column inventory.
+
+Why: the old `src_*` names belonged to a frozen GEO trial that imported and
+assembled raw files inside its generated do-file. Once prep has approved and
+saved one assembled dataset, another hand-written rename layer adds ambiguity
+without adding evidence. Raw-file provenance already belongs in the assembly
+manifest.
+
+What you will see differently: proposals use names such as `Sex` or `q1`
+directly in `sources`, bindings and construction rules. A stale assembly hash,
+an old version-1 source record, or a source missing from the supplied assembly
+inventory is refused. The frozen GEO benchmark remains unchanged as its
+historical audit record.
+
 ## 2026-09-26: the plan page opens the planning agent and saves the dataset (hash: 1fb7571)
 
 What changed: any answer other than yes on the plan page now opens the
