@@ -352,7 +352,7 @@
               "minItems": 1
             },
             "unmapped": {
-              "const": "missing_and_flag"
+              "const": "preserve_nonmissing_source"
             },
             "evidence_refs": {
               "type": "array",
@@ -387,8 +387,51 @@
         },
         {
           "type": "object",
-          "properties": {},
-          "required": [],
+          "properties": {
+            "selected_source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preserve_original_codes": {
+              "const": true
+            },
+            "zero_handling": {
+              "type": "object",
+              "properties": {
+                "treatment": {
+                  "enum": [
+                    "not_observed",
+                    "preserve_as_observed_code",
+                    "documented_missing_code"
+                  ]
+                },
+                "evidence_refs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "explanation": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "treatment",
+                "evidence_refs",
+                "explanation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "selected_source_id",
+            "preserve_original_codes",
+            "zero_handling"
+          ],
           "additionalProperties": false
         }
       ]
@@ -502,7 +545,8 @@
   "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. No separate independently authored executable rule set. Unresolved is a valid answer.",
   "$defs": {
     "value": {
-      "type": "string"
+      "type": "string",
+      "pattern": ".*\\S.*"
     },
     "input": {
       "oneOf": [

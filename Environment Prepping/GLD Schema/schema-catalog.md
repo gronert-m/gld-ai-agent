@@ -1,7 +1,8 @@
 # Variable contract and output schemas
 
-This catalog contains **63 variable pairs**, following the agreed construction
-table: the 73 GEO priority variables minus ten automatic derivatives. It defines
+This catalog contains **62 active variable pairs**. The historical construction
+table still covers the 73 GEO priority variables minus ten automatic derivatives;
+`educat_isced` is currently deferred and left missing. The catalog defines
 the coding agent's proposals. It does not connect a new runner, execute survey
 data, approve a proposal, or claim that a model has produced these examples.
 
@@ -28,6 +29,12 @@ The excluded automatic derivatives are `educat4`, `educat5`, `industrycat4`,
 `t_hours_others` and `t_hours_total`. A declared prerequisite may be supplied by
 the approved data or another reviewed output; these schemas do not manufacture
 missing dependencies or require a new agent per variable.
+
+The deferred-variable list is separate from the historical construction table.
+This retains the evidence collected for `educat_isced` while preventing a catalog
+contract or output proposal from being generated for it. Rebuilding the catalog also
+removes stale generated schemas for deferred variables. The existing runner remains
+unconnected to this catalog, as described above.
 
 ## Contract versus output
 
@@ -81,9 +88,9 @@ are retained under each contract's `cautions` instead of silently inventing poli
 
 ## Where questionnaire routing fits
 
-Questionnaire content is part of only nine output schemas: `lstatus`;
-`ed_mod_age`, `school`, `literacy`, `educat7`, `educat_orig` and
-`educat_isced`; and `wage_no_compen` and `unitwage`. These are the variables
+Questionnaire content is part of only eight output schemas: `lstatus`;
+`ed_mod_age`, `school`, `literacy`, `educat7` and `educat_orig`; and
+`wage_no_compen` and `unitwage`. These are the variables
 where wording, response options, reference periods or routing materially affect
 the construction. Their agents select only the relevant material from the
 original questionnaire. They do not need a global question index or a manually
@@ -137,10 +144,22 @@ They are illustrations of proposal structure, not real survey harmonizations.
   documented fallback; previously imputed observations cannot be donors.
 - Classification: the same rules apply to primary and secondary job variants.
   Numeric classification proposals request whole-code-set and per-digit checks,
-  documented candidate formats and consistent detail. ISIC section letters are a
-  distinct supported representation. ISCO-88/08 literals use four numeric characters;
-  ISCO-68 requires its own documented representation and reference-code checks.
-  A documented available crosswalk must be used. Requests are not measured results.
+  documented candidate formats and consistent detail. Every declared classification
+  source is listed as a coding candidate or a broad triangulation check. The selected
+  source must be the most detailed supported candidate: numeric four-, three-, then
+  two-digit detail, followed by an ISIC section letter when no supported numeric
+  candidate remains. Every skipped higher level needs an evidence-backed review
+  saying that it is unavailable, invalid after supported formatting, or contradicted
+  by documentation. Padding `XX00` or `XXX0` does not turn a two- or three-digit
+  source into genuine four-digit detail. ISCO-88/08 literals use four numeric
+  characters; ISCO-68 requires its own documented representation and reference-code
+  checks. A documented available crosswalk must be used. Requests are not measured
+  results.
+- Original industry codes: an observed numeric or string zero is preserved as an
+  original code. It can be declared missing only when cited source documentation says
+  that zero is a missing, nonresponse or not-applicable code. Original-industry
+  recodes preserve every other nonmissing source value, so zero and other legitimate
+  codes cannot disappear through the unmapped fallback.
 
 ## Validation and limits
 
@@ -154,8 +173,10 @@ passing that inventory; the validator never opens a proposal-controlled path.
 
 The validator catches nonexistent referenced IDs, invented categorical
 question codes, missing age-source precedence declarations, invalid interval
-bounds, inconsistent date-input roles, malformed classification literals and
-provided-variable alias collisions. For the nine questionnaire-bearing outputs,
+bounds, inconsistent date-input roles, malformed classification literals,
+selection of a broad classification while a more detailed declared candidate is
+supported, silent loss of an original-industry zero, and provided-variable alias
+collisions. For the eight questionnaire-bearing outputs,
 missing questionnaire bindings are returned as a derived finding rather than
 represented as executable data availability.
 
@@ -174,6 +195,14 @@ actual copied/calculated values still need checks after execution. Semantic duti
 in `x-gld` remain obligations for the model, domain tools and reviewer. In particular,
 the boolean policy declarations in labor-status and classification proposals are
 not evidence that those checks ran.
+
+The detailed-first validator compares every candidate declared in the proposal.
+The approved column inventory supplies names but does not identify which columns
+contain industry or occupation classifications. The packet builder must therefore
+populate the candidate list from the complete variable profile, and review must
+confirm the `all_sources_reviewed` claim. Until an upstream candidate inventory is
+connected, validation cannot detect a detailed classification column omitted from
+the proposal entirely.
 
 Keep source variables intact. When reconstructing alongside a provided target,
 request comparison or explain why it is unavailable. If the provided column uses

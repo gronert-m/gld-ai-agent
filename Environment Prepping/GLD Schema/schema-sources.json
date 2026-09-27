@@ -34,7 +34,6 @@
     "literacy": "Environment Prepping/GLD Schema/EDU/VAR-literacy.md",
     "educat7": "Environment Prepping/GLD Schema/EDU/VAR-educat7.md",
     "educat_orig": "Environment Prepping/GLD Schema/EDU/VAR-educat_orig.md",
-    "educat_isced": "Environment Prepping/GLD Schema/EDU/VAR-educat_isced.md",
     "minlaborage": "Environment Prepping/GLD Schema/LAB/VAR-minlaborage.md",
     "lstatus": "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
     "potential_lf": "Environment Prepping/GLD Schema/LAB/VAR-potential_lf.md",
@@ -70,11 +69,14 @@
     "file": "construction-strategies.csv",
     "sha256": "95744b9700c23a31aa261c42cdbcb600b960c3115a593b6e9fc8bcde37ebd03f",
     "original_file": "gld_primary_construction_summary_50_surveys_canonical.csv",
-    "scope": "63 variables, excluding the ten automatic derivatives from the 73 GEO priorities",
+    "scope": "63 historical variables from the 73 GEO priorities; active catalog has 62 after deferring educat_isced, and the ten automatic derivatives remain excluded",
     "limitations": [
       "Historical static coding classifications, not verified availability or a strategy whitelist.",
       "Ten metadata fields are marked unavailable in every surveyed do-file; this conflicts with known metadata construction and is not treated as an exclusion.",
       "Preserve-and-compare counts of zero do not demonstrate the absence of useful provided variables."
     ]
+  },
+  "deferred_variables": {
+    "educat_isced": "Deferred by user decision; leave it missing until its construction is revisited."
   }
 }

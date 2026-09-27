@@ -304,7 +304,7 @@
     ],
     "cautions": [
       "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",
-      "Dependencies include lstatus_year even though it is outside the selected 63-variable creation scope."
+      "Dependencies include lstatus_year even though it is outside the selected 62-variable creation scope."
     ]
   },
   "isced_version": {
@@ -378,7 +378,7 @@
       "occup_isco_2_year"
     ],
     "cautions": [
-      "The annual occupation dependencies are outside the 63-variable creation scope but remain consistency dependencies."
+      "The annual occupation dependencies are outside the 62-variable creation scope but remain consistency dependencies."
     ]
   },
   "isic_version": {
@@ -1228,60 +1228,6 @@
     "cautions": [
       "Historical table multi-question or derived originals conflict with the current single-source rule and are not enabled."
     ]
-  },
-  "educat_isced": {
-    "allowed_strategies": [
-      "verified_gld_variable_retained",
-      "direct_copy",
-      "recode_or_standardize",
-      "classification_crosswalk"
-    ],
-    "strategy_notes": {
-      "verified_gld_variable_retained": "Retain a verified ISCED-A code valid in the declared revision.",
-      "direct_copy": "Copy valid source three-digit ISCED-A attainment codes.",
-      "recode_or_standardize": "Expand supported one/two-digit hierarchy codes with trailing zeros, preserving their documented attainment meaning.",
-      "classification_crosswalk": "Map national attainment codes using a documented survey-to-ISCED-A crosswalk for the declared revision."
-    },
-    "requirements": [
-      {
-        "id": "isced_attainment",
-        "statement": "Use source classification or a documented crosswalk supporting ISCED-A attainment in the declared revision.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "three_digits",
-        "statement": "Represent valid one-digit and two-digit hierarchy codes at three-digit width using trailing zeros: 2 to 200, 24 to 240.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "no_false_detail",
-        "statement": "Do not guess detailed codes from broad national labels or substitute current attendance for completed attainment without evidence.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "version_and_age",
-        "statement": "Apply the education-module universe and ensure every populated code is valid in isced_version.",
-        "source_heading": "Consistency checks"
-      }
-    ],
-    "family": "education_classification",
-    "dependencies": [
-      "ed_mod_age",
-      "age",
-      "isced_version"
-    ],
-    "cautions": [
-      "A crosswalk must be unambiguous for the information actually available; its presence alone does not justify unsupported disaggregation."
-    ],
-    "literal_constraints": {
-      "schema": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 999
-      },
-      "source_heading": "Construction notes",
-      "reason": "The source requires numeric three-digit ISCED-A codes and demonstrates 2 -> 200, 24 -> 240, and 242 -> 242. Numeric values 0..999 permit a three-digit zero-padded representation, including 000; these bounds do not establish membership in the declared revision."
-    }
   },
   "minlaborage": {
     "allowed_strategies": [
@@ -2181,7 +2127,7 @@
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain an existing GLD industry_orig only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Preserve the most detailed original industry source as a string without converting to harmonized categories.",
-      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+      "recode_or_standardize": "Make documented storage/width repairs and exclude documented nonresponse while preserving every other original source code through the unmapped fallback."
     },
     "requirements": [
       {
@@ -2203,6 +2149,11 @@
         "id": "digit_census",
         "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "zero_is_not_missing",
+        "statement": "Treat an observed numeric or string zero as an original industry code. Preserve it through explicit mapping or the nonmissing carry-through fallback. Declare it missing only when quoted source documentation identifies that zero representation as missing, nonresponse or not applicable.",
+        "source_heading": "User decision"
       },
       {
         "id": "leading_zeros",
@@ -2239,7 +2190,7 @@
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain an existing GLD industry_orig_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Preserve the most detailed original industry source as a string without converting to harmonized categories.",
-      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+      "recode_or_standardize": "Make documented storage/width repairs and exclude documented nonresponse while preserving every other original source code through the unmapped fallback."
     },
     "requirements": [
       {
@@ -2261,6 +2212,11 @@
         "id": "digit_census",
         "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "zero_is_not_missing",
+        "statement": "Treat an observed numeric or string zero as an original industry code. Preserve it through explicit mapping or the nonmissing carry-through fallback. Declare it missing only when quoted source documentation identifies that zero representation as missing, nonresponse or not applicable.",
+        "source_heading": "User decision"
       },
       {
         "id": "leading_zeros",
@@ -2439,6 +2395,11 @@
         "source_heading": "Construction notes"
       },
       {
+        "id": "most_detailed_supported",
+        "statement": "Choose the most detailed supported ISIC coding candidate: four-digit, then documented three-digit, then two-digit, and only then an ISIC section letter. A broader candidate may be selected only after every more detailed declared candidate is shown invalid after supported formats or contradicted by documentation.",
+        "source_heading": "User decision"
+      },
+      {
         "id": "evidence_order",
         "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
         "source_heading": "Construction notes"
@@ -2527,6 +2488,11 @@
         "source_heading": "Construction notes"
       },
       {
+        "id": "most_detailed_supported",
+        "statement": "Choose the most detailed supported ISIC coding candidate: four-digit, then documented three-digit, then two-digit, and only then an ISIC section letter. A broader candidate may be selected only after every more detailed declared candidate is shown invalid after supported formats or contradicted by documentation.",
+        "source_heading": "User decision"
+      },
+      {
         "id": "evidence_order",
         "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
         "source_heading": "Construction notes"
@@ -2613,6 +2579,11 @@
         "id": "candidate_formats",
         "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "most_detailed_supported",
+        "statement": "Choose the most detailed supported ISCO coding candidate: four-digit, then documented three-digit, then two-digit. A broader candidate may be selected only after every more detailed declared candidate is shown invalid after supported formats or contradicted by documentation.",
+        "source_heading": "User decision"
       },
       {
         "id": "evidence_order",
@@ -2711,6 +2682,11 @@
         "id": "candidate_formats",
         "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "most_detailed_supported",
+        "statement": "Choose the most detailed supported ISCO coding candidate: four-digit, then documented three-digit, then two-digit. A broader candidate may be selected only after every more detailed declared candidate is shown invalid after supported formats or contradicted by documentation.",
+        "source_heading": "User decision"
       },
       {
         "id": "evidence_order",

@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: pending)
+
+What changed: `industry_orig` and `industry_orig_2` now require an explicit
+decision for zero. Zero is preserved unless cited source documentation identifies
+it as missing, and an original-industry recode carries every other nonmissing source
+value through instead of letting it fall through to missing. ISIC and ISCO proposals
+now list their candidate sources and must select the most detailed supported one
+before using a broader fallback. Every skipped higher level needs a cited review.
+`educat_isced` is deferred, so the active catalog now contains 62 variables and
+eight questionnaire-bearing outputs.
+
+Why: the previous schema allowed zero to be silently declared or recoded as
+missing, and it could not reject a section letter or two-digit code when a usable
+more detailed classification had also been declared. `educat_isced` does not need
+to be constructed in the current workflow.
+
+What you will see differently: original industry zero remains visible unless its
+missing-code meaning is documented. Classification proposals show which detailed
+and broad sources were considered and why a fallback was selected. Rebuilding the
+catalog removes the deferred `educat_isced` contract and output schema while
+retaining its historical construction evidence.
+
 ## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: 7af9ce3)
 
 What changed: all 63 outputs again allow a lightweight questionnaire evidence

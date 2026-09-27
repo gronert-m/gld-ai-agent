@@ -68,7 +68,8 @@
   },
   "$defs": {
     "value": {
-      "type": "string"
+      "type": "string",
+      "pattern": ".*\\S.*"
     }
   },
   "allOf": [
@@ -132,7 +133,7 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing GLD industry_orig_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Preserve the most detailed original industry source as a string without converting to harmonized categories.",
-      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+      "recode_or_standardize": "Make documented storage/width repairs and exclude documented nonresponse while preserving every other original source code through the unmapped fallback."
     },
     "semantic_requirements": [
       {
@@ -154,6 +155,11 @@
         "id": "digit_census",
         "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "zero_is_not_missing",
+        "statement": "Treat an observed numeric or string zero as an original industry code. Preserve it through explicit mapping or the nonmissing carry-through fallback. Declare it missing only when quoted source documentation identifies that zero representation as missing, nonresponse or not applicable.",
+        "source_heading": "User decision"
       },
       {
         "id": "leading_zeros",

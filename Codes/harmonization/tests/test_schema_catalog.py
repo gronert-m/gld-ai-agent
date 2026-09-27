@@ -112,19 +112,69 @@ def lstatus_routing():
 def classification(variable='occup_isco'):
     result=base(variable)
     result['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
-        'mapping':[{'source_codes':['51'],'target':'5100','evidence_refs':['e1']}],
-        'unmapped':'missing_and_flag','evidence_refs':['e1'],'explanation':'Synthetic documented two-digit group.'}
+        'mapping':[{'source_codes':['5112'],'target':'5112','evidence_refs':['e1']}],
+        'unmapped':'missing_and_flag','evidence_refs':['e1'],'explanation':'Synthetic documented four-digit group.'}
     result['domain']={'system':'ISCO','target_revision':'isco_2008','revision_evidence_refs':['e1'],
         'crosswalk':{'availability':'not_needed','reference':None,'reason':'Synthetic source already uses the target classification.'},
         'inspection_request':{'all_distinct_codes':True,'digit_levels':[1,2,3,4],
             'reference_revisions':['isco_2008'],'count_distinct_and_record_matches':True,'test_prefix_consistency':True,
             'check_within_person_detail':True,'preserve_leading_zeros':True,'test_documented_candidate_formats':True},
-        'representation':'numeric','accepted_detail_digits':2,
-        'detail_policy':'uniform_documented_detail_or_uniform_two_digit_fallback'}
+        'representation':'numeric','accepted_detail_digits':4,
+        'source_selection':{'policy':'most_detailed_supported','all_sources_reviewed':True,
+            'candidates':[{'id':'raw-four-digit','source_id':'raw_value','role':'coding_candidate',
+                'transformation':'as_documented','representation':'numeric',
+                'target_detail_digits':4,'assessment':'supported','evidence_refs':['e1'],
+                'explanation':'The synthetic source contains a documented four-digit group.'}],
+            'selected_candidate_id':'raw-four-digit','higher_detail_reviews':[]},
+        'detail_policy':'most_detailed_supported_then_uniform_two_digit_fallback'}
     if variable.startswith('industry'):
-        result['domain'].update(system='ISIC',target_revision='isic_4',representation='section_letter',accepted_detail_digits=None)
-        result['domain']['inspection_request'].update(digit_levels=[],reference_revisions=['isic_4'])
+        result['domain'].update(system='ISIC',target_revision='isic_4')
+        result['domain']['inspection_request']['reference_revisions']=['isic_4']
+        result['construction']['mapping'][0].update(source_codes=['8610'],target='8610')
+    return result
+
+
+def classification_fallback(variable, representation='numeric', detail=2):
+    result=classification(variable)
+    is_industry=variable.startswith('industry')
+    if representation=='section_letter':
         result['construction']['mapping'][0].update(source_codes=['A'],target='A')
+        result['domain'].update(representation='section_letter',accepted_detail_digits=None)
+        result['domain']['inspection_request']['digit_levels']=[]
+        candidate=result['domain']['source_selection']['candidates'][0]
+        candidate.update(id='raw-section',transformation='section_letter',
+                         representation='section_letter',target_detail_digits=None,
+                         explanation='Only a documented section letter remains supported.')
+        result['domain']['source_selection']['selected_candidate_id']='raw-section'
+        required=(2,3,4)
+    else:
+        raw='51' if detail==2 else '511'
+        target='5100' if detail==2 else '5110'
+        result['construction']['mapping'][0].update(source_codes=[raw],target=target)
+        result['domain']['accepted_detail_digits']=detail
+        candidate=result['domain']['source_selection']['candidates'][0]
+        candidate.update(id=f'raw-{detail}-digit',transformation='right_pad_documented_group',
+                         target_detail_digits=detail,
+                         explanation=f'Only documented {detail}-digit detail remains supported.')
+        result['domain']['source_selection']['selected_candidate_id']=candidate['id']
+        required=range(detail+1,5)
+    result['domain']['source_selection']['higher_detail_reviews']=[{
+        'detail_digits':level,'status':'not_available','candidate_ids':[],
+        'evidence_refs':['e1'],'explanation':f'No {level}-digit source is available.'}
+        for level in required]
+    if representation=='section_letter' and not is_industry:
+        raise ValueError('ISCO has no section-letter fallback')
+    return result
+
+
+def industry_original(variable='industry_orig', zero='preserve_as_observed_code'):
+    result=base(variable)
+    result['construction']={'strategy':'direct_copy','source_id':'raw_value',
+        'conversion':'lossless_string','evidence_refs':['e1'],
+        'explanation':'Preserve the synthetic original industry code as text.'}
+    result['domain']={'selected_source_id':'raw_value','preserve_original_codes':True,
+        'zero_handling':{'treatment':zero,'evidence_refs':['e1'],
+                         'explanation':'Synthetic zero-code decision.'}}
     return result
 
 
@@ -146,9 +196,14 @@ class SchemaCatalogTests(unittest.TestCase):
             catalog.validate_proposal(proposal)
 
     def test_exact_scope_and_schema_validity(self):
+        sources=json.loads((catalog.ROOT/'schema-sources.json').read_text())
         with (catalog.ROOT/'construction-strategies.csv').open() as f:
-            variables={r['gld_variable'] for r in csv.DictReader(f)}
-        self.assertEqual(len(variables),63)
+            historical={r['gld_variable'] for r in csv.DictReader(f)}
+        deferred=set(sources['deferred_variables'])
+        variables=historical-deferred
+        self.assertEqual(deferred,{'educat_isced'})
+        self.assertEqual(len(historical),63)
+        self.assertEqual(len(variables),62)
         for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
             paths=list((catalog.ROOT/folder).glob('*.json'))
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)
@@ -182,7 +237,7 @@ class SchemaCatalogTests(unittest.TestCase):
             if contract['x-gld']['module']=='MOD-EDU':
                 education.add(contract['properties']['variable']['const'])
         self.assertEqual(education,{
-            'ed_mod_age','school','literacy','educat7','educat_orig','educat_isced'})
+            'ed_mod_age','school','literacy','educat7','educat_orig'})
         self.assertEqual(catalog.QUESTIONNAIRE_VARIABLES,
                          education|{'lstatus','wage_no_compen','unitwage'})
         for variable in policies:
@@ -274,7 +329,104 @@ class SchemaCatalogTests(unittest.TestCase):
         p['construction']={'strategy':'classification_crosswalk','source_id':'raw_value','crosswalk_reference':'official-crosswalk',
             'source_classification':'national','target_classification':'isco_2008','mapping_direction':'source_to_target',
             'ambiguous_matches':'flag_for_review','unmatched':'missing_and_flag','evidence_refs':['e1'],'explanation':'Use documented crosswalk.'}
+        p['domain']['source_selection']['candidates'][0]['transformation']='documented_crosswalk'
         catalog.validate_proposal(p)
+
+    def test_classification_uses_the_most_detailed_supported_candidate(self):
+        for variable in ('industrycat_isic','industrycat_isic_2'):
+            with self.subTest(variable=variable):
+                p=classification_fallback(variable,'section_letter')
+                p['sources'].append(source('detailed_industry'))
+                p['domain']['source_selection']['candidates'].insert(0,{
+                    'id':'detailed-four','source_id':'detailed_industry','role':'coding_candidate',
+                    'transformation':'as_documented','representation':'numeric',
+                    'target_detail_digits':4,'assessment':'supported','evidence_refs':['e1'],
+                    'explanation':'A supported detailed code is present.'})
+                self.reject(p)
+                p['domain']['source_selection']['candidates'][0]['assessment']='invalid_after_supported_formats'
+                review=next(item for item in p['domain']['source_selection']['higher_detail_reviews']
+                            if item['detail_digits']==4)
+                review.update(status='invalid_after_supported_formats',candidate_ids=['detailed-four'],
+                              explanation='The detailed candidate failed all supported formats.')
+                catalog.validate_proposal(p)
+        for variable in ('occup_isco','occup_isco_2'):
+            with self.subTest(variable=variable):
+                p=classification_fallback(variable,detail=2)
+                p['sources'].append(source('detailed_occupation'))
+                p['domain']['source_selection']['candidates'].insert(0,{
+                    'id':'detailed-four','source_id':'detailed_occupation','role':'coding_candidate',
+                    'transformation':'as_documented','representation':'numeric',
+                    'target_detail_digits':4,'assessment':'supported','evidence_refs':['e1'],
+                    'explanation':'A supported detailed code is present.'})
+                self.reject(p)
+                p['domain']['source_selection']['candidates'][0]['assessment']='contradicted_by_documentation'
+                review=next(item for item in p['domain']['source_selection']['higher_detail_reviews']
+                            if item['detail_digits']==4)
+                review.update(status='contradicted_by_documentation',candidate_ids=['detailed-four'],
+                              explanation='Documentation contradicts the detailed candidate.')
+                catalog.validate_proposal(p)
+
+    def test_classification_fallback_requires_each_higher_detail_review(self):
+        for proposal in [classification_fallback('industrycat_isic','section_letter'),
+                         classification_fallback('industrycat_isic_2','section_letter'),
+                         classification_fallback('occup_isco',detail=2),
+                         classification_fallback('occup_isco_2',detail=2)]:
+            with self.subTest(variable=proposal['variable']):
+                catalog.validate_proposal(proposal)
+                proposal['domain']['source_selection']['higher_detail_reviews'].pop()
+                self.reject(proposal)
+
+    def test_classification_source_selection_is_complete_and_consistent(self):
+        p=classification();p['sources'].append(source('broad_check'))
+        self.reject(p)
+        p['domain']['source_selection']['candidates'].append({
+            'id':'broad-check','source_id':'broad_check','role':'triangulation_only',
+            'transformation':'as_documented','representation':'broad_category',
+            'target_detail_digits':None,'assessment':'supported','evidence_refs':['e1'],
+            'explanation':'A broad check does not compete with detailed coding.'})
+        catalog.validate_proposal(p)
+        p['domain']['source_selection']['selected_candidate_id']='broad-check';self.reject(p)
+        p=classification();p['domain']['source_selection']['candidates'][0]['source_id']='other';self.reject(p)
+        p=classification();p['domain']['source_selection']['candidates'].append(
+            copy.deepcopy(p['domain']['source_selection']['candidates'][0]));self.reject(p)
+        p=classification();p['domain']['accepted_detail_digits']=3;self.reject(p)
+
+    def test_original_industry_zero_is_not_silently_lost(self):
+        for variable in ('industry_orig','industry_orig_2'):
+            with self.subTest(variable=variable):
+                p=industry_original(variable);catalog.validate_proposal(p)
+                p['sources'][0]['missing_codes']=[0];self.reject(p)
+                p['domain']['zero_handling']['treatment']='documented_missing_code'
+                self.reject(p)
+                p['evidence'][0].update(kind='codebook',quote='   ')
+                self.reject(p)
+                p['evidence'][0].update(kind='codebook',quote='Code 0 means not stated.')
+                catalog.validate_proposal(p)
+                p=industry_original(variable,'documented_missing_code')
+                p['evidence'][0].update(kind='codebook',quote='Code 0 means not stated.')
+                self.reject(p)
+                p=industry_original(variable)
+                p['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
+                    'mapping':[{'source_codes':[1],'target':'1','evidence_refs':['e1']}],
+                    'unmapped':'preserve_nonmissing_source','evidence_refs':['e1'],
+                    'explanation':'Synthetic width repair.'}
+                catalog.validate_proposal(p)
+                p['construction']['mapping'].append(
+                    {'source_codes':[0],'target':'0000','evidence_refs':['e1']})
+                catalog.validate_proposal(p)
+                p['construction']['mapping'][-1]['target']='';self.reject(p)
+                p=industry_original(variable)
+                p['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
+                    'mapping':[{'source_codes':[1],'target':'1','evidence_refs':['e1']}],
+                    'unmapped':'missing_and_flag','evidence_refs':['e1'],
+                    'explanation':'Unsafe synthetic fallback.'}
+                self.reject(p)
+                p=industry_original(variable);p['sources'][0]['missing_codes']=['0']
+                p['domain']['zero_handling']['treatment']='documented_missing_code'
+                p['evidence'][0].update(kind='codebook',quote='String code 0 is nonresponse.')
+                catalog.validate_proposal(p)
+                p=industry_original(variable);p['sources'][0]['missing_codes']=[False]
+                catalog.validate_proposal(p)
 
     def test_wage_brackets_and_donors(self):
         p=wage_brackets();catalog.validate_proposal(p)
@@ -331,7 +483,7 @@ class SchemaCatalogTests(unittest.TestCase):
         p=age_exact();p['schema_version']='1.0';self.reject(p)
 
     def test_contract_and_output_agree_on_literal_domains(self):
-        for variable,bad in [('ed_mod_age',-3),('hsize',2.5),('educat_isced',200.5),('harmonization','OTHER'),('countrycode','Unknown')]:
+        for variable,bad in [('ed_mod_age',-3),('hsize',2.5),('harmonization','OTHER'),('countrycode','Unknown')]:
             schema=json.loads((catalog.ROOT/'contract schema'/('contract_'+variable+'.json')).read_text())
             with self.subTest(variable=variable),self.assertRaises(ValidationError):
                 Draft7Validator(schema['$defs']['value']).validate(bad)
