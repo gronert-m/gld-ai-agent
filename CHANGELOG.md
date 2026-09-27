@@ -56,7 +56,7 @@ What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
 
-## 2026-09-27: questionnaire detail appears only where it changes coding (hash: pending)
+## 2026-09-27: questionnaire detail appears only where it changes coding (hash: 665ff90)
 
 What changed: the output schemas include questions, response bindings and
 question-based conditions only for labor status, the six priority education
