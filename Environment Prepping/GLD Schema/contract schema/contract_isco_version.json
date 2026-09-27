@@ -171,7 +171,7 @@
       "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Omitting `isco_1968` from the supported revisions.\n- Inferring a revision from survey year or code width alone.\n- Using a one-digit occupation source by itself to populate `occup_isco*` or `isco_version` rather than a broad `occup*` variable.\n- Testing only a sample of observed source codes.\n- Populating `isco_version` when all four `occup_isco*` variables are missing.\n- Leaving `isco_version` missing when at least one `occup_isco*` variable is populated.\n- Filling observations outside the applicable questionnaire universe.\n- Applying an undocumented mapping when the source categories are ambiguous."
     },
     "cautions": [
-      "The annual occupation dependencies are outside the 63-variable creation scope but remain consistency dependencies."
+      "The annual occupation dependencies are outside the 62-variable creation scope but remain consistency dependencies."
     ],
     "historical_observations": {
       "gld_variable": "isco_version",

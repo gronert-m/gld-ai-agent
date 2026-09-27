@@ -267,6 +267,11 @@
         "source_heading": "Construction notes"
       },
       {
+        "id": "most_detailed_supported",
+        "statement": "Choose the most detailed supported ISCO coding candidate: four-digit, then documented three-digit, then two-digit. A broader candidate may be selected only after every more detailed declared candidate is shown invalid after supported formats or contradicted by documentation.",
+        "source_heading": "User decision"
+      },
+      {
         "id": "evidence_order",
         "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
         "source_heading": "Construction notes"

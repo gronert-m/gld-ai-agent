@@ -83,7 +83,56 @@
     },
     "representation": "section_letter",
     "accepted_detail_digits": null,
-    "detail_policy": "uniform_documented_detail_or_uniform_two_digit_fallback"
+    "detail_policy": "most_detailed_supported_then_uniform_two_digit_fallback",
+    "source_selection": {
+      "policy": "most_detailed_supported",
+      "all_sources_reviewed": true,
+      "candidates": [
+        {
+          "id": "raw-section",
+          "source_id": "raw_value",
+          "role": "coding_candidate",
+          "transformation": "section_letter",
+          "representation": "section_letter",
+          "target_detail_digits": null,
+          "assessment": "supported",
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "The synthetic source contains only a documented ISIC section letter."
+        }
+      ],
+      "selected_candidate_id": "raw-section",
+      "higher_detail_reviews": [
+        {
+          "detail_digits": 2,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 2-digit source is available."
+        },
+        {
+          "detail_digits": 3,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 3-digit source is available."
+        },
+        {
+          "detail_digits": 4,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 4-digit source is available."
+        }
+      ]
+    }
   },
   "preserve_and_compare": {
     "provided_source_ids": [],

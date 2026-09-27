@@ -560,8 +560,244 @@
               "minimum": 2,
               "maximum": 4
             },
+            "source_selection": {
+              "type": "object",
+              "properties": {
+                "policy": {
+                  "const": "most_detailed_supported"
+                },
+                "all_sources_reviewed": {
+                  "const": true
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "source_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "role": {
+                        "enum": [
+                          "coding_candidate",
+                          "triangulation_only"
+                        ]
+                      },
+                      "transformation": {
+                        "enum": [
+                          "as_documented",
+                          "restore_documented_width",
+                          "right_pad_documented_group",
+                          "take_supported_prefix",
+                          "two_digit_fallback",
+                          "section_letter",
+                          "documented_crosswalk"
+                        ]
+                      },
+                      "representation": {
+                        "enum": [
+                          "numeric",
+                          "broad_category"
+                        ]
+                      },
+                      "target_detail_digits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 1,
+                        "maximum": 4
+                      },
+                      "assessment": {
+                        "enum": [
+                          "supported",
+                          "invalid_after_supported_formats",
+                          "contradicted_by_documentation"
+                        ]
+                      },
+                      "evidence_refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "explanation": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "source_id",
+                      "role",
+                      "transformation",
+                      "representation",
+                      "target_detail_digits",
+                      "assessment",
+                      "evidence_refs",
+                      "explanation"
+                    ],
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "role": {
+                              "const": "triangulation_only"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "representation": {
+                              "const": "broad_category"
+                            },
+                            "target_detail_digits": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "representation": {
+                              "enum": [
+                                "numeric"
+                              ]
+                            }
+                          },
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "representation": {
+                                    "const": "numeric"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "properties": {
+                                  "target_detail_digits": {
+                                    "type": "integer",
+                                    "minimum": 2,
+                                    "maximum": 4
+                                  }
+                                }
+                              },
+                              "else": {
+                                "properties": {
+                                  "target_detail_digits": {
+                                    "type": "null"
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 1
+                },
+                "selected_candidate_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "higher_detail_reviews": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "detail_digits": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 4
+                      },
+                      "status": {
+                        "enum": [
+                          "not_available",
+                          "invalid_after_supported_formats",
+                          "contradicted_by_documentation"
+                        ]
+                      },
+                      "candidate_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0,
+                        "uniqueItems": true
+                      },
+                      "evidence_refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "explanation": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "detail_digits",
+                      "status",
+                      "candidate_ids",
+                      "evidence_refs",
+                      "explanation"
+                    ],
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "status": {
+                              "const": "not_available"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "candidate_ids": {
+                              "maxItems": 0
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "candidate_ids": {
+                              "minItems": 1
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "policy",
+                "all_sources_reviewed",
+                "candidates",
+                "selected_candidate_id",
+                "higher_detail_reviews"
+              ],
+              "additionalProperties": false
+            },
             "detail_policy": {
-              "const": "uniform_documented_detail_or_uniform_two_digit_fallback"
+              "const": "most_detailed_supported_then_uniform_two_digit_fallback"
             }
           },
           "required": [
@@ -572,6 +808,7 @@
             "inspection_request",
             "representation",
             "accepted_detail_digits",
+            "source_selection",
             "detail_policy"
           ],
           "additionalProperties": false,

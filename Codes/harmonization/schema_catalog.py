@@ -27,7 +27,7 @@ STRATEGIES = (
 PROPOSAL_SCHEMA_VERSION = '2.0'
 QUESTIONNAIRE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
-    'educat_isced', 'lstatus', 'wage_no_compen', 'unitwage',
+    'lstatus', 'wage_no_compen', 'unitwage',
 })
 TEXT = {'type': 'string', 'minLength': 1}
 SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
@@ -81,7 +81,9 @@ def target_value(metadata):
     kind = metadata['data_type']
     schema = {'type': 'string' if kind == 'string' else 'number' if kind == 'numeric_continuous' or metadata.get('storage_kind') == 'numeric' else 'integer'}
     name = metadata['variable_name']
-    if name.startswith('industrycat_isic'):
+    if name.startswith('industry_orig'):
+        schema['pattern'] = r'.*\S.*'
+    elif name.startswith('industrycat_isic'):
         schema['pattern'] = r'^(?:[A-Z]|[0-9]{4})$'
     elif name.startswith('occup_isco'):
         schema['pattern'] = r'^[0-9]{2,4}$'
@@ -167,6 +169,9 @@ def strategy_shapes(variable):
             'unmatched':{'const':'missing_and_flag'}}),
         'fixed_value_or_metadata':shape('fixed_value_or_metadata',{'value':ref('value'),'context_basis':TEXT}),
     }
+    if variable.startswith('industry_orig'):
+        shapes['recode_or_standardize']['properties']['unmapped']={
+            'const':'preserve_nonmissing_source'}
     imputation = shape('imputation', {'method':{'enum':['age_band_median','interval_midpoint','donor_mean']},
         'band_source_id':TEXT, 'intervals':arr(ref('interval'),1), 'declared_imputation':{'const':True},
         'closed_band_rule':{'enum':['lower_integer_median','midpoint']},
@@ -205,8 +210,58 @@ def domain_shape(variable, policy):
                     'outside_lf_policy':{'const':'provided_or_all_applicable_tests_conclusively_negative'},
                     'missing_response_policy':{'const':'unknown_unless_documented_skip'},
                     'reference_period_evidence_refs':refs(1)})
+    if variable.startswith('industry_orig'):
+        return obj({'selected_source_id':TEXT,
+                    'preserve_original_codes':{'const':True},
+                    'zero_handling':obj({
+                        'treatment':{'enum':['not_observed','preserve_as_observed_code',
+                                             'documented_missing_code']},
+                        'evidence_refs':refs(1),
+                        'explanation':TEXT,
+                    })})
     if variable.startswith(('industrycat_isic','occup_isco')):
         is_industry = variable.startswith('industry')
+        candidate_representations = (['numeric','section_letter','broad_category']
+                                     if is_industry else ['numeric','broad_category'])
+        coding_representations = (['numeric','section_letter'] if is_industry else ['numeric'])
+        candidate = obj({
+            'id':TEXT,
+            'source_id':TEXT,
+            'role':{'enum':['coding_candidate','triangulation_only']},
+            'transformation':{'enum':['as_documented','restore_documented_width',
+                                      'right_pad_documented_group','take_supported_prefix',
+                                      'two_digit_fallback','section_letter',
+                                      'documented_crosswalk']},
+            'representation':{'enum':candidate_representations},
+            'target_detail_digits':{'type':['integer','null'],'minimum':1,'maximum':4},
+            'assessment':{'enum':['supported','invalid_after_supported_formats',
+                                   'contradicted_by_documentation']},
+            'evidence_refs':refs(1),
+            'explanation':TEXT,
+        }, allOf=[{
+            'if':{'properties':{'role':{'const':'triangulation_only'}}},
+            'then':{'properties':{'representation':{'const':'broad_category'},
+                                   'target_detail_digits':{'type':'null'}}},
+            'else':{'properties':{'representation':{'enum':coding_representations}},
+                    'allOf':[{
+                        'if':{'properties':{'representation':{'const':'numeric'}}},
+                        'then':{'properties':{'target_detail_digits':{
+                            'type':'integer','minimum':2,'maximum':4}}},
+                        'else':{'properties':{'target_detail_digits':{'type':'null'}}},
+                    }]},
+        }])
+        higher_detail_review = obj({
+            'detail_digits':{'type':'integer','minimum':2,'maximum':4},
+            'status':{'enum':['not_available','invalid_after_supported_formats',
+                              'contradicted_by_documentation']},
+            'candidate_ids':refs(),
+            'evidence_refs':refs(1),
+            'explanation':TEXT,
+        }, allOf=[{
+            'if':{'properties':{'status':{'const':'not_available'}}},
+            'then':{'properties':{'candidate_ids':{'maxItems':0}}},
+            'else':{'properties':{'candidate_ids':{'minItems':1}}},
+        }])
         return obj({'system':{'const':'ISIC' if is_industry else 'ISCO'},
                     'target_revision':{'enum':['isic_2','isic_3','isic_3.1','isic_4'] if is_industry else ['isco_1968','isco_1988','isco_2008']},'revision_evidence_refs':refs(1),
                     'crosswalk':obj({'availability':{'enum':['available','not_found','not_needed']},
@@ -219,7 +274,14 @@ def domain_shape(variable, policy):
                         'test_documented_candidate_formats':{'const':True}}),
                     'representation':{'enum':['numeric','section_letter'] if is_industry else ['numeric']},
                     'accepted_detail_digits':{'type':['integer','null'],'minimum':2,'maximum':4},
-                    'detail_policy':{'const':'uniform_documented_detail_or_uniform_two_digit_fallback'}}, allOf=[{
+                    'source_selection':obj({
+                        'policy':{'const':'most_detailed_supported'},
+                        'all_sources_reviewed':{'const':True},
+                        'candidates':arr(candidate,1),
+                        'selected_candidate_id':TEXT,
+                        'higher_detail_reviews':arr(higher_detail_review),
+                    }),
+                    'detail_policy':{'const':'most_detailed_supported_then_uniform_two_digit_fallback'}}, allOf=[{
                         'if':{'properties':{'representation':{'const':'section_letter'}}},
                         'then':{'properties':{'accepted_detail_digits':{'type':'null'},
                                               'inspection_request':{'properties':{'digit_levels':{'maxItems':0}}}}},
@@ -347,9 +409,18 @@ def build():
     sources=json.loads((ROOT/'schema-sources.json').read_text())
     policies=json.loads((ROOT/'schema-policies.json').read_text())
     with (ROOT/'construction-strategies.csv').open() as stream:
-        rows={r['gld_variable']:r for r in csv.DictReader(stream)}
+        historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
+    deferred=set(sources.get('deferred_variables',{}))
+    if not deferred <= set(historical_rows):
+        raise ValueError('Deferred variable is absent from construction table')
+    rows={variable:row for variable,row in historical_rows.items()
+          if variable not in deferred}
     if set(rows)!=set(policies) or set(rows)!=set(sources['files']):
         raise ValueError('Scope mismatch between construction table, sources and policies')
+    for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
+        for path in (ROOT/folder).glob(prefix+'*.json'):
+            if path.stem.removeprefix(prefix) not in rows:
+                path.unlink()
     for variable,row in rows.items():
         metadata,sections,provenance=load_guidance(variable,sources)
         contract,output=build_pair(variable,policies[variable],metadata,sections,provenance,row)
@@ -486,6 +557,87 @@ def validate_proposal(proposal, available_columns=None):
                 raise ValueError('Crosswalk target and declared revision disagree')
             if domain['crosswalk']['availability']!='available' or construction['crosswalk_reference']!=domain['crosswalk']['reference']:
                 raise ValueError('Crosswalk construction and evidence reference disagree')
+        selection=domain['source_selection']
+        candidates=unique(selection['candidates'])
+        if set(sources) != {candidate['source_id'] for candidate in candidates.values()}:
+            raise ValueError('Classification source selection must assess every declared source')
+        selected=candidates.get(selection['selected_candidate_id'])
+        if not selected:
+            raise ValueError('Unknown selected classification candidate')
+        if selected['role']!='coding_candidate' or selected['assessment']!='supported':
+            raise ValueError('Selected classification candidate is not supported for coding')
+        if construction['source_id']!=selected['source_id']:
+            raise ValueError('Construction source and selected classification candidate disagree')
+        if (domain['representation']!=selected['representation'] or
+                domain['accepted_detail_digits']!=selected['target_detail_digits']):
+            raise ValueError('Selected classification detail and declared output detail disagree')
+        if (construction['strategy']=='classification_crosswalk' and
+                selected['transformation']!='documented_crosswalk'):
+            raise ValueError('Crosswalk construction must select its crosswalk candidate')
+        def detail_rank(candidate):
+            if candidate['role']!='coding_candidate' or candidate['assessment']!='supported':
+                return -1
+            if candidate['representation']=='numeric':
+                return candidate['target_detail_digits']
+            return 1
+        if detail_rank(selected) != max(detail_rank(candidate) for candidate in candidates.values()):
+            raise ValueError('A more detailed supported classification candidate is available')
+        reviews=unique(selection['higher_detail_reviews'],'detail_digits')
+        required_levels=(set(range(selected['target_detail_digits']+1,5))
+                         if selected['representation']=='numeric' else {2,3,4})
+        if set(reviews)!=required_levels:
+            raise ValueError('Classification fallback lacks the required higher-detail reviews')
+        for level,review in reviews.items():
+            at_level={candidate_id:candidate for candidate_id,candidate in candidates.items()
+                      if candidate['role']=='coding_candidate' and
+                      candidate['representation']=='numeric' and
+                      candidate['target_detail_digits']==level}
+            if review['status']=='not_available':
+                if at_level:
+                    raise ValueError('A declared higher-detail candidate contradicts not-available review')
+                continue
+            reviewed=set(review['candidate_ids'])
+            if not reviewed or not reviewed<=set(at_level):
+                raise ValueError('Higher-detail review names an unknown candidate')
+            expected=('invalid_after_supported_formats' if
+                      review['status']=='invalid_after_supported_formats' else
+                      'contradicted_by_documentation')
+            if any(at_level[candidate_id]['assessment']!=expected for candidate_id in reviewed):
+                raise ValueError('Higher-detail review and candidate assessment disagree')
+    if construction and variable.startswith('industry_orig'):
+        domain=proposal['domain']
+        if construction['source_id']!=domain['selected_source_id']:
+            raise ValueError('Construction source and selected original-industry source disagree')
+        if domain['selected_source_id'] not in sources:
+            raise ValueError('Unknown selected original-industry source')
+        selected_source=sources[domain['selected_source_id']]
+        def represents_zero(value):
+            if value is None or isinstance(value,bool):
+                return False
+            from decimal import Decimal, InvalidOperation
+            try:
+                return Decimal(str(value).strip()) == 0
+            except InvalidOperation:
+                return False
+        missing_zero=any(represents_zero(code) for code in selected_source['missing_codes'])
+        treatment=domain['zero_handling']['treatment']
+        if missing_zero != (treatment=='documented_missing_code'):
+            raise ValueError('Zero missing-code treatment and selected source disagree')
+        if treatment=='documented_missing_code':
+            cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']]
+            if not any(item['kind'] in {'questionnaire','codebook','survey_document','metadata'}
+                       and isinstance(item['quote'],str) and item['quote'].strip()
+                       for item in cited):
+                raise ValueError('Documented missing zero needs a quoted authoritative source')
+        if construction['strategy']=='recode_or_standardize':
+            zero_mappings=[mapping for mapping in construction['mapping']
+                           if any(represents_zero(code) for code in mapping['source_codes'])]
+            if treatment=='preserve_as_observed_code':
+                if zero_mappings and not all(represents_zero(mapping['target'])
+                                             for mapping in zero_mappings):
+                    raise ValueError('Observed zero must be mapped to a preserved zero code')
+            elif treatment=='not_observed' and zero_mappings:
+                raise ValueError('Zero mapping contradicts not-observed declaration')
     comparison=proposal['preserve_and_compare']
     preserved=unique(comparison['preserved_names'],'source_id')
     if not set(preserved)<=set(comparison['provided_source_ids']):raise ValueError('Alias is outside provided-source list')

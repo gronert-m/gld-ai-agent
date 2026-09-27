@@ -148,7 +148,7 @@
     },
     "cautions": [
       "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",
-      "Dependencies include lstatus_year even though it is outside the selected 63-variable creation scope."
+      "Dependencies include lstatus_year even though it is outside the selected 62-variable creation scope."
     ],
     "historical_observations": {
       "gld_variable": "icls_v",

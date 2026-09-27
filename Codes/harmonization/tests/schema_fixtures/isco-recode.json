@@ -44,9 +44,9 @@
     "mapping": [
       {
         "source_codes": [
-          "51"
+          "5112"
         ],
-        "target": "5100",
+        "target": "5112",
         "evidence_refs": [
           "e1"
         ]
@@ -56,7 +56,7 @@
     "evidence_refs": [
       "e1"
     ],
-    "explanation": "Synthetic documented two-digit group."
+    "explanation": "Synthetic documented four-digit ISCO code."
   },
   "domain": {
     "system": "ISCO",
@@ -87,8 +87,29 @@
       "test_documented_candidate_formats": true
     },
     "representation": "numeric",
-    "accepted_detail_digits": 2,
-    "detail_policy": "uniform_documented_detail_or_uniform_two_digit_fallback"
+    "accepted_detail_digits": 4,
+    "detail_policy": "most_detailed_supported_then_uniform_two_digit_fallback",
+    "source_selection": {
+      "policy": "most_detailed_supported",
+      "all_sources_reviewed": true,
+      "candidates": [
+        {
+          "id": "raw-four-digit",
+          "source_id": "raw_value",
+          "role": "coding_candidate",
+          "transformation": "as_documented",
+          "representation": "numeric",
+          "target_detail_digits": 4,
+          "assessment": "supported",
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "The synthetic source contains a documented four-digit ISCO code."
+        }
+      ],
+      "selected_candidate_id": "raw-four-digit",
+      "higher_detail_reviews": []
+    }
   },
   "preserve_and_compare": {
     "provided_source_ids": [],
