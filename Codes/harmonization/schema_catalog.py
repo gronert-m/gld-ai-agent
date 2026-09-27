@@ -1,0 +1,465 @@
+"""Build standalone proposal schemas from pinned GLD guidance and reviewed policies.
+
+This module generates/validates proposal documents; it is not an execution engine.
+The contract constrains each variable and retains its semantic guidance. The
+output schema compiles those constraints with a strategy-specific proposal shape.
+JSON Schema cannot establish the truth of citations or calculate derived values.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import csv
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+REPO = Path(__file__).resolve().parents[2]
+ROOT = REPO / 'Environment Prepping' / 'GLD Schema'
+DRAFT = 'http://json-schema.org/draft-07/schema#'
+STRATEGIES = (
+    'verified_gld_variable_retained', 'direct_copy', 'recode_or_standardize',
+    'multi_question_construction', 'calculation_or_derivation', 'imputation',
+    'classification_crosswalk', 'fixed_value_or_metadata',
+)
+TEXT = {'type': 'string', 'minLength': 1}
+SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
+
+
+def obj(properties, required=None, **extra):
+    return {'type': 'object', 'properties': properties,
+            'required': list(properties) if required is None else required,
+            'additionalProperties': False, **extra}
+
+
+def arr(item, minimum=0, **extra):
+    return {'type': 'array', 'items': item, 'minItems': minimum, **extra}
+
+
+def ref(name):
+    return {'$ref': '#/$defs/' + name}
+
+
+def refs(minimum=0):
+    return arr(TEXT, minimum, uniqueItems=True)
+
+
+def load_guidance(variable, sources):
+    import yaml
+    path = sources['files'][variable]
+    raw = subprocess.check_output(['git', 'show', sources['source_commit'] + ':' + path], cwd=REPO)
+    text = raw.decode('utf-8')
+    match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
+    if not match:
+        raise ValueError('Missing GLD front matter: ' + variable)
+    metadata = yaml.safe_load(match[1])
+    if metadata['variable_name'] != variable:
+        raise ValueError('Guidance identity mismatch: ' + variable)
+    sections = {}
+    for heading, content in re.findall(r'^## ([^\n]+)\n(.*?)(?=^## |\Z)', text[match.end():], re.M | re.S):
+        if heading in ('Definition', 'Construction notes', 'Consistency checks', 'Escalation triggers', 'Common mistakes'):
+            # The legacy Stata template is not an instruction to execute Stata.
+            sections[heading] = re.sub(r'Template implementation:\s*```stata.*?```', '', content, flags=re.S).strip()
+    provenance = {'repository': 'gronert-m/gld-ai-agent', 'commit': sources['source_commit'],
+                  'path': path, 'sha256': hashlib.sha256(raw).hexdigest(),
+                  'url': 'https://github.com/gronert-m/gld-ai-agent/blob/' + sources['source_commit'] + '/' + path.replace(' ', '%20')}
+    return metadata, sections, provenance
+
+
+def target_value(metadata):
+    codes = metadata.get('value_codes')
+    if codes:
+        return {'enum': [entry['value'] for entry in codes]}
+    kind = metadata['data_type']
+    schema = {'type': 'string' if kind == 'string' else 'number' if kind == 'numeric_continuous' or metadata.get('storage_kind') == 'numeric' else 'integer'}
+    name = metadata['variable_name']
+    if name.startswith('industrycat_isic'):
+        schema['pattern'] = r'^(?:[A-Z]|[0-9]{4})$'
+    elif name.startswith('occup_isco'):
+        schema['pattern'] = r'^[0-9]{2,4}$'
+    bounds = metadata.get('allowed_range') or {}
+    for source, dest in [('min', 'minimum'), ('max', 'maximum')]:
+        if source in bounds:
+            schema[dest] = bounds[source]
+    return schema
+
+
+def definitions(variable, value):
+    input_ref = {'oneOf': [obj({key: TEXT}) for key in ('source_id', 'question_id', 'gld_variable')]}
+    conditions = [obj({key: arr(ref('condition'), 1)}) for key in ('all', 'any')]
+    conditions += [obj({'not': ref('condition')}), obj({'always': {'const': True}}),
+                   obj({'unresolved': {'const': True}, 'reason': TEXT})]
+    for operators, rhs in [(['eq','ne'], SCALAR), (['lt','le','gt','ge'], {'type':'number'}),
+                           (['in','not_in','contains_any','contains_all'], arr(SCALAR, 1, uniqueItems=True))]:
+        conditions.append(obj({'input': ref('input'), 'operator': {'enum': operators}, 'value': rhs}))
+    conditions.append(obj({'left': ref('input'), 'operator': {'enum':['eq','ne','lt','le','gt','ge']}, 'right': ref('input')}))
+    evidence = obj({'id': TEXT, 'kind': {'enum':['questionnaire','profile','codebook','survey_document','gld_rule','metadata']},
+                    'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
+                    'quote': {'type':['string','null']}})
+    source = obj({'id': TEXT, 'dataset_id': TEXT, 'source_variable': TEXT, 'execution_variable': TEXT,
+                  'kind': {'enum':['raw_answer','provided_classification','derived_source']},
+                  'missing_codes': arr(SCALAR, uniqueItems=True)})
+    question = obj({'id': TEXT, 'document_id': TEXT, 'printed_id': TEXT, 'page': {'type':'integer','minimum':1},
+                    'text_en': TEXT, 'wording': {'enum':['original_english','translated_to_english']},
+                    'response_type': {'enum':['single_choice','multiple_choice','numeric','date','text','mixed']},
+                    'options': arr(obj({'code':SCALAR,'text_en':TEXT})),
+                    'applies_if':ref('condition'), 'reference_period':{'type':['string','null']}, 'evidence_refs':refs(1)})
+    binding = obj({'question_id':TEXT, 'status':{'enum':['matched','missing','uncertain']},
+                   'source_ids':refs(), 'code_map':arr(obj({'question_code':SCALAR,'source_id':TEXT,'stored_codes':arr(SCALAR,1)})),
+                   'explanation':TEXT}, allOf=[
+        {'if':{'properties':{'status':{'const':'matched'}}},'then':{'properties':{'source_ids':{'minItems':1}}}},
+        {'if':{'properties':{'status':{'const':'missing'}}},'then':{'properties':{'source_ids':{'maxItems':0},'code_map':{'maxItems':0}}}}
+    ])
+    expression = {'oneOf':[obj({'input':ref('input')}),obj({'literal':SCALAR}),obj({
+        'operator':{'enum':['add','subtract','multiply','divide','minimum','maximum','floor','round','concatenate',
+                            'extract_year','extract_month','completed_years','count_by_group','normalize_weights']},
+        'arguments':arr(ref('expression'),1), 'parameters':arr(obj({'name':TEXT,'value':SCALAR}))})]}
+    assignment = obj({'variable':{'const':variable},'value':ref('value')})
+    if 'enum' not in value:
+        assignment = {'oneOf':[assignment, obj({'variable':{'const':variable},'expression':ref('expression')})]}
+    route = obj({'when':ref('condition'), 'assign':assignment,
+                 'evidence_refs':refs(1), 'explanation':TEXT})
+    interval = obj({'source_code':SCALAR,'lower':{'type':['number','null']},'upper':{'type':['number','null']},
+                    'evidence_refs':refs(1)})
+    return {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
+            'evidence':evidence, 'source':source, 'question':question, 'binding':binding, 'route':route, 'interval':interval}
+
+
+def strategy_shapes(variable):
+    common = {'evidence_refs':refs(1), 'explanation':TEXT}
+    def shape(strategy, fields):
+        return obj({'strategy':{'const':strategy}, **fields, **common})
+    shapes = {
+        'verified_gld_variable_retained':shape('verified_gld_variable_retained',{
+            'source_id':TEXT, 'alignment':obj({field:obj({'evidence_refs':refs(1),'finding':TEXT})
+                                             for field in ['definition','universe','reference_period','codes_and_units']})}),
+        'direct_copy':shape('direct_copy',{'source_id':TEXT,'conversion':{'enum':['identity','lossless_numeric','lossless_string']}}),
+        'recode_or_standardize':shape('recode_or_standardize',{'source_id':TEXT,
+            'mapping':arr(obj({'source_codes':arr(SCALAR,1),'target':ref('value'),'evidence_refs':refs(1)}),1),
+            'unmapped':{'const':'missing_and_flag'}}),
+        'multi_question_construction':shape('multi_question_construction',{
+            'routes':arr(ref('route'),1), 'assignment_policy':{'const':'first_conclusive_route'},
+            'otherwise':{'const':'unresolved_missing'}, 'unknown_conditions':{'const':'preserve_unknown'}}),
+        'calculation_or_derivation':shape('calculation_or_derivation',{'expression':ref('expression'),
+            'input_units':arr(obj({'input':ref('input'),'unit_or_format':TEXT}),1)}),
+        'classification_crosswalk':shape('classification_crosswalk',{'source_id':TEXT,
+            'crosswalk_reference':TEXT, 'source_classification':TEXT, 'target_classification':TEXT,
+            'mapping_direction':{'const':'source_to_target'},'ambiguous_matches':{'const':'flag_for_review'},
+            'unmatched':{'const':'missing_and_flag'}}),
+        'fixed_value_or_metadata':shape('fixed_value_or_metadata',{'value':ref('value'),'context_basis':TEXT}),
+    }
+    imputation = shape('imputation', {'method':{'enum':['age_band_median','interval_midpoint','donor_mean']},
+        'band_source_id':TEXT, 'intervals':arr(ref('interval'),1), 'declared_imputation':{'const':True},
+        'closed_band_rule':{'enum':['lower_integer_median','midpoint']},
+        'open_upper_rule':{'const':'lower_bound'}, 'open_lower_rule':{'enum':['not_supported','zero_if_documented_nonnegative']},
+        'donors':obj({'exact_source_id':TEXT,'group_source_ids':refs(),'minimum_donors':{'type':'integer','minimum':1},
+                      'use_imputed_donors':{'const':False},'preserve_exact_reporters':{'const':True},
+                      'fallback':{'enum':['bracket_rule','missing_and_flag']},
+                      'approved_cell_collapses':arr(refs(1)), 'keep_within_interval':{'const':True}})})
+    imputation['required'].remove('donors')
+    imputation['allOf']=[{'if':{'properties':{'method':{'const':'donor_mean'}}},'then':{'required':['donors']},
+                         'else':{'not':{'required':['donors']}}}]
+    shapes['imputation']=imputation
+    return shapes
+
+
+def domain_shape(variable, policy):
+    if variable == 'age':
+        return obj({'source_form':{'enum':['exact_age_years','age_from_dates','age_band_years']},
+                    'unit':{'const':'completed_years'},
+                    'preferred_sources_unavailable':arr(obj({'source_form':{'enum':['exact_age_years','age_from_dates']},
+                                                          'reason':TEXT,'evidence_refs':refs(1)})),
+                    'date_evidence':obj({'birth_inputs':arr(ref('input'),1),'interview_inputs':arr(ref('input'),1),
+                                         'formats':TEXT,'interview_reference_date':TEXT,'completed_years_rule':TEXT})},
+                   required=['source_form','unit','preferred_sources_unavailable'])
+    if variable == 'wage_no_compen':
+        return obj({'currency':TEXT,'monetary_scale':TEXT,'amount_reference_unit':TEXT,
+                    'paired_unit_variable':{'const':'unitwage'},'job':{'const':'primary'},
+                    'reference_family':{'const':'seven_day'},'keep_valid_exact_amounts':{'const':True},
+                    'included_component_source_ids':refs(1),'excluded_components_reason':TEXT})
+    if variable == 'unitwage':
+        return obj({'paired_amount_variable':{'const':'wage_no_compen'},'period_evidence_refs':refs(1),
+                    'missing_when_amount_missing':{'const':True}})
+    if variable == 'lstatus':
+        return obj({'icls_dependency':{'const':'icls_v'},'employment_before_unemployment':{'const':True},
+                    'own_use_production':obj({'treatment':TEXT,'evidence_refs':refs(1)}),
+                    'outside_lf_policy':{'const':'provided_or_all_applicable_tests_conclusively_negative'},
+                    'missing_response_policy':{'const':'unknown_unless_documented_skip'},
+                    'reference_period_evidence_refs':refs(1)})
+    if variable.startswith(('industrycat_isic','occup_isco')):
+        is_industry = variable.startswith('industry')
+        return obj({'system':{'const':'ISIC' if is_industry else 'ISCO'},
+                    'target_revision':{'enum':['isic_2','isic_3','isic_3.1','isic_4'] if is_industry else ['isco_1968','isco_1988','isco_2008']},'revision_evidence_refs':refs(1),
+                    'crosswalk':obj({'availability':{'enum':['available','not_found','not_needed']},
+                                     'reference':{'type':['string','null']},'reason':TEXT}),
+                    'inspection_request':obj({'all_distinct_codes':{'const':True},
+                        'digit_levels':arr({'type':'integer','minimum':1,'maximum':4},0,uniqueItems=True),
+                        'reference_revisions':refs(1),'count_distinct_and_record_matches':{'const':True},
+                        'test_prefix_consistency':{'const':True},'check_within_person_detail':{'const':True},
+                        'preserve_leading_zeros':{'const':True},
+                        'test_documented_candidate_formats':{'const':True}}),
+                    'representation':{'enum':['numeric','section_letter'] if is_industry else ['numeric']},
+                    'accepted_detail_digits':{'type':['integer','null'],'minimum':2,'maximum':4},
+                    'detail_policy':{'const':'uniform_documented_detail_or_uniform_two_digit_fallback'}}, allOf=[{
+                        'if':{'properties':{'representation':{'const':'section_letter'}}},
+                        'then':{'properties':{'accepted_detail_digits':{'type':'null'},
+                                              'inspection_request':{'properties':{'digit_levels':{'maxItems':0}}}}},
+                        'else':{'properties':{'accepted_detail_digits':{'type':'integer'},
+                                              'inspection_request':{'properties':{'digit_levels':{'minItems':1}}}}}
+                    }])
+    return obj({})
+
+
+def variable_constraints(variable):
+    constraints=[]
+    def on(strategy, then):
+        return {'if':{'properties':{'construction':{'type':'object','properties':{'strategy':{'const':strategy}},'required':['strategy']}}},'then':then}
+    if variable == 'age':
+        for strategy in ['direct_copy','verified_gld_variable_retained','recode_or_standardize']:
+            constraints.append(on(strategy,{'properties':{'domain':{'properties':{'source_form':{'const':'exact_age_years'}}}}}))
+        constraints.append(on('direct_copy',{'properties':{'construction':{'properties':{'conversion':{'enum':['identity','lossless_numeric']}}}}}))
+        constraints.append(on('calculation_or_derivation',{'properties':{
+            'construction':{'properties':{'expression':{'properties':{'operator':{'const':'completed_years'}},'required':['operator']}}},
+            'domain':{'properties':{'source_form':{'const':'age_from_dates'},'preferred_sources_unavailable':{
+                'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}}},'required':['date_evidence']}}}))
+        constraints.append(on('imputation',{'properties':{
+            'construction':{'properties':{'method':{'const':'age_band_median'},'closed_band_rule':{'const':'lower_integer_median'},
+                                          'open_lower_rule':{'const':'not_supported'},'intervals':{'items':{'properties':{'lower':{'type':'integer','minimum':0},'upper':{'type':['integer','null'],'minimum':0}}}}}},
+            'domain':{'properties':{'source_form':{'const':'age_band_years'},'preferred_sources_unavailable':{'allOf':[
+                {'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}},
+                {'contains':{'properties':{'source_form':{'const':'age_from_dates'}}}}]}}}}}))
+    if variable == 'wage_no_compen':
+        constraints.append(on('imputation',{'properties':{'construction':{'properties':{
+            'method':{'enum':['interval_midpoint','donor_mean']},'closed_band_rule':{'const':'midpoint'}}}}}))
+    if variable.startswith(('industrycat_isic','occup_isco')):
+        constraints.append({'if':{'properties':{'status':{'enum':['proposed','partial']},'domain':{
+            'properties':{'crosswalk':{'properties':{'availability':{'const':'available'}}}}}}},
+            'then':{'properties':{'construction':{'properties':{'strategy':{'const':'classification_crosswalk'}}},
+                                  'domain':{'properties':{'crosswalk':{'properties':{'reference':TEXT}}}}}}})
+    if variable.startswith('occup_isco'):
+        four_digits={'type':'string','pattern':r'^[0-9]{4}$'}
+        literal_guard = {
+            'value': four_digits,
+            'mapping': {'items': {'properties': {'target': four_digits}}},
+            'routes': {'items': {'properties': {'assign': {'properties': {'value': four_digits}}}}},
+        }
+        modern_revision = {'type':'object', 'properties':{
+            'target_revision':{'enum':['isco_1988','isco_2008']}}, 'required':['target_revision']}
+        constraints.append({
+            'if': {'properties': {'domain': modern_revision}},
+            'then': {'properties': {'construction': {'properties': literal_guard}}},
+        })
+    return constraints
+
+
+def build_pair(variable, policy, metadata, sections, provenance, table_row):
+    if not policy['allowed_strategies'] or set(policy['allowed_strategies']) - set(STRATEGIES):
+        raise ValueError('Invalid strategy policy: ' + variable)
+    value = target_value(metadata)
+    value.update(policy.get('literal_constraints',{}).get('schema',{}))
+    construction_guard = {'type':['object','null'],'required':['strategy'],'properties':{
+        'strategy':{'enum':policy['allowed_strategies']}, 'value':ref('value'),
+        'mapping':{'items':{'properties':{'target':ref('value')}}},
+        'routes':{'items':{'properties':{'assign':{'properties':{'variable':{'const':variable},'value':ref('value')}}}}}}}
+    contract = {'$schema':DRAFT,'$id':'urn:gld:contract:' + variable + ':1',
+        'title':'GLD ' + variable + ' proposal contract','type':'object',
+        'required':['variable','status','construction'],
+        'properties':{'variable':{'const':variable},'status':{'enum':['proposed','partial','unresolved']},'construction':construction_guard},
+        '$defs':{'value':value}, 'allOf':variable_constraints(variable) + [{
+            'if':{'properties':{'status':{'const':'unresolved'}}},
+            'then':{'properties':{'construction':{'type':'null'}}},
+            'else':{'properties':{'construction':{'type':'object'}}}
+        }],
+        'x-gld':{'schema_version':'1.0','source':provenance,'canonical_label':metadata['canonical_label'],
+            'module':metadata['module_id'],'unit_of_analysis':metadata['unit_of_analysis'],
+            'data_type':metadata['data_type'],'value_labels':metadata.get('value_codes'),
+            'prerequisites':metadata.get('prerequisites',[]),'dependencies':policy['dependencies'],
+            'source_binding_policy':metadata.get('binding'), 'family':policy['family'],
+            'literal_constraint_basis':policy.get('literal_constraints'),
+            'policy_precedence':'Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.',
+            'allowed_strategies':policy['strategy_notes'], 'semantic_requirements':policy['requirements'],
+            'guidance':sections,'cautions':policy['cautions'], 'historical_observations':table_row,
+            'enforcement_note':'Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.'}}
+    defs=definitions(variable,value)
+    available_shapes=strategy_shapes(variable)
+    domain=domain_shape(variable,policy)
+    output=obj({
+        'schema_version':{'const':'1.0'},'variable':{'const':variable},'survey_id':TEXT,
+        'status':{'enum':['proposed','partial','unresolved']},
+        'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
+                     'reference_period':{'type':['string','null']}}),
+        'dependencies':refs(), 'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
+        'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
+        'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
+        'domain':{'oneOf':[{'type':'null'},domain]},
+        'preserve_and_compare':obj({'provided_source_ids':refs(),
+            'preserved_names':arr(obj({'source_id':TEXT,'name':TEXT})),
+            'comparison':{'enum':['requested','not_possible','not_needed']},'reason':TEXT}),
+        'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
+    })
+    guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
+    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':1',
+        'title':'GLD '+variable+' agent output',
+        'description':'Survey-specific proposal. Selected questions and their routing are evidence for the single construction object. No separate independently authored executable rule set. Unresolved is a valid answer.',
+        '$defs':defs,'allOf':[guards,{
+            'if':{'properties':{'status':{'const':'unresolved'}}},
+            'then':{'properties':{'construction':{'type':'null'},'domain':{'type':'null'},'limitations':{'minItems':1}}},
+            'else':{'properties':{'construction':{'type':'object'},'domain':{'type':'object'},'evidence':{'minItems':1}}}
+        },{'if':{'properties':{'status':{'const':'partial'}}},'then':{'properties':{'limitations':{'minItems':1}}}}],
+        'x-contract':{'file':'../contract schema/contract_'+variable+'.json','source_sha256':provenance['sha256'],
+                      'compiled_constraints':True,'runtime_integration':'not_connected'}})
+    return contract,output
+
+
+def build():
+    sources=json.loads((ROOT/'schema-sources.json').read_text())
+    policies=json.loads((ROOT/'schema-policies.json').read_text())
+    with (ROOT/'construction-strategies.csv').open() as stream:
+        rows={r['gld_variable']:r for r in csv.DictReader(stream)}
+    if set(rows)!=set(policies) or set(rows)!=set(sources['files']):
+        raise ValueError('Scope mismatch between construction table, sources and policies')
+    for variable,row in rows.items():
+        metadata,sections,provenance=load_guidance(variable,sources)
+        contract,output=build_pair(variable,policies[variable],metadata,sections,provenance,row)
+        for folder,prefix,document in [('contract schema','contract_',contract),('output schema','output_',output)]:
+            destination=ROOT/folder/(prefix+variable+'.json')
+            destination.parent.mkdir(exist_ok=True)
+            destination.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
+    print(f'Built {len(rows)} contracts and {len(rows)} output schemas.')
+
+
+def validate_proposal(proposal):
+    """Check schema and references. No semantic-equivalence or execution claim."""
+    from jsonschema import Draft7Validator
+    variable=proposal['variable']
+    policies=json.loads((ROOT/'schema-policies.json').read_text())
+    if variable not in policies:
+        raise ValueError('Unknown GLD variable')
+    schema=json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text())
+    Draft7Validator(schema).validate(proposal)
+    def unique(items,field='id'):
+        result={item[field]:item for item in items}
+        if len(result)!=len(items):raise ValueError('Duplicate '+field)
+        return result
+    sources=unique(proposal['sources']); questions=unique(proposal['questions']); evidence=unique(proposal['evidence'])
+    bindings=unique(proposal['bindings'],'question_id')
+    for qid,binding in bindings.items():
+        if qid not in questions:raise ValueError('Unknown bound question')
+        if not set(binding['source_ids']) <= sources.keys():raise ValueError('Unknown binding source')
+        options=[o['code'] for o in questions[qid]['options']]
+        for link in binding['code_map']:
+            if link['source_id'] not in binding['source_ids'] or link['question_code'] not in options:
+                raise ValueError('Invalid response-code binding')
+    missing_bindings=set()
+    def walk(node):
+        if isinstance(node,list):
+            for child in node:walk(child)
+        elif isinstance(node,dict):
+            operand=node.get('input',{})
+            if 'operator' in node and 'value' in node and 'question_id' in operand:
+                question=questions.get(operand['question_id'])
+                if question and question['response_type'] in ('single_choice','multiple_choice'):
+                    allowed=[o['code'] for o in question['options']]
+                    tested=node['value'] if isinstance(node['value'],list) else [node['value']]
+                    if not all(code in allowed for code in tested):raise ValueError('Unknown questionnaire response code')
+            for key,value in node.items():
+                if key=='source_id' or key in ('band_source_id','exact_source_id'):
+                    if value not in sources:raise ValueError('Unknown source: '+value)
+                elif key.endswith('source_ids'):
+                    if not set(value)<=sources.keys():raise ValueError('Unknown source list')
+                elif key=='question_id' and set(node)=={'question_id'}:
+                    if value not in questions or value not in bindings:raise ValueError('Question input lacks evidence or binding')
+                    if bindings[value]['status']!='matched':missing_bindings.add(value)
+                elif key=='gld_variable':
+                    if value not in proposal['dependencies']:raise ValueError('Undeclared GLD dependency')
+                    if value==variable:raise ValueError('Variable depends on itself')
+                elif key=='evidence_refs':
+                    if not set(value)<=evidence.keys():raise ValueError('Unknown evidence reference')
+                walk(value)
+    walk(proposal)
+    construction=proposal['construction']
+    if construction and construction['strategy']=='imputation':
+        intervals=construction['intervals']
+        codes=[]
+        for interval in intervals:
+            if interval['source_code'] in codes:raise ValueError('Duplicate interval code')
+            codes.append(interval['source_code'])
+            lower,upper=interval['lower'],interval['upper']
+            if lower is None and upper is None:raise ValueError('Interval has no bounds')
+            if lower is not None and upper is not None and lower>upper:raise ValueError('Reversed interval bounds')
+            if lower is None and construction['open_lower_rule']=='not_supported':raise ValueError('Unsupported open lower interval')
+        if variable=='age':
+            open_upper=[item for item in intervals if item['upper'] is None]
+            if len(open_upper)>1:raise ValueError('Age has more than one final open upper interval')
+            if open_upper and any(item['lower'] >= open_upper[0]['lower'] for item in intervals if item is not open_upper[0]):
+                raise ValueError('Open upper age band is not the final interval')
+            ordered=sorted(intervals,key=lambda item:item['lower'])
+            for left,right in zip(ordered,ordered[1:]):
+                if left['upper'] is None or left['upper']>=right['lower']:raise ValueError('Age intervals overlap')
+        if construction['method']=='donor_mean':
+            donors=construction['donors']
+            for collapse in donors['approved_cell_collapses']:
+                if not set(collapse)<=set(donors['group_source_ids']):raise ValueError('Unknown donor collapse dimension')
+    if construction and variable=='age':
+        if construction['strategy']=='recode_or_standardize':
+            from decimal import Decimal, InvalidOperation
+            for mapping in construction['mapping']:
+                for code in mapping['source_codes']:
+                    try:
+                        equal = not isinstance(code,bool) and Decimal(str(code)) == Decimal(str(mapping['target']))
+                    except InvalidOperation:
+                        equal = False
+                    if not equal:raise ValueError('Exact-age normalization must preserve numeric age')
+        if construction['strategy']=='calculation_or_derivation':
+            expression=construction['expression']
+            if len(expression['arguments'])!=2:raise ValueError('Completed years needs birth and interview inputs')
+            def inputs(node):
+                if isinstance(node,list):return set().union(*(inputs(x) for x in node))
+                if isinstance(node,dict):
+                    if set(node) in ({'source_id'},{'question_id'},{'gld_variable'}):return {json.dumps(node,sort_keys=True)}
+                    return set().union(*(inputs(x) for x in node.values()))
+                return set()
+            date_info=proposal['domain']['date_evidence']
+            for index,key in [(0,'birth_inputs'),(1,'interview_inputs')]:
+                declared=inputs(date_info[key]); used=inputs(expression['arguments'][index])
+                if not declared or declared!=used:raise ValueError('Date roles and expression inputs disagree')
+    if construction and variable.startswith(('industrycat_isic','occup_isco')):
+        domain=proposal['domain']
+        if domain['representation']=='numeric' and not {1,2,3,4}<=set(domain['inspection_request']['digit_levels']):
+            raise ValueError('Request numeric classification matches at each digit level')
+        if construction['strategy']=='classification_crosswalk':
+            if construction['target_classification']!=domain['target_revision']:
+                raise ValueError('Crosswalk target and declared revision disagree')
+            if domain['crosswalk']['availability']!='available' or construction['crosswalk_reference']!=domain['crosswalk']['reference']:
+                raise ValueError('Crosswalk construction and evidence reference disagree')
+    comparison=proposal['preserve_and_compare']
+    preserved=unique(comparison['preserved_names'],'source_id')
+    if not set(preserved)<=set(comparison['provided_source_ids']):raise ValueError('Alias is outside provided-source list')
+    names=[p['name'] for p in preserved.values()]
+    if len(set(names))!=len(names):raise ValueError('Duplicate preserved name')
+    existing={s['execution_variable'] for s in sources.values()}
+    for alias in names:
+        if alias==variable or alias in existing:raise ValueError('Provided source alias collides with output or input')
+    if construction and construction['strategy'] not in ('verified_gld_variable_retained','direct_copy'):
+        provided={sid for sid,s in sources.items() if s['kind']=='provided_classification'}
+        if not provided<=set(comparison['provided_source_ids']):raise ValueError('Provided classification is omitted from preservation plan')
+        for sid in provided:
+            if sources[sid]['execution_variable']==variable and sid not in preserved:raise ValueError('Reconstructed target needs a provided-source alias')
+        if provided and comparison['comparison']=='not_needed':raise ValueError('Explain unavailable comparison or request it')
+    return {'schema_valid':True,'references_valid':True,'semantic_review_required':True,'executed':False,
+            'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings)}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build',action='store_true')
+    parser.add_argument('--validate',type=Path)
+    args=parser.parse_args()
+    if args.build:build()
+    elif args.validate:print(json.dumps(validate_proposal(json.loads(args.validate.read_text()))))
+    else:parser.error('Choose --build or --validate FILE')
+
+
+if __name__=='__main__':main()

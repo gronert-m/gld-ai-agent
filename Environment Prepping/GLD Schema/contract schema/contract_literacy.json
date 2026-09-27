@@ -1,0 +1,195 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:literacy:1",
+  "title": "GLD literacy proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "literacy"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "literacy"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        0,
+        1
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/EDU/VAR-literacy.md",
+      "sha256": "6fb9b61b5cc006d7976ead6f021811e3198635c9136f485d1a21ed089c13db2c",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/EDU/VAR-literacy.md"
+    },
+    "canonical_label": "Individual can read and write",
+    "module": "MOD-EDU",
+    "unit_of_analysis": "individual",
+    "data_type": "binary",
+    "value_labels": [
+      {
+        "value": 0,
+        "label": "No"
+      },
+      {
+        "value": 1,
+        "label": "Yes"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-ed_mod_age",
+        "condition": "Apply the education-module age universe before constructing this variable."
+      }
+    ],
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "source_binding_policy": null,
+    "family": "education",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified GLD read-and-write indicator.",
+      "direct_copy": "Copy a direct read-and-write question or assessment already using canonical meanings.",
+      "recode_or_standardize": "Recode a direct question or assessment that establishes both reading and writing.",
+      "multi_question_construction": "Combine separate reading and writing questions, requiring both positive for literacy 1."
+    },
+    "semantic_requirements": [
+      {
+        "id": "both_abilities",
+        "statement": "Use direct questions or tests establishing both reading and writing; code 1 only when both are established.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "negative_component",
+        "statement": "The source guidance says an explicitly negative reading or writing component supports 0 and that an unknown or unasked required component leaves the result missing; flag mixed negative-plus-unknown precedence as unresolved until clarified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_proxy",
+        "statement": "Do not infer literacy from attainment, school attendance, age or language; preserve self-report versus assessment evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`literacy` indicates whether the person can both read and write under the source survey's literacy question.",
+      "Construction notes": "Use a direct question or test that establishes both reading and writing ability. If reading and writing are separate binary questions, code 1 only when both are positive and code 0 when either is explicitly negative. Keep the result missing when one required component is unknown or was not asked.\n\nPreserve the source universe and the type of evidence, such as self-report or assessment. Do not treat a generic language, school-attendance, or education-level variable as literacy evidence.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Apply the education-module age universe before constructing this variable.\n- Code 1 requires evidence for both reading and writing.\n- When separate source questions are used, no person with one negative component may have `literacy = 1`.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.\n- The source measures only reading or only writing, or the response scale cannot support the binary concept.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Assuming literacy from years of education, attainment, age, or school attendance.\n- Coding 1 when only one of reading and writing is observed.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Current VAR wording leaves precedence for one negative and one unknown component ambiguous; do not silently hard-code a resolution."
+    ],
+    "historical_observations": {
+      "gld_variable": "literacy",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "2.0",
+      "recode_or_standardize_pct": "38.0",
+      "multi_question_construction_pct": "12.0",
+      "calculation_or_derivation_pct": "4.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "44.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

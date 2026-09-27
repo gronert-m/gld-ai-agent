@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "variable": "age",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "raw",
+      "dataset_id": "synthetic",
+      "source_variable": "raw_value",
+      "execution_variable": "raw_value",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [],
+  "bindings": [],
+  "construction": {
+    "strategy": "imputation",
+    "method": "age_band_median",
+    "band_source_id": "raw",
+    "intervals": [
+      {
+        "source_code": "0-4",
+        "lower": 0,
+        "upper": 4,
+        "evidence_refs": [
+          "e1"
+        ]
+      },
+      {
+        "source_code": "85+",
+        "lower": 85,
+        "upper": null,
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "declared_imputation": true,
+    "closed_band_rule": "lower_integer_median",
+    "open_upper_rule": "lower_bound",
+    "open_lower_rule": "not_supported",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Synthetic printed bands only."
+  },
+  "domain": {
+    "source_form": "age_band_years",
+    "unit": "completed_years",
+    "preferred_sources_unavailable": [
+      {
+        "source_form": "exact_age_years",
+        "reason": "Absent in this synthetic fixture.",
+        "evidence_refs": [
+          "e1"
+        ]
+      },
+      {
+        "source_form": "age_from_dates",
+        "reason": "Absent in this synthetic fixture.",
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ]
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": []
+}

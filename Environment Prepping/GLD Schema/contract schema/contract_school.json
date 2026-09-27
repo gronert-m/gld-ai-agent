@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:school:1",
+  "title": "GLD school proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "school"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "school"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        0,
+        1
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/EDU/VAR-school.md",
+      "sha256": "0d7e39d777e040e46ce65a5e6e5680382b7b0fabe50495a56b3bbdf1d54177e9",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/EDU/VAR-school.md"
+    },
+    "canonical_label": "Currently in school",
+    "module": "MOD-EDU",
+    "unit_of_analysis": "individual",
+    "data_type": "binary",
+    "value_labels": [
+      {
+        "value": 0,
+        "label": "No"
+      },
+      {
+        "value": 1,
+        "label": "Yes"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-ed_mod_age",
+        "condition": "Apply the education-module age universe before constructing this variable."
+      }
+    ],
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "source_binding_policy": null,
+    "family": "education",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified GLD current-attendance indicator.",
+      "direct_copy": "Copy an explicit current-attendance source already using 0/1 meanings.",
+      "recode_or_standardize": "Map documented current-attendance responses to 1 or explicit eligible nonattendance to 0.",
+      "multi_question_construction": "Combine explicit current-attendance questions or documented split routes within their proper respondent universes."
+    },
+    "semantic_requirements": [
+      {
+        "id": "current_attendance",
+        "statement": "Use a current-attendance question and its documented reference period; attainment, past attendance, generic enrollment or vocational training are not automatic substitutes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "negative_evidence",
+        "statement": "Code 0 only for explicit nonattendance within the applicable universe; unknown, unasked and out-of-universe cases remain missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`school` indicates whether the person currently attends school or another formal education program covered by the source question.",
+      "Construction notes": "Use a current-attendance question and its documented reference period. Code 1 for an explicit attending response and 0 for an explicit eligible response that the person is not attending. Keep unknown, unasked, and out-of-universe cases missing.\n\nDo not derive `school` from an attainment level or from a question that asks only whether the person ever attended school. When enrollment and attendance are separate concepts in the survey, use the source that matches current attendance and document the choice.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Apply the education-module age universe before constructing this variable.\n- Code 0 requires an explicit nonattendance response in the applicable universe.\n- Current attendance should agree with the source routing to current-grade questions when those questions exist.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.\n- The source identifies enrollment or past attendance but does not identify current attendance.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Inferring current attendance from highest attainment or age.\n- Coding 0 for people who were not asked the attendance question.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Do not reproduce table fixed-value or arithmetic examples as permission to infer attendance from age or attainment."
+    ],
+    "historical_observations": {
+      "gld_variable": "school",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "2.0",
+      "recode_or_standardize_pct": "64.0",
+      "multi_question_construction_pct": "4.0",
+      "calculation_or_derivation_pct": "20.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "8.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

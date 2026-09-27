@@ -1,0 +1,348 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:occup_isco:1",
+  "title": "GLD occup_isco proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "occup_isco"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "classification_crosswalk"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "occup_isco"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string",
+      "pattern": "^[0-9]{2,4}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "proposed",
+              "partial"
+            ]
+          },
+          "domain": {
+            "properties": {
+              "crosswalk": {
+                "properties": {
+                  "availability": {
+                    "const": "available"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "strategy": {
+                "const": "classification_crosswalk"
+              }
+            }
+          },
+          "domain": {
+            "properties": {
+              "crosswalk": {
+                "properties": {
+                  "reference": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "domain": {
+            "type": "object",
+            "properties": {
+              "target_revision": {
+                "enum": [
+                  "isco_1988",
+                  "isco_2008"
+                ]
+              }
+            },
+            "required": [
+              "target_revision"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "^[0-9]{4}$"
+              },
+              "mapping": {
+                "items": {
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[0-9]{4}$"
+                    }
+                  }
+                }
+              },
+              "routes": {
+                "items": {
+                  "properties": {
+                    "assign": {
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "pattern": "^[0-9]{4}$"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-occup_isco.md",
+      "sha256": "cafc9c0b4d26c8142f9346430febeadd26d9f4043358116dab8a3d7364c45a5c",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-occup_isco.md"
+    },
+    "canonical_label": "ISCO code of the classification, primary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      },
+      {
+        "variable_id": "VAR-isco_version",
+        "condition": "Populate isco_version whenever this variable contains an ISCO code."
+      }
+    ],
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig"
+    ],
+    "source_binding_policy": null,
+    "family": "occupation",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_isco only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve an already valid, correctly formatted ISCO source at a known revision and supported detail.",
+      "recode_or_standardize": "Apply documented ISCO formatting, validation and consistent detail/fallback normalization.",
+      "classification_crosswalk": "Use a documented applicable crosswalk to map the source system or revision to the declared ISCO, with ambiguity and coverage reported."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_isco only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "declared_revision",
+        "statement": "Record isco_version and validate the full observed nonmissing code set against that revision; do not infer the system solely from code length.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Record storage type, declared width, observed lengths, distinct codes, labels and case counts for the full source, not just frequent codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "candidate_formats",
+        "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "evidence_order",
+        "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk",
+        "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "consistent_detail",
+        "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unmatched_report",
+        "statement": "Report each unmatched code with its case count/share and the combined unmatched share. The current VAR escalation threshold is greater than 1 percent individually or combined.",
+        "source_heading": "Escalation triggers"
+      },
+      {
+        "id": "same_broad_source",
+        "statement": "Derive the corresponding broad GLD variable from the same chosen formatted ISCO source. Replace it with another broad source only for documented unavailability, invalidity or contradiction.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "secondary_independent",
+        "statement": "Use primary-job evidence for the seven-day source; no annual or secondary-job substitution.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "minimum_detail",
+        "statement": "Require at least two-digit ISCO. A one-digit-only source can populate occup but not occup_isco; unspecified/nonclassifiable codes must not be stored as ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "isco_representation",
+        "statement": "For ISCO-88/08 use four numeric characters. True two-digit 51 becomes 5100 and true three-digit 511 becomes 5110. Leading-zero padding is only for demonstrated numeric loss, not for inventing a deeper level.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "occupation_concept",
+        "statement": "Use the person's tasks, duties, job title and kind of work, not the employer's economic activity.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_agreement",
+        "statement": "Leading digits 1-9 imply broad codes 1-9; leading zero implies armed forces code 10. Valid ISCO must not imply occup = 99.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`occup_isco` is the GLD variable for isco code of the classification,\nprimary job (7-day ref period).",
+      "Construction notes": "Preserve a valid source ISCO code when its revision is known. When only `occup_orig` is available, construct `occup_isco` only if the original classification can be mapped defensibly to at least two-digit ISCO. Populate `isco_version` with the revision used and validate the full observed code set against that revision.\n\nStart with source documentation. Record a digit census with the storage type, declared width, observed lengths, distinct nonmissing codes, labels, and case counts. Test these candidate formats when they apply: the raw code as stored; a numeric code restored to a documented four-digit width with leading zeros; a true three-digit group plus one trailing zero; a true two-digit group plus two trailing zeros; the first four characters of a longer source code; the first two digits plus `00`; and any other transformation supported by the codebook.\n\nChoose the revision and format from this evidence order: explicit source documentation, full-code-set matches to the declared ISCO revision, agreement with a source major-group variable, label meaning, and consistency with other job or reference-period occupation variables. A high match rate alone does not override contradictory documentation or labels.\n\nFor ISCO-88 and ISCO-08, store codes as four-character strings. Use the source's true granularity. A two-digit sub-major group such as 51 becomes `\"5100\"`, a three-digit minor group such as 511 becomes `\"5110\"`, and a four-digit unit group remains unchanged. Do not left-pad a true two- or three-digit group to a deeper level. Use leading-zero padding only when the evidence shows that numeric storage dropped a leading zero. Preserve meaningful leading zeros and document the original source depth.\n\nIf the full scheme is defensible at its documented detail, use that detail for all eligible records. If the detailed scheme is not defensible but the first two digits are valid, collapse all eligible records to the first two digits plus `00`. Restore the correct source width before taking the first two digits. Do not mix detailed codes with fallback codes within this survey, job, and reference-period source. Leave values missing when they remain invalid after the fallback.\n\nIf the only usable source is a one-digit ISCO major group, leave `occup_isco` missing and map that source directly to `occup`. A genuine other or unspecified source occupation may map to `occup = 99`, but an unspecified or nonclassifiable code must not be stored as `occup_isco`.\n\nDerive `occup` from the same chosen `occup_isco` value. Use a separate broad occupation variable only as a check unless the detailed source is unavailable, invalid after all supported formats, or contradicted by source documentation. Document any source replacement and the affected cases.\n\nOccupation describes the person's kind of work, job title, tasks, and duties. Do not classify the economic activity of the employer, enterprise, or company as occupation.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- For ISCO-88 and ISCO-08, every populated value must contain exactly four numeric characters and represent at least a two-digit ISCO mapping.\n- Every populated value must belong to the classification universe declared in `isco_version`.\n- When `occup_isco` is populated, `isco_version` must be populated.\n- The revision and format decision must use the full observed nonmissing `occup_orig` code set.\n- Values must use one detail or fallback level for the primary-job, seven-day source.\n- Each unmatched code must have a case count and share of nonmissing source observations before it is set to missing.\n- `occup` must agree with the ISCO major group: leading digits 1-9 map to matching codes 1-9, while leading digit 0 maps to code 10. A valid `occup_isco` must not derive `occup = 99`.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The original occupation classification cannot be mapped defensibly to at least two-digit ISCO.\n- The ISCO revision is unknown or the code cannot be validated against the declared revision.\n- Multiple source depths produce an ambiguous padded code and the original depth is undocumented.\n- Any one invalid or unmatched raw code exceeds 1 percent of nonmissing detailed source observations.\n- All invalid or unmatched raw codes together exceed 1 percent of nonmissing detailed source observations.\n- Plausible leading-zero, trailing-zero, truncation, and two-digit fallback formats give conflicting results that the documentation cannot resolve.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Constructing `occup_isco` from an original classification that cannot support at least a two-digit ISCO mapping.\n- Creating `occup_isco` from a one-digit major group instead of mapping directly to `occup`.\n- Dropping meaningful leading zeros or failing to pad a supported broad group to four characters.\n- Left-padding a true two- or three-digit group and thereby changing its ISCO level.\n- Testing only the most frequent source codes instead of the full observed code set.\n- Mixing detailed codes and two-digit fallback codes within the same classification source.\n- Deriving `occup` from a separate broad source when the chosen `occup_isco` source is usable.\n- Treating an unspecified or nonclassifiable occupation as a valid ISCO code.\n- Classifying the employer's economic activity instead of the person's work, tasks, and duties.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
+      "Secondary sources require their own evidence even if the primary format appears similar."
+    ],
+    "historical_observations": {
+      "gld_variable": "occup_isco",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "4.0",
+      "recode_or_standardize_pct": "64.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "18.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "4.0",
+      "fixed_value_or_metadata_pct": "4.0",
+      "unavailable_pct": "6.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

@@ -1,0 +1,224 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:relationharm:1",
+  "title": "GLD relationharm proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "relationharm"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "relationharm"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/DEM/VAR-relationharm.md",
+      "sha256": "5e7b4809174fbd2145686ad11cb2cf3ce5d84ff497426ed059e4d7c8b4b6578f",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/DEM/VAR-relationharm.md"
+    },
+    "canonical_label": "Relationship to head of household harmonized across all regions",
+    "module": "MOD-DEM",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "head"
+      },
+      {
+        "value": 2,
+        "label": "spouse"
+      },
+      {
+        "value": 3,
+        "label": "children"
+      },
+      {
+        "value": 4,
+        "label": "parents"
+      },
+      {
+        "value": 5,
+        "label": "other relatives"
+      },
+      {
+        "value": 6,
+        "label": "non-relatives"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-hhid",
+        "condition": "Use the household identifier to apply household-level relationship and absent-head rules."
+      }
+    ],
+    "dependencies": [
+      "relationcs",
+      "hhid",
+      "age",
+      "male"
+    ],
+    "source_binding_policy": null,
+    "family": "relationship",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified existing GLD six-category relationship classification.",
+      "direct_copy": "Copy a source classification only if all six meanings and household-head treatment already match.",
+      "recode_or_standardize": "Map the country-specific relationcs meanings to six GLD groups using documented relationship logic.",
+      "multi_question_construction": "Use household relationships to resolve categories such as parents-in-law when one source label is insufficient.",
+      "calculation_or_derivation": "Apply the documented grouped absent-head replacement algorithm when its specific conditions hold."
+    },
+    "semantic_requirements": [
+      {
+        "id": "country_mapping",
+        "statement": "Prefer relationcs; inspect source labels instead of assuming a universal numeric mapping.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "relationship_groups",
+        "statement": "Map spouses/partners including polygamous spouses to 2, biological/adopted/stepchildren to 3, parents to 4; parent-in-law maps to 4 only when the linking spouse is observed in the household.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reported_heads",
+        "statement": "Preserve all reported heads; multiple reported heads are not by themselves an error.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "replacement_head",
+        "statement": "Only for an absent/migrant recorded head with no observed head: prefer observed spouses then eldest household member; select eldest within tier, then male only if it resolves the tie; unresolved ties remain flagged.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_members",
+        "statement": "A replacement head must not cause recoding of other members' relationships.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`relationharm` is the GLD variable for relationship to head of household harmonized across all regions.\n\nGMD - Harmonized categories across all regions. Same as I2D2 categories.",
+      "Construction notes": "Derive `relationharm` from the country- or region-specific `relationcs` categories. There is no universal direct recode: inspect the source value labels and use the logical relationships documented by the questionnaire to assign the six harmonized categories. Document the survey-specific mapping.\n\nCode spouses and marital partners as code 2. Polygamous marriages count as marriage for this classification, so each spouse of the household head maps to code 2.\n\nCode biological, adopted, and stepchildren of the head as code 3. Code the head's parents as code 4. A parent-in-law also maps to code 4 when the linking spouse is a member of the household; otherwise map that person according to the relationship that can be established from the observed household information. Other family relationships map to code 5, and unrelated household members map to code 6.\n\nRetain the household's reported head assignments, including households that report two or more heads. Apply the replacement rule only when no observed member is coded as head because the recorded head is absent or a migrant. First select from observed spouses. If there is no spouse, select the eldest observed household member. When more than one candidate exists at the selected tier, choose the eldest candidate; among candidates of the same age, choose the male candidate when this produces a unique selection. If the tie cannot be resolved, leave the household without a harmonized head and escalate. Do not recalculate any other household member's relationship after assigning a replacement head.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5, 6.\n- Every populated value must be an integer.\n- Preserve households with two or more reported heads; multiple heads are not, by themselves, an error.\n- When a replacement head is assigned, the selection must follow the spouse, age, and sex hierarchy without changing other members' relationship codes.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Available labels and household relationships are insufficient to map a source category defensibly.\n- An absent-head household has multiple equally eligible candidates after applying the spouse, age, and sex hierarchy.\n- A parent-in-law category cannot be resolved because the linking spouse's household membership cannot be established.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Assuming that `relationcs` has a universal direct numeric mapping to `relationharm` without examining its labels and relationship logic.\n- Treating polygamous spouses as non-spouses for the harmonized classification.\n- Assigning a parent-in-law to code 4 when the linking spouse is not an observed household member.\n- Forcing every household to have exactly one head or treating multiple reported heads as invalid.\n- Recalculating other members' relationships after assigning a replacement head.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "hhid, age and male are conditional inputs for household checks/replacement, not reasons to discard an otherwise directly supported relationship mapping."
+    ],
+    "historical_observations": {
+      "gld_variable": "relationharm",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "2.0",
+      "recode_or_standardize_pct": "96.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "2.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

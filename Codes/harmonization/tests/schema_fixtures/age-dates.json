@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0",
+  "variable": "age",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "birth",
+      "dataset_id": "synthetic",
+      "source_variable": "birth_date",
+      "execution_variable": "birth_date",
+      "kind": "raw_answer",
+      "missing_codes": []
+    },
+    {
+      "id": "interview",
+      "dataset_id": "synthetic",
+      "source_variable": "interview_date",
+      "execution_variable": "interview_date",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [],
+  "bindings": [],
+  "construction": {
+    "strategy": "calculation_or_derivation",
+    "expression": {
+      "operator": "completed_years",
+      "arguments": [
+        {
+          "input": {
+            "source_id": "birth"
+          }
+        },
+        {
+          "input": {
+            "source_id": "interview"
+          }
+        }
+      ],
+      "parameters": []
+    },
+    "input_units": [
+      {
+        "input": {
+          "source_id": "birth"
+        },
+        "unit_or_format": "YYYY-MM-DD"
+      },
+      {
+        "input": {
+          "source_id": "interview"
+        },
+        "unit_or_format": "YYYY-MM-DD"
+      }
+    ],
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Completed years at interview; synthetic sources."
+  },
+  "domain": {
+    "source_form": "age_from_dates",
+    "unit": "completed_years",
+    "preferred_sources_unavailable": [
+      {
+        "source_form": "exact_age_years",
+        "reason": "Absent in fixture.",
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "date_evidence": {
+      "birth_inputs": [
+        {
+          "source_id": "birth"
+        }
+      ],
+      "interview_inputs": [
+        {
+          "source_id": "interview"
+        }
+      ],
+      "formats": "YYYY-MM-DD",
+      "interview_reference_date": "Recorded interview date",
+      "completed_years_rule": "Subtract one when the birthday has not occurred by interview."
+    }
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": []
+}

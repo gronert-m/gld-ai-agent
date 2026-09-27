@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "variable": "wage_no_compen",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "raw",
+      "dataset_id": "synthetic",
+      "source_variable": "raw_value",
+      "execution_variable": "raw_value",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [],
+  "bindings": [],
+  "construction": {
+    "strategy": "imputation",
+    "method": "interval_midpoint",
+    "band_source_id": "raw",
+    "intervals": [
+      {
+        "source_code": 1,
+        "lower": 100,
+        "upper": 200,
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "declared_imputation": true,
+    "closed_band_rule": "midpoint",
+    "open_upper_rule": "lower_bound",
+    "open_lower_rule": "zero_if_documented_nonnegative",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Synthetic wage brackets."
+  },
+  "domain": {
+    "currency": "GEL",
+    "monetary_scale": "Units",
+    "amount_reference_unit": "Monthly",
+    "paired_unit_variable": "unitwage",
+    "job": "primary",
+    "reference_family": "seven_day",
+    "keep_valid_exact_amounts": true,
+    "included_component_source_ids": [
+      "raw"
+    ],
+    "excluded_components_reason": "No other wage components in this fixture."
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": []
+}

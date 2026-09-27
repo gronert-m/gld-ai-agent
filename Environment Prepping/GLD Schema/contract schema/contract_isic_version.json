@@ -1,0 +1,196 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:isic_version:1",
+  "title": "GLD isic_version proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "isic_version"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "isic_version"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        "isic_2",
+        "isic_3",
+        "isic_3.1",
+        "isic_4"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-isic_version.md",
+      "sha256": "3c144e4766d0d17e89e5112240b523242310f38575238b8f7e9fed7baf85e3a2",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-isic_version.md"
+    },
+    "canonical_label": "Version of ISIC used",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": [
+      {
+        "value": "isic_2",
+        "label": "ISIC Revision 2"
+      },
+      {
+        "value": "isic_3",
+        "label": "ISIC Revision 3"
+      },
+      {
+        "value": "isic_3.1",
+        "label": "ISIC Revision 3.1"
+      },
+      {
+        "value": "isic_4",
+        "label": "ISIC Revision 4"
+      }
+    ],
+    "prerequisites": [],
+    "dependencies": [
+      "industrycat_isic",
+      "industrycat_isic_2",
+      "industrycat_isic_year",
+      "industrycat_isic_2_year"
+    ],
+    "source_binding_policy": null,
+    "family": "classification_version",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a supported ISIC token only when verified across all populated harmonized ISIC outputs.",
+      "fixed_value_or_metadata": "Assign the ISIC revision actually produced by the source codes or documented crosswalk."
+    },
+    "semantic_requirements": [
+      {
+        "id": "supported_tokens",
+        "statement": "Use exactly isic_2, isic_3, isic_3.1, or isic_4.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "full_codes",
+        "statement": "Inspect all observed source codes and test leading-zero, trailing-zero, and broader-digit interpretations; report unmatched source codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "primary_evidence",
+        "statement": "Use documentation, an official code list, or a documented crosswalk; code shape or survey year alone does not establish the revision.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "linked_codes",
+        "statement": "Populate one invariant version if any industrycat_isic variable for main, secondary or annual jobs is populated; leave blank when all such variables are empty.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`isic_version` identifies the ISIC revision used in the harmonized `industrycat_isic*` variables.",
+      "Construction notes": "Use exactly one supported token: `isic_2`, `isic_3`, `isic_3.1`, or `isic_4`. Use source documentation, an official code list, or a documented crosswalk as primary evidence.\n\nInspect the full observed source code set. Test leading-zero, trailing-zero, and broader-digit interpretations against the candidate revision. A good range match is supporting evidence, but code shape or survey year alone does not establish the revision. When a national classification is crosswalked, record the ISIC revision produced by the crosswalk.\n\nPopulate the version if any `industrycat_isic*` variable is populated. Leave it blank when all such variables are empty. Use one revision across main, secondary, and annual industry variables, or escalate the conflict.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Every populated value must be one of: `isic_2`, `isic_3`, `isic_3.1`, `isic_4`.\n- The value must be invariant within the survey.\n- The version must be populated if any `industrycat_isic*` variable is populated and blank when all are empty.\n- Full-code-set validation must report unmatched source codes and the tested digit interpretation.",
+      "Escalation triggers": "- The candidate revision leaves unexplained source codes or requires an undocumented digit transformation.\n- Populated industry variables use different ISIC revisions.",
+      "Common mistakes": "- Omitting `isic_2` from the supported revisions.\n- Inferring a revision from survey year or code width alone.\n- Testing only a sample of observed source codes.\n- Populating a version when every harmonized ISIC variable is empty."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "isic_version",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "100.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

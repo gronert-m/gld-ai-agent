@@ -1,0 +1,157 @@
+# Variable contract and output schemas
+
+This catalog contains **63 variable pairs**, following the agreed construction
+table: the 73 GEO priority variables minus ten automatic derivatives. It defines
+the coding agent's proposals. It does not connect a new runner, execute survey
+data, approve a proposal, or claim that a model has produced these examples.
+
+## Files
+
+- `contract schema/contract_<variable>.json`: a JSON Schema constraint layer plus
+  the variable's pinned GLD guidance, requirements and provenance in `x-gld`.
+- `output schema/output_<variable>.json`: the complete, standalone JSON Schema
+  for that variable's proposed answer. It includes the matching contract's
+  assertions and requires the fields appropriate to the selected strategy.
+- `schema-policies.json`: reviewed per-variable strategy permissions, semantic
+  requirements and any explicit supplemental literal-value constraints.
+- `schema-sources.json`: exact guidance commit, paths and construction-table
+  provenance. The guidance is pinned to `feat/variable-domain-tools` commit
+  `b01a19839ebaf2536302f80a61e8eca653316109`, which contains the newer age,
+  wage and classification work. Some adjacent Markdown pages on the
+  `harmonization-2` branch are older. The contract links to the exact source
+  version and records its byte hash; it does not pretend the older page matches.
+- `construction-strategies.csv`: the historical 50-survey summary used to inform
+  this catalog. It is not a strategy whitelist or verified availability audit.
+
+The excluded automatic derivatives are `educat4`, `educat5`, `industrycat4`,
+`industrycat4_2`, `njobs`, `occup_skill`, `occup_skill_2`, `subnatidsurvey`,
+`t_hours_others` and `t_hours_total`. A declared prerequisite may be supplied by
+the approved data or another reviewed output; these schemas do not manufacture
+missing dependencies or require a new agent per variable.
+
+## Contract versus output
+
+Both files are actual Draft-07 JSON Schemas. A contract is a constraint layer,
+not a substitute for complete output validation. `x-gld` retains the definition,
+source selection guidance, prerequisites, strategy reasons and review duties.
+Those annotations are instructions and evidence for review; their existence is
+not a proof that the proposed coding satisfies them.
+
+The output schema provides the full answer format. Its contract assertions are
+compiled inline, so it has no external schema reference or network dependency.
+Tests compare the compiled assertions and literal-value definitions with the
+matching contract to prevent the two files from drifting. A future model adapter
+must check its own structured-output dialect; this catalog does not claim that
+every API supports recursive Draft-07 schemas unchanged.
+
+## Construction strategies
+
+The eight canonical strategies keep their agreed meanings:
+
+| Machine ID | Canonical name |
+| --- | --- |
+| `verified_gld_variable_retained` | Verified GLD variable retained |
+| `direct_copy` | Direct copy |
+| `recode_or_standardize` | Recode or standardize |
+| `multi_question_construction` | Multi-question construction |
+| `calculation_or_derivation` | Calculation or derivation |
+| `imputation` | Imputation |
+| `classification_crosswalk` | Classification crosswalk |
+| `fixed_value_or_metadata` | Fixed value or metadata |
+
+`unresolved` is an answer status, not a ninth construction strategy. It requires
+a limitation and permits null construction. `partial` permits a supported subset
+with explicit gaps. Preserve-and-compare is separate from the primary strategy.
+
+Allowed strategies vary by variable. The historical table includes questionable
+fixed-age classifications and all-unavailable metadata columns; those observations
+do not permit arbitrary constant ages or prohibit verified metadata assignments.
+Unobserved strategies can still be valid when GLD guidance supports them, such as
+age-band imputation. Source-specific disagreements and unresolved guidance wording
+are retained under each contract's `cautions` instead of silently inventing policy.
+
+## How questionnaire routing fits
+
+The agent selects relevant question wording, options, reference periods and
+applicability from the original questionnaire. It does not need a global question
+index or a manually defined dictionary of concepts such as "recent search."
+
+`bindings` connect questions/options to source columns/stored codes. A question
+can map to several columns, and a missing answer column is an explicit binding
+status. Numeric and date questions do not need fabricated categorical options.
+An input reference distinguishes `question_id`, `source_id` and `gld_variable`.
+
+For multi-question construction, one authoritative `construction.routes` array
+holds the relevant questionnaire paths. Each path has a nested `when` condition,
+an explicit `assign.variable` and value (or supported expression for noncategorical
+targets), evidence and an explanation. There is no second model-authored executable
+rule set. Simple copying or recoding does not need a fictitious questionnaire route.
+
+Conditions support `all`, `any`, `not`, numeric comparisons and selected-option-set
+tests. Applicability is structured in `scope.applies_if` and each question's
+`applies_if`. Missingness must remain unknown unless a documented skip establishes
+its meaning. A future interpreter must implement these semantics, including the
+non-employment prerequisite before unemployment and conclusive negatives before
+an outside-LF residual. Schema validation alone cannot establish exhaustive routing
+or prove that an asserted policy was followed.
+
+## Examples
+
+Validated synthetic examples are in
+[`Codes/harmonization/tests/schema_fixtures`](../../Codes/harmonization/tests/schema_fixtures).
+They are illustrations of proposal structure, not real survey harmonizations.
+
+- Age: exact age (including lossless numeric-text conversion), completed years
+  from supported birth/interview inputs, band imputation, and unresolved.
+- Age bands: prefer exact age, then supported dates; use the lower integer median
+  of a closed band and the lower bound of the final open upper band. Open lower
+  bands are unsupported. This proposal requests a calculation; it does not report
+  invented imputed values or statistics.
+- Labor status: a partial employment path combines farm work and market purpose,
+  with explicit `lstatus = 1`. Omitted paths remain unresolved.
+- Wage: bracket imputation carries currency, scale and amount period. Donor-based
+  proposals additionally require exact reporters, minimum donor support and
+  documented fallback; previously imputed observations cannot be donors.
+- Classification: the same rules apply to primary and secondary job variants.
+  Numeric classification proposals request whole-code-set and per-digit checks,
+  documented candidate formats and consistent detail. ISIC section letters are a
+  distinct supported representation. ISCO-88/08 literals use four numeric characters;
+  ISCO-68 requires its own documented representation and reference-code checks.
+  A documented available crosswalk must be used. Requests are not measured results.
+
+## Validation and limits
+
+`Codes/harmonization/schema_catalog.py` checks the complete output schema and
+internal references. It catches nonexistent referenced IDs, invented categorical
+question codes, missing age-source precedence declarations, invalid interval
+bounds, inconsistent date-input roles, malformed classification literals and
+provided-variable alias collisions. Missing questionnaire bindings are returned
+as a derived finding rather than represented as executable data availability.
+
+It does **not** read the survey dataset or PDF, prove an evidence quote, perform
+calendar arithmetic, assess a classification crosswalk, calculate donor counts,
+run a model or produce harmonized data. Literal output domains can be enforced;
+actual copied/calculated values still need checks after execution. Semantic duties
+in `x-gld` remain obligations for the model, domain tools and reviewer. In particular,
+the boolean policy declarations in labor-status and classification proposals are
+not evidence that those checks ran.
+
+Keep source variables intact. When reconstructing alongside a provided target,
+request comparison or explain why it is unavailable. If the provided column uses
+the target name, give it a collision-free preserved alias, such as `lstatus_provided`.
+An already verified retained output does not need an unnecessary rename.
+
+## Reproduce
+
+The helper needs `jsonschema`; generation additionally needs `PyYAML` and the
+pinned guidance commit in the local Git object database. It performs no fetch.
+From the repository root:
+
+```sh
+python Codes/harmonization/schema_catalog.py --build
+python Codes/harmonization/schema_catalog.py --validate Codes/harmonization/tests/schema_fixtures/age-bands.json
+python -m unittest discover -s Codes/harmonization/tests -p test_schema_catalog.py -v
+```
+
+Changing a policy or pinned guidance requires rebuilding both schema folders and
+rerunning the catalog tests. The existing harmonization CLI is unchanged.

@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "variable": "age",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "raw",
+      "dataset_id": "synthetic",
+      "source_variable": "raw_value",
+      "execution_variable": "raw_value",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [],
+  "bindings": [],
+  "construction": {
+    "strategy": "direct_copy",
+    "source_id": "raw",
+    "conversion": "identity",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Synthetic exact source."
+  },
+  "domain": {
+    "source_form": "exact_age_years",
+    "unit": "completed_years",
+    "preferred_sources_unavailable": []
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": []
+}
