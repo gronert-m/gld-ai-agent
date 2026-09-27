@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: pending)
+
+What changed: all 63 outputs again allow a lightweight questionnaire evidence
+record with its document reference, page and quote. The full question list,
+response bindings and question-based routing remain confined to the nine
+variables named in the preceding change. A test records how a questionnaire
+fact outside the contract makes a proposal partial with a limitation.
+
+Why: a contract can miss a survey-specific exception. Preventing the other 54
+variables from citing that exception would hide useful evidence. Reintroducing
+full questionnaire routing everywhere would bring back the payload we removed.
+
+What you will see differently: an age or demographic proposal may cite one
+questionnaire passage without carrying a `questions` or `bindings` section. If
+the passage exposes a rule the contract cannot express, the proposal stops as
+partial or unresolved, records the limitation, and waits for a reviewed contract
+change rather than bypassing the contract.
+
 ## 2026-09-27: questionnaire detail appears only where it changes coding (hash: 665ff90)
 
 What changed: the output schemas include questions, response bindings and

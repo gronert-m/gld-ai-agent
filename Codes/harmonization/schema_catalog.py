@@ -105,9 +105,7 @@ def definitions(variable, value):
                            (['in','not_in','contains_any','contains_all'], arr(SCALAR, 1, uniqueItems=True))]:
         conditions.append(obj({'input': ref('input'), 'operator': {'enum': operators}, 'value': rhs}))
     conditions.append(obj({'left': ref('input'), 'operator': {'enum':['eq','ne','lt','le','gt','ge']}, 'right': ref('input')}))
-    evidence_kinds = ['profile','codebook','survey_document','gld_rule','metadata']
-    if has_questionnaire:
-        evidence_kinds.insert(0, 'questionnaire')
+    evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata']
     evidence = obj({'id': TEXT, 'kind': {'enum':evidence_kinds},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
                     'quote': {'type':['string','null']}})

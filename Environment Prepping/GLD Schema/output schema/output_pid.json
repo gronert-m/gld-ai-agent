@@ -884,6 +884,7 @@
         },
         "kind": {
           "enum": [
+            "questionnaire",
             "profile",
             "codebook",
             "survey_document",
