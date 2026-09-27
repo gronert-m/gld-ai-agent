@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:empstat_2:1",
+  "title": "GLD empstat_2 proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "empstat_2"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "empstat_2"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-empstat_2.md",
+      "sha256": "28588a87089ecab880be8d16a2c34583652ba6da102e27bae11c9c1d719f5a5e",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat_2.md"
+    },
+    "canonical_label": "Employment status, secondary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Paid employee"
+      },
+      {
+        "value": 2,
+        "label": "Non-paid employee"
+      },
+      {
+        "value": 3,
+        "label": "Employer"
+      },
+      {
+        "value": 4,
+        "label": "Self-employed"
+      },
+      {
+        "value": 5,
+        "label": "Other, workers not classifiable by status"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "source_binding_policy": null,
+    "family": "employment",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD empstat_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned source status-in-employment variable with the same five-category meanings.",
+      "recode_or_standardize": "Map source employment arrangements to paid employee, non-paid employee, employer, self-employed or genuine other category.",
+      "multi_question_construction": "Use same-job supporting evidence for a documented hired-employee, incorporation, payment or family-worker correction."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate empstat_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "job_trigger",
+        "statement": "Require an explicit secondary-job trigger and a status question tied to that job; lstatus = 1 alone is insufficient.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "category_meaning",
+        "statement": "Map the questionnaire/codebook meaning of every observed category, not numeric similarity. Document conflicts and every excluded or missing category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_scope",
+        "statement": "Corrections require evidence for the same job and seven-day period. Employer status needs hired employees, not establishment size, partners, household members or people supervised.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_evidence",
+        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_not_missing",
+        "statement": "Code 5 is only a genuine populated unclassifiable work arrangement, never unknown, refused, not-applicable or missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named empstat_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`empstat_2` records status in employment for the individual's secondary job under the seven-day reference-period framework. It is populated only for employed people who meet the survey's secondary-job trigger and receive a secondary-job status question.",
+      "Construction notes": "Require an explicit secondary-job or additional-job trigger and a status-in-employment question tied to that job during the seven-day reference period. `lstatus = 1` alone is not a secondary-job trigger. If the trigger or the secondary-job status source is absent, leave `empstat_2` missing.\n\nConfirm the source variable name, question ID, wording, routing, raw variable label, value labels, observed categories, category counts when supplied, and respondent universe. Preserve original-language labels and record an available English translation. Treat supplied counts as unweighted unless the documentation says otherwise. Use the category meanings supported by the questionnaire and labels. Do not infer a mapping from raw numeric codes. If labels and questionnaire wording conflict, use the meaning supported by the questionnaire or codebook, document the conflict, and check the affected cases.\n\nMap the source categories to these five codes:\n\n- 1 `Paid employee`: a source category that identifies a paid employee or another employee relationship that is consistent with the target definition. Map interns and trainees only when the questionnaire or source labels establish that relationship.\n- 2 `Non-paid employee`: a documented non-paid employee arrangement. This can include contributing family workers when the questionnaire or source labels treat them as part of that category.\n- 3 `Employer`: a self-employed person who employs at least one other worker, when the source evidence identifies hired employees.\n- 4 `Self-employed`: an own-account worker who does not employ other workers.\n- 5 `Other, workers not classifiable by status`: a genuine populated work arrangement that cannot be assigned to codes 1 through 4.\n\nApply a conditional correction only when the supporting variable covers the same secondary job and seven-day reference period. Use a job-specific count of hired employees to distinguish code 3 from code 4. Do not treat establishment size, household workers, partners, or people supervised as hired employees without source support. Use incorporation status only when the questionnaire or codebook explains how it changes status. Use payment and family-worker evidence according to the questionnaire and source status labels. A paid, unpaid, unknown-pay, or family-worker response does not establish code 1 or code 2 by itself.\n\nWhen the source category needs a correction but the supporting evidence is absent, keep the mapping best supported by the status question and flag the decision for review. Do not invent a correction. Do not copy status from the primary job or an annual job.\n\nKeep nonresponse, unknown, refused, not stated, out-of-universe, and not-applicable responses missing. Use code 5 only for a real work-status category. Review every observed source category so that excluded and missing categories are not silently omitted.",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5.\n- Apply the labour-module age universe before constructing this variable.\n- A populated value requires `lstatus = 1`, a positive secondary-job trigger, and a secondary-job status response in the seven-day reference family.\n- The population and missingness must follow the secondary-job questionnaire universe and skip pattern.\n- Conditional evidence must refer to the same secondary job and seven-day reference period.\n- Each observed source category must have a documented mapping or a documented reason for remaining missing.",
+      "Escalation triggers": "- The survey records employment but provides no secondary-job trigger.\n- A trigger identifies a secondary job, but no secondary-job status question is available.\n- Raw labels, value labels, and questionnaire wording conflict.\n- The source does not distinguish the primary job from the secondary job or the seven-day family from the annual family.\n- An employer, self-employed, paid-employee, or family-worker correction depends on evidence that is absent or has a different job scope.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Treating `lstatus = 1` as proof that the person has a secondary job.\n- Filling `empstat_2` from primary-job or annual-job information.\n- Inferring category meanings from raw numeric codes.\n- Using incorporation, payment, family-worker, or worker-count evidence from another job or reference period.\n- Using code 5 for unknown, refused, or not-applicable responses."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "empstat_2",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "44.0",
+      "multi_question_construction_pct": "30.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "26.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

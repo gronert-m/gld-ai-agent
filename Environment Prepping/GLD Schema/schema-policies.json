@@ -1,0 +1,3235 @@
+{
+  "countrycode": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing ISO 3-letter country code only after verifying its country identity.",
+      "direct_copy": "Copy a documented source ISO 3-letter country code without conceptual conversion.",
+      "fixed_value_or_metadata": "Assign the documented survey country ISO 3-letter code as survey metadata."
+    },
+    "requirements": [
+      {
+        "id": "iso_country",
+        "statement": "Identify the survey country using its ISO 3-letter country code.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "string_code",
+        "statement": "Store the country code as a string.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": [
+      "The construction table labels all 50 cases unavailable; this is not evidence that country metadata cannot be populated."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "pattern": "^[A-Za-z]{3}$"
+      },
+      "source_heading": "Definition",
+      "reason": "The source defines the field as an ISO 3-letter country code. Three alphabetic characters are enforced; uppercase-only spelling is not explicitly stated and actual country membership still requires semantic validation."
+    }
+  },
+  "survname": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified GLD survey acronym.",
+      "direct_copy": "Copy the documented survey acronym.",
+      "recode_or_standardize": "Normalize the documented acronym spelling and separators without changing the survey identity.",
+      "fixed_value_or_metadata": "Assign the documented survey acronym as metadata."
+    },
+    "requirements": [
+      {
+        "id": "acronym_format",
+        "statement": "Use the survey acronym with no spaces or underscores; separate sections using a hyphen.",
+        "source_heading": "Definition"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": [
+      "Distinguish survname from the unresolved survey long-name/type definition."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "pattern": "^[^ _]+$"
+      },
+      "source_heading": "Definition",
+      "reason": "The source explicitly says no spaces and no underscores, with sections separated by hyphens. The pattern excludes literal spaces/underscores without imposing an invented acronym character inventory."
+    }
+  },
+  "survey": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing value only after the survey long-name/type meaning is resolved.",
+      "direct_copy": "Copy a documented survey designation after resolving whether the target expects long name or survey type.",
+      "fixed_value_or_metadata": "Assign the documented survey designation once its intended GLD meaning is confirmed."
+    },
+    "requirements": [
+      {
+        "id": "definition_ambiguity",
+        "statement": "Resolve the source page inconsistency: the canonical definition says survey long name, while its examples and template label describe survey type.",
+        "source_heading": "Definition"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": [
+      "The VAR page explicitly records uncertainty between this field and survname. Do not silently resolve it by assigning an acronym to both."
+    ]
+  },
+  "vermast": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified master source-data version value for this release.",
+      "direct_copy": "Copy the documented master source-data version field.",
+      "fixed_value_or_metadata": "Assign the master source-data version from the approved release configuration."
+    },
+    "requirements": [
+      {
+        "id": "release_version",
+        "statement": "Record the master source-data version, not the other release-version role.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "string_version",
+        "statement": "Preserve the documented version token as a string.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": []
+  },
+  "veralt": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified alternate harmonized-data version value for this release.",
+      "direct_copy": "Copy the documented alternate harmonized-data version field.",
+      "fixed_value_or_metadata": "Assign the alternate harmonized-data version from the approved release configuration."
+    },
+    "requirements": [
+      {
+        "id": "release_version",
+        "statement": "Record the alternate harmonized-data version, not the other release-version role.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "string_version",
+        "statement": "Preserve the documented version token as a string.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": []
+  },
+  "harmonization": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain the verified GLD harmonization marker.",
+      "fixed_value_or_metadata": "Use the GLD marker prescribed in the template."
+    },
+    "requirements": [
+      {
+        "id": "gld_marker",
+        "statement": "Set the harmonization kind to GLD for a GLD harmonized file.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": [],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "enum": [
+          "GLD"
+        ]
+      },
+      "source_heading": "Construction notes",
+      "reason": "The source template explicitly assigns harmonization = \"GLD\". This literal domain concerns this GLD harmonization contract."
+    }
+  },
+  "year": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified survey-start year.",
+      "direct_copy": "Copy a source field documenting the survey-start year.",
+      "fixed_value_or_metadata": "Assign the documented survey-start year from survey metadata."
+    },
+    "requirements": [
+      {
+        "id": "survey_start",
+        "statement": "Record the year of survey start; it is distinct from each record's interview year.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "numeric_year",
+        "statement": "Use a numeric year and exclude source placeholders.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "metadata",
+    "dependencies": [],
+    "cautions": []
+  },
+  "int_year": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified interview-start year.",
+      "direct_copy": "Copy a source field that records interview-start year.",
+      "recode_or_standardize": "Normalize documented year codes or storage representation.",
+      "calculation_or_derivation": "Extract year from a supported interview date; if household and individual dates differ, use the earliest applicable start.",
+      "fixed_value_or_metadata": "Assign a single year only when documented interviewing dates establish that value for the affected records."
+    },
+    "requirements": [
+      {
+        "id": "earliest_interview",
+        "statement": "Record the year of the earliest possible household or individual interview start within that household.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "date_evidence",
+        "statement": "Date extraction must identify source date format and meaning; survey reference period is not automatically interview timing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "interview_date",
+    "dependencies": [],
+    "cautions": [
+      "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
+    ]
+  },
+  "int_month": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified interview-start month.",
+      "direct_copy": "Copy a source field that records interview-start month.",
+      "recode_or_standardize": "Normalize documented month codes or storage representation.",
+      "calculation_or_derivation": "Extract month from a supported interview date; if household and individual dates differ, use the earliest applicable start.",
+      "fixed_value_or_metadata": "Assign a single month only when documented interviewing dates establish that value for the affected records."
+    },
+    "requirements": [
+      {
+        "id": "earliest_interview",
+        "statement": "Record the month of the earliest possible household or individual interview start within that household.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "date_evidence",
+        "statement": "Date extraction must identify source date format and meaning; survey reference period is not automatically interview timing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "interview_date",
+    "dependencies": [],
+    "cautions": [
+      "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
+    ]
+  },
+  "icls_v": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a provided ICLS token only when it matches the actual labor-status construction.",
+      "fixed_value_or_metadata": "Assign one evidenced ICLS resolution underlying lstatus or lstatus_year."
+    },
+    "requirements": [
+      {
+        "id": "evidence_order",
+        "statement": "Use explicit official resolution documentation, then questionnaire wording/routing, retained-question cross-tabulations, and official summary status as supporting evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "own_use",
+        "statement": "Where collected, inspect separation and treatment of own-use-only versus market production; reconcile this with temporary-absence routing and higher-priority evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "status_presence",
+        "statement": "Populate invariant survey-level icls_v if either lstatus or lstatus_year is populated; leave it missing if both are entirely missing.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "classification_version",
+    "dependencies": [
+      "lstatus",
+      "lstatus_year"
+    ],
+    "cautions": [
+      "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",
+      "Dependencies include lstatus_year even though it is outside the selected 63-variable creation scope."
+    ]
+  },
+  "isced_version": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a supported provided token verified against the constructed ISCED-A codes.",
+      "fixed_value_or_metadata": "Assign the evidenced revision used in educat_isced."
+    },
+    "requirements": [
+      {
+        "id": "supported_tokens",
+        "statement": "Use exactly isced_1976, isced_1997, or isced_2011.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "revision_evidence",
+        "statement": "Identify the revision from a source statement, official crosswalk, or documented code-list structure; survey year alone is insufficient.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "linked_codes",
+        "statement": "Use one invariant value when educat_isced contains valid codes, and leave it blank when educat_isced is entirely missing.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "classification_version",
+    "dependencies": [
+      "educat_isced"
+    ],
+    "cautions": []
+  },
+  "isco_version": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a supported ISCO token only when verified across all populated detailed occupation outputs.",
+      "fixed_value_or_metadata": "Assign the documented ISCO revision produced by the source classification or crosswalk."
+    },
+    "requirements": [
+      {
+        "id": "supported_tokens",
+        "statement": "Use exactly isco_1968, isco_1988, or isco_2008.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "full_codes",
+        "statement": "Inspect the full observed source code set and test leading-zero, trailing-zero, and broader-digit interpretations; report unmatched codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "primary_evidence",
+        "statement": "Use documentation, an official code list, or a documented crosswalk as primary evidence; year, width or a one-digit source alone cannot establish the revision.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "linked_codes",
+        "statement": "Use one invariant revision for every populated occup_isco, occup_isco_2, occup_isco_year and occup_isco_2_year; leave blank only when all are entirely missing.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "classification_version",
+    "dependencies": [
+      "occup_isco",
+      "occup_isco_2",
+      "occup_isco_year",
+      "occup_isco_2_year"
+    ],
+    "cautions": [
+      "The annual occupation dependencies are outside the 63-variable creation scope but remain consistency dependencies."
+    ]
+  },
+  "isic_version": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a supported ISIC token only when verified across all populated harmonized ISIC outputs.",
+      "fixed_value_or_metadata": "Assign the ISIC revision actually produced by the source codes or documented crosswalk."
+    },
+    "requirements": [
+      {
+        "id": "supported_tokens",
+        "statement": "Use exactly isic_2, isic_3, isic_3.1, or isic_4.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "full_codes",
+        "statement": "Inspect all observed source codes and test leading-zero, trailing-zero, and broader-digit interpretations; report unmatched source codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "primary_evidence",
+        "statement": "Use documentation, an official code list, or a documented crosswalk; code shape or survey year alone does not establish the revision.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "linked_codes",
+        "statement": "Populate one invariant version if any industrycat_isic variable for main, secondary or annual jobs is populated; leave blank when all such variables are empty.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "classification_version",
+    "dependencies": [
+      "industrycat_isic",
+      "industrycat_isic_2",
+      "industrycat_isic_year",
+      "industrycat_isic_2_year"
+    ],
+    "cautions": []
+  },
+  "hhid": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a source GLD household identifier after checking household identity across the harmonized file.",
+      "direct_copy": "Copy a complete source household identifier, preserving string identity.",
+      "recode_or_standardize": "Normalize storage or documented padding without changing household identity.",
+      "calculation_or_derivation": "Concatenate the minimum tested raw component set using documented fixed widths and padding."
+    },
+    "requirements": [
+      {
+        "id": "minimal_components",
+        "statement": "Test candidate component sets from smallest to largest; retain the first identifying households across required modules and periods.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_format",
+        "statement": "Record each component, order, width and padding; avoid floating-point conversion, scientific notation and concatenation collisions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "panel_identity",
+        "statement": "Preserve longitudinal household identity across waves; use hhid and wave as the household-wave key rather than appending wave to hhid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability",
+        "statement": "An available hhid must be nonblank for every record; if no defensible identifier or components exist, leave it entirely missing with a review warning.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "identifier",
+    "dependencies": [],
+    "cautions": [
+      "Repeated hhid values on different person records within the same household are expected. Test household identity, not person-row uniqueness.",
+      "Never fabricate household membership using row numbers."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "source_heading": "Consistency checks",
+      "reason": "When hhid is available, every record must have a nonmissing, nonblank string; entirely unavailable identification is represented by the unresolved output path, not a blank constructed identifier literal."
+    }
+  },
+  "pid": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified complete GLD person identifier.",
+      "direct_copy": "Copy a complete source person identifier.",
+      "recode_or_standardize": "Normalize identifier storage or documented padding without changing identity.",
+      "calculation_or_derivation": "Construct from hhid plus a fixed-width member number, or use the narrowly documented release-specific running-number fallback."
+    },
+    "requirements": [
+      {
+        "id": "person_key",
+        "statement": "Prefer a complete source person identifier; otherwise combine hhid with the documented fixed-width member number and test progressively larger keys.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "runtime_uniqueness",
+        "statement": "Check pid uniqueness for a cross-section or pid plus wave for person-wave records.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "panel_identity",
+        "statement": "Prefer stable source person identity in panels; hhid-plus-member number is insufficient when people change households.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "running_fallback",
+        "statement": "If hhid is wholly unavailable and the source supplies only a repeating member number, a survey-wide running pid may be generated once on the finalized released order; declare it release-specific and unusable for household/source/longitudinal linkage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability",
+        "statement": "An available pid must cover every record; if no defensible source or synthetic identifier exists, leave it entirely missing with a review warning.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "identifier",
+    "dependencies": [
+      "hhid",
+      "wave"
+    ],
+    "cautions": [
+      "hhid is a preferred construction input, not a universal prerequisite.",
+      "wave is a uniqueness dependency only for period records; synthetic ids change if the finalized order changes."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "source_heading": "Consistency checks",
+      "reason": "When pid is available, every record must have a nonmissing, nonblank string; no width or digit-only restriction is stated."
+    }
+  },
+  "weight": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified person-analysis weight with known universe and time basis.",
+      "direct_copy": "Copy a delivered weight matching the person universe and period of the harmonized file.",
+      "recode_or_standardize": "Normalize source storage or documented scale without changing the identified weight meaning.",
+      "calculation_or_derivation": "Construct or rescale an annual stacked-file weight only when survey-design evidence supports the exact adjustment."
+    },
+    "requirements": [
+      {
+        "id": "candidate_inventory",
+        "statement": "Identify all plausible weight candidates and their person/household unit, population universe and monthly, quarterly, wave or annual basis.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "person_preference",
+        "statement": "Prefer a person weight for individual GLD records; household-weight use requires explicit design support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "coverage",
+        "statement": "Leave people outside the documented weight universe missing; an adult-module weight does not automatically cover children.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "time_basis",
+        "statement": "Preserve delivered period weights separately; annual adjustments require source design evidence, not only fitted divisors or benchmark ratios.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "diagnostics",
+        "statement": "Review nonpositive weights, discontinuities, matched-universe benchmark totals and full-file versus period totals.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "weight",
+    "dependencies": [],
+    "cautions": [
+      "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark."
+    ]
+  },
+  "weight_q": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
+      "direct_copy": "Copy a weight established to expand one survey quarter.",
+      "recode_or_standardize": "Only losslessly normalize storage and placeholders; preserve the delivered quarterly scale."
+    },
+    "requirements": [
+      {
+        "id": "quarterly_basis",
+        "statement": "Establish quarterly expansion, person/household unit and population universe from source documentation or weight behavior.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_scale",
+        "statement": "Keep the delivered quarterly scale; any annual construction belongs in weight, not weight_q.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "wave_consistency",
+        "statement": "The wave and missingness must match the quarterly weight basis and documented population universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "weight",
+    "dependencies": [
+      "wave"
+    ],
+    "cautions": [
+      "Observed arithmetic constructions in the table are not permission to annualize weight_q."
+    ]
+  },
+  "wave": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified GLD wave identifying the record's documented round.",
+      "direct_copy": "Copy an explicit round/wave string.",
+      "recode_or_standardize": "Map source round or quarter codes to documented short stable strings.",
+      "calculation_or_derivation": "Derive a round from supported period/date components only if the survey's round definition supplies the deterministic relation.",
+      "fixed_value_or_metadata": "Assign the documented round from each source file identity during append."
+    },
+    "requirements": [
+      {
+        "id": "round_identity",
+        "statement": "Represent survey rounds with short stable strings and use one format throughout the survey.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_order",
+        "statement": "Preserve documented source order; raw codes need not begin at 1 and file order does not establish wave order.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "period_coverage",
+        "statement": "Every record in a multi-wave file requires a nonblank wave consistent with any monthly or quarterly weight.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "survey_period",
+    "dependencies": [],
+    "cautions": [
+      "Do not substitute panel membership or visit order for the round."
+    ]
+  },
+  "panel": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a provided GLD panel membership identifier after checking its meaning.",
+      "direct_copy": "Copy actual panel membership supplied in the raw data.",
+      "recode_or_standardize": "Normalize the existing panel membership representation without inventing membership."
+    },
+    "requirements": [
+      {
+        "id": "raw_panel_only",
+        "statement": "Populate panel only if the panel-membership concept is present in raw data; otherwise leave it missing and do not create panel information during harmonization.",
+        "source_heading": "Definition"
+      }
+    ],
+    "family": "panel_membership",
+    "dependencies": [],
+    "cautions": [
+      "The table records two calculation cases, but the current VAR explicitly forbids constructing otherwise absent panel information."
+    ]
+  },
+  "urban": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified source GLD urban flag with correct current-residence meaning.",
+      "direct_copy": "Copy a source 0-rural/1-urban classification when already aligned.",
+      "recode_or_standardize": "Map documented settlement categories to rural 0 or urban 1."
+    },
+    "requirements": [
+      {
+        "id": "survey_classification",
+        "statement": "Use the survey's current-residence rural/urban classification and labels; do not assume code order.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "settlement_groups",
+        "statement": "Map more than two settlement types only when official survey classification or questionnaire/codebook evidence identifies their rural/urban membership.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_proxy",
+        "statement": "Do not infer urban status from population size, administrative level, occupation, industry or place name alone.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "geography",
+    "dependencies": [],
+    "cautions": [
+      "Boolean expressions implementing category mapping remain recodes; they do not authorize deriving urbanity from unrelated variables."
+    ]
+  },
+  "subnatid1": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified highest-available current-residence subnational identifier.",
+      "direct_copy": "Copy a documented source geography name or string code.",
+      "recode_or_standardize": "Standardize documented source codes and labels, preserving width, names and hierarchy.",
+      "calculation_or_derivation": "Construct the documented code-label string or apply a deterministic source-geography mapping."
+    },
+    "requirements": [
+      {
+        "id": "source_level",
+        "statement": "Use the highest available subnational current-residence geography below national level; a documented statistical hierarchy may differ from administrative units.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "format",
+        "statement": "Prefer documented code plus name, but code-only or name-only is valid; preserve documented code width and leading zeros.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "representativeness",
+        "statement": "Geographic identifiability does not require statistical representativeness; keep subnatidsurvey separate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "geography_limits",
+        "statement": "Do not infer geography from sampling identifiers without deterministic documentation or derive it through gaul_adm1_code.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "boundaries",
+        "statement": "Use classification at survey date and flag boundary changes; do not populate subnatid1_prev merely because a change was detected.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "geography",
+    "dependencies": [],
+    "cautions": [
+      "Household-wave invariance is a review diagnostic when hhid exists, not a mandatory identifier prerequisite."
+    ]
+  },
+  "hsize": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified GLD household size after reconciling it with person-record coverage.",
+      "direct_copy": "Copy reported household size only when consistent with the documented household membership and roster coverage.",
+      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain."
+    },
+    "requirements": [
+      {
+        "id": "preferred_count",
+        "statement": "Prefer construction from reliably harmonized hhid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "roster_consistency",
+        "statement": "Household size must match the number of person records in the household; unexplained discrepancy must be reviewed against survey design.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "household_size",
+    "dependencies": [
+      "hhid"
+    ],
+    "cautions": [
+      "A filtered adult or labor file may not contain a complete household roster; do not call its record count full household size without resolving coverage.",
+      "The short VAR rule does not establish how partial rosters or absent household members should be handled; document those limitations."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer"
+      },
+      "source_heading": "Consistency checks",
+      "reason": "Household size must equal the number of person records in each household, so fractional literals cannot represent the required count. No arbitrary household-size cap is added."
+    }
+  },
+  "age": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "imputation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified existing GLD age in completed years after checking source meaning and missing codes.",
+      "direct_copy": "Copy a usable exact reported age in completed years.",
+      "recode_or_standardize": "Losslessly convert exact numeric text or clean documented placeholders without inferring a new age.",
+      "calculation_or_derivation": "When exact age is unusable or absent, calculate completed years from documented birth and interview dates.",
+      "imputation": "Only after exact-age and supported-date options fail, use documented age-band bounds with lower integer median or upper-open lower bound."
+    },
+    "requirements": [
+      {
+        "id": "source_order",
+        "statement": "Use usable exact age first, then supported birth/interview dates, then documented age bands; do not choose bands while a preferred usable source exists.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_years",
+        "statement": "Confirm completed-year units; numeric text must convert losslessly and all nonnumeric placeholders must be explicitly declared.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "calendar_age",
+        "statement": "Date construction requires birth/interview roles, formats, units, interview reference date and completed-years arithmetic that subtracts one before the birthday.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "band_rules",
+        "statement": "For a closed integer band use floor((lower + upper)/2); for the final open-ended upper band use its lower bound; open-lower bands are forbidden.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "imputation_evidence",
+        "statement": "Declare band construction as imputation and preserve exact numeric/text source code identities and printed bounds.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_proxy",
+        "statement": "Keep unknowns and placeholders missing; never infer age from schooling, marital status, labor routing or household relationships.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "whole_years",
+        "statement": "All populated outputs must be nonnegative whole years.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "age",
+    "dependencies": [],
+    "cautions": [
+      "The table's two fixed-value cases do not authorize a constant age.",
+      "Date dependency checks alone do not prove calendar semantics; those require semantic review."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source_heading": "Consistency checks",
+      "reason": "The source explicitly requires nonnegative whole years. No maximum age is specified."
+    }
+  },
+  "male": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified 1-male/0-female GLD variable.",
+      "direct_copy": "Copy source sex only when its codes and universe already match.",
+      "recode_or_standardize": "Map documented male to 1 and female to 0; exclude unknown or unrepresented source categories."
+    },
+    "requirements": [
+      {
+        "id": "sex_mapping",
+        "statement": "Map the source male category to 1 and female to 0 without inferring sex from names, household relationships or other characteristics.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unrepresented",
+        "statement": "Leave source categories outside the binary GLD representation missing and document their codes, labels and frequencies.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "demographic",
+    "dependencies": [],
+    "cautions": [
+      "An extreme sex distribution must be assessed against the sample universe; a scoped sample is not automatically erroneous."
+    ]
+  },
+  "relationcs": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified literal copy of the original country-specific relationship codes.",
+      "direct_copy": "Copy substantive source codes and their original value labels literally."
+    },
+    "requirements": [
+      {
+        "id": "literal_copy",
+        "statement": "Preserve every substantive relationship-to-head code and original label; only documented placeholder/nonresponse treatment may change.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "separate_harmonized",
+        "statement": "Construct the six-category relationharm separately; do not renumber or collapse relationcs.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "frequency_identity",
+        "statement": "Category frequencies must match the chosen raw source apart from documented nonresponse treatment.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "original_code",
+    "dependencies": [],
+    "cautions": [
+      "The table records recodes, but current v0.3 guidance explicitly forbids substantive category recoding or relabeling."
+    ]
+  },
+  "relationharm": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified existing GLD six-category relationship classification.",
+      "direct_copy": "Copy a source classification only if all six meanings and household-head treatment already match.",
+      "recode_or_standardize": "Map the country-specific relationcs meanings to six GLD groups using documented relationship logic.",
+      "multi_question_construction": "Use household relationships to resolve categories such as parents-in-law when one source label is insufficient.",
+      "calculation_or_derivation": "Apply the documented grouped absent-head replacement algorithm when its specific conditions hold."
+    },
+    "requirements": [
+      {
+        "id": "country_mapping",
+        "statement": "Prefer relationcs; inspect source labels instead of assuming a universal numeric mapping.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "relationship_groups",
+        "statement": "Map spouses/partners including polygamous spouses to 2, biological/adopted/stepchildren to 3, parents to 4; parent-in-law maps to 4 only when the linking spouse is observed in the household.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reported_heads",
+        "statement": "Preserve all reported heads; multiple reported heads are not by themselves an error.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "replacement_head",
+        "statement": "Only for an absent/migrant recorded head with no observed head: prefer observed spouses then eldest household member; select eldest within tier, then male only if it resolves the tie; unresolved ties remain flagged.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_members",
+        "statement": "A replacement head must not cause recoding of other members' relationships.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "relationship",
+    "dependencies": [
+      "relationcs",
+      "hhid",
+      "age",
+      "male"
+    ],
+    "cautions": [
+      "hhid, age and male are conditional inputs for household checks/replacement, not reasons to discard an otherwise directly supported relationship mapping."
+    ]
+  },
+  "marital": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified GLD marital classification.",
+      "direct_copy": "Copy a source classification already using all relevant GLD codes and meanings.",
+      "recode_or_standardize": "Map documented marital/union categories to GLD codes 1 through 5.",
+      "multi_question_construction": "Combine direct marital/union questions only when their explicit routing resolves the canonical categories without household proxies."
+    },
+    "requirements": [
+      {
+        "id": "marital_codes",
+        "statement": "Map married 1, never married 2, consensual union/living together 3, divorced or separated 4, widowed 5.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "combined_categories",
+        "statement": "Preserve legal-marriage versus consensual-union distinction when collected; do not split combined categories using household relationship or other proxies.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "ambiguity",
+        "statement": "An ambiguous combined source category requires a supported documented interpretation or an unresolved outcome.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "demographic",
+    "dependencies": [],
+    "cautions": []
+  },
+  "ed_mod_age": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified education-module threshold grounded in the questionnaire.",
+      "fixed_value_or_metadata": "Assign the nonnegative age threshold explicitly established by questionnaire routing; use 0 for all ages."
+    },
+    "requirements": [
+      {
+        "id": "questionnaire_age",
+        "statement": "Use the questionnaire's education-module age restriction, not the youngest observed respondent, school-entry age or labor-module age.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "survey_constant",
+        "statement": "Use one nonnegative integer constant for the survey.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "different_routes",
+        "statement": "Where education questions have different age thresholds, document each route and use a single module threshold only if it describes the common universe.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "education_universe",
+    "dependencies": [],
+    "cautions": [
+      "Observed lower ages are diagnostic evidence, not automatic proof of the module threshold."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source_heading": "Consistency checks",
+      "reason": "The module threshold must be a nonnegative integer; Definition explicitly allows 0 for an all-age module."
+    }
+  },
+  "school": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified GLD current-attendance indicator.",
+      "direct_copy": "Copy an explicit current-attendance source already using 0/1 meanings.",
+      "recode_or_standardize": "Map documented current-attendance responses to 1 or explicit eligible nonattendance to 0.",
+      "multi_question_construction": "Combine explicit current-attendance questions or documented split routes within their proper respondent universes."
+    },
+    "requirements": [
+      {
+        "id": "current_attendance",
+        "statement": "Use a current-attendance question and its documented reference period; attainment, past attendance, generic enrollment or vocational training are not automatic substitutes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "negative_evidence",
+        "statement": "Code 0 only for explicit nonattendance within the applicable universe; unknown, unasked and out-of-universe cases remain missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "education",
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "cautions": [
+      "Do not reproduce table fixed-value or arithmetic examples as permission to infer attendance from age or attainment."
+    ]
+  },
+  "literacy": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified GLD read-and-write indicator.",
+      "direct_copy": "Copy a direct read-and-write question or assessment already using canonical meanings.",
+      "recode_or_standardize": "Recode a direct question or assessment that establishes both reading and writing.",
+      "multi_question_construction": "Combine separate reading and writing questions, requiring both positive for literacy 1."
+    },
+    "requirements": [
+      {
+        "id": "both_abilities",
+        "statement": "Use direct questions or tests establishing both reading and writing; code 1 only when both are established.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "negative_component",
+        "statement": "The source guidance says an explicitly negative reading or writing component supports 0 and that an unknown or unasked required component leaves the result missing; flag mixed negative-plus-unknown precedence as unresolved until clarified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_proxy",
+        "statement": "Do not infer literacy from attainment, school attendance, age or language; preserve self-report versus assessment evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "education",
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "cautions": [
+      "Current VAR wording leaves precedence for one negative and one unknown component ambiguous; do not silently hard-code a resolution."
+    ]
+  },
+  "educat7": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing verified classification respecting the unusual canonical entry-to-upper-secondary boundary.",
+      "direct_copy": "Copy a seven-category source only when all categories align exactly to GLD.",
+      "recode_or_standardize": "Map the complete ordered national attainment ladder to the seven canonical distinctions.",
+      "multi_question_construction": "Combine level, grade and documented attendee/non-attendee routes when required for attainment.",
+      "classification_crosswalk": "Use a documented national-education correspondence or official crosswalk supporting every GLD distinction."
+    },
+    "requirements": [
+      {
+        "id": "seven_distinctions",
+        "statement": "Attempt educat7 first, but construct it only if all seven distinctions are supported; otherwise leave it unavailable and attempt the broader educat5/educat4 outputs.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "upper_secondary",
+        "statement": "Code 4 excludes entry into upper secondary; confirmed entry into upper secondary qualifies for code 5 even without graduation.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "higher_split",
+        "statement": "Code 6 is post-secondary above upper secondary but below university/tertiary; code 7 includes incomplete or complete university/tertiary; combined 6/7 cannot be forced apart.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "attainment_ladder",
+        "statement": "Inspect the full ordered response ladder and national education structure; current attendance does not prove completed attainment except the explicit upper-secondary entry rule.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "split_routes",
+        "statement": "Attendee and non-attendee source routes must be exhaustive and nonoverlapping within the education universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "education_classification",
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "cautions": [
+      "No fabricated Other category or unsupported detailed split is allowed.",
+      "educat5 and educat4 are excluded from this schema-pair scope but remain documented downstream/fallback outputs."
+    ]
+  },
+  "educat_orig": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified original education string derived from one source variable.",
+      "direct_copy": "Copy a single original education source code as a string.",
+      "recode_or_standardize": "Convert original numeric codes to strings without changing their identity or meaningful zeros."
+    },
+    "requirements": [
+      {
+        "id": "one_source",
+        "statement": "Populate only when one source variable supplies the original education code for the applicable universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_identity",
+        "statement": "Preserve original codes as strings, including meaningful leading zeros; do not replace them with harmonized labels or classifications.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "multi_source_unavailable",
+        "statement": "If classification combines separate attendee/non-attendee or level/grade variables, leave educat_orig blank and document the inputs; never concatenate them into a fabricated original code.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "education_age",
+        "statement": "Apply the education-module age universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "original_code",
+    "dependencies": [
+      "ed_mod_age",
+      "age"
+    ],
+    "cautions": [
+      "Historical table multi-question or derived originals conflict with the current single-source rule and are not enabled."
+    ]
+  },
+  "educat_isced": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain a verified ISCED-A code valid in the declared revision.",
+      "direct_copy": "Copy valid source three-digit ISCED-A attainment codes.",
+      "recode_or_standardize": "Expand supported one/two-digit hierarchy codes with trailing zeros, preserving their documented attainment meaning.",
+      "classification_crosswalk": "Map national attainment codes using a documented survey-to-ISCED-A crosswalk for the declared revision."
+    },
+    "requirements": [
+      {
+        "id": "isced_attainment",
+        "statement": "Use source classification or a documented crosswalk supporting ISCED-A attainment in the declared revision.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "three_digits",
+        "statement": "Represent valid one-digit and two-digit hierarchy codes at three-digit width using trailing zeros: 2 to 200, 24 to 240.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_false_detail",
+        "statement": "Do not guess detailed codes from broad national labels or substitute current attendance for completed attainment without evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "version_and_age",
+        "statement": "Apply the education-module universe and ensure every populated code is valid in isced_version.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "education_classification",
+    "dependencies": [
+      "ed_mod_age",
+      "age",
+      "isced_version"
+    ],
+    "cautions": [
+      "A crosswalk must be unambiguous for the information actually available; its presence alone does not justify unsupported disaggregation."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 999
+      },
+      "source_heading": "Construction notes",
+      "reason": "The source requires numeric three-digit ISCED-A codes and demonstrates 2 -> 200, 24 -> 240, and 242 -> 242. Numeric values 0..999 permit a three-digit zero-padded representation, including 000; these bounds do not establish membership in the declared revision."
+    }
+  },
+  "minlaborage": {
+    "allowed_strategies": [
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "fixed_value_or_metadata": "Store the labour-module eligibility age documented by questionnaire routing as the same whole-number threshold for every survey record."
+    },
+    "requirements": [
+      {
+        "id": "documented_threshold",
+        "statement": "Obtain the threshold from explicit labour-module eligibility, routing or the first labour-screen universe; do not infer it from the youngest observed respondent.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "survey_constant",
+        "statement": "Populate the documented threshold on every observation, including those below the threshold.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "routing_diagnostics",
+        "statement": "Use minimum observed respondent age only to check the rule; report answers below the threshold and eligible people missing the first screen.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "labor_age",
+    "dependencies": [],
+    "cautions": [
+      "Different instruments with conflicting thresholds require an explicit decision; do not silently select the lowest observed age."
+    ]
+  },
+  "lstatus": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD lstatus only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision). Component reconstruction remains preferred when the required answers are retained.",
+      "direct_copy": "Copy a provided three-category status only as a justified fallback when its coding, period and universe align and retained components cannot reconstruct the route.",
+      "recode_or_standardize": "Map documented supplied status categories or provided component flags to 1/2/3 when underlying questionnaire components are unavailable; explain alignment and gaps.",
+      "multi_question_construction": "Combine ordered questionnaire routes for qualifying employment, then unemployment, then conclusively resolved outside-labour-force cases."
+    },
+    "requirements": [
+      {
+        "id": "classification_order",
+        "statement": "Test employment first, unemployment second, and outside-labour-force only after every applicable qualifying route is conclusively false.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unknown_not_residual",
+        "statement": "An unanswered or unavailable component is not a negative answer. Keep unresolved cases missing unless a documented provided-source fallback can classify them.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "route_unit",
+        "statement": "Represent the relevant questionnaire routes, their actual questions and response conditions, respondent applicability, skips and period, with an explicit assignment to lstatus = 1, 2 or 3. The agent discovers routes; the user need not define concept tags.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "employment_coverage",
+        "statement": "Inspect pay/profit, household-business, agriculture, fishing, livestock, unpaid-family, own-use versus market-oriented production and temporary-absence routes supported by the questionnaire.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "icls_boundary",
+        "statement": "Use the declared icls_v. ICLS-19 excludes own-use subsistence production and own-house construction from employment; do not impose this boundary on earlier standards.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "temporary_absence",
+        "statement": "Interpret temporary absence using printed route, reason, continued pay/profit, expected return, duration and job attachment; no universal absence-duration cutoff is authorized.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unemployment_evidence",
+        "statement": "Among confirmed non-employed respondents, establish active search and availability. If availability was not collected, document a survey-design and ICLS-supported search-only approach. Future starters require a start within three months and availability.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "route_attribution",
+        "statement": "Keep employment explanations mutually exclusive using questionnaire order; request block counts, overlap checks and reconciliation to the component-built employed total.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named lstatus or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "fallback_when_components_missing",
+        "statement": "When required components are unavailable, use the best supported provided classification and record exactly which components are missing; mark independent reconstruction or comparison unavailable instead of inventing one or blocking every fallback.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "comparison_when_possible",
+        "statement": "When both routes are available, cross-tabulate component construction against the independently mapped provided classification, including missing values, and investigate disagreement. The current VAR review threshold is more than 10 disagreements in any harmonized group.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "eligible_universe",
+        "statement": "Use age and minlaborage to apply questionnaire eligibility, canonical codes 1/2/3, and source missing-code handling.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "labor_status",
+    "dependencies": [
+      "age",
+      "minlaborage",
+      "icls_v"
+    ],
+    "cautions": [
+      "Provided-source fallback does not verify the producer algorithm.",
+      "A printed skip alone does not establish a GLD category.",
+      "The user-authorized fallback policy supersedes the older prose demand for a component comparison when components do not exist."
+    ]
+  },
+  "potential_lf": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD potential_lf only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a supplied binary only after demonstrating equivalence to the documented search/availability rule and lstatus = 3 universe.",
+      "recode_or_standardize": "Recode a provided source with documented semantics equivalent to the potential-labour-force definition.",
+      "multi_question_construction": "Combine separately evidenced search and availability using exclusive-or for eligible people outside the labour force."
+    },
+    "requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus; populate only within the labour-age universe and lstatus = 3.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exclusive_or",
+        "statement": "Assign 1 only for searched-and-unavailable or available-and-not-searching; assign 0 only when both components are established and the condition is false.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability_not_willingness",
+        "statement": "Prefer direct current availability; willingness alone is insufficient. A documented skip may establish unavailability and must be explained.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_unknown",
+        "statement": "Leave missing when either required component cannot be established; validate equivalent components when retaining a provided binary.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_circular_status",
+        "statement": "Do not use potential_lf to construct or revise lstatus.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named potential_lf or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "potential_labor_force",
+    "dependencies": [
+      "age",
+      "minlaborage",
+      "lstatus"
+    ],
+    "cautions": [
+      "The historical table reports 100% coded coverage, but this is not verified target-survey availability."
+    ]
+  },
+  "underemployment": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD underemployment only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a question or supplied indicator that directly establishes wanting and being able to take more work in the eligible employed universe.",
+      "recode_or_standardize": "Recode documented answer categories to the binary definition.",
+      "multi_question_construction": "Combine desire for more work/hours or another job with separately required availability and questionnaire routing."
+    },
+    "requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus; populate only for lstatus = 1 within the labour-age universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "desire_and_availability",
+        "statement": "Require evidence of wanting more work and taking it if available; where asked separately, both components must support a positive result.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "negative_answer",
+        "statement": "Assign 0 only to employed people in the applicable question universe whose response supports a negative result.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_hours_proxy",
+        "statement": "Actual hours, low hours or job search alone do not establish underemployment; do not infer it from these proxies.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_circular_status",
+        "statement": "Do not use underemployment to assign or revise lstatus.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named underemployment or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "underemployment",
+    "dependencies": [
+      "age",
+      "minlaborage",
+      "lstatus"
+    ],
+    "cautions": []
+  },
+  "nlfreason": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD nlfreason only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a supplied reason already using the GLD definitions and codes within the outside-labour-force universe.",
+      "recode_or_standardize": "Map a documented availability reason, or search reason when availability reason is unavailable, into the five canonical categories.",
+      "multi_question_construction": "Follow questionnaire branches to select applicable reasons and documented priority; do not synthesize a reason from incompatible branches."
+    },
+    "requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus and populate only lstatus = 3; do not use the reason to infer or revise labour status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reason_precedence",
+        "statement": "Prefer why the person was not available; use why the person did not search when that is all the questionnaire asks, and document the limitation.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reason_priority",
+        "statement": "Use questionnaire category order, routing or another documented priority if multiple reasons apply; do not invent a combined reason.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "partial_coverage",
+        "statement": "Retain legitimate missingness when only one outside-labour-force branch was asked a reason; explain coverage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named nlfreason or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "non_labor_reason",
+    "dependencies": [
+      "lstatus"
+    ],
+    "cautions": []
+  },
+  "unempldur_l": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD unempldur_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy exact months or an explicitly recorded lower month bound from the applicable unemployment-duration source.",
+      "recode_or_standardize": "Map source duration intervals to their documented lower endpoint in months.",
+      "calculation_or_derivation": "Convert a documented source time unit to months and apply the same conversion to both bounds."
+    },
+    "requirements": [
+      {
+        "id": "duration_universe",
+        "statement": "Construct after lstatus and populate only lstatus = 2; do not use duration to infer labour status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "shared_interval",
+        "statement": "Construct lower and upper bounds from the same reported interval and the same documented time-unit conversion.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_duration",
+        "statement": "An exact duration in months produces equal lower and upper bounds.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_top",
+        "statement": "An open-ended top bracket keeps its stated lower limit and a missing upper limit; do not invent a cap.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_order",
+        "statement": "Check that the lower bound is no greater than the upper bound when both are known.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "duration",
+    "dependencies": [
+      "lstatus"
+    ],
+    "cautions": [
+      "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."
+    ]
+  },
+  "unempldur_u": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD unempldur_u only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy exact months or an explicitly recorded upper month bound from the applicable unemployment-duration source.",
+      "recode_or_standardize": "Map source duration intervals to their documented upper endpoint in months.",
+      "calculation_or_derivation": "Convert a documented source time unit to months and apply the same conversion to both bounds."
+    },
+    "requirements": [
+      {
+        "id": "duration_universe",
+        "statement": "Construct after lstatus and populate only lstatus = 2; do not use duration to infer labour status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "shared_interval",
+        "statement": "Construct lower and upper bounds from the same reported interval and the same documented time-unit conversion.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_duration",
+        "statement": "An exact duration in months produces equal lower and upper bounds.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_top",
+        "statement": "An open-ended top bracket keeps its stated lower limit and a missing upper limit; do not invent a cap.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_order",
+        "statement": "Check that the lower bound is no greater than the upper bound when both are known.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "duration",
+    "dependencies": [
+      "lstatus"
+    ],
+    "cautions": [
+      "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."
+    ]
+  },
+  "empstat": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD empstat only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned source status-in-employment variable with the same five-category meanings.",
+      "recode_or_standardize": "Map source employment arrangements to paid employee, non-paid employee, employer, self-employed or genuine other category.",
+      "multi_question_construction": "Use same-job supporting evidence for a documented hired-employee, incorporation, payment or family-worker correction."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate empstat only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "job_trigger",
+        "statement": "Resolve the primary job using the survey main-job definition; do not substitute secondary or occasional-job status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "category_meaning",
+        "statement": "Map the questionnaire/codebook meaning of every observed category, not numeric similarity. Document conflicts and every excluded or missing category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_scope",
+        "statement": "Corrections require evidence for the same job and seven-day period. Employer status needs hired employees, not establishment size, partners, household members or people supervised.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_evidence",
+        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_not_missing",
+        "statement": "Code 5 is only a genuine populated unclassifiable work arrangement, never unknown, refused, not-applicable or missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named empstat or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "employment",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": []
+  },
+  "empstat_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD empstat_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned source status-in-employment variable with the same five-category meanings.",
+      "recode_or_standardize": "Map source employment arrangements to paid employee, non-paid employee, employer, self-employed or genuine other category.",
+      "multi_question_construction": "Use same-job supporting evidence for a documented hired-employee, incorporation, payment or family-worker correction."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate empstat_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "job_trigger",
+        "statement": "Require an explicit secondary-job trigger and a status question tied to that job; lstatus = 1 alone is insufficient.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "category_meaning",
+        "statement": "Map the questionnaire/codebook meaning of every observed category, not numeric similarity. Document conflicts and every excluded or missing category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_scope",
+        "statement": "Corrections require evidence for the same job and seven-day period. Employer status needs hired employees, not establishment size, partners, household members or people supervised.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_evidence",
+        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_not_missing",
+        "statement": "Code 5 is only a genuine populated unclassifiable work arrangement, never unknown, refused, not-applicable or missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named empstat_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "employment",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": []
+  },
+  "ocusec": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD ocusec only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned ownership/sector source already using the four GLD meanings.",
+      "recode_or_standardize": "Map documented enterprise ownership or institutional-sector categories; do not infer ownership from occupation or industry.",
+      "multi_question_construction": "Combine same-job ownership/control evidence and employee-only questionnaire routing, including the documented non-wage-worker private-sector rule."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate ocusec only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "sector_codes",
+        "statement": "Map government/administration/armed forces to 1; private and NGO to 2; government-controlled enterprises above 50 percent to 3; use 4 only for an inseparable public/state-owned category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "public_company",
+        "statement": "A public limited or publicly traded company remains private unless government control is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "special_owners",
+        "statement": "Explicitly justify any mapping of international organizations, embassies, cooperatives or household employers; leave unsupported meanings missing and flag them.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "non_wage_routing",
+        "statement": "When an actual ownership question excludes non-wage workers through employee-only routing, classify those excluded workers as private; do not infer sector from ISIC or ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "sector_source",
+        "statement": "Document each observed ownership category, its source meaning and the primary-job universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named ocusec or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "sector",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "The non-wage-worker exception applies to documented employee-only ownership routing, not a blanket assumption that missing sector means private."
+    ]
+  },
+  "ocusec_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD ocusec_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned ownership/sector source already using the four GLD meanings.",
+      "recode_or_standardize": "Map documented enterprise ownership or institutional-sector categories; do not infer ownership from occupation or industry.",
+      "multi_question_construction": "Combine same-job ownership/control evidence and employee-only questionnaire routing, including the documented non-wage-worker private-sector rule."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate ocusec_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "sector_codes",
+        "statement": "Map government/administration/armed forces to 1; private and NGO to 2; government-controlled enterprises above 50 percent to 3; use 4 only for an inseparable public/state-owned category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "public_company",
+        "statement": "A public limited or publicly traded company remains private unless government control is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "special_owners",
+        "statement": "Explicitly justify any mapping of international organizations, embassies, cooperatives or household employers; leave unsupported meanings missing and flag them.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "non_wage_routing",
+        "statement": "When an actual ownership question excludes non-wage workers through employee-only routing, classify those excluded workers as private; do not infer sector from ISIC or ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "sector_source",
+        "statement": "Require a secondary-job ownership item and secondary-job-holder route; a second-job flag without sector detail is insufficient and cannot justify copying primary-job sector.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named ocusec_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "sector",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "The non-wage-worker exception applies to documented employee-only ownership routing, not a blanket assumption that missing sector means private."
+    ]
+  },
+  "contract": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD contract only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a directly aligned binary primary-job contract question.",
+      "recode_or_standardize": "Map documented contract answer categories to with/without contract.",
+      "multi_question_construction": "Combine only questionnaire conditions that jointly establish contract status for the same primary job."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate contract only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "contract_meaning",
+        "statement": "Use source information explicitly supporting with-contract or without-contract status; do not infer from unrelated worker characteristics.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named contract or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "benefit",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "The VAR is generic and does not authorize treating all wage workers as having a contract or filling unexplained missing cases with zero."
+    ]
+  },
+  "firmsize_l": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD firmsize_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Use an exact documented worker count for both bounds, or copy a verified recorded endpoint.",
+      "recode_or_standardize": "Map reported firm-size brackets to the lower numeric endpoint while preserving the questionnaire workplace unit.",
+      "multi_question_construction": "Follow explicit exact-count versus bracket questionnaire paths for the same workplace; use no unrelated worker count."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate firmsize_l only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "workplace_unit",
+        "statement": "Preserve whether the question counts an establishment, firm, enterprise, workplace or local unit. Do not substitute supervised workers, household workers or owners.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "paired_bounds",
+        "statement": "Use the same primary-job source for both bounds; an exact count gives equal bounds and a closed interval gives its stated endpoints.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_intervals",
+        "statement": "Use only a documented or explicitly implied lower limit for bottom intervals; do not assume zero or one. Open top intervals have a missing upper bound unless a real cap is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "endpoint_not_code",
+        "statement": "Store numeric worker-count endpoints, not the bracket category code; exclude unknown/refused/not-applicable.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_consistency",
+        "statement": "When both values exist, upper must be at least lower; review interval overlap and missing endpoints.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "firm_size",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Historical fixed-value classifications do not authorize inventing firm sizes. A response-specific endpoint is a recode."
+    ]
+  },
+  "firmsize_u": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD firmsize_u only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Use an exact documented worker count for both bounds, or copy a verified recorded endpoint.",
+      "recode_or_standardize": "Map reported firm-size brackets to the upper numeric endpoint while preserving the questionnaire workplace unit.",
+      "multi_question_construction": "Follow explicit exact-count versus bracket questionnaire paths for the same workplace; use no unrelated worker count."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate firmsize_u only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "workplace_unit",
+        "statement": "Preserve whether the question counts an establishment, firm, enterprise, workplace or local unit. Do not substitute supervised workers, household workers or owners.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "paired_bounds",
+        "statement": "Use the same primary-job source for both bounds; an exact count gives equal bounds and a closed interval gives its stated endpoints.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "open_intervals",
+        "statement": "Use only a documented or explicitly implied lower limit for bottom intervals; do not assume zero or one. Open top intervals have a missing upper bound unless a real cap is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "endpoint_not_code",
+        "statement": "Store numeric worker-count endpoints, not the bracket category code; exclude unknown/refused/not-applicable.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bound_consistency",
+        "statement": "When both values exist, upper must be at least lower; review interval overlap and missing endpoints.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "firm_size",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Historical fixed-value classifications do not authorize inventing firm sizes. A response-specific endpoint is a recode."
+    ]
+  },
+  "whours": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD whours only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy actual hours for the identified job and last week, preserving valid fractional values.",
+      "recode_or_standardize": "Apply documented numeric/unit cleanup without replacing actual hours with another concept.",
+      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate whours only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "hours_concept",
+        "statement": "Prefer actual hours worked last week; use usual hours only when the questionnaire provides it as the available measure for this target, and disclose the choice.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_scope",
+        "statement": "Only sum non-overlapping components for the same job/week; do not add actual and usual hours or mix jobs.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "zero_fractional",
+        "statement": "Retain valid fractional hours and assess zero using temporary-absence and skip information rather than automatically replacing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "hours_checks",
+        "statement": "Investigate negative or over-168-hour observations; 168 is a review threshold, not an automatic cap.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named whours or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "hours",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": []
+  },
+  "whours_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD whours_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy actual hours for the identified job and last week, preserving valid fractional values.",
+      "recode_or_standardize": "Apply documented numeric/unit cleanup without replacing actual hours with another concept.",
+      "calculation_or_derivation": "Sum non-overlapping daily/activity components for the same job and week, or use a documented conversion to one week."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate whours_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "hours_concept",
+        "statement": "Prefer actual hours worked last week; use usual hours only when the questionnaire provides it as the available measure for this target, and disclose the choice.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_scope",
+        "statement": "Only sum non-overlapping components for the same job/week; do not add actual and usual hours or mix jobs.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "zero_fractional",
+        "statement": "Retain valid fractional hours and assess zero using temporary-absence and skip information rather than automatically replacing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "hours_checks",
+        "statement": "Investigate negative or over-168-hour observations; 168 is a review threshold, not an automatic cap.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named whours_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "hours",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": []
+  },
+  "industry_orig": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industry_orig only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve the most detailed original industry source as a string without converting to harmonized categories.",
+      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industry_orig only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "original_code",
+        "statement": "Preserve the original source classification and labels; do not replace original codes with GLD or international codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "detailed_first",
+        "statement": "Inspect the most detailed industry variable before broad/derived variables; broad codes are checks, not automatically preferred sources.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "leading_zeros",
+        "statement": "Restore leading zeros only to a width documented by questionnaire or codebook; store original codes as strings.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "classification_scope",
+        "statement": "Document classification, coding scheme and source conflicts before choosing a harmonized mapping.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_hierarchy",
+        "statement": "Assess whether a defensible international mapping at the required minimum detail is possible; otherwise assess the documented broad GLD fallback without forcing extra detail.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry_original",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Original code preservation and documented format repair are not permission to construct classification meaning from unrelated attributes."
+    ]
+  },
+  "industry_orig_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industry_orig_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve the most detailed original industry source as a string without converting to harmonized categories.",
+      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industry_orig_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "original_code",
+        "statement": "Preserve the original source classification and labels; do not replace original codes with GLD or international codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "detailed_first",
+        "statement": "Inspect the most detailed secondary-job industry variable before broad/derived variables; broad codes are checks, not automatically preferred sources.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "leading_zeros",
+        "statement": "Restore leading zeros only to a width documented by questionnaire or codebook; store original codes as strings.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "classification_scope",
+        "statement": "Verify secondary-job system and format separately; do not inherit the main-job classification.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_hierarchy",
+        "statement": "Assess whether a defensible international mapping at the required minimum detail is possible; otherwise assess the documented broad GLD fallback without forcing extra detail.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry_original",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Original code preservation and documented format repair are not permission to construct classification meaning from unrelated attributes."
+    ]
+  },
+  "occup_orig": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_orig only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve the most detailed original occupation source as a string without converting to harmonized categories.",
+      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_orig only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "original_code",
+        "statement": "Preserve the original source classification and labels; do not replace original codes with GLD or international codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "detailed_first",
+        "statement": "Inspect the most detailed occupation variable before broad/derived variables; broad codes are checks, not automatically preferred sources.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "leading_zeros",
+        "statement": "Restore leading zeros only to a width documented by questionnaire or codebook; store original codes as strings.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "classification_scope",
+        "statement": "Document classification, coding scheme and source conflicts before choosing a harmonized mapping.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_hierarchy",
+        "statement": "Assess whether a defensible international mapping at the required minimum detail is possible; otherwise assess the documented broad GLD fallback without forcing extra detail.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "occupation_original",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Original code preservation and documented format repair are not permission to construct classification meaning from unrelated attributes."
+    ]
+  },
+  "occup_orig_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_orig_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve the most detailed original occupation source as a string without converting to harmonized categories.",
+      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_orig_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "original_code",
+        "statement": "Preserve the original source classification and labels; do not replace original codes with GLD or international codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "detailed_first",
+        "statement": "Inspect the most detailed secondary-job occupation variable before broad/derived variables; broad codes are checks, not automatically preferred sources.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "leading_zeros",
+        "statement": "Restore leading zeros only to a width documented by questionnaire or codebook; store original codes as strings.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "classification_scope",
+        "statement": "Verify secondary-job system and format separately; do not inherit the main-job classification.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_hierarchy",
+        "statement": "Assess whether a defensible international mapping at the required minimum detail is possible; otherwise assess the documented broad GLD fallback without forcing extra detail.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "occupation_original",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Original code preservation and documented format repair are not permission to construct classification meaning from unrelated attributes."
+    ]
+  },
+  "industrycat_isic": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industrycat_isic only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve an already valid, correctly formatted ISIC source at a known revision and supported detail.",
+      "recode_or_standardize": "Apply documented ISIC formatting, validation and consistent detail/fallback normalization.",
+      "classification_crosswalk": "Use a documented applicable crosswalk to map the source system or revision to the declared ISIC, with ambiguity and coverage reported."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industrycat_isic only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "declared_revision",
+        "statement": "Record isic_version and validate the full observed nonmissing code set against that revision; do not infer the system solely from code length.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Record storage type, declared width, observed lengths, distinct codes, labels and case counts for the full source, not just frequent codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "candidate_formats",
+        "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "evidence_order",
+        "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk",
+        "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "consistent_detail",
+        "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unmatched_report",
+        "statement": "Report each unmatched code with its case count/share and the combined unmatched share. The current VAR escalation threshold is greater than 1 percent individually or combined.",
+        "source_heading": "Escalation triggers"
+      },
+      {
+        "id": "same_broad_source",
+        "statement": "Derive the corresponding broad GLD variable from the same chosen formatted ISIC source. Replace it with another broad source only for documented unavailability, invalidity or contradiction.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "secondary_independent",
+        "statement": "Use primary-job evidence for the seven-day source; no annual or secondary-job substitution.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "minimum_detail",
+        "statement": "Require a defensible mapping to at least a two-digit ISIC code or an ISIC section letter; insufficient detail stays missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "isic_representation",
+        "statement": "Store valid section letters as letters and numeric classifications as four-character strings, preserving leading zeros; supported two-digit fallback uses first two digits plus 00.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isic_version",
+      "industry_orig"
+    ],
+    "cautions": [
+      "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
+      "Secondary sources require their own evidence even if the primary format appears similar."
+    ]
+  },
+  "industrycat_isic_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industrycat_isic_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve an already valid, correctly formatted ISIC source at a known revision and supported detail.",
+      "recode_or_standardize": "Apply documented ISIC formatting, validation and consistent detail/fallback normalization.",
+      "classification_crosswalk": "Use a documented applicable crosswalk to map the source system or revision to the declared ISIC, with ambiguity and coverage reported."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industrycat_isic_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "declared_revision",
+        "statement": "Record isic_version and validate the full observed nonmissing code set against that revision; do not infer the system solely from code length.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Record storage type, declared width, observed lengths, distinct codes, labels and case counts for the full source, not just frequent codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "candidate_formats",
+        "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "evidence_order",
+        "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk",
+        "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "consistent_detail",
+        "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unmatched_report",
+        "statement": "Report each unmatched code with its case count/share and the combined unmatched share. The current VAR escalation threshold is greater than 1 percent individually or combined.",
+        "source_heading": "Escalation triggers"
+      },
+      {
+        "id": "same_broad_source",
+        "statement": "Derive the corresponding broad GLD variable from the same chosen formatted ISIC source. Replace it with another broad source only for documented unavailability, invalidity or contradiction.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "secondary_independent",
+        "statement": "Verify the secondary-job classification and formatting independently from the primary job.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "minimum_detail",
+        "statement": "Require a defensible mapping to at least a two-digit ISIC code or an ISIC section letter; insufficient detail stays missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "isic_representation",
+        "statement": "Store valid section letters as letters and numeric classifications as four-character strings, preserving leading zeros; supported two-digit fallback uses first two digits plus 00.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isic_version",
+      "industry_orig_2"
+    ],
+    "cautions": [
+      "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
+      "Secondary sources require their own evidence even if the primary format appears similar."
+    ]
+  },
+  "occup_isco": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_isco only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve an already valid, correctly formatted ISCO source at a known revision and supported detail.",
+      "recode_or_standardize": "Apply documented ISCO formatting, validation and consistent detail/fallback normalization.",
+      "classification_crosswalk": "Use a documented applicable crosswalk to map the source system or revision to the declared ISCO, with ambiguity and coverage reported."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_isco only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "declared_revision",
+        "statement": "Record isco_version and validate the full observed nonmissing code set against that revision; do not infer the system solely from code length.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Record storage type, declared width, observed lengths, distinct codes, labels and case counts for the full source, not just frequent codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "candidate_formats",
+        "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "evidence_order",
+        "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk",
+        "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "consistent_detail",
+        "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unmatched_report",
+        "statement": "Report each unmatched code with its case count/share and the combined unmatched share. The current VAR escalation threshold is greater than 1 percent individually or combined.",
+        "source_heading": "Escalation triggers"
+      },
+      {
+        "id": "same_broad_source",
+        "statement": "Derive the corresponding broad GLD variable from the same chosen formatted ISCO source. Replace it with another broad source only for documented unavailability, invalidity or contradiction.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "secondary_independent",
+        "statement": "Use primary-job evidence for the seven-day source; no annual or secondary-job substitution.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "minimum_detail",
+        "statement": "Require at least two-digit ISCO. A one-digit-only source can populate occup but not occup_isco; unspecified/nonclassifiable codes must not be stored as ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "isco_representation",
+        "statement": "For ISCO-88/08 use four numeric characters. True two-digit 51 becomes 5100 and true three-digit 511 becomes 5110. Leading-zero padding is only for demonstrated numeric loss, not for inventing a deeper level.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "occupation_concept",
+        "statement": "Use the person's tasks, duties, job title and kind of work, not the employer's economic activity.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_agreement",
+        "statement": "Leading digits 1-9 imply broad codes 1-9; leading zero implies armed forces code 10. Valid ISCO must not imply occup = 99.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "occupation",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig"
+    ],
+    "cautions": [
+      "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
+      "Secondary sources require their own evidence even if the primary format appears similar."
+    ]
+  },
+  "occup_isco_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_isco_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve an already valid, correctly formatted ISCO source at a known revision and supported detail.",
+      "recode_or_standardize": "Apply documented ISCO formatting, validation and consistent detail/fallback normalization.",
+      "classification_crosswalk": "Use a documented applicable crosswalk to map the source system or revision to the declared ISCO, with ambiguity and coverage reported."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_isco_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "declared_revision",
+        "statement": "Record isco_version and validate the full observed nonmissing code set against that revision; do not infer the system solely from code length.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Record storage type, declared width, observed lengths, distinct codes, labels and case counts for the full source, not just frequent codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "candidate_formats",
+        "statement": "Test each documented plausible representation: raw values, restoration of lost leading zeros, right-padding of true short groups, supported truncation and two-digit fallback. Report match counts/shares and unmatched codes for each candidate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "evidence_order",
+        "statement": "Explicit documentation takes precedence over code-match rates, broad-code agreement, label meaning and cross-job consistency; a high match rate cannot override contradictions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk",
+        "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "consistent_detail",
+        "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unmatched_report",
+        "statement": "Report each unmatched code with its case count/share and the combined unmatched share. The current VAR escalation threshold is greater than 1 percent individually or combined.",
+        "source_heading": "Escalation triggers"
+      },
+      {
+        "id": "same_broad_source",
+        "statement": "Derive the corresponding broad GLD variable from the same chosen formatted ISCO source. Replace it with another broad source only for documented unavailability, invalidity or contradiction.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "secondary_independent",
+        "statement": "Verify the secondary-job classification and formatting independently from the primary job.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "minimum_detail",
+        "statement": "Require at least two-digit ISCO. A one-digit-only source can populate occup but not occup_isco; unspecified/nonclassifiable codes must not be stored as ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "isco_representation",
+        "statement": "For ISCO-88/08 use four numeric characters. True two-digit 51 becomes 5100 and true three-digit 511 becomes 5110. Leading-zero padding is only for demonstrated numeric loss, not for inventing a deeper level.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "occupation_concept",
+        "statement": "Use the person's tasks, duties, job title and kind of work, not the employer's economic activity.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_agreement",
+        "statement": "Leading digits 1-9 imply broad codes 1-9; leading zero implies armed forces code 10. Valid ISCO must not imply occup = 99.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "family": "occupation",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig_2"
+    ],
+    "cautions": [
+      "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
+      "Secondary sources require their own evidence even if the primary format appears similar."
+    ]
+  },
+  "industrycat10": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industrycat10 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
+      "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industrycat10 only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "detail_first",
+        "statement": "If industrycat_isic is available, derive industrycat10 from it. If the original source supports the required international detail, construct industrycat_isic first rather than bypassing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_fallback",
+        "statement": "Only use a direct mapping from industry_orig when international detail is unavailable; support the broad category mapping from documented source meaning.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "same_source",
+        "statement": "Use the same chosen source as industrycat_isic when populated; another broad source is only a check unless replacing unusable or contradicted detail is justified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk_source",
+        "statement": "Use the documented crosswalk for the declared classification version, with source references, mapping coverage and ambiguous cases recorded.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named industrycat10 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "ten_category_support",
+        "statement": "A direct original-to-GLD fallback must defensibly identify all ten industry categories; otherwise leave the unsupported classification missing and flag it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "industry_crosswalk",
+        "statement": "Apply the ISIC-version-specific section/division mapping in the VAR table; do not assume a one-digit source equals a GLD industry code.",
+        "source_heading": "ISIC-to-industrycat10 crosswalk"
+      },
+      {
+        "id": "other_category",
+        "statement": "Code 10 is only a genuine other-services or explicitly unspecified source category, not missing, invalid or an unmappable classification.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry_broad",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isic_version",
+      "industry_orig",
+      "industrycat_isic"
+    ],
+    "cautions": [
+      "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ]
+  },
+  "industrycat10_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD industrycat10_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
+      "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate industrycat10_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "detail_first",
+        "statement": "If industrycat_isic_2 is available, derive industrycat10_2 from it. If the original source supports the required international detail, construct industrycat_isic_2 first rather than bypassing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_fallback",
+        "statement": "Only use a direct mapping from industry_orig_2 when international detail is unavailable; support the broad category mapping from documented source meaning.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "same_source",
+        "statement": "Use the same chosen source as industrycat_isic_2 when populated; another broad source is only a check unless replacing unusable or contradicted detail is justified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk_source",
+        "statement": "Use the documented crosswalk for the declared classification version, with source references, mapping coverage and ambiguous cases recorded.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named industrycat10_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "ten_category_support",
+        "statement": "A direct original-to-GLD fallback must defensibly identify all ten industry categories; otherwise leave the unsupported classification missing and flag it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "industry_crosswalk",
+        "statement": "Apply the ISIC-version-specific section/division mapping in the VAR table; do not assume a one-digit source equals a GLD industry code.",
+        "source_heading": "ISIC-to-industrycat10 crosswalk"
+      },
+      {
+        "id": "other_category",
+        "statement": "Code 10 is only a genuine other-services or explicitly unspecified source category, not missing, invalid or an unmappable classification.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "industry_broad",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isic_version",
+      "industry_orig_2",
+      "industrycat_isic_2"
+    ],
+    "cautions": [
+      "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ]
+  },
+  "occup": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
+      "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "detail_first",
+        "statement": "If occup_isco is available, derive occup from it. If the original source supports the required international detail, construct occup_isco first rather than bypassing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_fallback",
+        "statement": "Only use a direct mapping from occup_orig when international detail is unavailable; support the broad category mapping from documented source meaning.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "same_source",
+        "statement": "Use the same chosen source as occup_isco when populated; another broad source is only a check unless replacing unusable or contradicted detail is justified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk_source",
+        "statement": "Use the documented crosswalk for the declared classification version, with source references, mapping coverage and ambiguous cases recorded.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named occup or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "occupation_major_group",
+        "statement": "From valid ISCO, leading digits 1-9 map to 1-9 and 0 maps to armed-forces code 10. With only a one-digit major group, populate this broad variable and leave detailed ISCO missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_category",
+        "statement": "Code 99 is only a genuine populated other/unspecified occupation category, never unknown, refused, unmappable or missing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "occupation_broad",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig",
+      "occup_isco"
+    ],
+    "cautions": [
+      "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ]
+  },
+  "occup_2": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "classification_crosswalk"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
+      "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "detail_first",
+        "statement": "If occup_isco_2 is available, derive occup_2 from it. If the original source supports the required international detail, construct occup_isco_2 first rather than bypassing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_fallback",
+        "statement": "Only use a direct mapping from occup_orig_2 when international detail is unavailable; support the broad category mapping from documented source meaning.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "same_source",
+        "statement": "Use the same chosen source as occup_isco_2 when populated; another broad source is only a check unless replacing unusable or contradicted detail is justified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk_source",
+        "statement": "Use the documented crosswalk for the declared classification version, with source references, mapping coverage and ambiguous cases recorded.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named occup_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "occupation_major_group",
+        "statement": "From valid ISCO, leading digits 1-9 map to 1-9 and 0 maps to armed-forces code 10. With only a one-digit major group, populate this broad variable and leave detailed ISCO missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_category",
+        "statement": "Code 99 is only a genuine populated other/unspecified occupation category, never unknown, refused, unmappable or missing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "family": "occupation_broad",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig_2",
+      "occup_isco_2"
+    ],
+    "cautions": [
+      "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ]
+  },
+  "wage_no_compen": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "imputation",
+      "multi_question_construction"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD wage_no_compen only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Use the valid exact primary-job wage amount when retained and already in the documented currency, scale and time unit.",
+      "recode_or_standardize": "Apply documented source-code cleanup or monetary-scale standardization while preserving valid exact amounts.",
+      "calculation_or_derivation": "Convert documented currency/scale/time units and combine non-overlapping compatible wage components after alignment.",
+      "imputation": "Use closed-bracket midpoint/open-top lower-bound rules, or exact-reporter donor imputation for bracket-only cases when exact and fallback responses coexist.",
+      "multi_question_construction": "Follow the exact-amount and bracket fallback questionnaire routes and select only components meeting this wage concept."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate wage_no_compen only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "amount_definition",
+        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount; exclude bonuses or other components outside the target definition.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_precedence",
+        "statement": "Retain valid exact amounts after approved scale conversions. Do not replace exact reporters with midpoint or donor estimates.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "bracket_only",
+        "statement": "When brackets are the only source, use the midpoint of each closed interval, the documented lower bound of an open top interval, and a zero bottom bound only when the category explicitly means a nonnegative amount below the upper bound.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "mixed_exact_brackets",
+        "statement": "When exact amounts and fallback brackets coexist, impute bracket-only cases from valid exact reporters in the same bracket and approved donor cells; report the method and donor support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "donor_support",
+        "statement": "Specify the minimum donor count, approved matching/collapse dimensions and fallback to the bracket rule when sparse; never use previously imputed values as donors.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "components_compatible",
+        "statement": "Align all included cash/in-kind components to one currency, scale and time unit before combining; exclude business profit or self-employment income unless the documented concept permits it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unit_link",
+        "statement": "Link unitwage to the final wage amount and its period, not to general pay frequency or a later annualization.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "universe_or",
+        "statement": "Blank the amount if lstatus is not 1 OR any other approved eligibility condition fails; do not use AND between separate exclusion conditions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "donor_checks",
+        "statement": "Request donor counts, sparse-cell fallbacks, out-of-bracket results, unchanged exact-report verification and wage-distribution/missingness checks.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named wage_no_compen or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "wage",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "Donor-cell dimensions and a donor statistic must be justified for the target survey; no occupation/industry/sex/urban combination is automatically approved.",
+      "A historical Fixed value or metadata label does not authorize inventing a wage."
+    ]
+  },
+  "unitwage": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "fixed_value_or_metadata",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing GLD unitwage only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a verified source time-unit code attached to the reported amount when it already matches canonical units.",
+      "recode_or_standardize": "Map the amount-specific period to canonical daily/weekly/fortnightly/twice-monthly/monthly/quarterly/semiannual/annual/hourly/other codes.",
+      "fixed_value_or_metadata": "Assign the fixed period explicitly stated in the wage-amount question, only for eligible records with a valid wage amount.",
+      "calculation_or_derivation": "Derive the final unit from a documented conversion of the amount or aligned components, never from unrelated pay frequency."
+    },
+    "requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate unitwage only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "amount_period",
+        "statement": "Describe the time period covered by wage_no_compen, not general payment frequency or payment regularity.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "amount_missing",
+        "statement": "Keep unitwage missing when wage_no_compen is missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "conversion_period",
+        "statement": "Monetary scale conversion does not change the amount's time unit. Later annualization of another variable does not change unitwage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "period_distinctions",
+        "statement": "Keep every-two-weeks distinct from twice-monthly, and support any fixed period from the amount question.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "compatible_components",
+        "statement": "Do not assign one final unit to incompatible wage components until their periods are documented and aligned.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named unitwage or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "family": "wage_unit",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "wage_no_compen"
+    ],
+    "cautions": []
+  }
+}

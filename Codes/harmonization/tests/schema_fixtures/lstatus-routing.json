@@ -1,0 +1,213 @@
+{
+  "schema_version": "1.0",
+  "variable": "lstatus",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "partial",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "work",
+      "dataset_id": "synthetic",
+      "source_variable": "q1",
+      "execution_variable": "q1",
+      "kind": "raw_answer",
+      "missing_codes": []
+    },
+    {
+      "id": "sale",
+      "dataset_id": "synthetic",
+      "source_variable": "q2",
+      "execution_variable": "q2",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "document_id": "synthetic-form",
+      "printed_id": "Q1",
+      "page": 1,
+      "text_en": "Did you work on your farm for at least one hour?",
+      "wording": "original_english",
+      "response_type": "single_choice",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "applies_if": {
+        "always": true
+      },
+      "reference_period": "Last seven days",
+      "evidence_refs": [
+        "e1"
+      ]
+    },
+    {
+      "id": "Q2",
+      "document_id": "synthetic-form",
+      "printed_id": "Q2",
+      "page": 1,
+      "text_en": "Was production mainly for sale?",
+      "wording": "original_english",
+      "response_type": "single_choice",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "applies_if": {
+        "always": true
+      },
+      "reference_period": "Last seven days",
+      "evidence_refs": [
+        "e1"
+      ]
+    }
+  ],
+  "bindings": [
+    {
+      "question_id": "Q1",
+      "status": "matched",
+      "source_ids": [
+        "work"
+      ],
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "work",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "work",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding."
+    },
+    {
+      "question_id": "Q2",
+      "status": "matched",
+      "source_ids": [
+        "sale"
+      ],
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "sale",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "sale",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding."
+    }
+  ],
+  "construction": {
+    "strategy": "multi_question_construction",
+    "routes": [
+      {
+        "when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        },
+        "assign": {
+          "variable": "lstatus",
+          "value": 1
+        },
+        "evidence_refs": [
+          "e1"
+        ],
+        "explanation": "One synthetic employment path requiring work and market orientation."
+      }
+    ],
+    "assignment_policy": "first_conclusive_route",
+    "otherwise": "unresolved_missing",
+    "unknown_conditions": "preserve_unknown",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Only the farm employment path is illustrated."
+  },
+  "domain": {
+    "icls_dependency": "icls_v",
+    "employment_before_unemployment": true,
+    "own_use_production": {
+      "treatment": "Own-use work alone does not establish this employment path.",
+      "evidence_refs": [
+        "e1"
+      ]
+    },
+    "outside_lf_policy": "provided_or_all_applicable_tests_conclusively_negative",
+    "missing_response_policy": "unknown_unless_documented_skip",
+    "reference_period_evidence_refs": [
+      "e1"
+    ]
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": [
+    {
+      "affected_refs": [],
+      "issue": "Other employment and unemployment paths omitted from this example.",
+      "needed_evidence": "Remaining questionnaire and inputs."
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:subnatid1:1",
+  "title": "GLD subnatid1 proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "subnatid1"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "subnatid1"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/GEO/VAR-subnatid1.md",
+      "sha256": "f247c68d0735dce3b3a72cc1ebac277dd88bd26799afd25c8cde9a595d88431a",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/GEO/VAR-subnatid1.md"
+    },
+    "canonical_label": "Subnational ID - first level",
+    "module": "MOD-GEO",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [],
+    "source_binding_policy": null,
+    "family": "geography",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified highest-available current-residence subnational identifier.",
+      "direct_copy": "Copy a documented source geography name or string code.",
+      "recode_or_standardize": "Standardize documented source codes and labels, preserving width, names and hierarchy.",
+      "calculation_or_derivation": "Construct the documented code-label string or apply a deterministic source-geography mapping."
+    },
+    "semantic_requirements": [
+      {
+        "id": "source_level",
+        "statement": "Use the highest available subnational current-residence geography below national level; a documented statistical hierarchy may differ from administrative units.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "format",
+        "statement": "Prefer documented code plus name, but code-only or name-only is valid; preserve documented code width and leading zeros.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "representativeness",
+        "statement": "Geographic identifiability does not require statistical representativeness; keep subnatidsurvey separate.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "geography_limits",
+        "statement": "Do not infer geography from sampling identifiers without deterministic documentation or derive it through gaul_adm1_code.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "boundaries",
+        "statement": "Use classification at survey date and flag boundary changes; do not populate subnatid1_prev merely because a change was detected.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`subnatid1` records the highest available subnational geographic classification for the household's current residence.",
+      "Construction notes": "Record the highest available source subnational geography below the national level. This is often the first administrative level, such as a state, province, region, or governorate, but it may instead be a higher-level statistical geography that does not formally exist in the administrative hierarchy. For example, a survey may provide NUTS-1 and NUTS-2 regions even when the country's administrative units follow a different structure. Preserve and document the source hierarchy rather than forcing it into an administrative definition.\n\nGeographic identifiability is independent of statistical representativeness. Populate `subnatid1` whenever the source identifies the geography, even if survey estimates are not representative at that level. Use `subnatidsurvey` separately to describe the lowest geography at which the survey is representative.\n\nRecord the household's current residence at interview, not birthplace, previous residence, workplace, or migration origin. Prefer the source code and label together, for example `\"01 - Province A\"`, and preserve meaningful leading zeros. If only a name is available, retain the documented name; if only a code is available, retain the code as a string without inventing a label.\n\nWhen a code list defines a fixed width, pad codes to that width before joining them to names. Do not impose two digits when the official code list uses another width. Review the full source category set so each source code maps to one name and no valid area is omitted.\n\nUse the geographic classification applicable at the survey date. If comparison with a prior survey reveals that boundaries or classifications changed, do not populate `subnatid1_prev`; report the change for review and document the evidence.\n\nKeep `subnatid1` and `gaul_adm1_code` separate. Do not replace, derive, or validate one through the other as part of constructing `subnatid1`.\n\nPopulate `subnatid2` only when `subnatid1` is populated, and continue the hierarchy for lower levels. Lower-level identifiers must be unambiguous within the file; include parent codes when local codes repeat across higher-level areas.\n\nDo not infer geography from PSU, strata, or other sampling identifiers unless survey documentation supplies a deterministic mapping. When geography is suppressed or unavailable for confidentiality, leave it missing and document the limitation. Apply consistent code-label formatting and spelling throughout the survey and, where classifications are comparable, across survey years.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Code-and-name, code-only, and name-only values are valid when they reflect the source evidence consistently.\n- Codes must use the documented code-list width, and each code must map to one area name when names are used.\n- `subnatid2` may be populated only when `subnatid1` is populated.\n- When `hhid` is available, `subnatid1` ought to be invariant within each household-wave; variation triggers a review warning rather than an automatic error.\n- In panel data, `subnatid1` may change across waves because the household moved or the geographic classification changed.\n- `subnatid1` and `subnatidsurvey` must not be treated as equivalent unless the survey's identifiable and representative levels actually coincide.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source subnational hierarchy cannot be identified or mixes administrative and statistical levels without sufficient documentation.\n- Boundaries or classifications appear to have changed relative to a prior survey; report the evidence but do not populate `subnatid1_prev`.\n- `subnatid1` varies within a household-wave and the difference cannot be explained by data structure or documented survey design.\n- Lower-level codes repeat across higher-level areas and cannot be made unambiguous from available source information.\n- Source labels, value labels, and external code lists assign different names to the same code.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Treating identifiability at a geographic level as evidence that estimates are representative at that level.\n- Forcing a statistical geography into a nonexistent administrative hierarchy.\n- Recording birthplace, previous residence, workplace, or migration origin instead of current residence.\n- Inferring geography from undocumented sampling codes.\n- Forcing every value into a two-digit code or inventing a name when the source provides only one form.\n- Populating `subnatid1_prev` when a boundary change is detected instead of reporting it for review.\n- Replacing the source-specific `subnatid1` with `gaul_adm1_code` or treating the two as interchangeable.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Household-wave invariance is a review diagnostic when hhid exists, not a mandatory identifier prerequisite."
+    ],
+    "historical_observations": {
+      "gld_variable": "subnatid1",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "10.0",
+      "recode_or_standardize_pct": "50.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "34.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "4.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

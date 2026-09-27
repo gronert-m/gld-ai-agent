@@ -1,0 +1,170 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:icls_v:1",
+  "title": "GLD icls_v proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "icls_v"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "icls_v"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-icls_v.md",
+      "sha256": "fe5b3f5f52e90992aec71b1a2b59c53e5b3f4cd056c022b7f295bba9d844bc5b",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-icls_v.md"
+    },
+    "canonical_label": "Version of the ICLS followed",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [
+      "lstatus",
+      "lstatus_year"
+    ],
+    "source_binding_policy": null,
+    "family": "classification_version",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a provided ICLS token only when it matches the actual labor-status construction.",
+      "fixed_value_or_metadata": "Assign one evidenced ICLS resolution underlying lstatus or lstatus_year."
+    },
+    "semantic_requirements": [
+      {
+        "id": "evidence_order",
+        "statement": "Use explicit official resolution documentation, then questionnaire wording/routing, retained-question cross-tabulations, and official summary status as supporting evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "own_use",
+        "statement": "Where collected, inspect separation and treatment of own-use-only versus market production; reconcile this with temporary-absence routing and higher-priority evidence.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "status_presence",
+        "statement": "Populate invariant survey-level icls_v if either lstatus or lstatus_year is populated; leave it missing if both are entirely missing.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`icls_v` is the GLD variable for version of the icls followed.\n\nDefines the labor force definitions used according to the rules set out by the nth International Conference of Labour Statisticians.",
+      "Construction notes": "Populate `icls_v` with the ICLS resolution used to construct `lstatus` or `lstatus_year`. Use evidence in this order: explicit official documentation that names the resolution; questionnaire wording and routing; retained raw questions and their cross-tabulations; and an official summary status as supporting evidence. A variable label or a general claim of ILO alignment is not enough.\n\nApply an own-use diagnostic when the questionnaire contains production for household use. First determine whether the questionnaire and retained data separate market-oriented production from own-use or household-consumption production. Excluding own-use-only producers after this separation supports ICLS-19. Counting qualifying own-use production as work supports ICLS-13. Treat this result as evidence and reconcile it with the higher-priority sources. If the route exists but its treatment is unclear, cross-tabulate own-use and market orientation against the constructed and official summary employment measures, then document any conflict.\n\nAlso review temporary-absence wording and routing as part of the questionnaire evidence. Do not assign a resolution from one item when the full employment boundary points to another resolution.\n\nIf both `lstatus` and `lstatus_year` are entirely missing, `icls_v` must also be missing. Conversely, if either labour-status variable is populated, `icls_v` must be populated and invariant within the survey.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- `icls_v` must be populated when either `lstatus` or `lstatus_year` is populated.\n- `icls_v` must be missing when both labour-status variables are entirely missing.\n- The populated value must be invariant within the survey.\n- The ICLS determination must follow the stated evidence hierarchy and cite the evidence used.\n- When own-use production is collected, verify whether own-use-only producers are excluded from or counted in employment after separating market-oriented production.\n- The treatment of own-use production must be consistent with the populated ICLS resolution or have a documented explanation.\n- When either labour-status variable is used, `icls_v` must remain populated with the same documented resolution for every observation.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire and survey documentation do not support a defensible ICLS determination.\n- Official documentation and the observed treatment of own-use production support different ICLS resolutions.\n- The questionnaire separates own-use from market-oriented production, but the retained data cannot show how own-use-only producers enter employment.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating `icls_v` when both labour-status variables are missing.\n- Leaving `icls_v` missing when either labour-status variable is populated.\n- Inferring the resolution from a variable label or a general statement of ILO alignment alone.\n- Ignoring the split between own-use and market-oriented production when the questionnaire collects it.\n- Assuming that all agricultural production is always included in employment or always excluded from employment.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",
+      "Dependencies include lstatus_year even though it is outside the selected 63-variable creation scope."
+    ],
+    "historical_observations": {
+      "gld_variable": "icls_v",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "100.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

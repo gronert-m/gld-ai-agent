@@ -1,0 +1,230 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:ocusec:1",
+  "title": "GLD ocusec proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "ocusec"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "ocusec"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-ocusec.md",
+      "sha256": "fc0a45f41c22f6d89ca1d0fbc6287c591ea45baa35994043c4cba29ed6dd83bd",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-ocusec.md"
+    },
+    "canonical_label": "Sector of activity, primary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Public sector, Central Government, Army"
+      },
+      {
+        "value": 2,
+        "label": "Private, NGO"
+      },
+      {
+        "value": 3,
+        "label": "State owned"
+      },
+      {
+        "value": 4,
+        "label": "Public or State-owned, but cannot distinguish"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "source_binding_policy": null,
+    "family": "sector",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD ocusec only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned ownership/sector source already using the four GLD meanings.",
+      "recode_or_standardize": "Map documented enterprise ownership or institutional-sector categories; do not infer ownership from occupation or industry.",
+      "multi_question_construction": "Combine same-job ownership/control evidence and employee-only questionnaire routing, including the documented non-wage-worker private-sector rule."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate ocusec only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "sector_codes",
+        "statement": "Map government/administration/armed forces to 1; private and NGO to 2; government-controlled enterprises above 50 percent to 3; use 4 only for an inseparable public/state-owned category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "public_company",
+        "statement": "A public limited or publicly traded company remains private unless government control is documented.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "special_owners",
+        "statement": "Explicitly justify any mapping of international organizations, embassies, cooperatives or household employers; leave unsupported meanings missing and flag them.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "non_wage_routing",
+        "statement": "When an actual ownership question excludes non-wage workers through employee-only routing, classify those excluded workers as private; do not infer sector from ISIC or ISCO.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "sector_source",
+        "statement": "Document each observed ownership category, its source meaning and the primary-job universe.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named ocusec or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`ocusec` is the GLD variable for sector of activity, primary job\n(7-day ref period).\n\nNGOs were classified in I2D2 as public sector, switched to private.",
+      "Construction notes": "Map the source enterprise ownership or institutional-sector information as follows:\n\n- Code 1 for government bodies, central or local public administration, and the armed forces.\n- Code 2 for privately controlled enterprises and NGOs. A public company or public limited company whose shares are publicly traded remains private unless the government controls the enterprise.\n- Code 3 for state-owned enterprises, including parastatals and other enterprises where government ownership or control exceeds 50 percent.\n- Code 4 only when the source combines public administration and state-owned enterprises and does not permit them to be distinguished.\n\nReview every observed ownership category. Record the source variable, raw code and label, questionnaire or codebook meaning, respondent universe, and chosen GLD code. Do not omit categories that are excluded or left missing. When a raw label conflicts with the questionnaire or codebook, use the questionnaire or codebook meaning and document the conflict.\n\nExplicitly review international organizations, foreign embassies, cooperatives, and household employers. If the source evidence supports grouping one of these categories into code 2, document the category and the reason for the grouping. Do not collapse any of them silently into `Private, NGO`. Leave the category missing and flag it for review when the available meaning does not support one of the four GLD codes.\n\nDo not derive `ocusec` from occupation (ISCO) or industry (ISIC) codes. When the ownership or sector question is asked only of wage employees and therefore excludes own-account and other non-wage workers, classify those excluded workers as private sector (code 2).\n\nPreserve the documented universe and do not infer values from unrelated variables beyond this explicit non-wage-worker rule.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4.\n- Publicly traded or public limited companies must map to code 2 unless government control is documented.\n- Enterprises with government ownership or control above 50 percent must map to code 3.\n- Code 4 requires a combined public/state-owned source category that cannot be separated.\n- Every observed ownership category must have a documented mapping or a documented reason for remaining missing.\n- Any international organization, foreign embassy, cooperative, or household-employer category mapped to code 2 must have a documented source-based reason.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Government participation is reported but the available information does not establish whether government control exceeds 50 percent.\n- The meaning of an international organization, foreign embassy, cooperative, or household-employer category does not support a documented mapping.\n- A raw ownership label conflicts with the questionnaire or codebook meaning.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Treating a publicly traded or public limited company as public sector solely because its name contains \"public.\"\n- Classifying NGOs as public sector.\n- Silently grouping an international organization, foreign embassy, cooperative, or household employer into code 2.\n- Deriving institutional sector from ISCO occupation or ISIC industry codes.\n- Leaving non-wage workers missing when they were excluded from an employee-only sector question instead of applying the documented private-sector rule.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "The non-wage-worker exception applies to documented employee-only ownership routing, not a blanket assumption that missing sector means private."
+    ],
+    "historical_observations": {
+      "gld_variable": "ocusec",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "78.0",
+      "multi_question_construction_pct": "8.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "6.0",
+      "unavailable_pct": "8.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:wave:1",
+  "title": "GLD wave proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "wave"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "wave"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-wave.md",
+      "sha256": "d9dd305dceabec68626e7bfcc1a4aa91f4c83caf97e0e56cf4d3dab1344e2b6f",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-wave.md"
+    },
+    "canonical_label": "Wave of the survey (e.g., Q1 for quarter 1)",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [],
+    "source_binding_policy": null,
+    "family": "survey_period",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified GLD wave identifying the record's documented round.",
+      "direct_copy": "Copy an explicit round/wave string.",
+      "recode_or_standardize": "Map source round or quarter codes to documented short stable strings.",
+      "calculation_or_derivation": "Derive a round from supported period/date components only if the survey's round definition supplies the deterministic relation.",
+      "fixed_value_or_metadata": "Assign the documented round from each source file identity during append."
+    },
+    "semantic_requirements": [
+      {
+        "id": "round_identity",
+        "statement": "Represent survey rounds with short stable strings and use one format throughout the survey.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_order",
+        "statement": "Preserve documented source order; raw codes need not begin at 1 and file order does not establish wave order.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "period_coverage",
+        "statement": "Every record in a multi-wave file requires a nonblank wave consistent with any monthly or quarterly weight.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`wave` identifies the survey round represented by each record. For a quarterly survey, values can be `Q1`, `Q2`, `Q3`, and `Q4`.",
+      "Construction notes": "Use an explicit round, quarter, or wave variable when available. When each raw file represents one documented round, assign the round from the file identity during append. Use short, stable string values and apply one format across the survey.\n\nKeep the source order in the mapping. Do not assume that raw numeric codes start at 1 or that file order equals wave order. Use `panel` for panel membership and `visit_no` for repeated visits.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Every record in a multi-wave file must have a nonblank value.\n- Each raw round or source file must map to one documented wave value.\n- `wave` must agree with the time basis of `weight_m` or `weight_q` when those variables are populated.",
+      "Escalation triggers": "- Round labels or file identities cannot be ordered or reconciled across the survey.\n- The source mixes wave, panel, and visit concepts without enough documentation to separate them.",
+      "Common mistakes": "- Storing `wave` as a numeric variable.\n- Using row or append order as the wave without source evidence.\n- Copying a panel identifier or visit number into `wave`.\n- Leaving `wave` blank in a file that stacks several rounds."
+    },
+    "cautions": [
+      "Do not substitute panel membership or visit order for the round."
+    ],
+    "historical_observations": {
+      "gld_variable": "wave",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "24.0",
+      "recode_or_standardize_pct": "6.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "20.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "48.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

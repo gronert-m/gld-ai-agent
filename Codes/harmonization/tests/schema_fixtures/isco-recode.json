@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "variable": "occup_isco",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "sources": [
+    {
+      "id": "raw",
+      "dataset_id": "synthetic",
+      "source_variable": "raw_value",
+      "execution_variable": "raw_value",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "questions": [],
+  "bindings": [],
+  "construction": {
+    "strategy": "recode_or_standardize",
+    "source_id": "raw",
+    "mapping": [
+      {
+        "source_codes": [
+          "51"
+        ],
+        "target": "5100",
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "unmapped": "missing_and_flag",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Synthetic documented two-digit group."
+  },
+  "domain": {
+    "system": "ISCO",
+    "target_revision": "isco_2008",
+    "revision_evidence_refs": [
+      "e1"
+    ],
+    "crosswalk": {
+      "availability": "not_needed",
+      "reference": null,
+      "reason": "Synthetic source already uses the target classification."
+    },
+    "inspection_request": {
+      "all_distinct_codes": true,
+      "digit_levels": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "reference_revisions": [
+        "isco_2008"
+      ],
+      "count_distinct_and_record_matches": true,
+      "test_prefix_consistency": true,
+      "check_within_person_detail": true,
+      "preserve_leading_zeros": true,
+      "test_documented_candidate_formats": true
+    },
+    "representation": "numeric",
+    "accepted_detail_digits": 2,
+    "detail_policy": "uniform_documented_detail_or_uniform_two_digit_fallback"
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": []
+}

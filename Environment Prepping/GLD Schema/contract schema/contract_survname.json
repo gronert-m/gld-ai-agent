@@ -1,0 +1,168 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:survname:1",
+  "title": "GLD survname proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "survname"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "survname"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string",
+      "pattern": "^[^ _]+$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-survname.md",
+      "sha256": "d312255832b3dd9cd1a8301902dcd5e3dc57eac811d0e08e9bd2f62c65fc65c9",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-survname.md"
+    },
+    "canonical_label": "Survey acronym",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [],
+    "source_binding_policy": null,
+    "family": "metadata",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "string",
+        "pattern": "^[^ _]+$"
+      },
+      "source_heading": "Definition",
+      "reason": "The source explicitly says no spaces and no underscores, with sections separated by hyphens. The pattern excludes literal spaces/underscores without imposing an invented acronym character inventory."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified GLD survey acronym.",
+      "direct_copy": "Copy the documented survey acronym.",
+      "recode_or_standardize": "Normalize the documented acronym spelling and separators without changing the survey identity.",
+      "fixed_value_or_metadata": "Assign the documented survey acronym as metadata."
+    },
+    "semantic_requirements": [
+      {
+        "id": "acronym_format",
+        "statement": "Use the survey acronym with no spaces or underscores; separate sections using a hyphen.",
+        "source_heading": "Definition"
+      }
+    ],
+    "guidance": {
+      "Definition": "`survname` is the GLD variable for survey acronym.\n\nNo spaces, no underscores, split sections by \"-\" (e.g. \"ETC-II\")",
+      "Construction notes": "Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Distinguish survname from the unresolved survey long-name/type definition."
+    ],
+    "historical_observations": {
+      "gld_variable": "survname",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "100.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

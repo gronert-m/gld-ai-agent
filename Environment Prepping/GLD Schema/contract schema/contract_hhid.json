@@ -1,0 +1,184 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:hhid:1",
+  "title": "GLD hhid proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "hhid"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "hhid"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-hhid.md",
+      "sha256": "e277a721b4774a99adc32f925167d8e4d2e1662600beb7bfdd8b93b8ed44ac5d",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-hhid.md"
+    },
+    "canonical_label": "Household ID",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [],
+    "source_binding_policy": null,
+    "family": "identifier",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "source_heading": "Consistency checks",
+      "reason": "When hhid is available, every record must have a nonmissing, nonblank string; entirely unavailable identification is represented by the unresolved output path, not a blank constructed identifier literal."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a source GLD household identifier after checking household identity across the harmonized file.",
+      "direct_copy": "Copy a complete source household identifier, preserving string identity.",
+      "recode_or_standardize": "Normalize storage or documented padding without changing household identity.",
+      "calculation_or_derivation": "Concatenate the minimum tested raw component set using documented fixed widths and padding."
+    },
+    "semantic_requirements": [
+      {
+        "id": "minimal_components",
+        "statement": "Test candidate component sets from smallest to largest; retain the first identifying households across required modules and periods.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_format",
+        "statement": "Record each component, order, width and padding; avoid floating-point conversion, scientific notation and concatenation collisions.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "panel_identity",
+        "statement": "Preserve longitudinal household identity across waves; use hhid and wave as the household-wave key rather than appending wave to hhid.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability",
+        "statement": "An available hhid must be nonblank for every record; if no defensible identifier or components exist, leave it entirely missing with a review warning.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`hhid` is the GLD variable for household id.",
+      "Construction notes": "Store `hhid` as a string. Prefer a complete source household identifier when it uniquely identifies households throughout the harmonized file. Preserve meaningful leading zeros.\n\nIf the source household number is unique only within a PSU, stratum, segment, enumeration area, dwelling, or another sampling unit, construct `hhid` from the minimum complete set of raw components required for uniqueness. Document each component, its order, fixed width, and padding rule. Pad each component to its documented width before concatenation so different component combinations cannot collide. For example, PSU 7 at width 3, segment 2 at width 2, and household 14 at width 3 produce `\"00702014\"`.\n\nTest candidate component sets from the smallest to the largest. Keep the first set that identifies households across every source module and period where households should match. A component belongs in `hhid` only when the evidence shows that it is needed for household identity.\n\nUse the same construction across every raw file or module before merging. Do not construct `hhid` from row order or unstable sequential grouping, and do not convert identifiers through floating-point values or scientific notation. Document source duplicates, corrections, and any additional components introduced to obtain uniqueness.\n\nIn panel data, preserve the stable longitudinal household identifier across waves. Do not append `wave` to `hhid`; use (`hhid`, `wave`) as the household-wave record key.\n\nSome released microdata contain neither a household identifier nor sufficient raw components to construct one. In that case, leave `hhid` entirely missing and document the limitation. This should trigger a review warning, not invalidate individual-level analysis. Household grouping, household-level invariance, household-size reconstruction, and within-household relationship checks are then not available.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- If `hhid` is available, every individual record must have a nonmissing, nonblank value; partial missingness is not allowed.\n- An entirely unavailable `hhid` is permitted only when the released data lack both a usable identifier and sufficient construction components, and must produce a documented review warning.\n- All records sharing an `hhid` must belong to the same household, and household-level variables must be invariant within the applicable household record.\n- In panel data, `hhid` must remain stable across waves and (`hhid`, `wave`) must identify the household-wave record.\n- Composite identifiers must use documented fixed-width components and must not contain concatenation collisions.\n- The chosen component set must be the smallest tested set that identifies households across required source files.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The available source components cannot uniquely identify households in the harmonized file.\n- The released data contain no household identifier or sufficient construction components; leave `hhid` entirely missing, document the limitation, and continue with supported individual-level analysis.\n- Source household identifiers are duplicated for apparently different households or change across panel waves without a documented household transition.\n- Component widths, padding, or concatenation order cannot be established reliably.\n- Different modules require incompatible household keys or padding rules.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Fabricating `hhid` merely to satisfy the schema when the released data contain no defensible household identifier.\n- Leaving `hhid` missing for only some records when a usable identifier exists for others.\n- Treating a household number that is unique only within a sampling unit as globally unique.\n- Concatenating variable-width components without padding or separators, creating identifier collisions.\n- Adding geography, stratum, or period components without evidence that they are needed for household identity.\n- Generating household identifiers from row order or unstable sequential groups.\n- Appending `wave` to `hhid` and thereby discarding stable longitudinal household identity.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Repeated hhid values on different person records within the same household are expected. Test household identity, not person-row uniqueness.",
+      "Never fabricate household membership using row numbers."
+    ],
+    "historical_observations": {
+      "gld_variable": "hhid",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "6.0",
+      "direct_copy_pct": "18.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "72.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "4.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

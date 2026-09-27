@@ -1,0 +1,524 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:age:1",
+  "title": "GLD age proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "age"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "imputation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "age"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "direct_copy"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "exact_age_years"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "verified_gld_variable_retained"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "exact_age_years"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "recode_or_standardize"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "exact_age_years"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "direct_copy"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "conversion": {
+                "enum": [
+                  "identity",
+                  "lossless_numeric"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "calculation_or_derivation"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "expression": {
+                "properties": {
+                  "operator": {
+                    "const": "completed_years"
+                  }
+                },
+                "required": [
+                  "operator"
+                ]
+              }
+            }
+          },
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "age_from_dates"
+              },
+              "preferred_sources_unavailable": {
+                "contains": {
+                  "properties": {
+                    "source_form": {
+                      "const": "exact_age_years"
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "date_evidence"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "const": "imputation"
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "method": {
+                "const": "age_band_median"
+              },
+              "closed_band_rule": {
+                "const": "lower_integer_median"
+              },
+              "open_lower_rule": {
+                "const": "not_supported"
+              },
+              "intervals": {
+                "items": {
+                  "properties": {
+                    "lower": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "upper": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "domain": {
+            "properties": {
+              "source_form": {
+                "const": "age_band_years"
+              },
+              "preferred_sources_unavailable": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "properties": {
+                        "source_form": {
+                          "const": "exact_age_years"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "source_form": {
+                          "const": "age_from_dates"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/DEM/VAR-age.md",
+      "sha256": "5e68bc0611d3bd45a5a89d539933e25742c77bf1b44180f03c85c6816dd2e87c",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/DEM/VAR-age.md"
+    },
+    "canonical_label": "Age in years",
+    "module": "MOD-DEM",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_integer",
+    "value_labels": null,
+    "prerequisites": [],
+    "dependencies": [],
+    "source_binding_policy": {
+      "source_policy": {
+        "options": [
+          {
+            "id": "exact_age_years",
+            "source_kind": "exact",
+            "allowed_transforms": [],
+            "required_transforms": [],
+            "fallback_after": [],
+            "evidence_requirements": [
+              "unit_years"
+            ]
+          },
+          {
+            "id": "age_from_dates",
+            "source_kind": "components",
+            "allowed_transforms": [
+              "arithmetic"
+            ],
+            "required_transforms": [
+              "arithmetic"
+            ],
+            "fallback_after": [
+              "exact_age_years"
+            ],
+            "evidence_requirements": [
+              "birth_component_role",
+              "interview_component_role",
+              "date_units_and_formats",
+              "interview_reference_date",
+              "completed_years_calendar_logic"
+            ]
+          },
+          {
+            "id": "age_band_years",
+            "source_kind": "interval",
+            "allowed_transforms": [
+              "imputation"
+            ],
+            "required_transforms": [
+              "imputation"
+            ],
+            "fallback_after": [
+              "exact_age_years",
+              "age_from_dates"
+            ],
+            "evidence_requirements": [
+              "printed_interval_bounds"
+            ]
+          },
+          {
+            "id": "no_usable_source",
+            "source_kind": "none",
+            "allowed_transforms": [],
+            "required_transforms": [],
+            "fallback_after": [
+              "exact_age_years",
+              "age_from_dates",
+              "age_band_years"
+            ],
+            "evidence_requirements": []
+          }
+        ]
+      },
+      "imputation_policy": {
+        "source_options": [
+          "age_band_years"
+        ],
+        "declaration_required": true,
+        "bounds_evidence": "value_label_or_question_option",
+        "closed_interval": "lower_integer_median",
+        "open_upper_interval": "lower_bound",
+        "open_lower_interval": "forbidden"
+      }
+    },
+    "family": "age",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source_heading": "Consistency checks",
+      "reason": "The source explicitly requires nonnegative whole years. No maximum age is specified."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified existing GLD age in completed years after checking source meaning and missing codes.",
+      "direct_copy": "Copy a usable exact reported age in completed years.",
+      "recode_or_standardize": "Losslessly convert exact numeric text or clean documented placeholders without inferring a new age.",
+      "calculation_or_derivation": "When exact age is unusable or absent, calculate completed years from documented birth and interview dates.",
+      "imputation": "Only after exact-age and supported-date options fail, use documented age-band bounds with lower integer median or upper-open lower bound."
+    },
+    "semantic_requirements": [
+      {
+        "id": "source_order",
+        "statement": "Use usable exact age first, then supported birth/interview dates, then documented age bands; do not choose bands while a preferred usable source exists.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exact_years",
+        "statement": "Confirm completed-year units; numeric text must convert losslessly and all nonnumeric placeholders must be explicitly declared.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "calendar_age",
+        "statement": "Date construction requires birth/interview roles, formats, units, interview reference date and completed-years arithmetic that subtracts one before the birthday.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "band_rules",
+        "statement": "For a closed integer band use floor((lower + upper)/2); for the final open-ended upper band use its lower bound; open-lower bands are forbidden.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "imputation_evidence",
+        "statement": "Declare band construction as imputation and preserve exact numeric/text source code identities and printed bounds.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_proxy",
+        "statement": "Keep unknowns and placeholders missing; never infer age from schooling, marital status, labor routing or household relationships.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "whole_years",
+        "statement": "All populated outputs must be nonnegative whole years.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`age` is the GLD variable for age in years.",
+      "Construction notes": "Use a source variable that records exact age in completed years when one is available. Confirm whether the source is an exact age or an age group and whether special values represent infants, unknown age, or nonresponse. Preserve an exact reported age in years. If exact age is stored as numeric text, convert it to numeric only when every ordinary value converts losslessly; explicitly declare nonnumeric placeholders as missing. This changes storage representation, not the age concept, so it does not count as age inference.\n\nWhen no usable exact reported age exists, calculate age from retained birth and interview dates only when the source documentation supports that calculation and identifies the interview reference date.\n\nThe runtime verifies that every selected date component is mapped and used by the final code, but it does not interpret date units or formats and does not prove completed-years calendar arithmetic. The human reviewer must confirm which components represent birth and interview dates, their units and formats, the applicable interview reference date, and that the formula subtracts a year when the interview date falls before the birthday in that year.\n\nUse age bands only when neither a usable exact-age source nor supported date components are available. The band code may be numeric or text, but each observed interval category must match an exact source code and printed questionnaire option or value label. For a closed integer band, assign its lower integer median: `floor((lower + upper) / 2)`. For the final open-ended upper band, assign its lower bound; for example, map 85 years and above to 85. Declare this operation as an imputation in the variable card and retain the printed bounds as evidence. The human reviewer must confirm the agent's documented claim that the preferred sources were unavailable or unusable.\n\nKeep source placeholder and unknown values missing. Do not infer age from school level, marital status, labour-force routing, household relationship, or another proxy.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Numeric text used as exact age must convert losslessly; an undeclared nonnumeric value is not a valid exact-age source value.\n- Populated values must be whole years and must be nonnegative.\n- A closed age band must use `floor((lower + upper) / 2)`; the final open-ended upper band must use its lower bound.\n- Numeric and text band codes must retain their source type and identity when they are matched to printed bounds.\n- An age-band construction must carry an imputation declaration and evidence that exact age and supported date components were unavailable or unusable.\n- A date-based construction must use the documented interview reference date and must agree with a retained reported age when both exist.\n- For a date-based construction, dependency checks do not verify calendar semantics; the reviewer must confirm the component roles, date units and formats, interview reference date, and completed-years formula.\n- When none of the three source forms is usable, leave `age` missing and document where each source form was checked.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source provides age groups, but the printed bounds cannot be verified or a preferred exact-age or date-component source may also be available.\n- Reported age and a supported date-based age conflict and the source documentation does not identify which is authoritative.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Treating a failed numeric-text conversion as ordinary missingness without declaring and reviewing the source token.\n- Filling observations outside the applicable questionnaire universe.\n- Using age bands while a usable exact-age or supported date-component source exists.\n- Replacing an age group with a point value without declaring the imputation.\n- Using the midpoint of an open-ended upper band instead of its lower bound.\n- Inferring age from education, work, marital status, or household relationship.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "The table's two fixed-value cases do not authorize a constant age.",
+      "Date dependency checks alone do not prove calendar semantics; those require semantic review."
+    ],
+    "historical_observations": {
+      "gld_variable": "age",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "20.0",
+      "direct_copy_pct": "66.0",
+      "recode_or_standardize_pct": "8.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "2.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "4.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}
