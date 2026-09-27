@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: pending)
+## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: 8d3b67d)
 
 What changed: `industry_orig` and `industry_orig_2` now require an explicit
 decision for zero. Zero is preserved unless cited source documentation identifies
