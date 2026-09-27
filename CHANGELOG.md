@@ -56,7 +56,7 @@ What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
 
-## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: pending)
+## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: 7af9ce3)
 
 What changed: all 63 outputs again allow a lightweight questionnaire evidence
 record with its document reference, page and quote. The full question list,
