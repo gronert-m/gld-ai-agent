@@ -38,8 +38,6 @@
       "quote": null
     }
   ],
-  "questions": [],
-  "bindings": [],
   "construction": {
     "strategy": "imputation",
     "method": "age_band_median",

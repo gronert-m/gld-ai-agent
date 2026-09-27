@@ -17,6 +17,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-27: questionnaire detail appears only where it changes coding (hash: pending)
+
+What changed: the output schemas include questions, response bindings and
+question-based conditions only for labor status, the six priority education
+variables, wage and wage unit. The other 54 schemas reject those fields and no
+longer list questionnaire evidence as an allowed evidence type.
+
+Why: questionnaire wording and routing are essential for these nine variables.
+Repeating the same empty questionnaire structure across every other variable
+adds payload and suggests work that the agent does not need to perform.
+
+What you will see differently: `lstatus`, `ed_mod_age`, `school`, `literacy`,
+`educat7`, `educat_orig`, `educat_isced`, `wage_no_compen` and `unitwage` keep
+their questionnaire sections. Outputs such as age, sex, geography, identifiers,
+industry and occupation now start directly from their assembled sources and
+other permitted evidence.
+
 ## 2026-09-27: variable proposals use assembled column names (hash: ff917e1)
 
 What changed: version 2 of every variable output schema now starts from the

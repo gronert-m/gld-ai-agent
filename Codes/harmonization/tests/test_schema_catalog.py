@@ -24,17 +24,19 @@ def input_revision():
 
 
 def base(variable='age', status='proposed'):
-    return {'schema_version':catalog.PROPOSAL_SCHEMA_VERSION,'variable':variable,
+    result={'schema_version':catalog.PROPOSAL_SCHEMA_VERSION,'variable':variable,
         'survey_id':'SYNTHETIC_SCHEMA_EXAMPLE','input_revision':input_revision(),
         'status':status,'scope':{'row_unit':'person','applies_if':{'always':True},'reference_period':None},
         'dependencies':[],'sources':[source()],
         'evidence':[{'id':'e1','kind':'profile','reference':'synthetic:profile','page':None,'quote':None}],
-        'questions':[],'bindings':[],
         'construction':{'strategy':'direct_copy','source_id':'raw_value','conversion':'identity',
                         'evidence_refs':['e1'],'explanation':'Synthetic exact source.'},
         'domain':{},'preserve_and_compare':{'provided_source_ids':[],'preserved_names':[],
                                            'comparison':'not_needed','reason':'No provided comparator in this fixture.'},
         'limitations':[]}
+    if variable in catalog.QUESTIONNAIRE_VARIABLES:
+        result.update(questions=[],bindings=[])
+    return result
 
 
 def age_exact():
@@ -171,6 +173,40 @@ class SchemaCatalogTests(unittest.TestCase):
             with self.subTest(variable=contract['properties']['variable']['const']):
                 self.assertEqual(output['allOf'][0],{k:contract[k] for k in ('type','required','properties','allOf')})
                 self.assertEqual(output['$defs']['value'],contract['$defs']['value'])
+
+    def test_questionnaire_is_limited_to_the_requested_variables(self):
+        policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
+        education=set()
+        for path in (catalog.ROOT/'contract schema').glob('contract_*.json'):
+            contract=json.loads(path.read_text())
+            if contract['x-gld']['module']=='MOD-EDU':
+                education.add(contract['properties']['variable']['const'])
+        self.assertEqual(education,{
+            'ed_mod_age','school','literacy','educat7','educat_orig','educat_isced'})
+        self.assertEqual(catalog.QUESTIONNAIRE_VARIABLES,
+                         education|{'lstatus','wage_no_compen','unitwage'})
+        for variable in policies:
+            schema=json.loads((catalog.ROOT/'output schema'/('output_'+variable+'.json')).read_text())
+            expected=variable in catalog.QUESTIONNAIRE_VARIABLES
+            with self.subTest(variable=variable):
+                self.assertEqual('questions' in schema['properties'],expected)
+                self.assertEqual('bindings' in schema['properties'],expected)
+                self.assertEqual('questions' in schema['required'],expected)
+                self.assertEqual('bindings' in schema['required'],expected)
+                self.assertEqual('question' in schema['$defs'],expected)
+                self.assertEqual('binding' in schema['$defs'],expected)
+                input_kinds={next(iter(choice['properties'])) for choice in schema['$defs']['input']['oneOf']}
+                self.assertEqual('question_id' in input_kinds,expected)
+                evidence_kinds=schema['$defs']['evidence']['properties']['kind']['enum']
+                self.assertEqual('questionnaire' in evidence_kinds,expected)
+        p=age_exact();p.update(questions=[],bindings=[]);self.reject(p)
+        p=age_exact();p['evidence'][0].update(kind='questionnaire',page=1,quote='How old are you?');self.reject(p)
+        p=age_exact();p['scope']['applies_if']={
+            'input':{'question_id':'Q1'},'operator':'eq','value':1};self.reject(p)
+        p=lstatus_routing();p['evidence'][0].update(
+            kind='questionnaire',reference='synthetic-form',page=1,
+            quote='Did you work on your farm for at least one hour?')
+        catalog.validate_proposal(p)
 
     def test_age_modes_and_numeric_text(self):
         for proposal in [age_exact(),age_dates(),age_bands()]:catalog.validate_proposal(proposal)
