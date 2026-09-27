@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: pending)
+## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: 7af9ce3)
 
 What changed: all 63 outputs again allow a lightweight questionnaire evidence
 record with its document reference, page and quote. The full question list,
