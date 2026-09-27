@@ -89,11 +89,12 @@ the construction. Their agents select only the relevant material from the
 original questionnaire. They do not need a global question index or a manually
 defined dictionary of concepts such as "recent search."
 
-The other 54 output schemas contain no `questions` or `bindings`, do not allow
-`question_id` as an input, and do not accept questionnaire evidence. They use
-the assembled data, profile, codebook, survey documents, metadata and GLD rules.
-This keeps an empty questionnaire template from being repeated for variables
-that do not need it.
+The other 54 output schemas contain no `questions` or `bindings` and do not
+allow `question_id` as an input. They may still cite a questionnaire through the
+generic evidence record: document reference, page and checked quote. That is a
+lightweight citation, not a second question index or an executable route. This
+keeps an empty questionnaire template from being repeated while preserving
+unexpected evidence that matters to review.
 
 For the nine questionnaire-bearing outputs, `bindings` connect questions/options
 to assembled source columns/stored codes. A question
@@ -157,6 +158,14 @@ bounds, inconsistent date-input roles, malformed classification literals and
 provided-variable alias collisions. For the nine questionnaire-bearing outputs,
 missing questionnaire bindings are returned as a derived finding rather than
 represented as executable data availability.
+
+If a questionnaire or another authoritative source exposes a case that the
+contract cannot represent, the proposal must not force it through the nearest
+allowed strategy. Use `partial` when a defensible supported subset remains, or
+`unresolved` when the gap blocks construction, and describe the fact and needed
+decision in `limitations`. After the contract is reviewed and rebuilt, rerun the
+proposal against the new contract. A limitation records the stop; it does not
+override a contract assertion.
 
 It does **not** read the survey dataset or PDF, prove an evidence quote, perform
 calendar arithmetic, assess a classification crosswalk, calculate donor counts,

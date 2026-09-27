@@ -198,14 +198,28 @@ class SchemaCatalogTests(unittest.TestCase):
                 input_kinds={next(iter(choice['properties'])) for choice in schema['$defs']['input']['oneOf']}
                 self.assertEqual('question_id' in input_kinds,expected)
                 evidence_kinds=schema['$defs']['evidence']['properties']['kind']['enum']
-                self.assertEqual('questionnaire' in evidence_kinds,expected)
+                self.assertIn('questionnaire',evidence_kinds)
         p=age_exact();p.update(questions=[],bindings=[]);self.reject(p)
-        p=age_exact();p['evidence'][0].update(kind='questionnaire',page=1,quote='How old are you?');self.reject(p)
+        p=age_exact();p['evidence'][0].update(kind='questionnaire',page=1,quote='How old are you?')
+        catalog.validate_proposal(p)
         p=age_exact();p['scope']['applies_if']={
             'input':{'question_id':'Q1'},'operator':'eq','value':1};self.reject(p)
         p=lstatus_routing();p['evidence'][0].update(
             kind='questionnaire',reference='synthetic-form',page=1,
             quote='Did you work on your farm for at least one hour?')
+        catalog.validate_proposal(p)
+
+    def test_questionnaire_fact_outside_contract_stops_as_a_limitation(self):
+        p=age_exact()
+        p['status']='partial'
+        p['evidence'][0].update(
+            kind='questionnaire',reference='synthetic-form:Q1',page=1,
+            quote='Record age in months for children under one year.')
+        p['limitations']=[{
+            'affected_refs':['e1'],
+            'issue':'The questionnaire has an infant-month rule that the age contract does not represent.',
+            'needed_evidence':'A reviewed contract decision for converting or retaining infant ages.',
+        }]
         catalog.validate_proposal(p)
 
     def test_age_modes_and_numeric_text(self):
