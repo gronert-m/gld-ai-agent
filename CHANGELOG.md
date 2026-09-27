@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-27: variable proposals use assembled column names (hash: pending)
+## 2026-09-27: variable proposals use assembled column names (hash: ff917e1)
 
 What changed: version 2 of every variable output schema now starts from the
 approved assembled dataset. A source names the exact assembled column and keeps
