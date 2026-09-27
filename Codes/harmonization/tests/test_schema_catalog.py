@@ -12,18 +12,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import schema_catalog as catalog
 
 
-def source(sid='raw', name='raw_value', kind='raw_answer'):
-    return {'id':sid,'dataset_id':'synthetic','source_variable':name,'execution_variable':name,
-            'kind':kind,'missing_codes':[]}
+def source(column='raw_value', kind='raw_answer'):
+    return {'id':column,'kind':kind,'missing_codes':[]}
+
+
+def input_revision():
+    return {
+        'assembly_manifest': {'ref':'assembly-plan.json','sha256':'a' * 64},
+        'assembled_dataset': {'ref':'assembled.dta','sha256':'b' * 64,'size':4096},
+    }
 
 
 def base(variable='age', status='proposed'):
-    return {'schema_version':'1.0','variable':variable,'survey_id':'SYNTHETIC_SCHEMA_EXAMPLE',
+    return {'schema_version':catalog.PROPOSAL_SCHEMA_VERSION,'variable':variable,
+        'survey_id':'SYNTHETIC_SCHEMA_EXAMPLE','input_revision':input_revision(),
         'status':status,'scope':{'row_unit':'person','applies_if':{'always':True},'reference_period':None},
         'dependencies':[],'sources':[source()],
         'evidence':[{'id':'e1','kind':'profile','reference':'synthetic:profile','page':None,'quote':None}],
         'questions':[],'bindings':[],
-        'construction':{'strategy':'direct_copy','source_id':'raw','conversion':'identity',
+        'construction':{'strategy':'direct_copy','source_id':'raw_value','conversion':'identity',
                         'evidence_refs':['e1'],'explanation':'Synthetic exact source.'},
         'domain':{},'preserve_and_compare':{'provided_source_ids':[],'preserved_names':[],
                                            'comparison':'not_needed','reason':'No provided comparator in this fixture.'},
@@ -38,7 +45,7 @@ def age_exact():
 
 def age_bands():
     result=age_exact()
-    result['construction']={'strategy':'imputation','method':'age_band_median','band_source_id':'raw',
+    result['construction']={'strategy':'imputation','method':'age_band_median','band_source_id':'raw_value',
         'intervals':[{'source_code':'0-4','lower':0,'upper':4,'evidence_refs':['e1']},
                      {'source_code':'85+','lower':85,'upper':None,'evidence_refs':['e1']}],
         'declared_imputation':True,'closed_band_rule':'lower_integer_median','open_upper_rule':'lower_bound',
@@ -51,15 +58,15 @@ def age_bands():
 
 def age_dates():
     result=age_exact()
-    result['sources']=[source('birth','birth_date'),source('interview','interview_date')]
+    result['sources']=[source('birth_date'),source('interview_date')]
     result['construction']={'strategy':'calculation_or_derivation',
-        'expression':{'operator':'completed_years','arguments':[{'input':{'source_id':'birth'}},{'input':{'source_id':'interview'}}],
+        'expression':{'operator':'completed_years','arguments':[{'input':{'source_id':'birth_date'}},{'input':{'source_id':'interview_date'}}],
                       'parameters':[]},
-        'input_units':[{'input':{'source_id':sid},'unit_or_format':'YYYY-MM-DD'} for sid in ['birth','interview']],
+        'input_units':[{'input':{'source_id':sid},'unit_or_format':'YYYY-MM-DD'} for sid in ['birth_date','interview_date']],
         'evidence_refs':['e1'],'explanation':'Completed years at interview; synthetic sources.'}
     result['domain']={'source_form':'age_from_dates','unit':'completed_years',
         'preferred_sources_unavailable':[{'source_form':'exact_age_years','reason':'Absent in fixture.','evidence_refs':['e1']}],
-        'date_evidence':{'birth_inputs':[{'source_id':'birth'}],'interview_inputs':[{'source_id':'interview'}],
+        'date_evidence':{'birth_inputs':[{'source_id':'birth_date'}],'interview_inputs':[{'source_id':'interview_date'}],
                          'formats':'YYYY-MM-DD','interview_reference_date':'Recorded interview date',
                          'completed_years_rule':'Subtract one when the birthday has not occurred by interview.'}}
     return result
@@ -75,7 +82,7 @@ def unresolved(variable):
 
 def lstatus_routing():
     result=base('lstatus')
-    result['sources']=[source('work','q1'),source('sale','q2')]
+    result['sources']=[source('q1'),source('q2')]
     result['questions']=[{'id':qid,'document_id':'synthetic-form','printed_id':qid,'page':1,
         'text_en':text,'wording':'original_english','response_type':'single_choice',
         'options':[{'code':1,'text_en':'Yes'},{'code':2,'text_en':'No'}],
@@ -83,7 +90,7 @@ def lstatus_routing():
         for qid,text in [('Q1','Did you work on your farm for at least one hour?'),('Q2','Was production mainly for sale?')]]
     result['bindings']=[{'question_id':qid,'status':'matched','source_ids':[sid],
         'code_map':[{'question_code':code,'source_id':sid,'stored_codes':[code]} for code in [1,2]],
-        'explanation':'Synthetic direct response binding.'} for qid,sid in [('Q1','work'),('Q2','sale')]]
+        'explanation':'Synthetic direct response binding.'} for qid,sid in [('Q1','q1'),('Q2','q2')]]
     result['status']='partial'
     result['construction']={'strategy':'multi_question_construction','routes':[{
         'when':{'all':[{'input':{'question_id':qid},'operator':'eq','value':1} for qid in ['Q1','Q2']]},
@@ -102,7 +109,7 @@ def lstatus_routing():
 
 def classification(variable='occup_isco'):
     result=base(variable)
-    result['construction']={'strategy':'recode_or_standardize','source_id':'raw',
+    result['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
         'mapping':[{'source_codes':['51'],'target':'5100','evidence_refs':['e1']}],
         'unmapped':'missing_and_flag','evidence_refs':['e1'],'explanation':'Synthetic documented two-digit group.'}
     result['domain']={'system':'ISCO','target_revision':'isco_2008','revision_evidence_refs':['e1'],
@@ -121,13 +128,13 @@ def classification(variable='occup_isco'):
 
 def wage_brackets():
     result=base('wage_no_compen')
-    result['construction']={'strategy':'imputation','method':'interval_midpoint','band_source_id':'raw',
+    result['construction']={'strategy':'imputation','method':'interval_midpoint','band_source_id':'raw_value',
         'intervals':[{'source_code':1,'lower':100,'upper':200,'evidence_refs':['e1']}],
         'declared_imputation':True,'closed_band_rule':'midpoint','open_upper_rule':'lower_bound',
         'open_lower_rule':'zero_if_documented_nonnegative','evidence_refs':['e1'],'explanation':'Synthetic wage brackets.'}
     result['domain']={'currency':'GEL','monetary_scale':'Units','amount_reference_unit':'Monthly',
         'paired_unit_variable':'unitwage','job':'primary','reference_family':'seven_day','keep_valid_exact_amounts':True,
-        'included_component_source_ids':['raw'],'excluded_components_reason':'No other wage components in this fixture.'}
+        'included_component_source_ids':['raw_value'],'excluded_components_reason':'No other wage components in this fixture.'}
     return result
 
 
@@ -186,7 +193,7 @@ class SchemaCatalogTests(unittest.TestCase):
             with self.subTest(case=i):self.reject(p)
 
     def test_age_recode_cannot_disguise_band_imputation(self):
-        p=age_exact();p['construction']={'strategy':'recode_or_standardize','source_id':'raw',
+        p=age_exact();p['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
             'mapping':[{'source_codes':['025'],'target':25,'evidence_refs':['e1']}],
             'unmapped':'missing_and_flag','evidence_refs':['e1'],'explanation':'Lossless exact-age normalization.'}
         catalog.validate_proposal(p)
@@ -214,7 +221,7 @@ class SchemaCatalogTests(unittest.TestCase):
         p=classification();p['construction']['mapping'][0]['target']='banana';self.reject(p)
         p=classification();p['construction']['mapping'][0]['target']='51';self.reject(p)
         p=classification();p['domain']['crosswalk'].update(availability='available',reference='official-crosswalk');self.reject(p)
-        p['construction']={'strategy':'classification_crosswalk','source_id':'raw','crosswalk_reference':'official-crosswalk',
+        p['construction']={'strategy':'classification_crosswalk','source_id':'raw_value','crosswalk_reference':'official-crosswalk',
             'source_classification':'national','target_classification':'isco_2008','mapping_direction':'source_to_target',
             'ambiguous_matches':'flag_for_review','unmatched':'missing_and_flag','evidence_refs':['e1'],'explanation':'Use documented crosswalk.'}
         catalog.validate_proposal(p)
@@ -223,8 +230,8 @@ class SchemaCatalogTests(unittest.TestCase):
         p=wage_brackets();catalog.validate_proposal(p)
         p['construction']['intervals'][0].update(lower=None,upper=None);self.reject(p)
         p=wage_brackets();p['construction']['method']='donor_mean';self.reject(p)
-        p['sources'] += [source('exact','exact_wage'),source('industry','industry')]
-        p['construction']['donors']={'exact_source_id':'exact','group_source_ids':['industry'],'minimum_donors':5,
+        p['sources'] += [source('exact_wage'),source('industry')]
+        p['construction']['donors']={'exact_source_id':'exact_wage','group_source_ids':['industry'],'minimum_donors':5,
             'use_imputed_donors':False,'preserve_exact_reporters':True,'fallback':'bracket_rule',
             'approved_cell_collapses':[['industry']],'keep_within_interval':True}
         catalog.validate_proposal(p)
@@ -233,13 +240,45 @@ class SchemaCatalogTests(unittest.TestCase):
         p['construction']['donors']['approved_cell_collapses']=[['unknown']];self.reject(p)
 
     def test_provided_variable_preservation(self):
-        p=lstatus_routing();p['sources'].append(source('provided','lstatus','provided_classification'))
+        p=lstatus_routing();p['sources'].append(source('lstatus','provided_classification'))
         self.reject(p)
-        p['preserve_and_compare'].update(provided_source_ids=['provided'],comparison='requested')
+        p['preserve_and_compare'].update(provided_source_ids=['lstatus'],comparison='requested')
         self.reject(p)
-        p['preserve_and_compare']['preserved_names']=[{'source_id':'provided','name':'lstatus_provided'}]
+        p['preserve_and_compare']['preserved_names']=[{'source_id':'lstatus','name':'lstatus_provided'}]
         catalog.validate_proposal(p)
         p['preserve_and_compare']['preserved_names'][0]['name']='q1';self.reject(p)
+        p['preserve_and_compare']['preserved_names'][0]['name']='lstatus_provided'
+        with self.assertRaisesRegex(ValueError, 'collides'):
+            catalog.validate_proposal(
+                p, available_columns={'q1','q2','lstatus','lstatus_provided'})
+
+    def test_sources_are_direct_assembly_columns(self):
+        p=age_exact()
+        result=catalog.validate_proposal(p, available_columns={'raw_value','other'})
+        self.assertTrue(result['assembly_columns_checked'])
+        with self.assertRaisesRegex(ValueError, 'absent from the approved assembly'):
+            catalog.validate_proposal(p, available_columns={'src_raw_value'})
+        with self.assertRaisesRegex(ValueError, 'collection of column names'):
+            catalog.validate_proposal(p, available_columns='raw_value')
+        p['sources'][0]['execution_variable']='raw_value'
+        self.reject(p)
+
+    def test_assembly_inventory_handles_source_roles(self):
+        p=age_exact();p['sources'][0]['kind']='derived_source'
+        catalog.validate_proposal(p, available_columns=set())
+        catalog.validate_proposal(unresolved('age'), available_columns=set())
+        p=lstatus_routing();p['sources'].append(source('lstatus','provided_classification'))
+        p['preserve_and_compare'].update(provided_source_ids=['lstatus'],comparison='requested',
+            preserved_names=[{'source_id':'lstatus','name':'lstatus_provided'}])
+        with self.assertRaisesRegex(ValueError, 'lstatus'):
+            catalog.validate_proposal(p, available_columns={'q1','q2'})
+
+    def test_proposal_is_bound_to_assembly_revision(self):
+        p=age_exact();p.pop('input_revision');self.reject(p)
+        p=age_exact();p['input_revision']['assembled_dataset']['sha256']='not-a-sha';self.reject(p)
+        p=age_exact();p['input_revision']['assembly_manifest'].pop('sha256');self.reject(p)
+        p=age_exact();p['input_revision']['assembled_dataset']['size']=-1;self.reject(p)
+        p=age_exact();p['schema_version']='1.0';self.reject(p)
 
     def test_contract_and_output_agree_on_literal_domains(self):
         for variable,bad in [('ed_mod_age',-3),('hsize',2.5),('educat_isced',200.5),('harmonization','OTHER'),('countrycode','Unknown')]:

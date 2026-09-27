@@ -1,7 +1,18 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "variable": "industrycat_isic",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "input_revision": {
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 4096
+    }
+  },
   "status": "proposed",
   "scope": {
     "row_unit": "person",
@@ -13,10 +24,7 @@
   "dependencies": [],
   "sources": [
     {
-      "id": "raw",
-      "dataset_id": "synthetic",
-      "source_variable": "raw_value",
-      "execution_variable": "raw_value",
+      "id": "raw_value",
       "kind": "raw_answer",
       "missing_codes": []
     }
@@ -34,7 +42,7 @@
   "bindings": [],
   "construction": {
     "strategy": "recode_or_standardize",
-    "source_id": "raw",
+    "source_id": "raw_value",
     "mapping": [
       {
         "source_codes": [

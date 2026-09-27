@@ -24,8 +24,10 @@ STRATEGIES = (
     'multi_question_construction', 'calculation_or_derivation', 'imputation',
     'classification_crosswalk', 'fixed_value_or_metadata',
 )
+PROPOSAL_SCHEMA_VERSION = '2.0'
 TEXT = {'type': 'string', 'minLength': 1}
 SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
+SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 
 
 def obj(properties, required=None, **extra):
@@ -98,9 +100,11 @@ def definitions(variable, value):
     evidence = obj({'id': TEXT, 'kind': {'enum':['questionnaire','profile','codebook','survey_document','gld_rule','metadata']},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
                     'quote': {'type':['string','null']}})
-    source = obj({'id': TEXT, 'dataset_id': TEXT, 'source_variable': TEXT, 'execution_variable': TEXT,
-                  'kind': {'enum':['raw_answer','provided_classification','derived_source']},
-                  'missing_codes': arr(SCALAR, uniqueItems=True)})
+    source = obj({
+        'id': {**TEXT, 'description': 'Exact column name in the approved assembled dataset.'},
+        'kind': {'enum':['raw_answer','provided_classification','derived_source']},
+        'missing_codes': arr(SCALAR, uniqueItems=True),
+    })
     question = obj({'id': TEXT, 'document_id': TEXT, 'printed_id': TEXT, 'page': {'type':'integer','minimum':1},
                     'text_en': TEXT, 'wording': {'enum':['original_english','translated_to_english']},
                     'response_type': {'enum':['single_choice','multiple_choice','numeric','date','text','mixed']},
@@ -285,8 +289,17 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     defs=definitions(variable,value)
     available_shapes=strategy_shapes(variable)
     domain=domain_shape(variable,policy)
+    input_revision = obj({
+        'assembly_manifest': obj({'ref': TEXT, 'sha256': SHA256}),
+        'assembled_dataset': obj({
+            'ref': TEXT,
+            'sha256': SHA256,
+            'size': {'type': 'integer', 'minimum': 0},
+        }),
+    })
     output=obj({
-        'schema_version':{'const':'1.0'},'variable':{'const':variable},'survey_id':TEXT,
+        'schema_version':{'const':PROPOSAL_SCHEMA_VERSION},'variable':{'const':variable},'survey_id':TEXT,
+        'input_revision': input_revision,
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
@@ -300,9 +313,9 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
     })
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
-    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':1',
+    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':2',
         'title':'GLD '+variable+' agent output',
-        'description':'Survey-specific proposal. Selected questions and their routing are evidence for the single construction object. No separate independently authored executable rule set. Unresolved is a valid answer.',
+        'description':'Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. Selected questions and their routing are evidence for the single construction object. No separate independently authored executable rule set. Unresolved is a valid answer.',
         '$defs':defs,'allOf':[guards,{
             'if':{'properties':{'status':{'const':'unresolved'}}},
             'then':{'properties':{'construction':{'type':'null'},'domain':{'type':'null'},'limitations':{'minItems':1}}},
@@ -330,8 +343,15 @@ def build():
     print(f'Built {len(rows)} contracts and {len(rows)} output schemas.')
 
 
-def validate_proposal(proposal):
-    """Check schema and references. No semantic-equivalence or execution claim."""
+def validate_proposal(proposal, available_columns=None):
+    """Check schema and references against an optional assembly inventory.
+
+    ``available_columns`` is the exact column inventory from the approved
+    assembled dataset. Raw answers and provided classifications must name one
+    of those columns directly. Derived sources are checked when their upstream
+    cards are materialized, so they are not required in the base inventory.
+    This function makes no semantic-equivalence or execution claim.
+    """
     from jsonschema import Draft7Validator
     variable=proposal['variable']
     policies=json.loads((ROOT/'schema-policies.json').read_text())
@@ -344,6 +364,20 @@ def validate_proposal(proposal):
         if len(result)!=len(items):raise ValueError('Duplicate '+field)
         return result
     sources=unique(proposal['sources']); questions=unique(proposal['questions']); evidence=unique(proposal['evidence'])
+    columns = set()
+    if available_columns is not None:
+        if isinstance(available_columns, (str, bytes)):
+            raise ValueError('Assembly columns must be a collection of column names')
+        try:
+            columns = set(available_columns)
+        except TypeError:
+            raise ValueError('Assembly columns must be a collection of column names') from None
+        if not all(isinstance(column, str) and column for column in columns):
+            raise ValueError('Assembly columns must be nonempty strings')
+        missing = sorted(sid for sid, source in sources.items()
+                         if source['kind'] != 'derived_source' and sid not in columns)
+        if missing:
+            raise ValueError('Source is absent from the approved assembly: ' + ', '.join(missing))
     bindings=unique(proposal['bindings'],'question_id')
     for qid,binding in bindings.items():
         if qid not in questions:raise ValueError('Unknown bound question')
@@ -439,16 +473,18 @@ def validate_proposal(proposal):
     if not set(preserved)<=set(comparison['provided_source_ids']):raise ValueError('Alias is outside provided-source list')
     names=[p['name'] for p in preserved.values()]
     if len(set(names))!=len(names):raise ValueError('Duplicate preserved name')
-    existing={s['execution_variable'] for s in sources.values()}
+    existing=set(sources) | columns
     for alias in names:
         if alias==variable or alias in existing:raise ValueError('Provided source alias collides with output or input')
     if construction and construction['strategy'] not in ('verified_gld_variable_retained','direct_copy'):
         provided={sid for sid,s in sources.items() if s['kind']=='provided_classification'}
         if not provided<=set(comparison['provided_source_ids']):raise ValueError('Provided classification is omitted from preservation plan')
         for sid in provided:
-            if sources[sid]['execution_variable']==variable and sid not in preserved:raise ValueError('Reconstructed target needs a provided-source alias')
+            if sid==variable and sid not in preserved:raise ValueError('Reconstructed target needs a provided-source alias')
         if provided and comparison['comparison']=='not_needed':raise ValueError('Explain unavailable comparison or request it')
-    return {'schema_valid':True,'references_valid':True,'semantic_review_required':True,'executed':False,
+    return {'schema_valid':True,'references_valid':True,
+            'assembly_columns_checked':available_columns is not None,
+            'semantic_review_required':True,'executed':False,
             'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings)}
 
 

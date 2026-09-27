@@ -1,7 +1,18 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "variable": "lstatus",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "input_revision": {
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 4096
+    }
+  },
   "status": "partial",
   "scope": {
     "row_unit": "person",
@@ -13,18 +24,12 @@
   "dependencies": [],
   "sources": [
     {
-      "id": "work",
-      "dataset_id": "synthetic",
-      "source_variable": "q1",
-      "execution_variable": "q1",
+      "id": "q1",
       "kind": "raw_answer",
       "missing_codes": []
     },
     {
-      "id": "sale",
-      "dataset_id": "synthetic",
-      "source_variable": "q2",
-      "execution_variable": "q2",
+      "id": "q2",
       "kind": "raw_answer",
       "missing_codes": []
     }
@@ -97,19 +102,19 @@
       "question_id": "Q1",
       "status": "matched",
       "source_ids": [
-        "work"
+        "q1"
       ],
       "code_map": [
         {
           "question_code": 1,
-          "source_id": "work",
+          "source_id": "q1",
           "stored_codes": [
             1
           ]
         },
         {
           "question_code": 2,
-          "source_id": "work",
+          "source_id": "q1",
           "stored_codes": [
             2
           ]
@@ -121,19 +126,19 @@
       "question_id": "Q2",
       "status": "matched",
       "source_ids": [
-        "sale"
+        "q2"
       ],
       "code_map": [
         {
           "question_code": 1,
-          "source_id": "sale",
+          "source_id": "q2",
           "stored_codes": [
             1
           ]
         },
         {
           "question_code": 2,
-          "source_id": "sale",
+          "source_id": "q2",
           "stored_codes": [
             2
           ]
