@@ -43,8 +43,6 @@
       "quote": null
     }
   ],
-  "questions": [],
-  "bindings": [],
   "construction": {
     "strategy": "calculation_or_derivation",
     "expression": {

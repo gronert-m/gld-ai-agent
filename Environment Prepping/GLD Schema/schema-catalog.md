@@ -79,13 +79,24 @@ Unobserved strategies can still be valid when GLD guidance supports them, such a
 age-band imputation. Source-specific disagreements and unresolved guidance wording
 are retained under each contract's `cautions` instead of silently inventing policy.
 
-## How questionnaire routing fits
+## Where questionnaire routing fits
 
-The agent selects relevant question wording, options, reference periods and
-applicability from the original questionnaire. It does not need a global question
-index or a manually defined dictionary of concepts such as "recent search."
+Questionnaire content is part of only nine output schemas: `lstatus`;
+`ed_mod_age`, `school`, `literacy`, `educat7`, `educat_orig` and
+`educat_isced`; and `wage_no_compen` and `unitwage`. These are the variables
+where wording, response options, reference periods or routing materially affect
+the construction. Their agents select only the relevant material from the
+original questionnaire. They do not need a global question index or a manually
+defined dictionary of concepts such as "recent search."
 
-`bindings` connect questions/options to assembled source columns/stored codes. A question
+The other 54 output schemas contain no `questions` or `bindings`, do not allow
+`question_id` as an input, and do not accept questionnaire evidence. They use
+the assembled data, profile, codebook, survey documents, metadata and GLD rules.
+This keeps an empty questionnaire template from being repeated for variables
+that do not need it.
+
+For the nine questionnaire-bearing outputs, `bindings` connect questions/options
+to assembled source columns/stored codes. A question
 can map to several columns, and a missing answer column is an explicit binding
 status. Numeric and date questions do not need fabricated categorical options.
 An input reference distinguishes `question_id`, `source_id` and `gld_variable`.
@@ -143,8 +154,9 @@ passing that inventory; the validator never opens a proposal-controlled path.
 The validator catches nonexistent referenced IDs, invented categorical
 question codes, missing age-source precedence declarations, invalid interval
 bounds, inconsistent date-input roles, malformed classification literals and
-provided-variable alias collisions. Missing questionnaire bindings are returned
-as a derived finding rather than represented as executable data availability.
+provided-variable alias collisions. For the nine questionnaire-bearing outputs,
+missing questionnaire bindings are returned as a derived finding rather than
+represented as executable data availability.
 
 It does **not** read the survey dataset or PDF, prove an evidence quote, perform
 calendar arithmetic, assess a classification crosswalk, calculate donor counts,

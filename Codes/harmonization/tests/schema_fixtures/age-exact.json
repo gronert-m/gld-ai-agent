@@ -38,8 +38,6 @@
       "quote": null
     }
   ],
-  "questions": [],
-  "bindings": [],
   "construction": {
     "strategy": "direct_copy",
     "source_id": "raw_value",

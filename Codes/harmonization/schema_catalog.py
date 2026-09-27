@@ -25,6 +25,10 @@ STRATEGIES = (
     'classification_crosswalk', 'fixed_value_or_metadata',
 )
 PROPOSAL_SCHEMA_VERSION = '2.0'
+QUESTIONNAIRE_VARIABLES = frozenset({
+    'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
+    'educat_isced', 'lstatus', 'wage_no_compen', 'unitwage',
+})
 TEXT = {'type': 'string', 'minLength': 1}
 SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
@@ -89,7 +93,11 @@ def target_value(metadata):
 
 
 def definitions(variable, value):
-    input_ref = {'oneOf': [obj({key: TEXT}) for key in ('source_id', 'question_id', 'gld_variable')]}
+    has_questionnaire = variable in QUESTIONNAIRE_VARIABLES
+    input_kinds = ['source_id', 'gld_variable']
+    if has_questionnaire:
+        input_kinds.insert(1, 'question_id')
+    input_ref = {'oneOf': [obj({key: TEXT}) for key in input_kinds]}
     conditions = [obj({key: arr(ref('condition'), 1)}) for key in ('all', 'any')]
     conditions += [obj({'not': ref('condition')}), obj({'always': {'const': True}}),
                    obj({'unresolved': {'const': True}, 'reason': TEXT})]
@@ -97,7 +105,10 @@ def definitions(variable, value):
                            (['in','not_in','contains_any','contains_all'], arr(SCALAR, 1, uniqueItems=True))]:
         conditions.append(obj({'input': ref('input'), 'operator': {'enum': operators}, 'value': rhs}))
     conditions.append(obj({'left': ref('input'), 'operator': {'enum':['eq','ne','lt','le','gt','ge']}, 'right': ref('input')}))
-    evidence = obj({'id': TEXT, 'kind': {'enum':['questionnaire','profile','codebook','survey_document','gld_rule','metadata']},
+    evidence_kinds = ['profile','codebook','survey_document','gld_rule','metadata']
+    if has_questionnaire:
+        evidence_kinds.insert(0, 'questionnaire')
+    evidence = obj({'id': TEXT, 'kind': {'enum':evidence_kinds},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
                     'quote': {'type':['string','null']}})
     source = obj({
@@ -127,8 +138,12 @@ def definitions(variable, value):
                  'evidence_refs':refs(1), 'explanation':TEXT})
     interval = obj({'source_code':SCALAR,'lower':{'type':['number','null']},'upper':{'type':['number','null']},
                     'evidence_refs':refs(1)})
-    return {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
-            'evidence':evidence, 'source':source, 'question':question, 'binding':binding, 'route':route, 'interval':interval}
+    result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
+              'evidence':evidence, 'source':source}
+    if has_questionnaire:
+        result.update(question=question, binding=binding)
+    result.update(route=route, interval=interval)
+    return result
 
 
 def strategy_shapes(variable):
@@ -297,25 +312,29 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'size': {'type': 'integer', 'minimum': 0},
         }),
     })
-    output=obj({
+    output_properties = {
         'schema_version':{'const':PROPOSAL_SCHEMA_VERSION},'variable':{'const':variable},'survey_id':TEXT,
         'input_revision': input_revision,
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
         'dependencies':refs(), 'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
-        'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
+        **({'questions':arr(ref('question')), 'bindings':arr(ref('binding'))}
+           if variable in QUESTIONNAIRE_VARIABLES else {}),
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':obj({'provided_source_ids':refs(),
             'preserved_names':arr(obj({'source_id':TEXT,'name':TEXT})),
             'comparison':{'enum':['requested','not_possible','not_needed']},'reason':TEXT}),
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
-    })
+    }
+    output=obj(output_properties)
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
     output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':2',
         'title':'GLD '+variable+' agent output',
-        'description':'Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. Selected questions and their routing are evidence for the single construction object. No separate independently authored executable rule set. Unresolved is a valid answer.',
+        'description':('Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. '
+                       + ('Selected questions and their routing are evidence for the single construction object. ' if variable in QUESTIONNAIRE_VARIABLES else '')
+                       + 'No separate independently authored executable rule set. Unresolved is a valid answer.'),
         '$defs':defs,'allOf':[guards,{
             'if':{'properties':{'status':{'const':'unresolved'}}},
             'then':{'properties':{'construction':{'type':'null'},'domain':{'type':'null'},'limitations':{'minItems':1}}},
@@ -363,7 +382,8 @@ def validate_proposal(proposal, available_columns=None):
         result={item[field]:item for item in items}
         if len(result)!=len(items):raise ValueError('Duplicate '+field)
         return result
-    sources=unique(proposal['sources']); questions=unique(proposal['questions']); evidence=unique(proposal['evidence'])
+    sources=unique(proposal['sources']); evidence=unique(proposal['evidence'])
+    questions=unique(proposal.get('questions',[]))
     columns = set()
     if available_columns is not None:
         if isinstance(available_columns, (str, bytes)):
@@ -378,7 +398,7 @@ def validate_proposal(proposal, available_columns=None):
                          if source['kind'] != 'derived_source' and sid not in columns)
         if missing:
             raise ValueError('Source is absent from the approved assembly: ' + ', '.join(missing))
-    bindings=unique(proposal['bindings'],'question_id')
+    bindings=unique(proposal.get('bindings',[]),'question_id')
     for qid,binding in bindings.items():
         if qid not in questions:raise ValueError('Unknown bound question')
         if not set(binding['source_ids']) <= sources.keys():raise ValueError('Unknown binding source')

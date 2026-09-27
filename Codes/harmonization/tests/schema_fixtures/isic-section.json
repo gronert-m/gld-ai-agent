@@ -38,8 +38,6 @@
       "quote": null
     }
   ],
-  "questions": [],
-  "bindings": [],
   "construction": {
     "strategy": "recode_or_standardize",
     "source_id": "raw_value",
