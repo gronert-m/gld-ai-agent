@@ -56,7 +56,7 @@ What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
 
-## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: pending)
+## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: 8d3b67d)
 
 What changed: `industry_orig` and `industry_orig_2` now require an explicit
 decision for zero. Zero is preserved unless cited source documentation identifies
