@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-28: A mailbox command sets up harmonization-2
+## 2026-09-28: A mailbox command sets up harmonization-2 (hash: c062114)
 
 What changed: the new mailbox command `setup-harmonization-2` sets up
 the new harmonization on the laptop. It fetches the branch
