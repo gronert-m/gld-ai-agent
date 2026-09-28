@@ -3,12 +3,13 @@
 The owner ruled on 2026-09-26 that the agent of the harmonization plan
 page is the prep agent with its own role. In his words: "It has the
 same tools and all". The chat opens it with --stage plan. These tests prove four
-things. The plan stage has exactly the tools and the schemas of the
+things. The plan stage mounts exactly the tools and the schemas of the
 prep stage, and each of them reaches the same dispatch. Its prompt is
 the whole prep prompt, then PLAN_STAGE_NOTE. Its banner names the
 planning agent. --ask sends its text as the first question, in every
-stage. The first request of a plan chat differs from the first request
-of a prep chat only in the instructions and in the first message.
+stage. On 2026-09-28 the owner put the plan stage's tools in two tiers
+(test_plan_tiers.py). So the first requests of a plan chat and of a
+prep chat differ in the instructions, the tools and the first message.
 
 No model and no network: a fake client or a fake runner answers. Every
 survey and every question in here is invented.
@@ -277,7 +278,7 @@ class RequestTests(_Chat):
         self.assertEqual(1, len(client.requests))
         return client.requests[0]
 
-    def test_plan_and_prep_differ_only_in_instructions_and_first_input(self):
+    def test_plan_and_prep_differ_in_instructions_tools_and_first_input(self):
         plan = self.first_request(
             self.argv("--stage", "plan", "--ask",
                       "The person sees this plan page:\n...\n\n"
@@ -285,10 +286,29 @@ class RequestTests(_Chat):
         prep = self.first_request(self.argv("--stage", "prep"),
                                   ["Which dataset is the master?"])
         self.assertEqual(sorted(prep), sorted(plan))
+        # CHANGED (2026-09-28, tool tiers): the tools and the
+        # instructions of the two requests now differ, by the owner's
+        # ruling of 2026-09-28. The plan request sends the 7 tier-1
+        # tools of prep, each byte for byte as prep sends it, then
+        # describe_tool and call_tool. Its instructions are the prep
+        # instructions, then PLAN_STAGE_NOTE, then the menu of the other
+        # prep tools. Before, the tools were equal and the instructions
+        # ended in PLAN_STAGE_NOTE. The test was
+        # test_plan_and_prep_differ_only_in_instructions_and_first_input.
         for key in prep:
-            if key not in ("instructions", "input"):
+            if key not in ("instructions", "input", "tools"):
                 self.assertEqual(prep[key], plan[key], key)
-        self.assertEqual(prep["instructions"] + rc.PLAN_STAGE_NOTE,
+        tier_one = [tool for tool in prep["tools"]
+                    if tool["name"] in rc.PLAN_TIER_ONE]
+        self.assertEqual(len(rc.PLAN_TIER_ONE), len(tier_one))
+        self.assertEqual(tier_one, plan["tools"][:-2])
+        self.assertEqual(["describe_tool", "call_tool"],
+                         [tool["name"] for tool in plan["tools"][-2:]])
+        self.assertEqual(9, len(plan["tools"]))
+        menu = rc.plan_menu([tool for tool in prep["tools"]
+                             if tool["name"] not in rc.PLAN_TIER_ONE])
+        self.assertTrue(menu)
+        self.assertEqual(prep["instructions"] + rc.PLAN_STAGE_NOTE + menu,
                          plan["instructions"])
         self.assertEqual(1, len(prep["input"]))
         self.assertEqual(1, len(plan["input"]))

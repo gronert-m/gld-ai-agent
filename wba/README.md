@@ -9,6 +9,10 @@ Python, anything you confirm.
 wba.bat "C:\path\to\any\folder"
 ```
 
+To type `wba "C:\path\to\any\folder"` in any window, run the shortcut
+setup once (`Codes\remote\setup_shortcuts.py`). It writes `wba.bat` into
+`%LOCALAPPDATA%\Microsoft\WindowsApps`, with the full Python path.
+
 It reuses the readiness engine in `Codes\readiness` (the bank sign-in, the
 gateway transports, the styling, the daily token ledger), so the setup is
 the same: run the readiness `--configure` interview once and wba works too.

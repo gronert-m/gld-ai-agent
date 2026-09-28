@@ -29,10 +29,14 @@ class ShortcutCase(unittest.TestCase):
         # person types. It is not a mailbox command, so the test below
         # checks that the watcher still refuses it.
         # harmonization-diagnose stays out.
+        # CHANGED (2026-09-28, tool tiers): wba.bat joins the list,
+        # because the owner asked that wba "directory" work in any
+        # window. It is not a mailbox command either.
         self.assertEqual(["harmonization.bat",
                           "harmonization-prep.bat",
                           "harmonization-readiness.bat",
-                          "survey-board.bat"], written)
+                          "survey-board.bat",
+                          "wba.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()
         self.assertIn("run_readiness.py", text)
         self.assertIn("%*", text, "arguments are forwarded")
@@ -51,6 +55,25 @@ class ShortcutCase(unittest.TestCase):
         self.assertEqual(setup_shortcuts.bat_text(sys.executable,
                                                   str(script)),
                          (self.target / "harmonization.bat").read_text())
+
+    def test_the_wba_launcher_calls_wba_py_with_the_full_python_path(self):
+        """The same launcher text as harmonization.bat: the full Python
+        path, then the full path of wba/wba.py, then %*."""
+        setup_shortcuts.write_launchers(self.target)
+        script = setup_shortcuts.REPO / "wba" / "wba.py"
+        self.assertTrue(script.is_file())
+        text = (self.target / "wba.bat").read_text()
+        self.assertEqual(f'@echo off\n"{sys.executable}" "{script}" %*\n',
+                         text)
+        self.assertTrue(Path(sys.executable).is_absolute())
+
+    def test_wba_is_not_a_mailbox_command(self):
+        import request_run
+        import watch_and_run
+
+        self.assertNotIn("wba", watch_and_run._launchers())
+        self.assertNotIn("wba", watch_and_run.ALLOWED_REQUEST_FLAGS)
+        self.assertNotIn("wba", request_run.COMMANDS)
 
     def test_the_launcher_text_returns_the_exit_code_of_the_run(self):
         """A launcher reads no %ERRORLEVEL% inside a parenthesized block.

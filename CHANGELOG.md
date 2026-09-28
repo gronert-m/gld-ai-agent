@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-28: wba "folder" works in any window
+
+What changed: the shortcut setup (`Codes/remote/setup_shortcuts.py`)
+now also writes `wba.bat` into `%LOCALAPPDATA%\Microsoft\WindowsApps`,
+beside `harmonization.bat`. It calls `wba\wba.py` with the full Python
+path. `wba\wba.bat` itself now looks for Python the way
+`bin\harmonization.bat` does: the py launcher first, then python3, then
+python. It returns the exit code of the run.
+
+Why: the owner asked on 2026-09-28 that `wba "directory"` work when he
+types it. The old `wba.bat` called a bare python, so it failed on a
+machine with no python on PATH. The shortcut setup wrote no wba
+launcher.
+
+What you will see differently: run the shortcut setup once. Then open
+a new window and type `wba "C:\path\to\folder"`.
+
+## 2026-09-28: the planning agent loads 7 tools and puts the rest on a menu
+
+What changed: the planning agent now sends the model 7 tools in full:
+read_assembly_plan, read_classification, describe_datasets,
+describe_dataset, measure_key, list_problems and read_report. The other
+54 tools of the stage are on the **tool menu** at the end of its
+prompt. The menu has 7 groups and one short line per tool. Two new
+tools serve the menu. describe_tool gives the full definition of one menu tool.
+call_tool checks the arguments against that tool's parameters, then
+runs it the same way as a direct call. So every check and every typed
+yes stays the same. The prep agent and the readiness chat did not
+change.
+
+Why: the owner approved the two tiers on 2026-09-28. On the GEO copy,
+the first request of the planning agent was 17,080 tokens (o200k_base).
+It is now 9,596 tokens: 8,279 for the prompt, 937 for the tools and 380
+for the first message.
+
+What you will see differently: the screen is the same. The agent may
+call describe_tool before it uses a menu tool. A gated tool still shows
+its red box and waits for your typed yes.
+
 ## 2026-09-26: the plan page opens the planning agent and saves the dataset (hash: 1fb7571)
 
 What changed: any answer other than yes on the plan page now opens the

@@ -765,7 +765,15 @@ class CommandTests(_Survey):
         self.assertTrue(turns[0]["text"].endswith("The person typed:\nno"))
         self.assertIn("harmonization planning stage",
                       turns[0]["system_text"])
-        self.assertIn("set_assembly_step", turns[0]["tools"])
+        # CHANGED (2026-09-28, tool tiers): set_assembly_step left the
+        # tool list and is on the tool menu of the system text, by the
+        # owner's ruling of 2026-09-28. call_tool runs it. Before, the
+        # test found set_assembly_step in the tool list.
+        self.assertNotIn("set_assembly_step", turns[0]["tools"])
+        self.assertIn("\n- set_assembly_step: ", turns[0]["system_text"])
+        self.assertIn("call_tool", turns[0]["tools"])
+        self.assertIn("describe_tool", turns[0]["tools"])
+        self.assertIn("read_assembly_plan", turns[0]["tools"])
         self.assertEqual(before, folder_hash(survey))
 
     def test_a_missing_folder_exits_1(self):

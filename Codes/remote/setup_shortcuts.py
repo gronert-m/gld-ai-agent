@@ -43,10 +43,14 @@ def local_commands() -> dict[str, list[str]]:
     them. harmonization-2 removed that mailbox command, and milestone 1
     (2026-09-26) brings back only the command that a person types. The
     launcher calls the same file with the full Python path, as before.
+
+    wba is the other one (2026-09-28). Its launcher calls wba/wba.py
+    with the full Python path, so wba "C:\\folder" works in any window.
     """
     codes = REPO / "Codes"
     return {"harmonization":
-            [sys.executable, str(codes / "harmonization" / "harmonize.py")]}
+            [sys.executable, str(codes / "harmonization" / "harmonize.py")],
+            "wba": [sys.executable, str(REPO / "wba" / "wba.py")]}
 
 
 def commands() -> dict[str, list[str]]:

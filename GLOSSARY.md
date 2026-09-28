@@ -671,8 +671,8 @@ error prints one warning line and never blocks the review.
 ## The entry command
 
 > The entry command came back on harmonization-2 on 2026-09-26
-> (milestone 1). **Entry command**, **Plan page**, **Planning agent**
-> and **Confirmed dataset** describe it now. The other terms of this section
+> (milestone 1). **Entry command**, **Plan page**, **Planning agent**,
+> **Tool menu** and **Confirmed dataset** describe it now. The other terms of this section
 > name code that was removed on 2026-09-25 with the harmonization
 > pipeline. They stay as history.
 
@@ -700,8 +700,9 @@ model call and writes no file.
 **Planning agent.** The planning agent answers any typed text other
 than yes on the **plan page**. It is the prep agent's program
 (`readiness_chat.py`) with the stage "plan". It has the same tools as
-the prep agent, the code-change tools too. Its prompt is the prep
-prompt, then a short note on its role. It helps you confirm the plan
+the prep agent, the code-change tools too. It loads 7 of them in full,
+and the others are on the **tool menu**. Its prompt is the prep
+prompt, then a short note on its role, then the tool menu. It helps you confirm the plan
 and the assembled dataset, and it changes the assembly when you ask. It runs
 on the **bank gateway** and is billable, and some of its answers send
 data values, as in prep.
@@ -711,6 +712,16 @@ is the page in the plain form, then your typed text (the option
 `--ask`). Type exit or press Ctrl-C to go back to the page. The
 separate plan agent of milestone 1 (`plan_agent.py`) and its plan
 choices are gone.
+
+**Tool menu.** The tool menu is the list of tools at the end of the
+**planning agent**'s prompt (2026-09-28). The agent loads 7 tools in
+full: read_assembly_plan, read_classification, describe_datasets,
+describe_dataset, measure_key, list_problems and read_report. The menu
+names each other tool, in groups, with one short line per tool. The
+agent reads a menu tool with describe_tool and runs it with call_tool.
+call_tool checks the arguments first. Then it runs the tool the same
+way as a direct call, so a gated tool still asks for a typed yes. The
+prep agent has no menu and loads every tool in full.
 
 **Confirmed dataset.** The confirmed dataset is the assembled dataset
 that the **plan page** showed when you typed yes. The yes saves its

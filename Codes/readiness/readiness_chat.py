@@ -578,19 +578,216 @@ harmonization command, and they decide whether to type yes there. The
 first message holds the page as they see it, then their words. Help them
 confirm the plan and the assembled dataset, and answer their questions.
 When they ask for a change to the assembly, make it with the prep tools.
+Read a menu tool with describe_tool before you run it with call_tool.
 After they type yes on the page, the harmonization uses only that
 assembled dataset."""
 
+# The two tiers of the plan stage's tools (the owner's ruling of
+# 2026-09-28). The model gets the tier-1 tools with their full
+# definitions, and describe_tool and call_tool. Every other tool of the
+# stage is on a menu in the system text. The prep stage is unchanged.
+PLAN_TIER_ONE = ("read_assembly_plan", "read_classification",
+                 "describe_datasets", "describe_dataset", "measure_key",
+                 "list_problems", "read_report")
+
+# The menu group of each tool. A mounted tool that is not in tier 1 and
+# not in this map goes to OTHER_MENU_GROUP. So a new prep tool shows on
+# the menu with no extra work.
+PLAN_MENU_GROUPS = {name: group for group, names in (
+    ("Change the assembly", ("set_assembly_step", "set_merge_keep",
+                             "write_assembly_do", "run_assembly_do")),
+    ("Keys and duplicates", ("explain_duplicates", "compare_columns",
+                             "measure_link", "read_duplicate_rules",
+                             "set_duplicate_rules")),
+    ("Look at the data", ("value_shapes", "profile_dataset",
+                          "compare_datasets", "tabulate_column",
+                          "preview_rows", "variable_profile")),
+    ("Documents and files", ("list_files", "read_document",
+                             "search_document", "inspect_file", "file_hash",
+                             "rename_file", "move_file", "create_folder",
+                             "split_pdf", "merge_pdfs", "convert_document",
+                             "promote_doc", "apply_proposed_action",
+                             "convert_nesstar_to_dta")),
+    ("Readiness and reports", ("read_run_log", "read_proposals",
+                               "log_proposal", "waive", "revoke_waiver",
+                               "rerun_check", "run_doc_check",
+                               "diff_reports", "assess_readiness",
+                               "survey_board", "apply_label_proposals")),
+    ("GLD rules and audits", ("read_contract", "analyze_gld_classification",
+                              "audit_gld_variable_coding", "run_gld_audit")),
+    ("The pipeline's own code", ("start_code_change", "read_code_file",
+                                 "write_code_file", "replace_code_text",
+                                 "list_code_changes", "run_code_tests",
+                                 "propose_code_change", "merge_code_change",
+                                 "read_pipeline_file", "search_pipeline")),
+) for name in names}
+OTHER_MENU_GROUP = "Other tools"
+# The most words of a description that one menu line shows.
+MENU_LINE_WORDS = 15
+
+DESCRIBE_TOOL = {
+    "name": "describe_tool",
+    "description": ("Give the full definition of one tool on the tool menu: "
+                    "its name, its description and its parameters. Read a "
+                    "menu tool with this before call_tool runs it."),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string",
+                     "description": "the name of one menu tool"},
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+}
+CALL_TOOL = {
+    "name": "call_tool",
+    "description": ("Run one tool on the tool menu. The arguments must match "
+                    "the parameters that describe_tool gives. A tool that "
+                    "asks for a typed yes still asks for it."),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string",
+                     "description": "the name of one menu tool"},
+            "arguments": {"type": "object",
+                          "description": "the arguments of that tool"},
+        },
+        "required": ["name", "arguments"],
+        "additionalProperties": False,
+    },
+}
+MENU_TOOL_NAMES = (DESCRIBE_TOOL["name"], CALL_TOOL["name"])
+MENU_HEADING = ("THE TOOL MENU. The tools below are also tools of this "
+                "session, but they are not in your tool list. describe_tool "
+                "gives the full definition of one, and call_tool runs it.")
+
+
+def _menu_sentence(description: str) -> str:
+    """The first sentence of a description, cut to MENU_LINE_WORDS."""
+    text = " ".join(str(description or "").split())
+    match = re.match(r"(.+?[.!?])(?=\s|$)", text)
+    words = (match.group(1) if match else text).split()
+    if len(words) > MENU_LINE_WORDS:
+        return " ".join(words[:MENU_LINE_WORDS]) + " ..."
+    return " ".join(words)
+
+
+def plan_menu(menu_tools) -> str:
+    """The tool menu of the plan stage, as text for the system prompt.
+
+    A heading, then one line per group and one line per tool. The groups
+    and the tools come in the order of PLAN_MENU_GROUPS, then the tools
+    of OTHER_MENU_GROUP in the order of the mount. No tool gives "".
+    """
+    by_name = {tool["name"]: tool for tool in menu_tools}
+    names = [name for name in PLAN_MENU_GROUPS if name in by_name]
+    names += [name for name in by_name if name not in PLAN_MENU_GROUPS]
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        group = PLAN_MENU_GROUPS.get(name, OTHER_MENU_GROUP)
+        groups.setdefault(group, []).append(
+            f"- {name}: {_menu_sentence(by_name[name]['description'])}")
+    if not groups:
+        return ""
+    lines = [MENU_HEADING]
+    for group, entries in groups.items():
+        lines += [f"{group}:", *entries]
+    return "\n\n" + "\n".join(lines)
+
+
+def _argument_problems(schema: dict, arguments: dict) -> list[str]:
+    """Why the arguments do not match a tool's input_schema. [] when they
+    match. At most five reasons, each at most 200 characters."""
+    from jsonschema import Draft202012Validator  # noqa: PLC0415
+
+    problems = []
+    errors = sorted(Draft202012Validator(schema).iter_errors(arguments),
+                    key=lambda error: ([str(p) for p in error.absolute_path],
+                                       error.message))
+    for error in errors[:5]:
+        where = "/".join(str(p) for p in error.absolute_path)
+        text = f"{where}: {error.message}" if where else error.message
+        problems.append(text if len(text) <= 200 else text[:197] + "...")
+    return problems
+
+
+def plan_tiers(tools, dispatch):
+    """Split the plan stage's tools into two tiers.
+
+    Returns (sent, dispatch, menu). ``sent`` holds the tier-1 tools, in
+    the order of the mount, then describe_tool and call_tool. ``menu`` is
+    the text of plan_menu for every other tool. The returned dispatch
+    answers the two menu tools, and it hands every other name to the
+    given dispatch unchanged. call_tool runs a menu tool through that
+    same dispatch, so every check, gate and typed yes stays as it is.
+    """
+    tier_one = [tool for tool in tools if tool["name"] in PLAN_TIER_ONE]
+    menu = {tool["name"]: tool for tool in tools
+            if tool["name"] not in PLAN_TIER_ONE
+            and tool["name"] not in MENU_TOOL_NAMES}
+
+    def refusal(name: str) -> str:
+        if name in PLAN_TIER_ONE or name in MENU_TOOL_NAMES:
+            return f"{name} is in your tool list, so call it directly."
+        if name not in menu:
+            return f"There is no tool named {name!r} on the tool menu."
+        return ""
+
+    def describe_tool(args: dict) -> str:
+        name = str(args.get("name") or "")
+        refused = refusal(name)
+        if refused:
+            return refused
+        tool = menu[name]
+        return json.dumps({"name": name, "description": tool["description"],
+                           "parameters": tool["input_schema"]})
+
+    def call_tool(args: dict):
+        name = str(args.get("name") or "")
+        refused = refusal(name)
+        if refused:
+            return refused
+        arguments = args.get("arguments", {})
+        if isinstance(arguments, str):
+            # A model can send the object as JSON text. Read it back, so
+            # that one form of the same answer is not a refusal.
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                pass
+        if not isinstance(arguments, dict):
+            return (f"call_tool did not run {name}. The arguments must be "
+                    "a JSON object.")
+        problems = _argument_problems(menu[name]["input_schema"], arguments)
+        if problems:
+            return (f"call_tool did not run {name}. The arguments do not "
+                    "match its parameters: " + "; ".join(problems)
+                    + ". Read it with describe_tool, then call it again.")
+        return dispatch(name, arguments)
+
+    def tiered(name: str, args: dict):
+        args = args if isinstance(args, dict) else {}
+        if name == DESCRIBE_TOOL["name"]:
+            return describe_tool(args)
+        if name == CALL_TOOL["name"]:
+            return call_tool(args)
+        return dispatch(name, args)
+
+    return (tier_one + [DESCRIBE_TOOL, CALL_TOOL], tiered,
+            plan_menu(menu.values()))
+
 
 def system_text_for(stage: str, has_survey: bool,
-                    code_changes: bool = False) -> str:
+                    code_changes: bool = False, menu: str = "") -> str:
     """The system prompt for one chat, by stage.
 
     The prep stage adds its own note. It adds the code-change note only
     when the chat mounts the code-change tools. The plan stage is the
-    whole prep prompt, then PLAN_STAGE_NOTE. The readiness stage adds
-    the stage note and one sentence that sends a code change to prep or
-    wba.
+    whole prep prompt, then PLAN_STAGE_NOTE, then ``menu``, the tool
+    menu of plan_tiers. The other stages ignore ``menu``. The readiness
+    stage adds the stage note and one sentence that sends a code change
+    to prep or wba.
     """
     text = SYSTEM + (SURVEY_ADDENDUM if has_survey else "")
     if stage == "readiness":
@@ -598,7 +795,7 @@ def system_text_for(stage: str, has_survey: bool,
     if has_survey:
         text += prep_stage_note()
     text += code_change.PROMPT_NOTE if code_changes else ""
-    return text + (PLAN_STAGE_NOTE if stage == "plan" else "")
+    return text + (PLAN_STAGE_NOTE + menu if stage == "plan" else "")
 
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
@@ -621,7 +818,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     pipeline stage that opened the chat: "readiness" removes the prep
     tools and answers them with a pointer to prep. "prep" carries the full
     prep chat. "plan" (the plan page of harmonization) gets exactly the
-    tools of "prep". No stage has free-form Stata: run_stata,
+    tools of "prep". _chat then splits them with plan_tiers, before the
+    model sees them. No stage has free-form Stata: run_stata,
     record_hypothesis and record_outcome answer with RETIRED_STATA_REPLY
     in each. ``code_changes`` mounts the code-change tools, in the prep
     and plan stages only. Without it, and in the readiness stage, they
@@ -1909,7 +2107,13 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
                                   doc_dir=args.doc_dir, stage=stage,
                                   code_changes=code_changes,
                                   prep_dir=args.prep)
-    system_text = system_text_for(stage, bool(args.survey), code_changes)
+    # The plan stage sends the tier-1 tools and the two menu tools. The
+    # other tools are on the menu of its system text.
+    menu = ""
+    if stage == "plan":
+        tools, dispatch, menu = plan_tiers(tools, dispatch)
+    system_text = system_text_for(stage, bool(args.survey), code_changes,
+                                  menu)
 
     try:
         runner = build_runner("company", system_text, tools, dispatch)
