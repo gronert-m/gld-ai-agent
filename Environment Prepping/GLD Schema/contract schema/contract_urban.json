@@ -123,7 +123,8 @@
       }
     ],
     "prerequisites": [],
-    "dependencies": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "geography",
     "literal_constraint_basis": null,

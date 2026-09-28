@@ -116,10 +116,11 @@
         "condition": "Apply the education-module age universe before constructing this variable."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "ed_mod_age",
       "age"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "original_code",
     "literal_constraint_basis": null,

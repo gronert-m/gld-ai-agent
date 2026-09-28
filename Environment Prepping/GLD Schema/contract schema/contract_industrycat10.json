@@ -174,7 +174,7 @@
         "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -182,6 +182,7 @@
       "industry_orig",
       "industrycat_isic"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "industry_broad",
     "literal_constraint_basis": null,

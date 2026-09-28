@@ -150,12 +150,13 @@
         "condition": "Use the household identifier to apply household-level relationship and absent-head rules."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "relationcs",
       "hhid",
       "age",
       "male"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "relationship",
     "literal_constraint_basis": null,

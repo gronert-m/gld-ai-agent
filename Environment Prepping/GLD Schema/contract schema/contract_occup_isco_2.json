@@ -228,13 +228,14 @@
         "condition": "Populate isco_version whenever this variable contains an ISCO code."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
       "isco_version",
       "occup_orig_2"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "occupation",
     "literal_constraint_basis": null,

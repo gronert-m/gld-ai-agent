@@ -60,7 +60,7 @@ of hours in jobs other than the primary and secondary jobs.
 The deferred-variable list is separate from the historical construction table.
 This retains the evidence collected for `educat_isced` and `isced_version` while
 preventing a catalog contract or output proposal from being generated for either.
-The latter is deferred because of the approved dependency rule, not because the
+The latter is deferred because of the approved dependent-blank rule, not because the
 survey's ISCED revision is assumed unavailable. Rebuilding the catalog also
 removes stale generated schemas for deferred variables. The existing runner
 remains unconnected to this catalog, as described above.
@@ -73,6 +73,12 @@ source selection guidance, prerequisites, strategy reasons and review duties.
 Those annotations are instructions and evidence for review; their existence is
 not a proof that the proposed coding satisfies them.
 
+Contract `x-gld.related_variables` records semantic and consistency relationships.
+It may contain cycles or variables outside this 73-variable catalog, including
+annual counterparts. It is documentary metadata and never defines execution order.
+The former `x-gld.dependencies` name was removed because it incorrectly suggested
+that every related variable was a runnable prerequisite.
+
 The output schema provides the full answer format. Its contract assertions are
 compiled inline, so it has no external schema reference or network dependency.
 Tests compare the compiled assertions and literal-value definitions with the
@@ -80,7 +86,7 @@ matching contract to prevent the two files from drifting. A future model adapter
 must check its own structured-output dialect; this catalog does not claim that
 every API supports recursive Draft-07 schemas unchanged.
 
-Version 2 of the output envelope starts after dataset assembly. Every proposal
+Version 3 of the output envelope starts after dataset assembly. Every proposal
 has an `input_revision` that identifies and hashes both the approved assembly
 manifest and the assembled dataset. A source record contains only `id`, `kind`
 and `missing_codes`; `id` is the exact column name used for execution. Raw file,
@@ -88,6 +94,24 @@ original-column and rename provenance belongs in the assembly manifest and is
 not repeated as a second naming layer in every variable proposal. Consequently,
 synthetic aliases such as `src_sex` have no role unless that is literally a
 column in the approved assembled dataset.
+
+Proposal `dependencies` has a narrower executable meaning: it lists exactly the
+GLD outputs referenced through `gld_variable` inputs in that proposal's conditions
+or expressions. Every entry must have one lowercase 64-character approved-result
+SHA-256 fingerprint in `dependency_revisions`, with no missing or extra keys.
+Declared dependencies that the proposal never references are refused. These
+fingerprints bind the proposal to reviewed upstream results; they do not turn
+contract `related_variables` into a dependency graph.
+
+`validate_proposal` checks dependency membership and fingerprint shape. It does
+not own the approval store, so the runtime must compare each recorded fingerprint
+with the currently approved result before executing the proposal. A well-shaped
+but superseded hash is stale and must be refused at that boundary.
+
+`schema_catalog.catalog_scopes()` is the single code API for catalog membership.
+It reads the 65 active variables from `schema-policies.json`, the six automatic
+formula variables and two deferred variables from `schema-sources.json`, returns
+sorted collections, and refuses overlap or a total other than 73.
 
 ## Construction strategies
 
@@ -280,4 +304,7 @@ Changing a policy, pinned guidance or the shared proposal envelope requires
 rebuilding both schema folders and rerunning the catalog tests. Version 1
 proposal sources used `dataset_id`, `source_variable` and `execution_variable`;
 they must be migrated to version 2 by resolving the actual assembled column and
-using it as `id`. The existing harmonization CLI is unchanged.
+using it as `id`. Version 2 proposals must be migrated to version 3 by adding
+`dependency_revisions` and limiting `dependencies` to the GLD outputs actually
+referenced in their conditions or expressions. The existing harmonization CLI is
+unchanged.

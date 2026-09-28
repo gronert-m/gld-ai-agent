@@ -27,7 +27,7 @@ def base(variable='age', status='proposed'):
     result={'schema_version':catalog.PROPOSAL_SCHEMA_VERSION,'variable':variable,
         'survey_id':'SYNTHETIC_SCHEMA_EXAMPLE','input_revision':input_revision(),
         'status':status,'scope':{'row_unit':'person','applies_if':{'always':True},'reference_period':None},
-        'dependencies':[],'sources':[source()],
+        'dependencies':[],'dependency_revisions':{},'sources':[source()],
         'evidence':[{'id':'e1','kind':'profile','reference':'synthetic:profile','page':None,'quote':None}],
         'construction':{'strategy':'direct_copy','source_id':'raw_value','conversion':'identity',
                         'evidence_refs':['e1'],'explanation':'Synthetic exact source.'},
@@ -211,6 +211,17 @@ class SchemaCatalogTests(unittest.TestCase):
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)
             for path in paths:
                 with self.subTest(file=path.name):Draft7Validator.check_schema(json.loads(path.read_text()))
+
+    def test_catalog_scopes_are_the_single_disjoint_73_variable_inventory(self):
+        scopes=catalog.catalog_scopes()
+        self.assertEqual(tuple(scopes),('active','automatic','deferred'))
+        self.assertEqual({name:len(values) for name,values in scopes.items()},
+                         {'active':65,'automatic':6,'deferred':2})
+        self.assertTrue(all(tuple(sorted(values))==values for values in scopes.values()))
+        self.assertEqual(len(set().union(*(set(values) for values in scopes.values()))),73)
+        self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version'})
+        self.assertEqual(set(scopes['automatic']),{
+            'educat4','educat5','industrycat4','industrycat4_2','occup_skill','occup_skill_2'})
 
     def test_every_variable_has_honest_unresolved_path(self):
         policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
@@ -483,6 +494,30 @@ class SchemaCatalogTests(unittest.TestCase):
         p=age_exact();p['input_revision']['assembly_manifest'].pop('sha256');self.reject(p)
         p=age_exact();p['input_revision']['assembled_dataset']['size']=-1;self.reject(p)
         p=age_exact();p['schema_version']='1.0';self.reject(p)
+
+    def test_dependency_revisions_exactly_bind_referenced_gld_outputs(self):
+        p=age_exact()
+        p['scope']['applies_if']={
+            'input':{'gld_variable':'lstatus'},'operator':'eq','value':1}
+        p['dependencies']=['lstatus']
+        p['dependency_revisions']={'lstatus':'c' * 64}
+        catalog.validate_proposal(p)
+
+        q=copy.deepcopy(p);q.pop('dependency_revisions');self.reject(q)
+        q=copy.deepcopy(p);q['dependency_revisions']={}
+        with self.assertRaisesRegex(ValueError,'missing revisions'):
+            catalog.validate_proposal(q)
+        q=age_exact();q['dependency_revisions']={'lstatus':'c' * 64}
+        with self.assertRaisesRegex(ValueError,'extra revisions'):
+            catalog.validate_proposal(q)
+        q=copy.deepcopy(p);q['dependency_revisions']['lstatus']='C' * 64;self.reject(q)
+        q=copy.deepcopy(p);q['dependency_revisions']['lstatus']={'sha256':'c' * 64};self.reject(q)
+        q=age_exact();q['dependencies']=['lstatus'];q['dependency_revisions']={'lstatus':'c' * 64}
+        with self.assertRaisesRegex(ValueError,'exactly the referenced'):
+            catalog.validate_proposal(q)
+        q=copy.deepcopy(p);q['dependencies']=[];q['dependency_revisions']={}
+        with self.assertRaisesRegex(ValueError,'Undeclared GLD dependency'):
+            catalog.validate_proposal(q)
 
     def test_contract_and_output_agree_on_literal_domains(self):
         for variable,bad in [('ed_mod_age',-3),('hsize',2.5),('harmonization','OTHER'),('countrycode','Unknown')]:

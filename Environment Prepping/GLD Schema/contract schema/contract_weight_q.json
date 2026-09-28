@@ -111,9 +111,10 @@
     "data_type": "numeric_continuous",
     "value_labels": null,
     "prerequisites": [],
-    "dependencies": [
+    "related_variables": [
       "wave"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "weight",
     "literal_constraint_basis": null,

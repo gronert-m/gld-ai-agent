@@ -36,12 +36,10 @@ INITIAL_AUTOMATIC = (
     'occup_skill', 'occup_skill_2', 'subnatidsurvey', 't_hours_others',
     't_hours_total',
 )
-TRUE_AUTOMATIC = (
-    'educat4', 'educat5', 'industrycat4', 'industrycat4_2',
-    'occup_skill', 'occup_skill_2',
-)
+CATALOG_SCOPES = catalog.catalog_scopes()
+TRUE_AUTOMATIC = CATALOG_SCOPES['automatic']
 RESTORED = ('subnatidsurvey', 't_hours_others', 't_hours_total', 'njobs')
-DEFERRED = ('educat_isced', 'isced_version')
+DEFERRED = CATALOG_SCOPES['deferred']
 
 FINDINGS = {
     'age': (
@@ -133,6 +131,7 @@ def _base(variable):
         'status': 'proposed',
         'scope': {'row_unit': 'person', 'applies_if': {'always': True}, 'reference_period': None},
         'dependencies': [],
+        'dependency_revisions': {},
         'sources': [_source()],
         'evidence': [{'id': 'e1', 'kind': 'gld_rule', 'reference': 'synthetic:audit', 'page': None, 'quote': None}],
         'construction': {
@@ -362,7 +361,23 @@ def _probe(variable, policy):
     operation_case = ('calculation_strategy_forbidden_and_unknown_operator' if
                       'calculation_or_derivation' not in policy['allowed_strategies'] else
                       'unknown_operator_outside_declared_expression_enum')
-    return constructive, detail, forbidden, strategy_result, operation_case, operation_result
+
+    revision_results = []
+    missing_revisions = copy.deepcopy(proposal)
+    missing_revisions.pop('dependency_revisions')
+    extra_revision = copy.deepcopy(proposal)
+    extra_revision['dependency_revisions'] = {'unused_output': 'c' * 64}
+    malformed_revision = copy.deepcopy(proposal)
+    malformed_revision['dependency_revisions'] = {'unused_output': 'STALE'}
+    for invalid in (missing_revisions, extra_revision, malformed_revision):
+        try:
+            catalog.validate_proposal(invalid, available_columns={'raw_value'})
+        except (ValidationError, ValueError):
+            revision_results.append('PASS_REJECTED')
+        else:
+            revision_results.append('FAIL_ACCEPTED')
+    return (constructive, detail, forbidden, strategy_result, operation_case,
+            operation_result, *revision_results)
 
 
 def _inventory():
@@ -621,6 +636,9 @@ def build_document(alignment=None):
             'unsupported_strategy_probe': 'NOT_APPLICABLE',
             'unsupported_operation_case': 'NOT_APPLICABLE',
             'unsupported_operation_probe': 'NOT_APPLICABLE',
+            'missing_dependency_revisions_probe': 'NOT_APPLICABLE',
+            'extra_dependency_revision_probe': 'NOT_APPLICABLE',
+            'malformed_dependency_revision_probe': 'NOT_APPLICABLE',
             'runtime_adapter_commit': '',
             'runtime_constructive_case': 'NOT_APPLICABLE',
             'runtime_fully_supported_strategies': '',
@@ -632,7 +650,10 @@ def build_document(alignment=None):
         if variable in policies:
             (row['constructive_probe'], row['constructive_probe_detail'],
              row['unsupported_strategy_case'], row['unsupported_strategy_probe'],
-             row['unsupported_operation_case'], row['unsupported_operation_probe']) = _probe(variable, policies[variable])
+             row['unsupported_operation_case'], row['unsupported_operation_probe'],
+             row['missing_dependency_revisions_probe'],
+             row['extra_dependency_revision_probe'],
+             row['malformed_dependency_revision_probe']) = _probe(variable, policies[variable])
             row.update(_runtime_compatibility(variable, policies[variable]))
         rows.append(row)
     baseline = sources['official_gld_audit_baseline']
@@ -644,6 +665,12 @@ def build_document(alignment=None):
         'active_constructive_pass': sum(r['constructive_probe'] == 'PASS' for r in rows),
         'active_unsupported_strategy_rejected': sum(r['unsupported_strategy_probe'] == 'PASS_REJECTED' for r in rows),
         'active_unsupported_operation_rejected': sum(r['unsupported_operation_probe'] == 'PASS_REJECTED' for r in rows),
+        'active_missing_dependency_revisions_rejected': sum(
+            r['missing_dependency_revisions_probe'] == 'PASS_REJECTED' for r in rows),
+        'active_extra_dependency_revision_rejected': sum(
+            r['extra_dependency_revision_probe'] == 'PASS_REJECTED' for r in rows),
+        'active_malformed_dependency_revision_rejected': sum(
+            r['malformed_dependency_revision_probe'] == 'PASS_REJECTED' for r in rows),
         'initial_guidance_template_label_exact': sum(
             r['initial_scope'] == 'active' and r['guidance_template_label_status'] == 'exact_match'
             for r in rows),
@@ -669,7 +696,9 @@ def build_document(alignment=None):
         },
     }
     return {
-        'audit_version': '1.0',
+        'audit_version': '1.1',
+        'proposal_schema_version': catalog.PROPOSAL_SCHEMA_VERSION,
+        'catalog_scopes': CATALOG_SCOPES,
         'official_baseline': baseline,
         'official_manual_template_extract': {
             'file': ALIGNMENT_OUT.name,
@@ -720,9 +749,13 @@ def render_markdown(document):
         f"- Constructive active-schema probes passed: **{s['active_constructive_pass']}/{s['active_pairs']}**.",
         f"- Forbidden-strategy probes rejected: **{s['active_unsupported_strategy_rejected']}/{s['active_pairs']}**.",
         f"- Unsupported-operation probes rejected: **{s['active_unsupported_operation_rejected']}/{s['active_pairs']}**.", '',
+        f"- Missing dependency-revision maps rejected: **{s['active_missing_dependency_revisions_rejected']}/{s['active_pairs']}**.",
+        f"- Extra dependency-revision entries rejected: **{s['active_extra_dependency_revision_rejected']}/{s['active_pairs']}**.",
+        f"- Malformed dependency-revision entries rejected: **{s['active_malformed_dependency_revision_rejected']}/{s['active_pairs']}**.", '',
         'The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
         'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence.', '',
         'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.', '',
+        f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',
         'Every one of the 73 variables has exactly one `**variable**` heading in its mapped official manual and exactly one `<_variable_>` block in the official template. These checks are generated from the pinned bytes; missing or duplicate headings/tags stop audit generation.', '',
         f"The pre-correction guidance comparison reproduces the prior result: among the original 62 active pairs, **{s['initial_guidance_template_label_mismatch']}** canonical labels differ exactly from the template and **{s['initial_guidance_template_label_exact']}** match. After applying approved semantic overrides, **{s['post_audit_active_template_label_mismatch']}** of 65 active canonical labels differ and **{s['post_audit_active_template_label_exact']}** match. `canonical_label` describes schema semantics; the exact template `label var` remains execution scaffolding. Adapter commit `9211703` pins that scaffolding, so display differences never authorize rewriting standard GLD labels.", '',
@@ -749,10 +782,13 @@ def render_markdown(document):
             lines.append(f"| `{row['variable']}` | {clean(row['authority'])} | {clean(row['issue'])} | {clean(row['resolution'])} |")
     lines += ['', '## Per-variable machine audit', '',
               'The CSV and JSON artifacts contain all 73 rows, strategy lists, constructive results, and explicit unsupported strategy/operation rejection results. This compact view shows scope and probe status.', '',
-              '| Variable | Post-audit status | Template label | Value labels | Constructive | Forbidden strategy | Unsupported operation | Runtime verdict |',
-              '| --- | --- | --- | --- | --- | --- | --- | --- |']
+              '| Variable | Post-audit status | Template label | Value labels | Constructive | Forbidden strategy | Unsupported operation | Dependency revisions | Runtime verdict |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     for row in document['rows']:
-        lines.append(f"| `{row['variable']}` | {row['post_audit_status']} | {row['template_label_status']} | {row['value_label_status']} | {row['constructive_probe']} | {row['unsupported_strategy_probe']} | {row['unsupported_operation_probe']} | {row['runtime_verdict']} |")
+        dependency_probe = '/'.join((row['missing_dependency_revisions_probe'],
+                                     row['extra_dependency_revision_probe'],
+                                     row['malformed_dependency_revision_probe']))
+        lines.append(f"| `{row['variable']}` | {row['post_audit_status']} | {row['template_label_status']} | {row['value_label_status']} | {row['constructive_probe']} | {row['unsupported_strategy_probe']} | {row['unsupported_operation_probe']} | {dependency_probe} | {row['runtime_verdict']} |")
     lines += ['', '## Reproduce', '', '```sh',
               'python Codes/harmonization/schema_catalog.py --build',
               "python 'Environment Prepping/GLD Schema/build_contract_output_audit.py' --official-repo /path/to/worldbank-gld --adapter-repo /path/to/gld-ai-agent",

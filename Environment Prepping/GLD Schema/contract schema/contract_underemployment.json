@@ -133,11 +133,12 @@
         "condition": "Construct underemployment after lstatus and populate it only when lstatus = 1."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "age",
       "minlaborage",
       "lstatus"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "underemployment",
     "literal_constraint_basis": null,

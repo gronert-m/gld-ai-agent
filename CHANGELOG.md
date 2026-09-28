@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-27: bind executable dependencies to approved results (hash: pending)
+
+What changed: proposal schema version 3 adds `dependency_revisions`. Its keys
+must match proposal `dependencies` exactly, and each value is a lowercase
+64-character SHA-256 fingerprint for the approved upstream result. Proposal
+dependencies must also match the GLD outputs actually referenced in conditions or
+expressions. The broad relationship lists in contracts and policies are now named
+`related_variables` and explicitly marked as documentary. A new
+`catalog_scopes()` API returns sorted active, automatic and deferred variable sets
+and refuses overlap or a total other than 73. The generated audit now rejects
+missing, extra and malformed dependency revisions for every active output schema.
+
+Why: the old contract field mixed semantic consistency relationships with runnable
+prerequisites. Some relationships form cycles or point to annual variables outside
+this catalog, so treating that field as an execution graph could block valid work
+or create false scheduling loops. Proposals also lacked a way to say which reviewed
+version of an actual upstream output they used.
+
+What you will see differently: runtime code can read one validated catalog scope,
+while a proposal names only the upstream GLD results it really consumes. Changing
+an approved upstream result changes its fingerprint, allowing the runtime's
+approval-store comparison to refuse the stale dependent proposal. Relationship
+guidance remains available to agents and reviewers without controlling execution
+order.
+
 ## 2026-09-27: audit every variable contract against official GLD sources (hash: pending)
 
 What changed: the catalog now has 65 active contract/output pairs, six true
