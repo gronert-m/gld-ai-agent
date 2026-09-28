@@ -118,7 +118,7 @@
         "condition": "Apply the labour-module age universe before constructing this variable."
       }
     ],
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -126,6 +126,7 @@
       "whours_2",
       "t_hours_others"
     ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
     "source_binding_policy": null,
     "family": "aggregate_hours",
     "literal_constraint_basis": {

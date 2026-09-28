@@ -49,6 +49,9 @@ class ContractOutputAuditTests(unittest.TestCase):
             'active_constructive_pass': 65,
             'active_unsupported_strategy_rejected': 65,
             'active_unsupported_operation_rejected': 65,
+            'active_missing_dependency_revisions_rejected': 65,
+            'active_extra_dependency_revision_rejected': 65,
+            'active_malformed_dependency_revision_rejected': 65,
         }
         self.assertEqual(
             {key: document['summary'][key] for key in expected_core}, expected_core)
@@ -62,6 +65,15 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assertTrue(all(row['constructive_probe'] == 'PASS' for row in active))
         self.assertTrue(all(row['unsupported_strategy_probe'] == 'PASS_REJECTED' for row in active))
         self.assertTrue(all(row['unsupported_operation_probe'] == 'PASS_REJECTED' for row in active))
+        self.assertTrue(all(row['missing_dependency_revisions_probe'] == 'PASS_REJECTED'
+                            for row in active))
+        self.assertTrue(all(row['extra_dependency_revision_probe'] == 'PASS_REJECTED'
+                            for row in active))
+        self.assertTrue(all(row['malformed_dependency_revision_probe'] == 'PASS_REJECTED'
+                            for row in active))
+        self.assertEqual(document['proposal_schema_version'], '3.0')
+        self.assertEqual({name: len(values) for name, values in document['catalog_scopes'].items()},
+                         {'active': 65, 'automatic': 6, 'deferred': 2})
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
@@ -142,6 +154,23 @@ class ContractOutputAuditTests(unittest.TestCase):
             schema = json.loads((catalog.ROOT / 'output schema' / f'output_{variable}.json').read_text())
             self.assertNotIn('questions', schema['properties'])
             self.assertNotIn('bindings', schema['properties'])
+
+    def test_contract_relations_are_documentary_not_executable_dependencies(self):
+        policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
+        self.assertTrue(all('related_variables' in policy for policy in policies.values()))
+        self.assertTrue(all('dependencies' not in policy for policy in policies.values()))
+        for variable, policy in policies.items():
+            contract = json.loads(
+                (catalog.ROOT / 'contract schema' / f'contract_{variable}.json').read_text())
+            metadata = contract['x-gld']
+            self.assertNotIn('dependencies', metadata)
+            self.assertEqual(metadata['related_variables'], policy['related_variables'])
+            self.assertIn('not executable prerequisites',
+                          metadata['related_variables_semantics'])
+
+        self.assertIn('lstatus_year', policies['icls_v']['related_variables'])
+        self.assertIn('lstatus', policies['icls_v']['related_variables'])
+        self.assertIn('icls_v', policies['lstatus']['related_variables'])
 
     def test_runtime_gaps_are_explicit_review_cases(self):
         rows = {row['variable']: row for row in audit.build_document()['rows']}

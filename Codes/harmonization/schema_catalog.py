@@ -24,7 +24,7 @@ STRATEGIES = (
     'multi_question_construction', 'calculation_or_derivation', 'imputation',
     'classification_crosswalk', 'fixed_value_or_metadata',
 )
-PROPOSAL_SCHEMA_VERSION = '2.0'
+PROPOSAL_SCHEMA_VERSION = '3.0'
 QUESTIONNAIRE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
@@ -32,6 +32,30 @@ QUESTIONNAIRE_VARIABLES = frozenset({
 TEXT = {'type': 'string', 'minLength': 1}
 SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
+
+
+def catalog_scopes():
+    """Return the deterministic, disjoint 73-variable catalog scopes."""
+    policies = json.loads((ROOT / 'schema-policies.json').read_text())
+    sources = json.loads((ROOT / 'schema-sources.json').read_text())
+    scopes = {
+        'active': tuple(sorted(policies)),
+        'automatic': tuple(sorted(
+            sources['excluded_downstream_variables']['closed_automatic_derivatives'])),
+        'deferred': tuple(sorted(sources['deferred_variables'])),
+    }
+    sets = {name: set(values) for name, values in scopes.items()}
+    overlaps = {
+        f'{left}/{right}': sorted(sets[left] & sets[right])
+        for index, left in enumerate(scopes)
+        for right in tuple(scopes)[index + 1:]
+        if sets[left] & sets[right]
+    }
+    if overlaps:
+        raise ValueError(f'Catalog scopes overlap: {overlaps}')
+    if sum(map(len, sets.values())) != 73:
+        raise ValueError('Catalog scopes must contain exactly 73 variables')
+    return scopes
 
 
 def obj(properties, required=None, **extra):
@@ -425,7 +449,9 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'x-gld':{'schema_version':'1.0','source':provenance,'canonical_label':effective_metadata['canonical_label'],
             'module':metadata['module_id'],'unit_of_analysis':metadata['unit_of_analysis'],
             'data_type':effective_metadata['data_type'],'value_labels':effective_metadata.get('value_codes'),
-            'prerequisites':metadata.get('prerequisites',[]),'dependencies':policy['dependencies'],
+            'prerequisites':metadata.get('prerequisites',[]),
+            'related_variables':policy['related_variables'],
+            'related_variables_semantics':'Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.',
             'source_binding_policy':metadata.get('binding'), 'family':policy['family'],
             'literal_constraint_basis':policy.get('literal_constraints'),
             'policy_precedence':'Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.',
@@ -451,7 +477,16 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
-        'dependencies':refs(), 'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
+        'dependencies':{**refs(), 'description':"GLD outputs actually referenced by this proposal's conditions or expressions."},
+        'dependency_revisions':{
+            'type':'object',
+            'propertyNames':TEXT,
+            'additionalProperties':{
+                **SHA256,
+                'description':'SHA-256 fingerprint of the approved result for the named proposal dependency.',
+            },
+        },
+        'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
         **({'questions':arr(ref('question')), 'bindings':arr(ref('binding'))}
            if variable in QUESTIONNAIRE_VARIABLES else {}),
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
@@ -463,11 +498,11 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     }
     output=obj(output_properties)
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
-    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':2',
+    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':3',
         'title':'GLD '+variable+' agent output',
         'description':('Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. '
                        + ('Selected questions and their routing are evidence for the single construction object. ' if variable in QUESTIONNAIRE_VARIABLES else '')
-                       + 'No separate independently authored executable rule set. Unresolved is a valid answer.'),
+                       + 'Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.'),
         '$defs':defs,'allOf':[guards,{
             'if':{'properties':{'status':{'const':'unresolved'}}},
             'then':{'properties':{'construction':{'type':'null'},'domain':{'type':'null'},'limitations':{'minItems':1}}},
@@ -481,13 +516,14 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
 def build():
     sources=json.loads((ROOT/'schema-sources.json').read_text())
     policies=json.loads((ROOT/'schema-policies.json').read_text())
+    scopes=catalog_scopes()
     with (ROOT/'construction-strategies.csv').open() as stream:
         historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
-    deferred=set(sources.get('deferred_variables',{}))
+    deferred=set(scopes['deferred'])
     restorations=set(sources.get('catalog_scope_restorations',{}))
     if not deferred <= set(historical_rows):
         raise ValueError('Deferred variable is absent from construction table')
-    if set(policies) != set(sources['files']):
+    if set(policies) != set(scopes['active']) or set(policies) != set(sources['files']):
         raise ValueError('Scope mismatch between sources and policies')
     if deferred & set(policies):
         raise ValueError('Deferred variables cannot have active policies')
@@ -521,6 +557,8 @@ def validate_proposal(proposal, available_columns=None):
     assembled dataset. Raw answers and provided classifications must name one
     of those columns directly. Derived sources are checked when their upstream
     cards are materialized, so they are not required in the base inventory.
+    Dependency revision keys and SHA-256 shapes are checked here; the caller
+    must compare their values with its approved-result store before execution.
     This function makes no semantic-equivalence or execution claim.
     """
     from jsonschema import Draft7Validator
@@ -536,6 +574,15 @@ def validate_proposal(proposal, available_columns=None):
         return result
     sources=unique(proposal['sources']); evidence=unique(proposal['evidence'])
     questions=unique(proposal.get('questions',[]))
+    declared_dependencies=set(proposal['dependencies'])
+    revision_dependencies=set(proposal['dependency_revisions'])
+    if revision_dependencies != declared_dependencies:
+        missing=sorted(declared_dependencies-revision_dependencies)
+        extra=sorted(revision_dependencies-declared_dependencies)
+        detail=[]
+        if missing:detail.append('missing revisions: '+', '.join(missing))
+        if extra:detail.append('extra revisions: '+', '.join(extra))
+        raise ValueError('Dependency revisions must match dependencies exactly ('+'; '.join(detail)+')')
     columns = set()
     if available_columns is not None:
         if isinstance(available_columns, (str, bytes)):
@@ -558,7 +605,7 @@ def validate_proposal(proposal, available_columns=None):
         for link in binding['code_map']:
             if link['source_id'] not in binding['source_ids'] or link['question_code'] not in options:
                 raise ValueError('Invalid response-code binding')
-    missing_bindings=set()
+    missing_bindings=set(); referenced_gld_variables=set()
     def walk(node):
         if isinstance(node,list):
             for child in node:walk(child)
@@ -579,12 +626,17 @@ def validate_proposal(proposal, available_columns=None):
                     if value not in questions or value not in bindings:raise ValueError('Question input lacks evidence or binding')
                     if bindings[value]['status']!='matched':missing_bindings.add(value)
                 elif key=='gld_variable':
+                    referenced_gld_variables.add(value)
                     if value not in proposal['dependencies']:raise ValueError('Undeclared GLD dependency')
                     if value==variable:raise ValueError('Variable depends on itself')
                 elif key=='evidence_refs':
                     if not set(value)<=evidence.keys():raise ValueError('Unknown evidence reference')
                 walk(value)
     walk(proposal)
+    if declared_dependencies != referenced_gld_variables:
+        unused=sorted(declared_dependencies-referenced_gld_variables)
+        raise ValueError('Proposal dependencies must be exactly the referenced GLD outputs'
+                         + (': '+', '.join(unused) if unused else ''))
     construction=proposal['construction']
     if construction and construction['strategy']=='imputation':
         intervals=construction['intervals']

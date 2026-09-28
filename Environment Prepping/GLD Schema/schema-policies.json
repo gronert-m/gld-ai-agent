@@ -28,7 +28,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The construction table labels all 50 cases unavailable; this is not evidence that country metadata cannot be populated.",
       "XKX is not an assigned ISO 3166-1 code; it is included because the official GLD manual explicitly requires XKX for Kosovo."
@@ -314,7 +314,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Distinguish survname from the unresolved survey long-name/type definition."
     ],
@@ -351,7 +351,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The manual overview table calls this a survey long name, but the variable definition says survey type and the official template labels it Survey type. The definition and executable template jointly control this contract."
     ],
@@ -391,7 +391,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": []
   },
   "veralt": {
@@ -418,7 +418,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": []
   },
   "harmonization": {
@@ -438,7 +438,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [],
     "literal_constraints": {
       "schema": {
@@ -475,7 +475,7 @@
       }
     ],
     "family": "metadata",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": []
   },
   "int_year": {
@@ -506,7 +506,7 @@
       }
     ],
     "family": "interview_date",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
     ]
@@ -544,7 +544,7 @@
       }
     ],
     "family": "interview_date",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
     ],
@@ -585,7 +585,7 @@
       }
     ],
     "family": "classification_version",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "lstatus_year"
     ],
@@ -626,7 +626,7 @@
       }
     ],
     "family": "classification_version",
-    "dependencies": [
+    "related_variables": [
       "occup_isco",
       "occup_isco_2",
       "occup_isco_year",
@@ -668,7 +668,7 @@
       }
     ],
     "family": "classification_version",
-    "dependencies": [
+    "related_variables": [
       "industrycat_isic",
       "industrycat_isic_2",
       "industrycat_isic_year",
@@ -712,7 +712,7 @@
       }
     ],
     "family": "identifier",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Repeated hhid values on different person records within the same household are expected. Test household identity, not person-row uniqueness.",
       "Never fabricate household membership using row numbers."
@@ -767,7 +767,7 @@
       }
     ],
     "family": "identifier",
-    "dependencies": [
+    "related_variables": [
       "hhid",
       "wave"
     ],
@@ -825,7 +825,7 @@
       }
     ],
     "family": "weight",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark."
     ]
@@ -859,7 +859,7 @@
       }
     ],
     "family": "weight",
-    "dependencies": [
+    "related_variables": [
       "wave"
     ],
     "cautions": [
@@ -899,7 +899,7 @@
       }
     ],
     "family": "survey_period",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Do not substitute panel membership or visit order for the round."
     ]
@@ -923,7 +923,7 @@
       }
     ],
     "family": "panel_membership",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The table records two calculation cases, but the current VAR explicitly forbids constructing otherwise absent panel information."
     ]
@@ -957,7 +957,7 @@
       }
     ],
     "family": "geography",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Boolean expressions implementing category mapping remain recodes; they do not authorize deriving urbanity from unrelated variables."
     ]
@@ -1003,7 +1003,7 @@
       }
     ],
     "family": "geography",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Household-wave invariance is a review diagnostic when hhid exists, not a mandatory identifier prerequisite."
     ]
@@ -1051,7 +1051,7 @@
       }
     ],
     "family": "survey_representativeness",
-    "dependencies": [
+    "related_variables": [
       "subnatid1",
       "urban"
     ],
@@ -1091,7 +1091,7 @@
       }
     ],
     "family": "household_size",
-    "dependencies": [
+    "related_variables": [
       "hhid"
     ],
     "cautions": [
@@ -1164,7 +1164,7 @@
       }
     ],
     "family": "age",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The table's two fixed-value cases do not authorize a constant age.",
       "Date dependency checks alone do not prove calendar semantics; those require semantic review.",
@@ -1220,7 +1220,7 @@
       }
     ],
     "family": "demographic",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "An extreme sex distribution must be assessed against the sample universe; a scoped sample is not automatically erroneous."
     ]
@@ -1252,7 +1252,7 @@
       }
     ],
     "family": "original_code",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "The table records recodes, but current v0.3 guidance explicitly forbids substantive category recoding or relabeling."
     ]
@@ -1300,7 +1300,7 @@
       }
     ],
     "family": "relationship",
-    "dependencies": [
+    "related_variables": [
       "relationcs",
       "hhid",
       "age",
@@ -1341,7 +1341,7 @@
       }
     ],
     "family": "demographic",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": []
   },
   "ed_mod_age": {
@@ -1371,7 +1371,7 @@
       }
     ],
     "family": "education_universe",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Observed lower ages are diagnostic evidence, not automatic proof of the module threshold."
     ],
@@ -1415,7 +1415,7 @@
       }
     ],
     "family": "education",
-    "dependencies": [
+    "related_variables": [
       "ed_mod_age",
       "age"
     ],
@@ -1459,7 +1459,7 @@
       }
     ],
     "family": "education",
-    "dependencies": [
+    "related_variables": [
       "ed_mod_age",
       "age"
     ],
@@ -1515,7 +1515,7 @@
       }
     ],
     "family": "education_classification",
-    "dependencies": [
+    "related_variables": [
       "ed_mod_age",
       "age"
     ],
@@ -1558,7 +1558,7 @@
       }
     ],
     "family": "original_code",
-    "dependencies": [
+    "related_variables": [
       "ed_mod_age",
       "age"
     ],
@@ -1596,7 +1596,7 @@
       }
     ],
     "family": "labor_age",
-    "dependencies": [],
+    "related_variables": [],
     "cautions": [
       "Different instruments with conflicting thresholds require an explicit decision; do not silently select the lowest observed age."
     ],
@@ -1686,7 +1686,7 @@
       }
     ],
     "family": "labor_status",
-    "dependencies": [
+    "related_variables": [
       "age",
       "minlaborage",
       "icls_v"
@@ -1743,7 +1743,7 @@
       }
     ],
     "family": "potential_labor_force",
-    "dependencies": [
+    "related_variables": [
       "age",
       "minlaborage",
       "lstatus"
@@ -1798,7 +1798,7 @@
       }
     ],
     "family": "underemployment",
-    "dependencies": [
+    "related_variables": [
       "age",
       "minlaborage",
       "lstatus"
@@ -1851,7 +1851,7 @@
       }
     ],
     "family": "non_labor_reason",
-    "dependencies": [
+    "related_variables": [
       "lstatus"
     ],
     "cautions": []
@@ -1902,7 +1902,7 @@
       }
     ],
     "family": "duration",
-    "dependencies": [
+    "related_variables": [
       "lstatus"
     ],
     "cautions": [
@@ -1955,7 +1955,7 @@
       }
     ],
     "family": "duration",
-    "dependencies": [
+    "related_variables": [
       "lstatus"
     ],
     "cautions": [
@@ -2013,7 +2013,7 @@
       }
     ],
     "family": "employment",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2071,7 +2071,7 @@
       }
     ],
     "family": "employment",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2134,7 +2134,7 @@
       }
     ],
     "family": "sector",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2199,7 +2199,7 @@
       }
     ],
     "family": "sector",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2244,7 +2244,7 @@
       }
     ],
     "family": "benefit",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2299,7 +2299,7 @@
       }
     ],
     "family": "firm_size",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2354,7 +2354,7 @@
       }
     ],
     "family": "firm_size",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2409,7 +2409,7 @@
       }
     ],
     "family": "hours",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2462,7 +2462,7 @@
       }
     ],
     "family": "hours",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2523,7 +2523,7 @@
       }
     ],
     "family": "industry_original",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2586,7 +2586,7 @@
       }
     ],
     "family": "industry_original",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2644,7 +2644,7 @@
       }
     ],
     "family": "occupation_original",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2702,7 +2702,7 @@
       }
     ],
     "family": "occupation_original",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -2792,7 +2792,7 @@
       }
     ],
     "family": "industry",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -2885,7 +2885,7 @@
       }
     ],
     "family": "industry",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -2988,7 +2988,7 @@
       }
     ],
     "family": "occupation",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3091,7 +3091,7 @@
       }
     ],
     "family": "occupation",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3171,7 +3171,7 @@
       }
     ],
     "family": "industry_broad",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3251,7 +3251,7 @@
       }
     ],
     "family": "industry_broad",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3326,7 +3326,7 @@
       }
     ],
     "family": "occupation_broad",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3401,7 +3401,7 @@
       }
     ],
     "family": "occupation_broad",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3454,7 +3454,7 @@
       }
     ],
     "family": "aggregate_hours",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3514,7 +3514,7 @@
       }
     ],
     "family": "aggregate_hours",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",
@@ -3577,7 +3577,7 @@
       }
     ],
     "family": "job_count",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -3672,7 +3672,7 @@
       }
     ],
     "family": "wage",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage"
@@ -3735,7 +3735,7 @@
       }
     ],
     "family": "wage_unit",
-    "dependencies": [
+    "related_variables": [
       "lstatus",
       "age",
       "minlaborage",

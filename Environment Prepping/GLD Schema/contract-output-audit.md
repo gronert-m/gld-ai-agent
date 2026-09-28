@@ -15,11 +15,17 @@ Authority order: approved decisions and explicit overrides; pinned official manu
 - Forbidden-strategy probes rejected: **65/65**.
 - Unsupported-operation probes rejected: **65/65**.
 
+- Missing dependency-revision maps rejected: **65/65**.
+- Extra dependency-revision entries rejected: **65/65**.
+- Malformed dependency-revision entries rejected: **65/65**.
+
 The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.
 
 The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence.
 
 Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.
+
+Proposal schema `3.0` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.
 
 ## Template labels and value labels
 
@@ -132,81 +138,81 @@ Value-label comparisons use code-to-text sets, not only display order. `display_
 
 The CSV and JSON artifacts contain all 73 rows, strategy lists, constructive results, and explicit unsupported strategy/operation rejection results. This compact view shows scope and probe status.
 
-| Variable | Post-audit status | Template label | Value labels | Constructive | Forbidden strategy | Unsupported operation | Runtime verdict |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `countrycode` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `survname` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `survey` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `icls_v` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `isced_version` | deferred_or_dependency_blank | display_text_difference | contract_string_domain_no_template_value_label | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `isco_version` | active_contract_output_pair | exact_match | contract_string_domain_no_template_value_label | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `isic_version` | active_contract_output_pair | exact_match | contract_string_domain_no_template_value_label | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `year` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `vermast` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `veralt` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `harmonization` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `int_year` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `int_month` | active_contract_output_pair | display_text_difference | template_display_labels_without_contract_code_list | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `hhid` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `pid` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `weight` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `weight_q` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `wave` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `panel` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `urban` | active_contract_output_pair | display_text_difference | display_order_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `subnatid1` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `hsize` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `age` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `male` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `relationharm` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `relationcs` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `marital` | active_contract_output_pair | exact_match | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `ed_mod_age` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `school` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `literacy` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `educat7` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `educat_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `educat_isced` | deferred_or_dependency_blank | display_text_difference | not_applicable_no_value_labels | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `minlaborage` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `lstatus` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `potential_lf` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `underemployment` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `nlfreason` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `unempldur_l` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `unempldur_u` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `empstat` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `ocusec` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `contract` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `firmsize_l` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `firmsize_u` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `whours` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industry_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industrycat_isic` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industrycat10` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_isco` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `wage_no_compen` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `unitwage` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `empstat_2` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `ocusec_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industry_orig_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industrycat_isic_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `industrycat10_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_orig_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_isco_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `whours_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `educat4` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `educat5` | closed_automatic_derivative | display_text_difference | display_text_difference | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `industrycat4` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `industrycat4_2` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `njobs` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `occup_skill` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `occup_skill_2` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE |
-| `subnatidsurvey` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `t_hours_others` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
-| `t_hours_total` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| Variable | Post-audit status | Template label | Value labels | Constructive | Forbidden strategy | Unsupported operation | Dependency revisions | Runtime verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `countrycode` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `survname` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `survey` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `icls_v` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `isced_version` | deferred_or_dependency_blank | display_text_difference | contract_string_domain_no_template_value_label | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `isco_version` | active_contract_output_pair | exact_match | contract_string_domain_no_template_value_label | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `isic_version` | active_contract_output_pair | exact_match | contract_string_domain_no_template_value_label | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `year` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `vermast` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `veralt` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `harmonization` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `int_year` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `int_month` | active_contract_output_pair | display_text_difference | template_display_labels_without_contract_code_list | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `hhid` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `pid` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `weight` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `weight_q` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `wave` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `panel` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `urban` | active_contract_output_pair | display_text_difference | display_order_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `subnatid1` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `hsize` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `age` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `male` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `relationharm` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `relationcs` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `marital` | active_contract_output_pair | exact_match | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `ed_mod_age` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `school` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `literacy` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `educat7` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `educat_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `educat_isced` | deferred_or_dependency_blank | display_text_difference | not_applicable_no_value_labels | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `minlaborage` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `lstatus` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `potential_lf` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `underemployment` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `nlfreason` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `unempldur_l` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `unempldur_u` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `empstat` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `ocusec` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `contract` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `firmsize_l` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `firmsize_u` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `whours` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industry_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industrycat_isic` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industrycat10` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_orig` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_isco` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `wage_no_compen` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `unitwage` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `empstat_2` | active_contract_output_pair | display_text_difference | exact_match | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `ocusec_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industry_orig_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industrycat_isic_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `industrycat10_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_orig_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_isco_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_2` | active_contract_output_pair | display_text_difference | display_text_difference | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `whours_2` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `educat4` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `educat5` | closed_automatic_derivative | display_text_difference | display_text_difference | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `industrycat4` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `industrycat4_2` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `njobs` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `occup_skill` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `occup_skill_2` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
+| `subnatidsurvey` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `t_hours_others` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `t_hours_total` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
 
 ## Reproduce
 
