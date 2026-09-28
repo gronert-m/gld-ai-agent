@@ -1,0 +1,13 @@
+{
+  "id": "20260928-173942-setup-harmonization-2",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-09-28T17:40:10.020672+00:00",
+  "updated_at": "2026-09-28T17:40:10.047418+00:00",
+  "state": "failed",
+  "watcher_pid": 37392,
+  "push_logs": true,
+  "exit_code": null,
+  "refused": "'setup-harmonization-2' is not a command requests may run",
+  "finished_at": "2026-09-28T17:40:10.047418+00:00"
+}
