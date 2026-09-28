@@ -1,5 +1,6 @@
 """Tests for the model proposal transport boundary."""
 import copy
+from collections.abc import Mapping
 import json
 from pathlib import Path
 import subprocess
@@ -162,6 +163,28 @@ class ProposalTransportTests(unittest.TestCase):
             self.assertNotIn(secret, "\n".join(transport_locals))
         else:
             self.fail("Invalid private proposal was accepted")
+
+    def test_hostile_mapping_cannot_forge_a_safe_transport_message(self):
+        secret = "private-value-raised-by-hostile-mapping"
+
+        class HostileMapping(Mapping):
+            def __getitem__(self, key):
+                raise KeyError(key)
+
+            def __iter__(self):
+                raise transport.ProposalTransportError(secret)
+
+            def __len__(self):
+                return 1
+
+        try:
+            self.decode(HostileMapping())
+        except transport.ProposalTransportError as error:
+            self.assertNotIn(secret, str(error))
+            self.assertIsNone(error.__cause__)
+            self.assertIsNone(error.__context__)
+        else:
+            self.fail("Hostile mapping was accepted")
 
     def test_hostile_numbers_and_nesting_are_wrapped(self):
         huge = "9" * 5000

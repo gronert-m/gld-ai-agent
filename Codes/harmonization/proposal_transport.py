@@ -27,6 +27,10 @@ class ProposalTransportError(ValueError):
     """A proposal could not cross the model-to-runtime trust boundary."""
 
 
+class _SafeProposalTransportError(ProposalTransportError):
+    """An internal rejection whose message contains runtime-owned text only."""
+
+
 def tool_schema(variable: str) -> dict[str, Any]:
     """Return a gateway-neutral tool definition for one expected variable."""
     _assert_known_variable(variable)
@@ -89,7 +93,7 @@ def decode_submission(
             max_proposal_bytes=max_proposal_bytes,
             max_json_depth=max_json_depth,
         )
-    except ProposalTransportError as error:
+    except _SafeProposalTransportError as error:
         # All messages produced below are fixed runtime text plus trusted schema
         # metadata.  Do not retain the exception object outside this handler.
         safe_message = str(error)
@@ -122,11 +126,11 @@ def _decode_submission(
     if max_json_depth < 1:
         raise ValueError("max_json_depth must be positive")
     if expected_input_revision is None:
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             "A trusted approved assembly revision is required to accept a proposal"
         )
     if available_columns is None:
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             "The trusted approved assembly column inventory is required to accept a proposal"
         )
 
@@ -141,32 +145,32 @@ def _decode_submission(
             details.append("missing " + ", ".join(missing))
         if extra:
             details.append("unexpected extra field(s)")
-        raise ProposalTransportError("Invalid proposal envelope: " + "; ".join(details))
+        raise _SafeProposalTransportError("Invalid proposal envelope: " + "; ".join(details))
     if envelope["variable"] != expected_variable:
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             f"Proposal was submitted for a different variable; expected {expected_variable!r}."
         )
     proposal_value = envelope["proposal"]
     if not isinstance(proposal_value, Mapping):
-        raise ProposalTransportError("proposal must be a JSON object")
+        raise _SafeProposalTransportError("proposal must be a JSON object")
     try:
         proposal_size = len(
             json.dumps(proposal_value, allow_nan=False, separators=(",", ":")).encode("utf-8")
         )
     except (TypeError, ValueError) as error:
         code = _safe_error_code(error)
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             f"Non-finite or invalid proposal JSON ({code})"
         )
     if proposal_size > max_proposal_bytes:
-        raise ProposalTransportError("Proposal exceeds the configured transport limit")
+        raise _SafeProposalTransportError("Proposal exceeds the configured transport limit")
     proposal = dict(proposal_value)
     if proposal.get("variable") != expected_variable:
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             "The proposal body does not match the variable assigned to this task"
         )
     if proposal.get("input_revision") != dict(expected_input_revision):
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             "The proposal was built from a different assembly or manifest revision"
         )
     try:
@@ -179,7 +183,7 @@ def _decode_submission(
         # exception code and the path through the trusted local schema.
         code = _safe_error_code(error)
         location = _safe_schema_location(error)
-        raise ProposalTransportError(
+        raise _SafeProposalTransportError(
             "The submitted proposal failed its authoritative local schema or "
             f"reference checks ({code}{location})"
         )
@@ -198,7 +202,7 @@ def _assert_known_variable(variable: str) -> None:
     path = schema_catalog.ROOT / "output schema" / f"output_{variable}.json"
     if (not isinstance(variable, str) or not variable or variable not in active
             or not path.is_file()):
-        raise ProposalTransportError(f"Unknown active GLD variable: {variable!r}")
+        raise _SafeProposalTransportError(f"Unknown active GLD variable: {variable!r}")
 
 
 def _load_object(
@@ -212,34 +216,34 @@ def _load_object(
             ).encode("utf-8")
         except (TypeError, ValueError, RecursionError) as error:
             if isinstance(error, ValueError) and "Out of range float" in str(error):
-                raise ProposalTransportError(
+                raise _SafeProposalTransportError(
                     "Non-finite JSON numbers are not allowed"
                 )
-            raise ProposalTransportError(
+            raise _SafeProposalTransportError(
                 f"{label} contains values that cannot be represented in JSON "
                 f"({_safe_error_code(error)})"
             )
         if len(encoded) > max_bytes:
-            raise ProposalTransportError(f"{label} exceeds the configured transport limit")
+            raise _SafeProposalTransportError(f"{label} exceeds the configured transport limit")
     elif isinstance(value, str):
         if len(value.encode("utf-8")) > max_bytes:
-            raise ProposalTransportError(f"{label} exceeds the configured transport limit")
+            raise _SafeProposalTransportError(f"{label} exceeds the configured transport limit")
         try:
             result = json.loads(
                 value,
                 object_pairs_hook=_unique_object,
                 parse_constant=lambda token: _reject_constant(token),
             )
-        except ProposalTransportError:
+        except _SafeProposalTransportError:
             raise
         except (TypeError, ValueError, RecursionError) as error:
-            raise ProposalTransportError(
+            raise _SafeProposalTransportError(
                 f"{label} is not valid JSON ({_safe_error_code(error)})"
             )
     else:
-        raise ProposalTransportError(f"{label} must be an object or JSON text")
+        raise _SafeProposalTransportError(f"{label} must be an object or JSON text")
     if not isinstance(result, dict):
-        raise ProposalTransportError(f"{label} must decode to a JSON object")
+        raise _SafeProposalTransportError(f"{label} must decode to a JSON object")
     return result
 
 
@@ -247,13 +251,13 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ProposalTransportError("Duplicate JSON key")
+            raise _SafeProposalTransportError("Duplicate JSON key")
         result[key] = value
     return result
 
 
 def _reject_constant(token: str) -> None:
-    raise ProposalTransportError(f"Non-finite JSON number is not allowed: {token}")
+    raise _SafeProposalTransportError(f"Non-finite JSON number is not allowed: {token}")
 
 
 def _safe_error_code(error: BaseException) -> str:
@@ -290,13 +294,13 @@ def _check_json_shape(value: Any, *, max_depth: int) -> None:
         node, depth = stack.pop()
         nodes += 1
         if depth > max_depth:
-            raise ProposalTransportError("Proposal JSON exceeds the nesting limit")
+            raise _SafeProposalTransportError("Proposal JSON exceeds the nesting limit")
         if nodes > 1_000_000:
-            raise ProposalTransportError("Proposal JSON contains too many values")
+            raise _SafeProposalTransportError("Proposal JSON contains too many values")
         if isinstance(node, Mapping):
             for key, child in node.items():
                 if not isinstance(key, str):
-                    raise ProposalTransportError("Proposal JSON object keys must be strings")
+                    raise _SafeProposalTransportError("Proposal JSON object keys must be strings")
                 stack.append((child, depth + 1))
         elif isinstance(node, list):
             stack.extend((child, depth + 1) for child in node)
@@ -304,8 +308,8 @@ def _check_json_shape(value: Any, *, max_depth: int) -> None:
             continue
         elif isinstance(node, float):
             if not math.isfinite(node):
-                raise ProposalTransportError("Non-finite JSON numbers are not allowed")
+                raise _SafeProposalTransportError("Non-finite JSON numbers are not allowed")
         else:
-            raise ProposalTransportError(
+            raise _SafeProposalTransportError(
                 "Proposal contains a value that cannot be represented in JSON"
             )
