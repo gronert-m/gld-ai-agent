@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -19,6 +20,18 @@ class ProposalTransportTests(unittest.TestCase):
             "proposal": proposal,
         }
 
+    def decode(self, arguments, **kwargs):
+        proposal = kwargs.pop("proposal", None) or age_exact()
+        return transport.decode_submission(
+            arguments,
+            expected_variable=kwargs.pop("expected_variable", "age"),
+            expected_input_revision=kwargs.pop(
+                "expected_input_revision", proposal["input_revision"]
+            ),
+            available_columns=kwargs.pop("available_columns", ["raw_value"]),
+            **kwargs,
+        )
+
     def test_transport_schema_is_small_and_variable_specific(self):
         schema = transport.tool_schema("age")
         self.assertEqual(schema["name"], "submit_variable_proposal")
@@ -29,7 +42,12 @@ class ProposalTransportTests(unittest.TestCase):
 
     def test_every_active_variable_has_a_transport_schema_and_full_schema(self):
         paths = sorted((transport.schema_catalog.ROOT / "output schema").glob("output_*.json"))
-        self.assertEqual(len(paths), 62)
+        policies = json.loads(
+            (transport.schema_catalog.ROOT / "schema-policies.json").read_text()
+        )
+        self.assertEqual(
+            {path.stem.removeprefix("output_") for path in paths}, set(policies)
+        )
         for path in paths:
             variable = path.stem.removeprefix("output_")
             with self.subTest(variable=variable):
@@ -41,11 +59,9 @@ class ProposalTransportTests(unittest.TestCase):
 
     def test_valid_submission_is_locally_validated(self):
         proposal = age_exact()
-        decoded, result = transport.decode_submission(
+        decoded, result = self.decode(
             json.dumps(self.envelope(proposal)),
-            expected_variable="age",
-            available_columns=["raw_value"],
-            expected_input_revision=proposal["input_revision"],
+            proposal=proposal,
         )
         self.assertEqual(decoded, proposal)
         self.assertTrue(result["schema_valid"])
@@ -55,56 +71,97 @@ class ProposalTransportTests(unittest.TestCase):
         envelope = self.envelope()
         envelope["variable"] = "male"
         with self.assertRaisesRegex(transport.ProposalTransportError, "expected 'age'"):
-            transport.decode_submission(envelope, expected_variable="age")
+            self.decode(envelope)
         envelope = self.envelope()
         envelope["proposal"]["variable"] = "male"
         with self.assertRaisesRegex(transport.ProposalTransportError, "does not match"):
-            transport.decode_submission(envelope, expected_variable="age")
+            self.decode(envelope)
 
     def test_rejects_stale_revision_and_missing_assembly_source(self):
         proposal = age_exact()
         stale = copy.deepcopy(proposal["input_revision"])
         stale["assembled_dataset"]["sha256"] = "c" * 64
         with self.assertRaisesRegex(transport.ProposalTransportError, "different assembly"):
-            transport.decode_submission(
+            self.decode(
                 self.envelope(proposal),
-                expected_variable="age",
                 expected_input_revision=stale,
             )
-        with self.assertRaisesRegex(transport.ProposalTransportError, "absent"):
+        with self.assertRaisesRegex(transport.ProposalTransportError, "authoritative local"):
+            self.decode(
+                self.envelope(proposal),
+                available_columns=["another_column"],
+            )
+
+    def test_trusted_revision_and_column_inventory_are_mandatory(self):
+        proposal = age_exact()
+        with self.assertRaisesRegex(transport.ProposalTransportError, "revision is required"):
             transport.decode_submission(
                 self.envelope(proposal),
                 expected_variable="age",
-                available_columns=["another_column"],
+                available_columns=["raw_value"],
+            )
+        with self.assertRaisesRegex(transport.ProposalTransportError, "column inventory"):
+            transport.decode_submission(
+                self.envelope(proposal),
+                expected_variable="age",
+                expected_input_revision=proposal["input_revision"],
             )
 
     def test_rejects_duplicate_keys_extra_envelope_keys_and_nonfinite_numbers(self):
         with self.assertRaisesRegex(transport.ProposalTransportError, "Duplicate JSON key"):
-            transport.decode_submission(
+            self.decode(
                 '{"variable":"age","variable":"age","proposal":{}}',
-                expected_variable="age",
             )
         envelope = self.envelope()
         envelope["extra"] = True
         with self.assertRaisesRegex(transport.ProposalTransportError, "unexpected extra"):
-            transport.decode_submission(envelope, expected_variable="age")
+            self.decode(envelope)
         envelope = self.envelope()
         envelope["proposal"]["evidence"][0]["page"] = float("nan")
         with self.assertRaisesRegex(transport.ProposalTransportError, "Non-finite"):
-            transport.decode_submission(envelope, expected_variable="age")
+            self.decode(envelope)
 
     def test_rejects_oversized_or_non_object_payloads(self):
         with self.assertRaisesRegex(transport.ProposalTransportError, "exceeds"):
-            transport.decode_submission(
+            self.decode(
                 {"variable": "age", "proposal": {"padding": "x" * 100}},
-                expected_variable="age",
                 max_proposal_bytes=10,
             )
         with self.assertRaisesRegex(transport.ProposalTransportError, "JSON object"):
-            transport.decode_submission(
+            self.decode(
                 {"variable": "age", "proposal": []},
-                expected_variable="age",
             )
+
+    def test_validation_error_does_not_echo_private_values(self):
+        envelope = self.envelope()
+        secret = "private-questionnaire-text-do-not-echo"
+        envelope["proposal"]["survey_id"] = secret
+        envelope["proposal"]["schema_version"] = {"invalid": secret}
+        with self.assertRaises(transport.ProposalTransportError) as caught:
+            self.decode(envelope)
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertIn("ValidationError", str(caught.exception))
+
+    def test_hostile_numbers_and_nesting_are_wrapped(self):
+        huge = "9" * 5000
+        raw = '{"variable":"age","proposal":{"number":' + huge + "}}"
+        with self.assertRaises(transport.ProposalTransportError):
+            self.decode(raw)
+        nested = None
+        for _ in range(110):
+            nested = [nested]
+        with self.assertRaisesRegex(transport.ProposalTransportError, "nesting limit"):
+            self.decode({"variable": "age", "proposal": {"nested": nested}})
+
+    def test_package_import_works_from_repository_root(self):
+        repo = Path(__file__).resolve().parents[3]
+        run = subprocess.run(
+            [sys.executable, "-c", "from Codes.harmonization import proposal_transport"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_unknown_variable_has_no_tool(self):
         with self.assertRaisesRegex(transport.ProposalTransportError, "Unknown active"):
