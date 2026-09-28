@@ -8,3 +8,16 @@
 2026-09-28T16:35:18-04:00 git pull:    72675d6..9309875  harmonization-prep-2 -> origin/harmonization-prep-2
 2026-09-28T16:35:18-04:00 git pull:    d91b0fd..397842e  harmonization-2      -> origin/harmonization-2
 2026-09-28T16:35:19-04:00 running 20260928-203426-setup-harmonization-2 ...
+2026-09-28T16:35:21-04:00 git rev-list: 0
+2026-09-28T16:35:23-04:00 git commit: [harmonization-prep-2 76033c8] Run progress: 20260928-203426-setup-harmonization-2
+2026-09-28T16:35:23-04:00 git commit:  3 files changed, 30 insertions(+)
+2026-09-28T16:35:23-04:00 git commit:  create mode 100644 runs/results/20260928-203426-setup-harmonization-2/console.log
+2026-09-28T16:35:23-04:00 git commit:  create mode 100644 runs/results/20260928-203426-setup-harmonization-2/status.json
+2026-09-28T16:35:23-04:00 git commit:  create mode 100644 runs/results/20260928-203426-setup-harmonization-2/watcher.log
+2026-09-28T16:35:33-04:00 git push: git exceeded 5s; delivery is pending
+2026-09-28T16:35:33-04:00 git push exited 124
+2026-09-28T16:35:33-04:00 git symbolic-ref: refs/heads/harmonization-prep-2
+2026-09-28T16:35:43-04:00 git fetch: git exceeded 5s; delivery is pending
+2026-09-28T16:35:43-04:00 git fetch exited 124
+2026-09-28T16:35:43-04:00 progress is saved locally; upload will be retried.
+2026-09-28T16:35:43-04:00   exit 0

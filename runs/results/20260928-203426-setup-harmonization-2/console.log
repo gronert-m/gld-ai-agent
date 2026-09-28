@@ -1,0 +1,34 @@
+1. Fetched harmonization-2 from origin: it is at 397842e.
+2. Moved the checkout C:\Users\wb510859\GitHub\gld-ai-agent-h2 forward from d91b0fd to 397842e.
+3. Writing the launchers with C:\Users\wb510859\GitHub\gld-ai-agent-h2\Codes\remote\setup_shortcuts.py.
+   wrote harmonization.bat, harmonization-prep.bat, harmonization-readiness.bat, survey-board.bat, wba.bat into C:\Users\wb510859\AppData\Local\Microsoft\WindowsApps
+   Open a NEW window (PowerShell or cmd); the commands are on the PATH.
+4. Showing the plan page of C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1 with the input closed.
+
+   16:35:43 GLD HARMONIZATION - THA_2003_LFS-Q1 - plan
+
+   -- what runs, in order ---------------------------------------------
+   16:35:43 1  prepare the data            done
+   16:35:43 2  find the sources            billable, 7 sections, one model session each
+   16:35:43 3  code 7 sections             billable, 176 variables, one model session each
+   16:35:43        survey 23, geography 12, demography 12, education 9
+   16:35:43        training 6, labor 105, migration 9
+   16:35:43        A variable that fails gets a second session.
+   16:35:43 In each section, the run codes each variable and checks the numbers in Stata.
+   16:35:43 Then you review the cards.
+
+   16:35:43 The run has 192 tasks. The percentage counts the finished tasks.
+   16:35:43 1 data preparation, 1 benchmark fetch, 7 source searches, 176 variables
+   16:35:43 7 Stata checks
+
+   -- the assembled dataset -------------------------------------------
+   16:35:43 The harmonization uses this assembled dataset:
+   16:35:43 C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-prep\assembly\assembled.dta
+   16:35:43 213,993 rows, 62 columns, one row per person
+   16:35:43 master    lfs461.dta
+   16:35:43 merged    changwad_subnatid2_prev.dta, m:1 on cwd
+   16:35:43 Prep assembled it on 2026-09-25.
+
+   Type yes to start THA_2003_LFS-Q1, any other responses spawns an agent.
+   16:35:43 Nothing ran.
+Done. Open a NEW window and type: harmonization "<folder>"
