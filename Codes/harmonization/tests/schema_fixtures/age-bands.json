@@ -71,7 +71,7 @@
   },
   "domain": {
     "source_form": "age_band_years",
-    "unit": "completed_years",
+    "unit": "years",
     "preferred_sources_unavailable": [
       {
         "source_form": "exact_age_years",

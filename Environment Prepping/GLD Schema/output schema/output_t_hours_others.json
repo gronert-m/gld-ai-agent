@@ -5,7 +5,7 @@
       "const": "2.0"
     },
     "variable": {
-      "const": "isced_version"
+      "const": "t_hours_others"
     },
     "survey_id": {
       "type": "string",
@@ -266,14 +266,18 @@
           "type": "object",
           "properties": {
             "strategy": {
-              "const": "fixed_value_or_metadata"
+              "const": "direct_copy"
             },
-            "value": {
-              "$ref": "#/$defs/value"
-            },
-            "context_basis": {
+            "source_id": {
               "type": "string",
               "minLength": 1
+            },
+            "conversion": {
+              "enum": [
+                "identity",
+                "lossless_numeric",
+                "lossless_string"
+              ]
             },
             "evidence_refs": {
               "type": "array",
@@ -291,8 +295,137 @@
           },
           "required": [
             "strategy",
-            "value",
-            "context_basis",
+            "source_id",
+            "conversion",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "recode_or_standardize"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mapping": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source_codes": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "target": {
+                    "$ref": "#/$defs/value"
+                  },
+                  "evidence_refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "source_codes",
+                  "target",
+                  "evidence_refs"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "unmapped": {
+              "const": "missing_and_flag"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "source_id",
+            "mapping",
+            "unmapped",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "expression": {
+              "$ref": "#/$defs/expression"
+            },
+            "input_units": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "$ref": "#/$defs/input"
+                  },
+                  "unit_or_format": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "input",
+                  "unit_or_format"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "expression",
+            "input_units",
             "evidence_refs",
             "explanation"
           ],
@@ -307,8 +440,115 @@
         },
         {
           "type": "object",
-          "properties": {},
-          "required": [],
+          "properties": {
+            "job_coverage": {
+              "const": "excluding_primary_and_secondary"
+            },
+            "component_source_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "excluded_job_scopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "primary",
+                  "secondary"
+                ]
+              },
+              "minItems": 2,
+              "uniqueItems": true,
+              "maxItems": 2
+            },
+            "source_reference_period": {
+              "enum": [
+                "seven_day",
+                "last_12_months",
+                "mixed_documented_periods"
+              ]
+            },
+            "target_reference_period": {
+              "const": "annual"
+            },
+            "target_interpretation": {
+              "enum": [
+                "annualized_from_seven_day_recall",
+                "reported_last_12_month_hours",
+                "reviewed_survey_specific_resolution"
+              ]
+            },
+            "annualization": {
+              "type": "object",
+              "properties": {
+                "source_unit": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "output_unit": {
+                  "const": "annual_hours"
+                },
+                "factor": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "basis": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "evidence_refs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "source_unit",
+                "output_unit",
+                "factor",
+                "basis",
+                "evidence_refs"
+              ],
+              "additionalProperties": false
+            },
+            "missing_component_treatment": {
+              "enum": [
+                "missing_and_flag",
+                "documented_zero"
+              ]
+            },
+            "double_count_treatment": {
+              "const": "deduplicate_or_flag"
+            },
+            "official_ambiguity_acknowledged": {
+              "const": true
+            },
+            "coverage_explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "job_coverage",
+            "component_source_ids",
+            "excluded_job_scopes",
+            "source_reference_period",
+            "target_reference_period",
+            "target_interpretation",
+            "annualization",
+            "missing_component_treatment",
+            "double_count_treatment",
+            "official_ambiguity_acknowledged",
+            "coverage_explanation"
+          ],
           "additionalProperties": false
         }
       ]
@@ -417,16 +657,13 @@
   ],
   "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:gld:output:isced_version:2",
-  "title": "GLD isced_version agent output",
+  "$id": "urn:gld:output:t_hours_others:2",
+  "title": "GLD t_hours_others agent output",
   "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. No separate independently authored executable rule set. Unresolved is a valid answer.",
   "$defs": {
     "value": {
-      "enum": [
-        "isced_1976",
-        "isced_1997",
-        "isced_2011"
-      ]
+      "type": "number",
+      "minimum": 0
     },
     "input": {
       "oneOf": [
@@ -698,6 +935,7 @@
                 "extract_year",
                 "extract_month",
                 "completed_years",
+                "age_at_interview",
                 "count_by_group",
                 "normalize_weights"
               ]
@@ -832,20 +1070,40 @@
           "$ref": "#/$defs/condition"
         },
         "assign": {
-          "type": "object",
-          "properties": {
-            "variable": {
-              "const": "isced_version"
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "const": "t_hours_others"
+                },
+                "value": {
+                  "$ref": "#/$defs/value"
+                }
+              },
+              "required": [
+                "variable",
+                "value"
+              ],
+              "additionalProperties": false
             },
-            "value": {
-              "$ref": "#/$defs/value"
+            {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "const": "t_hours_others"
+                },
+                "expression": {
+                  "$ref": "#/$defs/expression"
+                }
+              },
+              "required": [
+                "variable",
+                "expression"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "variable",
-            "value"
-          ],
-          "additionalProperties": false
+          ]
         },
         "evidence_refs": {
           "type": "array",
@@ -921,7 +1179,7 @@
       ],
       "properties": {
         "variable": {
-          "const": "isced_version"
+          "const": "t_hours_others"
         },
         "status": {
           "enum": [
@@ -942,7 +1200,9 @@
             "strategy": {
               "enum": [
                 "verified_gld_variable_retained",
-                "fixed_value_or_metadata"
+                "direct_copy",
+                "recode_or_standardize",
+                "calculation_or_derivation"
               ]
             },
             "value": {
@@ -963,7 +1223,7 @@
                   "assign": {
                     "properties": {
                       "variable": {
-                        "const": "isced_version"
+                        "const": "t_hours_others"
                       },
                       "value": {
                         "$ref": "#/$defs/value"
@@ -1055,8 +1315,8 @@
     }
   ],
   "x-contract": {
-    "file": "../contract schema/contract_isced_version.json",
-    "source_sha256": "f90f7369181b1506425dc0d37bde83a2635903092353b3155b7f2f11241292f6",
+    "file": "../contract schema/contract_t_hours_others.json",
+    "source_sha256": "f507a72329baf888886120eba64b82027bbdbfc7287788af64bd6290dffacfcf",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

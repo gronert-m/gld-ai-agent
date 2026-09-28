@@ -603,7 +603,7 @@
               ]
             },
             "unit": {
-              "const": "completed_years"
+              "const": "years"
             },
             "preferred_sources_unavailable": {
               "type": "array",
@@ -664,7 +664,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "completed_years_rule": {
+                "age_calculation_rule": {
                   "type": "string",
                   "minLength": 1
                 }
@@ -674,7 +674,7 @@
                 "interview_inputs",
                 "formats",
                 "interview_reference_date",
-                "completed_years_rule"
+                "age_calculation_rule"
               ],
               "additionalProperties": false
             }
@@ -797,8 +797,18 @@
   "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. No separate independently authored executable rule set. Unresolved is a valid answer.",
   "$defs": {
     "value": {
-      "type": "integer",
-      "minimum": 0
+      "type": "number",
+      "minimum": 0,
+      "maximum": 120,
+      "anyOf": [
+        {
+          "exclusiveMaximum": 5
+        },
+        {
+          "type": "integer",
+          "minimum": 5
+        }
+      ]
     },
     "input": {
       "oneOf": [
@@ -1070,6 +1080,7 @@
                 "extract_year",
                 "extract_month",
                 "completed_years",
+                "age_at_interview",
                 "count_by_group",
                 "normalize_weights"
               ]
@@ -1510,7 +1521,7 @@
                   "expression": {
                     "properties": {
                       "operator": {
-                        "const": "completed_years"
+                        "const": "age_at_interview"
                       }
                     },
                     "required": [

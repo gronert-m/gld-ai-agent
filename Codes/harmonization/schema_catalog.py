@@ -129,7 +129,8 @@ def definitions(variable, value):
     ])
     expression = {'oneOf':[obj({'input':ref('input')}),obj({'literal':SCALAR}),obj({
         'operator':{'enum':['add','subtract','multiply','divide','minimum','maximum','floor','round','concatenate',
-                            'extract_year','extract_month','completed_years','count_by_group','normalize_weights']},
+                            'extract_year','extract_month','completed_years','age_at_interview',
+                            'count_by_group','normalize_weights']},
         'arguments':arr(ref('expression'),1), 'parameters':arr(obj({'name':TEXT,'value':SCALAR}))})]}
     assignment = obj({'variable':{'const':variable},'value':ref('value')})
     if 'enum' not in value:
@@ -190,11 +191,11 @@ def strategy_shapes(variable):
 def domain_shape(variable, policy):
     if variable == 'age':
         return obj({'source_form':{'enum':['exact_age_years','age_from_dates','age_band_years']},
-                    'unit':{'const':'completed_years'},
+                    'unit':{'const':'years'},
                     'preferred_sources_unavailable':arr(obj({'source_form':{'enum':['exact_age_years','age_from_dates']},
                                                           'reason':TEXT,'evidence_refs':refs(1)})),
                     'date_evidence':obj({'birth_inputs':arr(ref('input'),1),'interview_inputs':arr(ref('input'),1),
-                                         'formats':TEXT,'interview_reference_date':TEXT,'completed_years_rule':TEXT})},
+                                         'formats':TEXT,'interview_reference_date':TEXT,'age_calculation_rule':TEXT})},
                    required=['source_form','unit','preferred_sources_unavailable'])
     if variable == 'wage_no_compen':
         return obj({'currency':TEXT,'monetary_scale':TEXT,'amount_reference_unit':TEXT,
@@ -210,6 +211,74 @@ def domain_shape(variable, policy):
                     'outside_lf_policy':{'const':'provided_or_all_applicable_tests_conclusively_negative'},
                     'missing_response_policy':{'const':'unknown_unless_documented_skip'},
                     'reference_period_evidence_refs':refs(1)})
+    if variable == 'subnatidsurvey':
+        intersection = obj({
+            'used':{'type':'boolean'},
+            'supported_by_design':{'type':'boolean'},
+            'dimensions':arr(TEXT, uniqueItems=True),
+            'evidence_refs':refs(),
+        }, allOf=[{
+            'if':{'properties':{'used':{'const':True}}},
+            'then':{'properties':{
+                'supported_by_design':{'const':True},
+                'dimensions':{'minItems':2},
+                'evidence_refs':{'minItems':1},
+            }},
+            'else':{'properties':{
+                'supported_by_design':{'const':False},
+                'dimensions':{'maxItems':0},
+                'evidence_refs':{'maxItems':0},
+            }},
+        }])
+        return obj({'representative_level':TEXT,
+                    'representative_dimensions':arr(TEXT,1,uniqueItems=True),
+                    'design_evidence_refs':refs(1),
+                    'component_source_ids':refs(),
+                    'identifiable_level_not_assumed_representative':{'const':True},
+                    'intersection':intersection,
+                    'explanation':TEXT})
+    if variable in ('t_hours_others','t_hours_total'):
+        coverage = ('excluding_primary_and_secondary' if variable == 't_hours_others'
+                    else 'all_jobs')
+        excluded = (arr({'enum':['primary','secondary']},2,uniqueItems=True,maxItems=2)
+                    if variable == 't_hours_others' else arr(TEXT,maxItems=0))
+        return obj({'job_coverage':{'const':coverage},
+                    'component_source_ids':refs(1),
+                    'excluded_job_scopes':excluded,
+                    'source_reference_period':{
+                        'enum':['seven_day','last_12_months','mixed_documented_periods']},
+                    'target_reference_period':{'const':'annual'},
+                    'target_interpretation':{
+                        'enum':['annualized_from_seven_day_recall','reported_last_12_month_hours',
+                                'reviewed_survey_specific_resolution']},
+                    'annualization':obj({'source_unit':TEXT,
+                                         'output_unit':{'const':'annual_hours'},
+                                         'factor':{'type':'number','exclusiveMinimum':0},
+                                         'basis':TEXT,
+                                         'evidence_refs':refs(1)}),
+                    'missing_component_treatment':{
+                        'enum':['missing_and_flag','documented_zero']},
+                    'double_count_treatment':{'const':'deduplicate_or_flag'},
+                    'official_ambiguity_acknowledged':{'const':True},
+                    'coverage_explanation':TEXT})
+    if variable == 'njobs':
+        maximum = {'type':['integer','null'],'minimum':1}
+        maximum_evidence = refs()
+        return obj({'job_definition':TEXT,
+                    'reference_periods_included':arr(TEXT,1,uniqueItems=True),
+                    'source_or_routing':{
+                        'enum':['direct_total','job_records','questionnaire_routing']},
+                    'routing_exhaustive':{'const':True},
+                    'documented_maximum':maximum,
+                    'documented_maximum_evidence_refs':maximum_evidence,
+                    'all_jobs_included':{'const':True},
+                    'double_count_treatment':{'const':'deduplicate_or_flag'},
+                    'outside_employed_universe':{'const':'missing'},
+                    'evidence_refs':refs(1)}, allOf=[{
+                        'if':{'properties':{'documented_maximum':{'type':'integer'}}},
+                        'then':{'properties':{'documented_maximum_evidence_refs':{'minItems':1}}},
+                        'else':{'properties':{'documented_maximum_evidence_refs':{'maxItems':0}}},
+                    }])
     if variable.startswith('industry_orig'):
         return obj({'selected_source_id':TEXT,
                     'preserve_original_codes':{'const':True},
@@ -300,7 +369,7 @@ def variable_constraints(variable):
             constraints.append(on(strategy,{'properties':{'domain':{'properties':{'source_form':{'const':'exact_age_years'}}}}}))
         constraints.append(on('direct_copy',{'properties':{'construction':{'properties':{'conversion':{'enum':['identity','lossless_numeric']}}}}}))
         constraints.append(on('calculation_or_derivation',{'properties':{
-            'construction':{'properties':{'expression':{'properties':{'operator':{'const':'completed_years'}},'required':['operator']}}},
+            'construction':{'properties':{'expression':{'properties':{'operator':{'const':'age_at_interview'}},'required':['operator']}}},
             'domain':{'properties':{'source_form':{'const':'age_from_dates'},'preferred_sources_unavailable':{
                 'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}}},'required':['date_evidence']}}}))
         constraints.append(on('imputation',{'properties':{
@@ -336,7 +405,9 @@ def variable_constraints(variable):
 def build_pair(variable, policy, metadata, sections, provenance, table_row):
     if not policy['allowed_strategies'] or set(policy['allowed_strategies']) - set(STRATEGIES):
         raise ValueError('Invalid strategy policy: ' + variable)
-    value = target_value(metadata)
+    metadata_overrides = policy.get('metadata_overrides', {})
+    effective_metadata = {**metadata, **metadata_overrides}
+    value = target_value(effective_metadata)
     value.update(policy.get('literal_constraints',{}).get('schema',{}))
     construction_guard = {'type':['object','null'],'required':['strategy'],'properties':{
         'strategy':{'enum':policy['allowed_strategies']}, 'value':ref('value'),
@@ -351,9 +422,9 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'then':{'properties':{'construction':{'type':'null'}}},
             'else':{'properties':{'construction':{'type':'object'}}}
         }],
-        'x-gld':{'schema_version':'1.0','source':provenance,'canonical_label':metadata['canonical_label'],
+        'x-gld':{'schema_version':'1.0','source':provenance,'canonical_label':effective_metadata['canonical_label'],
             'module':metadata['module_id'],'unit_of_analysis':metadata['unit_of_analysis'],
-            'data_type':metadata['data_type'],'value_labels':metadata.get('value_codes'),
+            'data_type':effective_metadata['data_type'],'value_labels':effective_metadata.get('value_codes'),
             'prerequisites':metadata.get('prerequisites',[]),'dependencies':policy['dependencies'],
             'source_binding_policy':metadata.get('binding'), 'family':policy['family'],
             'literal_constraint_basis':policy.get('literal_constraints'),
@@ -361,6 +432,8 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'allowed_strategies':policy['strategy_notes'], 'semantic_requirements':policy['requirements'],
             'guidance':sections,'cautions':policy['cautions'], 'historical_observations':table_row,
             'enforcement_note':'Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.'}}
+    if metadata_overrides:
+        contract['x-gld']['guidance_metadata_overrides'] = metadata_overrides
     defs=definitions(variable,value)
     available_shapes=strategy_shapes(variable)
     domain=domain_shape(variable,policy)
@@ -411,12 +484,22 @@ def build():
     with (ROOT/'construction-strategies.csv').open() as stream:
         historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
     deferred=set(sources.get('deferred_variables',{}))
+    restorations=set(sources.get('catalog_scope_restorations',{}))
     if not deferred <= set(historical_rows):
         raise ValueError('Deferred variable is absent from construction table')
-    rows={variable:row for variable,row in historical_rows.items()
-          if variable not in deferred}
-    if set(rows)!=set(policies) or set(rows)!=set(sources['files']):
-        raise ValueError('Scope mismatch between construction table, sources and policies')
+    if set(policies) != set(sources['files']):
+        raise ValueError('Scope mismatch between sources and policies')
+    if deferred & set(policies):
+        raise ValueError('Deferred variables cannot have active policies')
+    if set(policies) - set(historical_rows) != restorations:
+        raise ValueError('Only audited scope restorations may sit outside the historical table')
+    rows={}
+    for variable in policies:
+        rows[variable]=historical_rows.get(variable,{
+            'gld_variable':variable,
+            'historical_summary':'not_in_63_variable_table',
+            'catalog_scope_basis':'restored_after_false_automatic_exclusion',
+        })
     for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
         for path in (ROOT/folder).glob(prefix+'*.json'):
             if path.stem.removeprefix(prefix) not in rows:

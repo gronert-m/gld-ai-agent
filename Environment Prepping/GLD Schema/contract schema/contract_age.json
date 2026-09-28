@@ -70,8 +70,18 @@
   },
   "$defs": {
     "value": {
-      "type": "integer",
-      "minimum": 0
+      "type": "number",
+      "minimum": 0,
+      "maximum": 120,
+      "anyOf": [
+        {
+          "exclusiveMaximum": 5
+        },
+        {
+          "type": "integer",
+          "minimum": 5
+        }
+      ]
     }
   },
   "allOf": [
@@ -213,7 +223,7 @@
               "expression": {
                 "properties": {
                   "operator": {
-                    "const": "completed_years"
+                    "const": "age_at_interview"
                   }
                 },
                 "required": [
@@ -360,7 +370,7 @@
     "canonical_label": "Age in years",
     "module": "MOD-DEM",
     "unit_of_analysis": "individual",
-    "data_type": "numeric_integer",
+    "data_type": "numeric_continuous",
     "value_labels": null,
     "prerequisites": [],
     "dependencies": [],
@@ -442,11 +452,21 @@
     "family": "age",
     "literal_constraint_basis": {
       "schema": {
-        "type": "integer",
-        "minimum": 0
+        "type": "number",
+        "minimum": 0,
+        "maximum": 120,
+        "anyOf": [
+          {
+            "exclusiveMaximum": 5
+          },
+          {
+            "type": "integer",
+            "minimum": 5
+          }
+        ]
       },
-      "source_heading": "Consistency checks",
-      "reason": "The source explicitly requires nonnegative whole years. No maximum age is specified."
+      "source_heading": "Official GLD Demography manual",
+      "reason": "The manual records completed years and months as decimal years for children up to 60 months, checks integer ages above that boundary, and rejects ages above 120. Exactly 5 years is an integer; fractional values are therefore limited to values below 5."
     },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
@@ -488,9 +508,14 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "whole_years",
-        "statement": "All populated outputs must be nonnegative whole years.",
-        "source_heading": "Consistency checks"
+        "id": "young_child_precision",
+        "statement": "Record children younger than five in years with completed months represented as a decimal fraction; from age five onward, populated age must be a whole number.",
+        "source_heading": "Official GLD Demography manual"
+      },
+      {
+        "id": "valid_age_range",
+        "statement": "Keep age between 0 and 120 inclusive; values above 120 and negative ages are invalid rather than ordinary ages.",
+        "source_heading": "Official GLD Demography manual"
       }
     ],
     "guidance": {
@@ -502,7 +527,8 @@
     },
     "cautions": [
       "The table's two fixed-value cases do not authorize a constant age.",
-      "Date dependency checks alone do not prove calendar semantics; those require semantic review."
+      "Date dependency checks alone do not prove calendar semantics; those require semantic review.",
+      "The pinned guidance described all ages as whole years. The official GLD manual is more specific and controls the output domain: fractional years are required for children younger than five, while ages from five through 120 are whole numbers."
     ],
     "historical_observations": {
       "gld_variable": "age",
@@ -519,6 +545,13 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "guidance_metadata_overrides": {
+      "data_type": "numeric_continuous",
+      "allowed_range": {
+        "min": 0,
+        "max": 120
+      }
+    }
   }
 }

@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:t_hours_total:1",
+  "title": "GLD t_hours_total proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "t_hours_total"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "t_hours_total"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-t_hours_total.md",
+      "sha256": "e8b8b0bb5d6ddf50b4eb6d2c81a1cca3368901473df26d8bc8c0834805ae6b76",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-t_hours_total.md"
+    },
+    "canonical_label": "Annualized hours worked in all jobs (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      }
+    ],
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "whours",
+      "whours_2",
+      "t_hours_others"
+    ],
+    "source_binding_policy": null,
+    "family": "aggregate_hours",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "number",
+        "minimum": 0
+      },
+      "source_heading": "Official GLD Labor manual",
+      "reason": "Hours are continuous and cannot be negative; no arbitrary upper cap is imposed on an annualized measure."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing value only after verifying that it covers all jobs and documenting reference period and annualization.",
+      "direct_copy": "Copy a documented all-jobs hours total when its time basis matches the reviewed target interpretation.",
+      "recode_or_standardize": "Apply documented unit or time conversions without changing job coverage.",
+      "calculation_or_derivation": "Sum non-overlapping primary, secondary and other-job hours, then annualize with an explicit evidenced rule when required."
+    },
+    "semantic_requirements": [
+      {
+        "id": "all_jobs",
+        "statement": "Cover primary, secondary and other jobs without double counting. Do not silently treat a missing component as zero.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "official_period_conflict",
+        "statement": "Explicitly resolve the official conflict: the variable is located in the seven-day section and the template says annualized seven-day recall, while the manual prose says hours in the last 12 months. Record the selected interpretation and evidence.",
+        "source_heading": "Official GLD Labor manual and template"
+      },
+      {
+        "id": "annualization",
+        "statement": "State each source time unit, reference period, annualization factor and assumptions. The manual permits reviewed upper-bound assumptions such as weekly times 48; the factor is never automatic.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "coverage_check",
+        "statement": "Reconcile component coverage, missingness and job universes before addition; flag any total that excludes a documented job.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "employed_universe",
+        "statement": "Populate only within the documented employed and labor-age universe; preserve unknown or unsupported cases as missing.",
+        "source_heading": "Official GLD Labor manual"
+      }
+    ],
+    "guidance": {
+      "Definition": "`t_hours_total` is the GLD variable for annualized hours worked in all jobs\n(7-day ref period).",
+      "Construction notes": "Construct `t_hours_total` from a direct all-jobs hours total when its concept matches this target. Otherwise, combine the primary-job, secondary-job, and other-jobs hours in the seven-day reference family. Align the hours concept, source period, job scope, and annualization method before addition.\n\nInclude each job once. Do not add a reported all-jobs aggregate to any of its components. Treat a missing job component as zero only when routing shows that the person had no such job. Do not use 12-month components for this seven-day variable.",
+      "Consistency checks": "- Apply the labour-module age universe before constructing this variable.\n- The population and missingness of this variable must follow the questionnaire universe and skip pattern.\n- Populated values must be numeric and must exclude source placeholder codes.\n- All components must use the same hours concept, source period, annual basis, and reference family.\n- Each job must appear once in the total.\n- Compare a constructed sum with any direct aggregate that has the same scope.\n- Check missing component treatment against job-count and questionnaire-routing information.\n- The population must follow the seven-day labour and job universe.",
+      "Escalation triggers": "- Job components overlap or job identities cannot be matched across modules.\n- Components use actual, usual, weekly, monthly, or annual measures that cannot be aligned.\n- A residual for other jobs is negative or uses non-comparable components.\n- Annualization requires an unsupported number of weeks or months.\n- The available values belong only to the 12-month reference family.",
+      "Common mistakes": "- Adding an all-jobs total to one or more of its components.\n- Counting the primary or secondary job again in the other-jobs component.\n- Adding actual and usual hours or values with different source periods.\n- Treating a missing job component as zero without routing evidence.\n- Annualizing components with different or undocumented factors.\n- Filling a seven-day total with values from the other reference family."
+    },
+    "cautions": [
+      "GEO 2024 adds primary and secondary weekly hours without annualization and leaves other jobs out. It is useful survey evidence but does not satisfy the official annualized all-jobs label by itself."
+    ],
+    "historical_observations": {
+      "gld_variable": "t_hours_total",
+      "historical_summary": "not_in_63_variable_table",
+      "catalog_scope_basis": "restored_after_false_automatic_exclusion"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}
