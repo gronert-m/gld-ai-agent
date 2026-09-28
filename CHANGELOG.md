@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-28: wba "folder" works in any window
+## 2026-09-28: wba "folder" works in any window (hash: 7684ef2)
 
 What changed: the shortcut setup (`Codes/remote/setup_shortcuts.py`)
 now also writes `wba.bat` into `%LOCALAPPDATA%\Microsoft\WindowsApps`,
@@ -34,7 +34,7 @@ launcher.
 What you will see differently: run the shortcut setup once. Then open
 a new window and type `wba "C:\path\to\folder"`.
 
-## 2026-09-28: the planning agent loads 7 tools and puts the rest on a menu
+## 2026-09-28: the planning agent loads 7 tools and puts the rest on a menu (hash: 7684ef2)
 
 What changed: the planning agent now sends the model 7 tools in full:
 read_assembly_plan, read_classification, describe_datasets,
