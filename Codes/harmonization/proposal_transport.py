@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any, Mapping
 
 try:
@@ -72,7 +73,49 @@ def decode_submission(
     ``arguments`` may be the raw JSON arguments emitted by a gateway or the
     already-decoded mapping used by tests and local runners.  Duplicate object
     keys and non-finite numbers are rejected before schema validation.
+
+    The untrusted arguments are processed in a private frame.  On failure this
+    public frame retains only a bounded, non-payload error message before it
+    raises.  This keeps rejected questionnaire text and respondent-derived
+    values out of the exception chain and transport traceback locals.
     """
+    safe_message: str | None = None
+    try:
+        return _decode_submission(
+            arguments,
+            expected_variable=expected_variable,
+            available_columns=available_columns,
+            expected_input_revision=expected_input_revision,
+            max_proposal_bytes=max_proposal_bytes,
+            max_json_depth=max_json_depth,
+        )
+    except ProposalTransportError as error:
+        # All messages produced below are fixed runtime text plus trusted schema
+        # metadata.  Do not retain the exception object outside this handler.
+        safe_message = str(error)
+    except Exception as error:
+        # Unexpected parser/validator failures expose only a bounded class code.
+        safe_message = (
+            "The proposal transport failed safely "
+            f"({_safe_error_code(error)})"
+        )
+
+    # Delete every caller-supplied object before creating the public exception.
+    # Raising after the handlers also prevents implicit exception chaining.
+    del arguments, available_columns, expected_input_revision
+    raise ProposalTransportError(safe_message)
+
+
+def _decode_submission(
+    arguments: str | Mapping[str, Any],
+    *,
+    expected_variable: str,
+    available_columns: Any,
+    expected_input_revision: Mapping[str, Any] | None,
+    max_proposal_bytes: int,
+    max_json_depth: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Process untrusted proposal content inside a disposable stack frame."""
     _assert_known_variable(expected_variable)
     if max_proposal_bytes < 1:
         raise ValueError("max_proposal_bytes must be positive")
@@ -101,8 +144,7 @@ def decode_submission(
         raise ProposalTransportError("Invalid proposal envelope: " + "; ".join(details))
     if envelope["variable"] != expected_variable:
         raise ProposalTransportError(
-            f"Proposal was submitted for {envelope['variable']!r}; "
-            f"expected {expected_variable!r}."
+            f"Proposal was submitted for a different variable; expected {expected_variable!r}."
         )
     proposal_value = envelope["proposal"]
     if not isinstance(proposal_value, Mapping):
@@ -112,7 +154,10 @@ def decode_submission(
             json.dumps(proposal_value, allow_nan=False, separators=(",", ":")).encode("utf-8")
         )
     except (TypeError, ValueError) as error:
-        raise ProposalTransportError(f"Non-finite or invalid proposal JSON: {error}") from error
+        code = _safe_error_code(error)
+        raise ProposalTransportError(
+            f"Non-finite or invalid proposal JSON ({code})"
+        )
     if proposal_size > max_proposal_bytes:
         raise ProposalTransportError("Proposal exceeds the configured transport limit")
     proposal = dict(proposal_value)
@@ -130,16 +175,14 @@ def decode_submission(
         )
     except Exception as error:
         # jsonschema error strings embed the rejected instance, which can expose
-        # questionnaire or respondent-derived content. Keep only the exception
-        # class and schema location at this trust boundary.
-        path = getattr(error, "absolute_path", None)
-        location = ""
-        if path:
-            location = " at " + ".".join(str(part) for part in path)
+        # questionnaire or respondent-derived content. Keep only a bounded
+        # exception code and the path through the trusted local schema.
+        code = _safe_error_code(error)
+        location = _safe_schema_location(error)
         raise ProposalTransportError(
             "The submitted proposal failed its authoritative local schema or "
-            f"reference checks ({type(error).__name__}{location})"
-        ) from error
+            f"reference checks ({code}{location})"
+        )
     return proposal, validation
 
 
@@ -151,9 +194,9 @@ def load_output_schema(variable: str) -> dict[str, Any]:
 
 
 def _assert_known_variable(variable: str) -> None:
-    policies = json.loads((schema_catalog.ROOT / "schema-policies.json").read_text())
+    active = set(schema_catalog.catalog_scopes()["active"])
     path = schema_catalog.ROOT / "output schema" / f"output_{variable}.json"
-    if (not isinstance(variable, str) or not variable or variable not in policies
+    if (not isinstance(variable, str) or not variable or variable not in active
             or not path.is_file()):
         raise ProposalTransportError(f"Unknown active GLD variable: {variable!r}")
 
@@ -171,10 +214,11 @@ def _load_object(
             if isinstance(error, ValueError) and "Out of range float" in str(error):
                 raise ProposalTransportError(
                     "Non-finite JSON numbers are not allowed"
-                ) from error
+                )
             raise ProposalTransportError(
-                f"{label} contains values that cannot be represented in JSON"
-            ) from error
+                f"{label} contains values that cannot be represented in JSON "
+                f"({_safe_error_code(error)})"
+            )
         if len(encoded) > max_bytes:
             raise ProposalTransportError(f"{label} exceeds the configured transport limit")
     elif isinstance(value, str):
@@ -189,7 +233,9 @@ def _load_object(
         except ProposalTransportError:
             raise
         except (TypeError, ValueError, RecursionError) as error:
-            raise ProposalTransportError(f"{label} is not valid JSON: {error}") from error
+            raise ProposalTransportError(
+                f"{label} is not valid JSON ({_safe_error_code(error)})"
+            )
     else:
         raise ProposalTransportError(f"{label} must be an object or JSON text")
     if not isinstance(result, dict):
@@ -208,6 +254,32 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def _reject_constant(token: str) -> None:
     raise ProposalTransportError(f"Non-finite JSON number is not allowed: {token}")
+
+
+def _safe_error_code(error: BaseException) -> str:
+    """Return a bounded identifier without serializing exception arguments."""
+    code = type(error).__name__
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", code):
+        return "ValidationFailure"
+    return code
+
+
+def _safe_schema_location(error: BaseException) -> str:
+    """Describe only a path through the trusted schema, never the instance."""
+    path = getattr(error, "absolute_schema_path", None)
+    if not path:
+        return ""
+    safe_parts: list[str] = []
+    for part in path:
+        if isinstance(part, int):
+            safe_parts.append(str(part))
+        elif isinstance(part, str) and re.fullmatch(
+            r"[A-Za-z_$][A-Za-z0-9_$-]{0,63}", part
+        ):
+            safe_parts.append(part)
+        else:
+            safe_parts.append("?")
+    return " at schema:" + ".".join(safe_parts)
 
 
 def _check_json_shape(value: Any, *, max_depth: int) -> None:

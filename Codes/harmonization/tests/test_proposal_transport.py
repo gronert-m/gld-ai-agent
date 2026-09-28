@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import traceback
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,11 +43,9 @@ class ProposalTransportTests(unittest.TestCase):
 
     def test_every_active_variable_has_a_transport_schema_and_full_schema(self):
         paths = sorted((transport.schema_catalog.ROOT / "output schema").glob("output_*.json"))
-        policies = json.loads(
-            (transport.schema_catalog.ROOT / "schema-policies.json").read_text()
-        )
+        active = set(transport.schema_catalog.catalog_scopes()["active"])
         self.assertEqual(
-            {path.stem.removeprefix("output_") for path in paths}, set(policies)
+            {path.stem.removeprefix("output_") for path in paths}, active
         )
         for path in paths:
             variable = path.stem.removeprefix("output_")
@@ -142,6 +141,28 @@ class ProposalTransportTests(unittest.TestCase):
         self.assertNotIn(secret, str(caught.exception))
         self.assertIn("ValidationError", str(caught.exception))
 
+    def test_validation_error_detaches_private_exception_chain_and_traceback_locals(self):
+        envelope = self.envelope()
+        secret = "private-questionnaire-text-chain-and-locals"
+        envelope["proposal"]["schema_version"] = {"private": secret}
+        try:
+            self.decode(envelope)
+        except transport.ProposalTransportError as error:
+            self.assertIsNone(error.__cause__)
+            self.assertIsNone(error.__context__)
+            self.assertNotIn(secret, "".join(traceback.format_exception(error)))
+
+            frame = error.__traceback__
+            transport_locals = []
+            while frame is not None:
+                if Path(frame.tb_frame.f_code.co_filename).name == "proposal_transport.py":
+                    transport_locals.append(repr(frame.tb_frame.f_locals))
+                frame = frame.tb_next
+            self.assertTrue(transport_locals)
+            self.assertNotIn(secret, "\n".join(transport_locals))
+        else:
+            self.fail("Invalid private proposal was accepted")
+
     def test_hostile_numbers_and_nesting_are_wrapped(self):
         huge = "9" * 5000
         raw = '{"variable":"age","proposal":{"number":' + huge + "}}"
@@ -166,6 +187,12 @@ class ProposalTransportTests(unittest.TestCase):
     def test_unknown_variable_has_no_tool(self):
         with self.assertRaisesRegex(transport.ProposalTransportError, "Unknown active"):
             transport.tool_schema("not_a_gld_variable")
+        for variable in ("educat4", "educat_isced"):
+            with self.subTest(variable=variable):
+                with self.assertRaisesRegex(
+                    transport.ProposalTransportError, "Unknown active"
+                ):
+                    transport.tool_schema(variable)
 
 
 if __name__ == "__main__":
