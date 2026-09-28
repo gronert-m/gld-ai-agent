@@ -21,17 +21,19 @@ class ShortcutCase(unittest.TestCase):
 
     def test_one_bat_per_pipeline_command(self):
         written = setup_shortcuts.write_launchers(self.target)
-        # 2026-09-25: harmonization joins the launchers because the
-        # front door is now a mailbox command. The free diagnosis
-        # joins them too; its module diagnoses with no flag.
-        self.assertEqual(["harmonization.bat",
-                          "harmonization-diagnose.bat",
-                          "harmonization-prep.bat",
+        # CHANGED (2026-09-28, setup-harmonization-2): harmonization.bat
+        # and harmonization-diagnose.bat left this list. The
+        # harmonization-2 checkout writes the harmonization launcher
+        # now, and a later setup-shortcuts on this branch must not
+        # point it back at the old paid pipeline. The old assertion
+        # expected both files and read request_log.py from the
+        # diagnose file.
+        self.assertEqual(["harmonization-prep.bat",
                           "harmonization-readiness.bat",
                           "survey-board.bat"], written)
-        self.assertIn("request_log.py",
-                      (self.target / "harmonization-diagnose.bat")
-                      .read_text())
+        self.assertFalse((self.target / "harmonization.bat").exists())
+        self.assertFalse(
+            (self.target / "harmonization-diagnose.bat").exists())
         text = (self.target / "harmonization-readiness.bat").read_text()
         self.assertIn("run_readiness.py", text)
         self.assertIn("%*", text, "arguments are forwarded")

@@ -24,6 +24,11 @@ every failed section attempt with its last requests, every failed variable
 card's reason, and the last 40 request-log lines. It needs no consent:
 
     python3 request_run.py "C:/path/to/THA_2003_LFS" --command harmonization-diagnose
+
+setup-harmonization-2 is free. It makes or updates the harmonization-2
+checkout beside the laptop repository and points the harmonization
+launcher at it. The survey slot is optional; a folder there gets its
+plan page shown with the input closed.
 """
 from __future__ import annotations
 
@@ -44,6 +49,7 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "harmonization", "harmonization-diagnose",
             "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
+            "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check")
 
 

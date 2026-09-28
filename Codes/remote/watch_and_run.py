@@ -143,6 +143,9 @@ def _launchers() -> dict[str, list[str]]:
             [sys.executable, str(codes / "remote" / "setup_diagnostics.py")],
         "setup-quiet-tasks":
             [sys.executable, str(codes / "remote" / "setup_quiet_tasks.py")],
+        "setup-harmonization-2":
+            [sys.executable,
+             str(codes / "remote" / "setup_harmonization_2.py")],
         "verify-folder-alias":
             [sys.executable, str(codes / "remote" / "verify_folder_alias.py")],
         "profile-identity-check":
@@ -152,7 +155,8 @@ def _launchers() -> dict[str, list[str]]:
 
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
-MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks"})
+MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
+                                  "setup-harmonization-2"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -206,6 +210,9 @@ ALLOWED_REQUEST_FLAGS = {
     "set-watch-interval": frozenset({"--minutes", "--check"}),
     "setup-diagnostics": frozenset({"--check"}),
     "setup-quiet-tasks": frozenset({"--check"}),
+    # The setup of the harmonization-2 checkout takes only the survey
+    # slot, for its plan page.
+    "setup-harmonization-2": frozenset(),
     "verify-folder-alias": frozenset(),
     "profile-identity-check": frozenset({"--dataset", "--variable"}),
 }

@@ -39,9 +39,14 @@ def commands() -> dict[str, list[str]]:
         MAINTENANCE_COMMANDS, _launchers)
 
     # Setup and fixed mailbox diagnostics are not survey pipeline commands.
+    # The harmonization launchers belong to the harmonization-2 checkout
+    # (setup-harmonization-2 writes them from there). This branch writes
+    # neither, so a later setup-shortcuts cannot point harmonization back
+    # at the old paid pipeline. The mailbox commands stay as they are.
     return {name: launcher for name, launcher in _launchers().items()
             if name not in MAINTENANCE_COMMANDS
-            and name not in {"verify-folder-alias", "profile-identity-check"}}
+            and name not in {"verify-folder-alias", "profile-identity-check",
+                             "harmonization", "harmonization-diagnose"}}
 
 
 def bat_text(exe: str, script: str) -> str:

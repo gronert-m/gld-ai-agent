@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-28: A mailbox command sets up harmonization-2
+
+What changed: the new mailbox command `setup-harmonization-2` sets up
+the new harmonization on the laptop. It fetches the branch
+harmonization-2 and makes or updates a second checkout beside the
+laptop repository, for example `gld-ai-agent-h2`. Then it writes the
+launchers from that checkout. When the survey slot names a folder, it
+shows the plan page of that folder with no answer. It refuses a
+checkout with uncommitted changes, on another branch, or with its own
+commits, and it changes nothing then. It also refuses when git pushes
+every matching branch (push.default=matching), because the watcher's
+push would then fail. The shortcut writer of this
+branch no longer writes `harmonization.bat` or
+`harmonization-diagnose.bat`.
+
+Why: the owner wants the new plan page on the laptop with no work at
+the laptop. A later `setup-shortcuts` must not point `harmonization`
+back at the old paid pipeline.
+
+What you will see: after the command, `harmonization "folder"` in a
+new window opens the plan page of harmonization-2. The launchers of
+`harmonization-prep`, `harmonization-readiness` and `survey-board`
+also run from that checkout then. The mailbox commands `harmonization`
+and `harmonization-diagnose` stay as they were.
+
 ## 2026-09-25: New run screens for harmonization (hash: 00260c5)
 
 What changed: the `harmonization "folder"` run has new screens.
