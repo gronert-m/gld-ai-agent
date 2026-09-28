@@ -46,7 +46,7 @@
   "construction": {
     "strategy": "calculation_or_derivation",
     "expression": {
-      "operator": "completed_years",
+      "operator": "age_at_interview",
       "arguments": [
         {
           "input": {
@@ -82,7 +82,7 @@
   },
   "domain": {
     "source_form": "age_from_dates",
-    "unit": "completed_years",
+    "unit": "years",
     "preferred_sources_unavailable": [
       {
         "source_form": "exact_age_years",
@@ -105,7 +105,7 @@
       ],
       "formats": "YYYY-MM-DD",
       "interview_reference_date": "Recorded interview date",
-      "completed_years_rule": "Subtract one when the birthday has not occurred by interview."
+      "age_calculation_rule": "Subtract one when the birthday has not occurred by interview."
     }
   },
   "preserve_and_compare": {

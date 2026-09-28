@@ -1,10 +1,12 @@
 # Variable contract and output schemas
 
-This catalog contains **62 active variable pairs**. The historical construction
-table still covers the 73 GEO priority variables minus ten automatic derivatives;
-`educat_isced` is currently deferred and left missing. The catalog defines
-the coding agent's proposals. It does not connect a new runner, execute survey
-data, approve a proposal, or claim that a model has produced these examples.
+This catalog contains **65 active variable pairs** from an audited inventory of
+73 GEO priority variables. Six variables have closed formulas in the official
+template. `educat_isced` is deferred by an approved decision, and
+`isced_version` is a dependent blank because it must be blank while
+`educat_isced` is blank. The catalog defines the coding agent's proposals. It
+does not connect a new runner, execute survey data, approve a proposal, or claim
+that a model has produced these examples.
 
 ## Files
 
@@ -23,18 +25,45 @@ data, approve a proposal, or claim that a model has produced these examples.
   version and records its byte hash; it does not pretend the older page matches.
 - `construction-strategies.csv`: the historical 50-survey summary used to inform
   this catalog. It is not a strategy whitelist or verified availability audit.
+- `contract-output-audit.csv`, `.json` and `.md`: the reproducible 73-row scope,
+  contract, official-manual/template and runtime-compatibility audit. The CSV is
+  intended for machine analysis; the Markdown gives the readable findings.
+- `official-manual-template-extract.json`: exact headings, template tags,
+  `label var` text, value-label code/text and formula evidence extracted from the
+  pinned official GLD bytes. Audit generation stops on a missing or duplicate
+  manual heading or template tag.
 
-The excluded automatic derivatives are `educat4`, `educat5`, `industrycat4`,
-`industrycat4_2`, `njobs`, `occup_skill`, `occup_skill_2`, `subnatidsurvey`,
-`t_hours_others` and `t_hours_total`. A declared prerequisite may be supplied by
-the approved data or another reviewed output; these schemas do not manufacture
+The audit pins `worldbank/gld` `origin/main` at
+`29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca`, including byte hashes for the
+manual modules, data dictionary, template and GEO 2024 comparison do-file. Its
+authority order is explicit: approved user decisions and catalog overrides;
+pinned official manual and executable template; official dictionary; enriched
+guidance; then historical frequencies. Each exception is named in the audit, so
+an approved override is not presented as an official rule.
+
+The six closed automatic derivatives are `educat4`, `educat5`, `industrycat4`,
+`industrycat4_2`, `occup_skill` and `occup_skill_2`. Their exact formulas are in
+the pinned official template. A declared prerequisite may be supplied by the
+approved data or another reviewed output; these schemas do not manufacture
 missing dependencies or require a new agent per variable.
 
+Four variables previously treated as automatic are active because their official
+template blocks contain blank placeholders rather than formulas:
+`subnatidsurvey`, `t_hours_others`, `t_hours_total` and `njobs`. Each needs a
+survey-specific decision. Their domains bind the representativeness design,
+job scope, reference period, annualization, routing and double-count decisions
+that a reviewer must be able to inspect. GEO 2024 is evidence that such
+survey-specific code exists, not a canonical formula. In particular, its use of
+secondary-job hours for `t_hours_others` conflicts with the official definition
+of hours in jobs other than the primary and secondary jobs.
+
 The deferred-variable list is separate from the historical construction table.
-This retains the evidence collected for `educat_isced` while preventing a catalog
-contract or output proposal from being generated for it. Rebuilding the catalog also
-removes stale generated schemas for deferred variables. The existing runner remains
-unconnected to this catalog, as described above.
+This retains the evidence collected for `educat_isced` and `isced_version` while
+preventing a catalog contract or output proposal from being generated for either.
+The latter is deferred because of the approved dependency rule, not because the
+survey's ISCED revision is assumed unavailable. Rebuilding the catalog also
+removes stale generated schemas for deferred variables. The existing runner
+remains unconnected to this catalog, as described above.
 
 ## Contract versus output
 
@@ -96,14 +125,14 @@ the construction. Their agents select only the relevant material from the
 original questionnaire. They do not need a global question index or a manually
 defined dictionary of concepts such as "recent search."
 
-The other 54 output schemas contain no `questions` or `bindings` and do not
+The other 57 output schemas contain no `questions` or `bindings` and do not
 allow `question_id` as an input. They may still cite a questionnaire through the
 generic evidence record: document reference, page and checked quote. That is a
 lightweight citation, not a second question index or an executable route. This
 keeps an empty questionnaire template from being repeated while preserving
 unexpected evidence that matters to review.
 
-For the nine questionnaire-bearing outputs, `bindings` connect questions/options
+For the eight questionnaire-bearing outputs, `bindings` connect questions/options
 to assembled source columns/stored codes. A question
 can map to several columns, and a missing answer column is an explicit binding
 status. Numeric and date questions do not need fabricated categorical options.
@@ -133,6 +162,8 @@ They are illustrations of proposal structure, not real survey harmonizations.
 
 - Age: exact age (including lossless numeric-text conversion), completed years
   from supported birth/interview inputs, band imputation, and unresolved.
+- Age values range from zero through 120. Fractions are allowed only below age
+  five; completed-year values from age five onward must be integers.
 - Age bands: prefer exact age, then supported dates; use the lower integer median
   of a closed band and the lower bound of the final open upper band. Open lower
   bands are unsupported. This proposal requests a calculation; it does not report
@@ -196,6 +227,28 @@ in `x-gld` remain obligations for the model, domain tools and reviewer. In parti
 the boolean policy declarations in labor-status and classification proposals are
 not evidence that those checks ran.
 
+The official labor sources disagree about `t_hours_others` and
+`t_hours_total`: they appear in a seven-day section and their template labels say
+annualized seven-day recall, while prose for `t_hours_others` describes the last
+12 months. Those contracts therefore require the source and target periods,
+annualization factor and basis, component coverage, exclusions and no-double-count
+treatment. A proposal must expose the ambiguity instead of choosing silently.
+
+Runtime compatibility is audited against adapter commit
+`9211703240befdfa4da03b7566830b7c08a2f270`. It supports retained/direct values,
+recodes, fixed values, a defined arithmetic/string-expression subset,
+single-choice routes, interval imputation and supplied crosswalks. The schemas
+also describe cases that adapter intentionally refuses: donor means, group counts,
+normalization, date operators including `age_at_interview`, and unresolved
+multi-response storage. The audit marks every such strategy or operation as
+review-required; schema validity does not claim it can execute.
+
+`canonical_label` records semantic meaning and is not a replacement for the exact
+official template `label var`. The audit extracts and compares both labels for
+every inventory row, and compares value-label code/text sets separately. The
+adapter pins the official template scaffolding, so display-only wording, case or
+order differences in this catalog do not authorize rewriting GLD labels.
+
 The detailed-first validator compares every candidate declared in the proposal.
 The approved column inventory supplies names but does not identify which columns
 contain industry or occupation classifications. The packet builder must therefore
@@ -218,7 +271,9 @@ From the repository root:
 ```sh
 python Codes/harmonization/schema_catalog.py --build
 python Codes/harmonization/schema_catalog.py --validate Codes/harmonization/tests/schema_fixtures/age-bands.json
-python -m unittest discover -s Codes/harmonization/tests -p test_schema_catalog.py -v
+python 'Environment Prepping/GLD Schema/build_contract_output_audit.py' --official-repo /path/to/worldbank-gld --adapter-repo /path/to/gld-ai-agent
+python 'Environment Prepping/GLD Schema/build_contract_output_audit.py' --check --official-repo /path/to/worldbank-gld --adapter-repo /path/to/gld-ai-agent
+python -m unittest discover -s Codes/harmonization/tests -p 'test_schema_*.py' -v
 ```
 
 Changing a policy, pinned guidance or the shared proposal envelope requires

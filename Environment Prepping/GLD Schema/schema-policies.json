@@ -13,27 +13,284 @@
     "requirements": [
       {
         "id": "iso_country",
-        "statement": "Identify the survey country using its ISO 3-letter country code.",
-        "source_heading": "Definition"
+        "statement": "Use the current uppercase ISO 3166-1 alpha-3 country code, with XKX retained as the GLD-documented Kosovo exception.",
+        "source_heading": "Official GLD Survey & ID manual"
+      },
+      {
+        "id": "legacy_recode",
+        "statement": "Normalize documented legacy codes before output, including KSV to XKX, TMP to TLS, WBG to PSE and ZAR to COD.",
+        "source_heading": "Official GLD Survey & ID manual"
       },
       {
         "id": "string_code",
-        "statement": "Store the country code as a string.",
-        "source_heading": "Consistency checks"
+        "statement": "Store exactly three uppercase letters.",
+        "source_heading": "Official GLD Survey & ID manual"
       }
     ],
     "family": "metadata",
     "dependencies": [],
     "cautions": [
-      "The construction table labels all 50 cases unavailable; this is not evidence that country metadata cannot be populated."
+      "The construction table labels all 50 cases unavailable; this is not evidence that country metadata cannot be populated.",
+      "XKX is not an assigned ISO 3166-1 code; it is included because the official GLD manual explicitly requires XKX for Kosovo."
     ],
     "literal_constraints": {
       "schema": {
         "type": "string",
-        "pattern": "^[A-Za-z]{3}$"
+        "enum": [
+          "ABW",
+          "AFG",
+          "AGO",
+          "AIA",
+          "ALA",
+          "ALB",
+          "AND",
+          "ARE",
+          "ARG",
+          "ARM",
+          "ASM",
+          "ATA",
+          "ATF",
+          "ATG",
+          "AUS",
+          "AUT",
+          "AZE",
+          "BDI",
+          "BEL",
+          "BEN",
+          "BES",
+          "BFA",
+          "BGD",
+          "BGR",
+          "BHR",
+          "BHS",
+          "BIH",
+          "BLM",
+          "BLR",
+          "BLZ",
+          "BMU",
+          "BOL",
+          "BRA",
+          "BRB",
+          "BRN",
+          "BTN",
+          "BVT",
+          "BWA",
+          "CAF",
+          "CAN",
+          "CCK",
+          "CHE",
+          "CHL",
+          "CHN",
+          "CIV",
+          "CMR",
+          "COD",
+          "COG",
+          "COK",
+          "COL",
+          "COM",
+          "CPV",
+          "CRI",
+          "CUB",
+          "CUW",
+          "CXR",
+          "CYM",
+          "CYP",
+          "CZE",
+          "DEU",
+          "DJI",
+          "DMA",
+          "DNK",
+          "DOM",
+          "DZA",
+          "ECU",
+          "EGY",
+          "ERI",
+          "ESH",
+          "ESP",
+          "EST",
+          "ETH",
+          "FIN",
+          "FJI",
+          "FLK",
+          "FRA",
+          "FRO",
+          "FSM",
+          "GAB",
+          "GBR",
+          "GEO",
+          "GGY",
+          "GHA",
+          "GIB",
+          "GIN",
+          "GLP",
+          "GMB",
+          "GNB",
+          "GNQ",
+          "GRC",
+          "GRD",
+          "GRL",
+          "GTM",
+          "GUF",
+          "GUM",
+          "GUY",
+          "HKG",
+          "HMD",
+          "HND",
+          "HRV",
+          "HTI",
+          "HUN",
+          "IDN",
+          "IMN",
+          "IND",
+          "IOT",
+          "IRL",
+          "IRN",
+          "IRQ",
+          "ISL",
+          "ISR",
+          "ITA",
+          "JAM",
+          "JEY",
+          "JOR",
+          "JPN",
+          "KAZ",
+          "KEN",
+          "KGZ",
+          "KHM",
+          "KIR",
+          "KNA",
+          "KOR",
+          "KWT",
+          "LAO",
+          "LBN",
+          "LBR",
+          "LBY",
+          "LCA",
+          "LIE",
+          "LKA",
+          "LSO",
+          "LTU",
+          "LUX",
+          "LVA",
+          "MAC",
+          "MAF",
+          "MAR",
+          "MCO",
+          "MDA",
+          "MDG",
+          "MDV",
+          "MEX",
+          "MHL",
+          "MKD",
+          "MLI",
+          "MLT",
+          "MMR",
+          "MNE",
+          "MNG",
+          "MNP",
+          "MOZ",
+          "MRT",
+          "MSR",
+          "MTQ",
+          "MUS",
+          "MWI",
+          "MYS",
+          "MYT",
+          "NAM",
+          "NCL",
+          "NER",
+          "NFK",
+          "NGA",
+          "NIC",
+          "NIU",
+          "NLD",
+          "NOR",
+          "NPL",
+          "NRU",
+          "NZL",
+          "OMN",
+          "PAK",
+          "PAN",
+          "PCN",
+          "PER",
+          "PHL",
+          "PLW",
+          "PNG",
+          "POL",
+          "PRI",
+          "PRK",
+          "PRT",
+          "PRY",
+          "PSE",
+          "PYF",
+          "QAT",
+          "REU",
+          "ROU",
+          "RUS",
+          "RWA",
+          "SAU",
+          "SDN",
+          "SEN",
+          "SGP",
+          "SGS",
+          "SHN",
+          "SJM",
+          "SLB",
+          "SLE",
+          "SLV",
+          "SMR",
+          "SOM",
+          "SPM",
+          "SRB",
+          "SSD",
+          "STP",
+          "SUR",
+          "SVK",
+          "SVN",
+          "SWE",
+          "SWZ",
+          "SXM",
+          "SYC",
+          "SYR",
+          "TCA",
+          "TCD",
+          "TGO",
+          "THA",
+          "TJK",
+          "TKL",
+          "TKM",
+          "TLS",
+          "TON",
+          "TTO",
+          "TUN",
+          "TUR",
+          "TUV",
+          "TWN",
+          "TZA",
+          "UGA",
+          "UKR",
+          "UMI",
+          "URY",
+          "USA",
+          "UZB",
+          "VAT",
+          "VCT",
+          "VEN",
+          "VGB",
+          "VIR",
+          "VNM",
+          "VUT",
+          "WLF",
+          "WSM",
+          "XKX",
+          "YEM",
+          "ZAF",
+          "ZMB",
+          "ZWE"
+        ]
       },
-      "source_heading": "Definition",
-      "reason": "The source defines the field as an ISO 3-letter country code. Three alphabetic characters are enforced; uppercase-only spelling is not explicitly stated and actual country membership still requires semantic validation."
+      "source_heading": "Official GLD Survey & ID manual plus ISO 3166-1 alpha-3",
+      "reason": "The domain is the uppercase ISO 3166-1 alpha-3 list captured with pycountry 26.2.16, plus the GLD-documented XKX exception. This rejects lowercase, arbitrary three-letter strings and legacy codes that the manual says to normalize."
     }
   },
   "survname": {
@@ -77,22 +334,38 @@
       "fixed_value_or_metadata"
     ],
     "strategy_notes": {
-      "verified_gld_variable_retained": "Retain an existing value only after the survey long-name/type meaning is resolved.",
-      "direct_copy": "Copy a documented survey designation after resolving whether the target expects long name or survey type.",
-      "fixed_value_or_metadata": "Assign the documented survey designation once its intended GLD meaning is confirmed."
+      "verified_gld_variable_retained": "Retain an existing value only after verifying that it is the survey type, such as LFS or LSMS.",
+      "direct_copy": "Copy a documented survey-type designation, not the survey acronym or full official title.",
+      "fixed_value_or_metadata": "Assign the documented survey type from approved survey metadata."
     },
     "requirements": [
       {
-        "id": "definition_ambiguity",
-        "statement": "Resolve the source page inconsistency: the canonical definition says survey long name, while its examples and template label describe survey type.",
-        "source_heading": "Definition"
+        "id": "survey_type",
+        "statement": "Store the survey type, such as LFS or LSMS. Do not store the full survey title in this field.",
+        "source_heading": "Official GLD Survey & ID manual and template"
+      },
+      {
+        "id": "distinct_from_survname",
+        "statement": "Keep survey type distinct from survname, which stores the survey-specific acronym.",
+        "source_heading": "Official GLD Survey & ID manual"
       }
     ],
     "family": "metadata",
     "dependencies": [],
     "cautions": [
-      "The VAR page explicitly records uncertainty between this field and survname. Do not silently resolve it by assigning an acronym to both."
-    ]
+      "The manual overview table calls this a survey long name, but the variable definition says survey type and the official template labels it Survey type. The definition and executable template jointly control this contract."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "minLength": 1
+      },
+      "source_heading": "Official GLD Survey & ID manual and template",
+      "reason": "The resolved target is a nonempty survey-type string."
+    },
+    "metadata_overrides": {
+      "canonical_label": "Survey type"
+    }
   },
   "vermast": {
     "allowed_strategies": [
@@ -263,13 +536,27 @@
         "id": "date_evidence",
         "statement": "Date extraction must identify source date format and meaning; survey reference period is not automatically interview timing.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "calendar_month_domain",
+        "statement": "Use calendar month numbers 1 through 12 only.",
+        "source_heading": "Official GLD template and dictionary"
       }
     ],
     "family": "interview_date",
     "dependencies": [],
     "cautions": [
       "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
-    ]
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+      },
+      "source_heading": "Official GLD template and dictionary",
+      "reason": "The official template labels exactly January=1 through December=12, and the dictionary specifies numeric 1-12."
+    }
   },
   "icls_v": {
     "allowed_strategies": [
@@ -306,38 +593,6 @@
       "A label or general ILO-alignment claim alone does not establish the ICLS resolution.",
       "Dependencies include lstatus_year even though it is outside the selected 62-variable creation scope."
     ]
-  },
-  "isced_version": {
-    "allowed_strategies": [
-      "verified_gld_variable_retained",
-      "fixed_value_or_metadata"
-    ],
-    "strategy_notes": {
-      "verified_gld_variable_retained": "Retain a supported provided token verified against the constructed ISCED-A codes.",
-      "fixed_value_or_metadata": "Assign the evidenced revision used in educat_isced."
-    },
-    "requirements": [
-      {
-        "id": "supported_tokens",
-        "statement": "Use exactly isced_1976, isced_1997, or isced_2011.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "revision_evidence",
-        "statement": "Identify the revision from a source statement, official crosswalk, or documented code-list structure; survey year alone is insufficient.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "linked_codes",
-        "statement": "Use one invariant value when educat_isced contains valid codes, and leave it blank when educat_isced is entirely missing.",
-        "source_heading": "Consistency checks"
-      }
-    ],
-    "family": "classification_version",
-    "dependencies": [
-      "educat_isced"
-    ],
-    "cautions": []
   },
   "isco_version": {
     "allowed_strategies": [
@@ -753,6 +1008,65 @@
       "Household-wave invariance is a review diagnostic when hhid exists, not a mandatory identifier prerequisite."
     ]
   },
+  "subnatidsurvey": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation",
+      "fixed_value_or_metadata"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing subnatidsurvey only after verifying that it expresses the lowest geography at which the survey design is representative.",
+      "direct_copy": "Copy a documented source field that already expresses the lowest representative geographic level.",
+      "recode_or_standardize": "Standardize documented representative-area codes and labels while preserving their meaning, width and hierarchy.",
+      "calculation_or_derivation": "Combine supported geography dimensions, such as subnatid1 and urban, only when survey-design documentation establishes representation at their intersection.",
+      "fixed_value_or_metadata": "Assign a survey-wide representation level only when the sample design documents one common level for every record."
+    },
+    "requirements": [
+      {
+        "id": "design_evidence",
+        "statement": "Identify the lowest statistically representative level from the survey sampling design or another authoritative survey document; observed geography columns alone do not establish representativeness.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "identification_vs_representation",
+        "statement": "Keep geographic identifiability separate from representativeness. A detailed subnatid may exist even when estimates are not representative at that level.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "intersection",
+        "statement": "Combine subnational and urban/rural labels only when the sample design supports estimates at that exact intersection; do not infer the intersection from their separate availability.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "format",
+        "statement": "Return a nonempty string preserving meaningful code width and labels for the documented representative geography.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "survey_invariance",
+        "statement": "The chosen rule must be consistent with the survey-wide sample design while allowing the resulting label to vary by represented geography.",
+        "source_heading": "Official GLD Geography manual"
+      }
+    ],
+    "family": "survey_representativeness",
+    "dependencies": [
+      "subnatid1",
+      "urban"
+    ],
+    "cautions": [
+      "GEO 2024 constructs subnatid1-by-urban labels, but that survey-specific implementation is evidence that the variable requires reviewed logic, not a universal formula."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "string",
+        "minLength": 1
+      },
+      "source_heading": "Official GLD Geography manual",
+      "reason": "A constructed representative-geography label must be nonempty; inapplicable or missing records remain missing rather than using an empty claimed value."
+    }
+  },
   "hsize": {
     "allowed_strategies": [
       "verified_gld_variable_retained",
@@ -839,24 +1153,47 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "whole_years",
-        "statement": "All populated outputs must be nonnegative whole years.",
-        "source_heading": "Consistency checks"
+        "id": "young_child_precision",
+        "statement": "Record children younger than five in years with completed months represented as a decimal fraction; from age five onward, populated age must be a whole number.",
+        "source_heading": "Official GLD Demography manual"
+      },
+      {
+        "id": "valid_age_range",
+        "statement": "Keep age between 0 and 120 inclusive; values above 120 and negative ages are invalid rather than ordinary ages.",
+        "source_heading": "Official GLD Demography manual"
       }
     ],
     "family": "age",
     "dependencies": [],
     "cautions": [
       "The table's two fixed-value cases do not authorize a constant age.",
-      "Date dependency checks alone do not prove calendar semantics; those require semantic review."
+      "Date dependency checks alone do not prove calendar semantics; those require semantic review.",
+      "The pinned guidance described all ages as whole years. The official GLD manual is more specific and controls the output domain: fractional years are required for children younger than five, while ages from five through 120 are whole numbers."
     ],
     "literal_constraints": {
       "schema": {
-        "type": "integer",
-        "minimum": 0
+        "type": "number",
+        "minimum": 0,
+        "maximum": 120,
+        "anyOf": [
+          {
+            "exclusiveMaximum": 5
+          },
+          {
+            "type": "integer",
+            "minimum": 5
+          }
+        ]
       },
-      "source_heading": "Consistency checks",
-      "reason": "The source explicitly requires nonnegative whole years. No maximum age is specified."
+      "source_heading": "Official GLD Demography manual",
+      "reason": "The manual records completed years and months as decimal years for children up to 60 months, checks integer ages above that boundary, and rejects ages above 120. Exactly 5 years is an integer; fractional values are therefore limited to values below 5."
+    },
+    "metadata_overrides": {
+      "data_type": "numeric_continuous",
+      "allowed_range": {
+        "min": 0,
+        "max": 120
+      }
     }
   },
   "male": {
@@ -1251,13 +1588,27 @@
         "id": "routing_diagnostics",
         "statement": "Use minimum observed respondent age only to check the rule; report answers below the threshold and eligible people missing the first screen.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "valid_threshold_range",
+        "statement": "Use a nonnegative whole-number threshold no higher than 20.",
+        "source_heading": "Official GLD Labor manual"
       }
     ],
     "family": "labor_age",
     "dependencies": [],
     "cautions": [
       "Different instruments with conflicting thresholds require an explicit decision; do not silently select the lowest observed age."
-    ]
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 20
+      },
+      "source_heading": "Official GLD Labor manual",
+      "reason": "The official checks require an integer and flag minimum labor ages above 20; a negative eligibility age is invalid."
+    }
   },
   "lstatus": {
     "allowed_strategies": [
@@ -3061,6 +3412,190 @@
     "cautions": [
       "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
     ]
+  },
+  "t_hours_others": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing value only after verifying job scope, source reference period and annualization basis.",
+      "direct_copy": "Copy a documented total for jobs other than the primary and secondary jobs when its time basis matches the reviewed target interpretation.",
+      "recode_or_standardize": "Apply documented unit or time conversions without changing the other-job universe.",
+      "calculation_or_derivation": "Sum non-overlapping other-job components and annualize only with an explicit, evidenced factor."
+    },
+    "requirements": [
+      {
+        "id": "other_job_scope",
+        "statement": "Include jobs other than the primary and secondary jobs; secondary-job hours alone are not t_hours_others.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "official_period_conflict",
+        "statement": "Explicitly resolve the official conflict: the variable is located in the seven-day section and the template says annualized seven-day recall, while the manual prose says hours in the last 12 months. Record the selected interpretation and evidence.",
+        "source_heading": "Official GLD Labor manual and template"
+      },
+      {
+        "id": "annualization",
+        "statement": "State the source time unit, reference period, annualization factor and assumptions. Do not treat weekly hours as annualized hours without conversion.",
+        "source_heading": "Official GLD Labor manual and template"
+      },
+      {
+        "id": "no_double_count",
+        "statement": "Use mutually exclusive job components and document how primary and secondary jobs were excluded.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "employed_universe",
+        "statement": "Populate only within the documented employed and labor-age universe; preserve unknown or unsupported cases as missing.",
+        "source_heading": "Official GLD Labor manual"
+      }
+    ],
+    "family": "aggregate_hours",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "whours",
+      "whours_2"
+    ],
+    "cautions": [
+      "GEO 2024 sets t_hours_others equal to secondary-job hours for second-job holders. That conflicts with the official other-than-primary-and-secondary wording and must not be copied as the canonical rule."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "number",
+        "minimum": 0
+      },
+      "source_heading": "Official GLD Labor manual",
+      "reason": "Hours are continuous and cannot be negative; no arbitrary upper cap is imposed on an annualized measure."
+    }
+  },
+  "t_hours_total": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing value only after verifying that it covers all jobs and documenting reference period and annualization.",
+      "direct_copy": "Copy a documented all-jobs hours total when its time basis matches the reviewed target interpretation.",
+      "recode_or_standardize": "Apply documented unit or time conversions without changing job coverage.",
+      "calculation_or_derivation": "Sum non-overlapping primary, secondary and other-job hours, then annualize with an explicit evidenced rule when required."
+    },
+    "requirements": [
+      {
+        "id": "all_jobs",
+        "statement": "Cover primary, secondary and other jobs without double counting. Do not silently treat a missing component as zero.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "official_period_conflict",
+        "statement": "Explicitly resolve the official conflict: the variable is located in the seven-day section and the template says annualized seven-day recall, while the manual prose says hours in the last 12 months. Record the selected interpretation and evidence.",
+        "source_heading": "Official GLD Labor manual and template"
+      },
+      {
+        "id": "annualization",
+        "statement": "State each source time unit, reference period, annualization factor and assumptions. The manual permits reviewed upper-bound assumptions such as weekly times 48; the factor is never automatic.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "coverage_check",
+        "statement": "Reconcile component coverage, missingness and job universes before addition; flag any total that excludes a documented job.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "employed_universe",
+        "statement": "Populate only within the documented employed and labor-age universe; preserve unknown or unsupported cases as missing.",
+        "source_heading": "Official GLD Labor manual"
+      }
+    ],
+    "family": "aggregate_hours",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "whours",
+      "whours_2",
+      "t_hours_others"
+    ],
+    "cautions": [
+      "GEO 2024 adds primary and secondary weekly hours without annualization and leaves other jobs out. It is useful survey evidence but does not satisfy the official annualized all-jobs label by itself."
+    ],
+    "literal_constraints": {
+      "schema": {
+        "type": "number",
+        "minimum": 0
+      },
+      "source_heading": "Official GLD Labor manual",
+      "reason": "Hours are continuous and cannot be negative; no arbitrary upper cap is imposed on an annualized measure."
+    }
+  },
+  "njobs": {
+    "allowed_strategies": [
+      "verified_gld_variable_retained",
+      "direct_copy",
+      "recode_or_standardize",
+      "multi_question_construction",
+      "calculation_or_derivation"
+    ],
+    "strategy_notes": {
+      "verified_gld_variable_retained": "Retain an existing count only after verifying that it counts all jobs in the documented universe.",
+      "direct_copy": "Copy a direct total-job count with documented job definition and reference period.",
+      "recode_or_standardize": "Normalize a documented count without converting a yes/no second-job flag into a complete count unless the instrument caps the number of jobs.",
+      "multi_question_construction": "Use questionnaire routes that establish each non-overlapping job and count all confirmed jobs.",
+      "calculation_or_derivation": "Count non-overlapping job records or supported job indicators at the person and reference-period grain."
+    },
+    "requirements": [
+      {
+        "id": "all_jobs",
+        "statement": "Count all jobs covered by the survey definition and prevent double counting across seven-day and 12-month modules.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "job_definition",
+        "statement": "Document what constitutes a distinct job and the reference period of the count.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "second_job_limit",
+        "statement": "A second-job indicator supports a maximum count of two only when questionnaire routing proves that no third or additional jobs can be reported; otherwise flag the incomplete count.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "employed_universe",
+        "statement": "Employed people must have at least one job; people outside the applicable employed universe remain missing rather than zero unless the approved definition explicitly calls for zero.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "integer_count",
+        "statement": "Store a nonnegative whole-number count.",
+        "source_heading": "Official GLD Labor manual and dictionary"
+      }
+    ],
+    "family": "job_count",
+    "dependencies": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "cautions": [
+      "GEO 2024 maps employed people to one or two jobs from a Second_Job flag. That is valid only for a questionnaire whose routing makes the flag exhaustive, not as a universal formula."
+    ],
+    "metadata_overrides": {
+      "data_type": "numeric_categorical"
+    },
+    "literal_constraints": {
+      "schema": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source_heading": "Official GLD Labor manual and dictionary",
+      "reason": "The target is a count; fractional and negative jobs are invalid."
+    }
   },
   "wage_no_compen": {
     "allowed_strategies": [

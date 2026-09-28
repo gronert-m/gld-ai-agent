@@ -591,7 +591,9 @@
   "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. No separate independently authored executable rule set. Unresolved is a valid answer.",
   "$defs": {
     "value": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
     },
     "input": {
       "oneOf": [
@@ -863,6 +865,7 @@
                 "extract_year",
                 "extract_month",
                 "completed_years",
+                "age_at_interview",
                 "count_by_group",
                 "normalize_weights"
               ]

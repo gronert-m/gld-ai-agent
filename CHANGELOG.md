@@ -56,6 +56,32 @@ What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
 
+## 2026-09-27: audit every variable contract against official GLD sources (hash: pending)
+
+What changed: the catalog now has 65 active contract/output pairs, six true
+template-formula derivatives, and two deferred variables. It restores
+`subnatidsurvey`, `t_hours_others`, `t_hours_total` and `njobs` as active
+survey-specific decisions and gives each a structured review domain. It corrects
+the age, country code, survey, interview month and minimum labor age contracts;
+defers `isced_version` while `educat_isced` is deferred; and adds generated CSV,
+JSON and Markdown audit files. The audit reads the pinned official manual and
+template for all 73 variables, records exact template and value labels, and tests
+one valid non-unresolved proposal plus rejected unsupported cases for every active
+schema. Metadata override annotations now appear only on variables that need them.
+
+Why: four blank template placeholders were incorrectly called automatic, several
+literal domains did not enforce official rules, and the catalog had no reproducible
+proof that every manual heading, template block and active output schema had been
+checked. The hours sources also disagree about their reference period, and the
+runtime adapter cannot execute every operation that the schemas can describe.
+
+What you will see differently: the restored variables must state geographic design
+or job/reference-period decisions before review. Ages may be fractional below five
+and range through 120. Country codes use current ISO alpha-3 values plus `XKX`.
+The audit marks adapter gaps for review, keeps semantic labels separate from exact
+template display labels, and fails if official source bytes or generated results
+drift from their pinned versions.
+
 ## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: 8d3b67d)
 
 What changed: `industry_orig` and `industry_orig_2` now require an explicit

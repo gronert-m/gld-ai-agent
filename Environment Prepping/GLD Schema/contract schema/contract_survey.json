@@ -68,7 +68,8 @@
   },
   "$defs": {
     "value": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     }
   },
   "allOf": [
@@ -105,7 +106,7 @@
       "sha256": "7e0dd3303f47a5899731de43282acafc53beab6ce94eb01ca5ce51257b5ad6c3",
       "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-survey.md"
     },
-    "canonical_label": "Survey long name",
+    "canonical_label": "Survey type",
     "module": "MOD-SUR",
     "unit_of_analysis": "individual",
     "data_type": "string",
@@ -114,18 +115,30 @@
     "dependencies": [],
     "source_binding_policy": null,
     "family": "metadata",
-    "literal_constraint_basis": null,
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "string",
+        "minLength": 1
+      },
+      "source_heading": "Official GLD Survey & ID manual and template",
+      "reason": "The resolved target is a nonempty survey-type string."
+    },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
-      "verified_gld_variable_retained": "Retain an existing value only after the survey long-name/type meaning is resolved.",
-      "direct_copy": "Copy a documented survey designation after resolving whether the target expects long name or survey type.",
-      "fixed_value_or_metadata": "Assign the documented survey designation once its intended GLD meaning is confirmed."
+      "verified_gld_variable_retained": "Retain an existing value only after verifying that it is the survey type, such as LFS or LSMS.",
+      "direct_copy": "Copy a documented survey-type designation, not the survey acronym or full official title.",
+      "fixed_value_or_metadata": "Assign the documented survey type from approved survey metadata."
     },
     "semantic_requirements": [
       {
-        "id": "definition_ambiguity",
-        "statement": "Resolve the source page inconsistency: the canonical definition says survey long name, while its examples and template label describe survey type.",
-        "source_heading": "Definition"
+        "id": "survey_type",
+        "statement": "Store the survey type, such as LFS or LSMS. Do not store the full survey title in this field.",
+        "source_heading": "Official GLD Survey & ID manual and template"
+      },
+      {
+        "id": "distinct_from_survname",
+        "statement": "Keep survey type distinct from survname, which stores the survey-specific acronym.",
+        "source_heading": "Official GLD Survey & ID manual"
       }
     ],
     "guidance": {
@@ -136,7 +149,7 @@
       "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
     },
     "cautions": [
-      "The VAR page explicitly records uncertainty between this field and survname. Do not silently resolve it by assigning an acronym to both."
+      "The manual overview table calls this a survey long name, but the variable definition says survey type and the official template labels it Survey type. The definition and executable template jointly control this contract."
     ],
     "historical_observations": {
       "gld_variable": "survey",
@@ -153,6 +166,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "guidance_metadata_overrides": {
+      "canonical_label": "Survey type"
+    }
   }
 }

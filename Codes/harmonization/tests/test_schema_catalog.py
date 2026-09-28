@@ -41,7 +41,7 @@ def base(variable='age', status='proposed'):
 
 def age_exact():
     result=base()
-    result['domain']={'source_form':'exact_age_years','unit':'completed_years','preferred_sources_unavailable':[]}
+    result['domain']={'source_form':'exact_age_years','unit':'years','preferred_sources_unavailable':[]}
     return result
 
 
@@ -62,15 +62,15 @@ def age_dates():
     result=age_exact()
     result['sources']=[source('birth_date'),source('interview_date')]
     result['construction']={'strategy':'calculation_or_derivation',
-        'expression':{'operator':'completed_years','arguments':[{'input':{'source_id':'birth_date'}},{'input':{'source_id':'interview_date'}}],
+        'expression':{'operator':'age_at_interview','arguments':[{'input':{'source_id':'birth_date'}},{'input':{'source_id':'interview_date'}}],
                       'parameters':[]},
         'input_units':[{'input':{'source_id':sid},'unit_or_format':'YYYY-MM-DD'} for sid in ['birth_date','interview_date']],
         'evidence_refs':['e1'],'explanation':'Completed years at interview; synthetic sources.'}
-    result['domain']={'source_form':'age_from_dates','unit':'completed_years',
+    result['domain']={'source_form':'age_from_dates','unit':'years',
         'preferred_sources_unavailable':[{'source_form':'exact_age_years','reason':'Absent in fixture.','evidence_refs':['e1']}],
         'date_evidence':{'birth_inputs':[{'source_id':'birth_date'}],'interview_inputs':[{'source_id':'interview_date'}],
                          'formats':'YYYY-MM-DD','interview_reference_date':'Recorded interview date',
-                         'completed_years_rule':'Subtract one when the birthday has not occurred by interview.'}}
+                         'age_calculation_rule':'Subtract one when the birthday has not occurred by interview.'}}
     return result
 
 
@@ -200,10 +200,12 @@ class SchemaCatalogTests(unittest.TestCase):
         with (catalog.ROOT/'construction-strategies.csv').open() as f:
             historical={r['gld_variable'] for r in csv.DictReader(f)}
         deferred=set(sources['deferred_variables'])
-        variables=historical-deferred
-        self.assertEqual(deferred,{'educat_isced'})
+        restorations=set(sources['catalog_scope_restorations'])
+        variables=(historical-deferred)|restorations
+        self.assertEqual(deferred,{'educat_isced','isced_version'})
+        self.assertEqual(restorations,{'subnatidsurvey','t_hours_others','t_hours_total','njobs'})
         self.assertEqual(len(historical),63)
-        self.assertEqual(len(variables),62)
+        self.assertEqual(len(variables),65)
         for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
             paths=list((catalog.ROOT/folder).glob('*.json'))
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)

@@ -70,7 +70,9 @@
   },
   "$defs": {
     "value": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
     }
   },
   "allOf": [
@@ -116,7 +118,15 @@
     "dependencies": [],
     "source_binding_policy": null,
     "family": "interview_date",
-    "literal_constraint_basis": null,
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+      },
+      "source_heading": "Official GLD template and dictionary",
+      "reason": "The official template labels exactly January=1 through December=12, and the dictionary specifies numeric 1-12."
+    },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing verified interview-start month.",
@@ -135,6 +145,11 @@
         "id": "date_evidence",
         "statement": "Date extraction must identify source date format and meaning; survey reference period is not automatically interview timing.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "calendar_month_domain",
+        "statement": "Use calendar month numbers 1 through 12 only.",
+        "source_heading": "Official GLD template and dictionary"
       }
     ],
     "guidance": {
