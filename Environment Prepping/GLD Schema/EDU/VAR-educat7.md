@@ -82,11 +82,11 @@ This variable standardizes level of education 7 categories for comparable use ac
 
 ## Construction notes
 
-Always attempt to construct `educat7` first because it is the most detailed canonical education classification. Construct it only when the source supports all seven distinctions. If the seven-category classification is not feasible, leave `educat7` missing and attempt `educat5`; if the five-category classification is also not feasible, attempt `educat4`.
+Always attempt to construct `educat7` first because it is the most detailed canonical education classification. Construct it only when the source supports all seven distinctions. If the seven-category classification is not feasible, leave `educat7` missing. The standard template derives `educat5` and `educat4` from `educat7`, so they also remain missing when `educat7` is unavailable; do not map either one independently from the raw source.
 
 For this classification, code 4 covers attendance in or completion of lower secondary or junior high without entry into upper secondary. The operational threshold for code 5, "Secondary complete," is entry into upper secondary education, not formal graduation. Attendance in at least one year of upper secondary qualifies even if that year or the full level was not completed.
 
-Code 6 covers post-secondary education above upper secondary but below university or tertiary education. Code 7 covers university or tertiary education, whether complete or incomplete. If the source combines codes 6 and 7 and cannot distinguish them, do not force `educat7`; use the broader `educat5` classification when its five distinctions are supported.
+Code 6 covers post-secondary education above upper secondary but below university or tertiary education. Code 7 covers university or tertiary education, whether complete or incomplete. If the source combines codes 6 and 7 and cannot distinguish them, do not force `educat7`; leave `educat7` and its automatic `educat5` and `educat4` derivatives missing.
 
 Use the source survey's documented national education structure and declared ISCED revision, where available, to identify primary, lower-secondary, upper-secondary, post-secondary non-university, and university or tertiary boundaries. Document any country-specific correspondence used.
 
@@ -113,7 +113,7 @@ label values educat7 lbleducat7
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The source does not distinguish all seven categories; leave `educat7` missing and proceed to `educat5` or `educat4` as supported.
+- The source does not distinguish all seven categories; leave `educat7` and its automatic `educat5` and `educat4` derivatives missing.
 - The source's education levels cannot be aligned to primary, lower-secondary, upper-secondary, post-secondary non-university, and university or tertiary boundaries using available documentation.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
@@ -121,7 +121,7 @@ label values educat7 lbleducat7
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Forcing `educat7` when the source supports only the broader `educat5` or `educat4` distinctions.
+- Forcing `educat7` when the source does not support all seven distinctions, or independently mapping the automatic `educat5` or `educat4` derivatives from the raw source.
 - Requiring formal upper-secondary graduation for code 5 instead of using entry into upper secondary as the operational threshold.
 - Combining post-secondary non-university and university or tertiary education when assigning codes 6 and 7.
 - Assigning ambiguous or unmappable source categories to a fabricated "Other" category.
@@ -133,3 +133,4 @@ label values educat7 lbleducat7
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Corrected value codes and documented classification hierarchy, boundaries, and fallback rules | GLD Team |
+| 2026-09-28 | 0.1     | Removed the impossible independent educat5/educat4 fallback; both are automatic derivatives of educat7 | GLD Team |

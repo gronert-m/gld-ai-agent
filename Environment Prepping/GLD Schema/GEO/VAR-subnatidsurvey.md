@@ -59,7 +59,9 @@ This variable standardizes lowest level of subnational id for comparable use acr
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use survey-design documentation to identify the lowest level at which estimates are representative. Do not infer representativeness merely because a geography or sampling field exists.
+
+When the design establishes representation at an intersection such as province by urban/rural, construct the string from documented components. For example, route the documented urban code to a literal `" urban"` suffix and the documented rural code to a literal `" rural"` suffix, then concatenate that suffix to the province string. This is a reviewed multi-question construction: the source codes and design basis must be explicit, and no generic decode or assumed urban/rural coding is allowed.
 
 Template implementation:
 
@@ -71,17 +73,22 @@ label var subnatidsurvey "Administrative level at which survey is representative
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
+- A multi-dimension label must use documented response codes and must be supported by evidence that the survey is representative at their intersection.
+- The official province-by-urban/rural form is `subnatid1` followed by the text `urban` or `rural`, for example `"1 - Province A urban"`.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- Geography components exist, but the sample design does not establish representation at their intersection.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
+- Concatenating a numeric urban/rural code directly to the province name instead of routing it to the documented text label.
+- Assuming a universal numeric encoding for urban and rural.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
@@ -90,3 +97,4 @@ label var subnatidsurvey "Administrative level at which survey is representative
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-28 | 0.1     | Documented the official province-by-urban/rural construction and its design-evidence requirement | GLD Team |
