@@ -1,0 +1,21 @@
+2026-09-29T14:37:30-04:00 === tick start ===
+2026-09-29T14:37:40-04:00 git pull: Updating 7052f8e..480482a
+2026-09-29T14:37:40-04:00 git pull: Fast-forward
+2026-09-29T14:37:40-04:00 git pull:  CHANGELOG.md                                       |  24 +
+2026-09-29T14:37:40-04:00 git pull:  Codes/assembly/README.md                           |  20 +
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/README.md                          |  89 +++-
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/data_check.py                      | 295 ++++++++++-
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/dataset_profile.py                 | 287 ++++++++++
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/ensure_stata_inputs.py             | 101 +++-
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/tests/test_possible_variants.py    | 577 +++++++++++++++++++++
+2026-09-29T14:37:40-04:00 git pull:  Codes/datacheck/tests/variant_fixtures.py          | 190 +++++++
+2026-09-29T14:37:40-04:00 git pull:  Codes/readiness/run_readiness.py                   |  52 +-
+2026-09-29T14:37:40-04:00 git pull:  .../tests/test_possible_variant_readiness.py       | 348 +++++++++++++
+2026-09-29T14:37:40-04:00 git pull:  GLOSSARY.md                                        |  13 +
+2026-09-29T14:37:40-04:00 git pull:  .../20260929-182525-setup-harmonization-2.json     |  11 +
+2026-09-29T14:37:40-04:00 git pull:  12 files changed, 1997 insertions(+), 10 deletions(-)
+2026-09-29T14:37:40-04:00 git pull:  create mode 100644 Codes/datacheck/tests/test_possible_variants.py
+2026-09-29T14:37:40-04:00 git pull:  create mode 100644 Codes/datacheck/tests/variant_fixtures.py
+2026-09-29T14:37:40-04:00 git pull:  create mode 100644 Codes/readiness/tests/test_possible_variant_readiness.py
+2026-09-29T14:37:40-04:00 git pull:  create mode 100644 runs/requests/20260929-182525-setup-harmonization-2.json
+2026-09-29T14:37:42-04:00 running 20260929-182525-setup-harmonization-2 ...
