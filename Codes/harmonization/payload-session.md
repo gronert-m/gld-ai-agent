@@ -60,18 +60,15 @@ examples, formulas, absolute computer paths, or statistics. Its allowed
 provenance values are `source_data`, `exact_recovery`, `human_reviewed`,
 `model_proposal_sure`, and `model_proposal_unsure`.
 
-The payload builder maps these raw labels to assembled columns through the
-approved assembly lineage. It never matches a label by variable name alone. A
-real label already stored in `assembled.dta` wins when contributor evidence is
-not rejected, conflicting, or incomplete. For a column with multiple raw
-contributors, a conflict or incomplete reviewed-label coverage leaves the
-effective variable or value label blank. This also applies when no review
-workbook exists: because no profile receipt binds current raw headers to the
-assembled revision, every input in a multi-dataset plan is conservatively
-treated as a possible contributor. A master-inherited label is therefore not
-treated as global evidence. The assembled label
-remains visible only as source evidence; it is not reported as the effective
-label or its source. When the assembled column has no real label, every raw
+The payload builder maps reviewed raw labels to assembled columns through the
+approved assembly lineage. It never matches a reviewed label by variable name
+alone. A real label already stored in `assembled.dta` is trusted as metadata of
+the confirmed final dataset and remains the effective source label when no
+verified review overlay is available. If the review workbook or its derivative
+is absent, locked, stale, malformed, or inconsistent with the assembly, the
+builder discards the entire overlay for that payload, warns the user, and
+continues. It never substitutes an older reviewed label. When a verified
+overlay is available and an assembled column has no real label, every raw
 contributor must agree on the meaning before the reviewed label is used. Any
 disagreement remains unresolved and is reported, regardless of which source has
 stronger provenance. When contributors agree, the reported provenance is
@@ -144,8 +141,11 @@ Work/harmonization/payloads/<revision>/
 `payloads/current.json` moves only after every artifact validates and is on
 disk. Loading a revision rechecks every artifact hash, all links between the
 shared payload and tasks, the confirmed dataset recorded in `plan.json`, the
-questionnaire and crosswalk files, the reviewed-label artifact and its source
-workbook, and the pinned contract and output schema.
+questionnaire and crosswalk files, and the pinned contract and output schema.
+A payload that used a verified reviewed-label overlay also rechecks that
+artifact and its source workbook. A payload with an empty overlay remains
+usable when the external workbook is unreadable; if a valid reviewed workbook
+later becomes available, the payload is rebuilt to include it.
 
 Shared payload and task schema 1.4 use two identities at the model boundary:
 the confirmed assembly identity from `plan.json`, and the exact hash of the
