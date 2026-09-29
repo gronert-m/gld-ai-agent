@@ -780,7 +780,7 @@ class PayloadBuilderTests(unittest.TestCase):
                                      self.read(built.categorical_profiles_path),
                                      self.read(built.reviewed_labels_path)]))
 
-    def test_review_snapshot_missing_one_included_column_falls_back(self) -> None:
+    def test_review_snapshot_missing_one_column_keeps_the_other_labels(self) -> None:
         self.plant()
         workbook = self.write_reviewed_workbook()
         book = openpyxl.load_workbook(workbook)
@@ -792,7 +792,11 @@ class PayloadBuilderTests(unittest.TestCase):
         book.save(workbook)
         book.close()
 
-        self.assert_assembled_work_labels_used(self.build())
+        # CHANGED (2026-09-29, raw inputs): the lineage takes its columns from
+        # the workbook, not from the raw files. A column that the workbook
+        # lacks gets no reviewed label, and the other reviewed labels stay.
+        built = self.build()
+        self.assertEqual("ready", self.read(built.reviewed_labels_path)["status"])
 
     def test_reviewed_label_refresh_failure_uses_assembled_labels(self) -> None:
         self.plant()
@@ -1136,7 +1140,7 @@ class PayloadBuilderTests(unittest.TestCase):
             self.build()
         self.assertEqual([], code_reads)
 
-    def test_raw_change_with_same_columns_invalidates_reviewed_labels(self) -> None:
+    def test_a_changed_or_missing_raw_input_keeps_the_payload(self) -> None:
         self.plant()
         self.strip_assembled_work_labels()
         self.write_reviewed_workbook()
@@ -1146,19 +1150,19 @@ class PayloadBuilderTests(unittest.TestCase):
         changed = self.frame()
         changed["q_work"] = changed["q_work"].map({1: 2, 2: 1})
         _write_dta(self.stata / "persons.dta", changed)
-
-        with self.assertRaisesRegex(
-                builder.PayloadBuildError, "no longer readable"):
-            builder.load_current_payload(self.survey)
+        # CHANGED (2026-09-29, raw inputs): the payload reads only the
+        # confirmed assembled dataset and never opens a raw input file, so a
+        # change to a raw file or its name map leaves the payload usable and
+        # keeps the reviewed labels (the owner ruled that labels are trusted).
+        self.assertEqual(first, builder.load_current_payload(self.survey))
+        # A raw input that is gone does not stop the payload either.
+        (self.stata / "persons.dta").unlink()
+        self.assertEqual(first, builder.load_current_payload(self.survey))
         second = self.build()
-        self.assertEqual("missing",
+        self.assertEqual("ready",
                          self.read(second.reviewed_labels_path)["status"])
-        self.assertNotIn("Worked last week",
-                         second.root.joinpath(builder.SHARED_NAME)
-                         .read_text(encoding="utf-8"))
-        self.assertEqual(second, builder.load_current_payload(self.survey))
 
-    def test_name_mapping_change_invalidates_reviewed_labels(self) -> None:
+    def test_a_name_mapping_change_keeps_the_payload(self) -> None:
         self.plant()
         self.strip_assembled_work_labels()
         sidecar = Path(f"{self.stata / 'persons.dta'}.names.json")
@@ -1168,16 +1172,13 @@ class PayloadBuilderTests(unittest.TestCase):
         self.assertEqual("ready", self.read(first.reviewed_labels_path)["status"])
 
         sidecar.write_text('{"revision": 2}', encoding="utf-8")
+        # CHANGED (2026-09-29, raw inputs): the payload reads only the
+        # confirmed assembled dataset and never opens a raw input file, so a
+        # change to a raw file or its name map leaves the payload usable and
+        # keeps the reviewed labels (the owner ruled that labels are trusted).
+        self.assertEqual(first, builder.load_current_payload(self.survey))
 
-        with self.assertRaisesRegex(
-                builder.PayloadBuildError, "no longer readable"):
-            builder.load_current_payload(self.survey)
-        second = self.build()
-        self.assertEqual("missing",
-                         self.read(second.reviewed_labels_path)["status"])
-        self.assertEqual(second, builder.load_current_payload(self.survey))
-
-    def test_new_name_mapping_invalidates_a_receipt_that_recorded_none(self) -> None:
+    def test_a_new_name_mapping_keeps_the_payload(self) -> None:
         self.plant()
         self.strip_assembled_work_labels()
         self.write_reviewed_workbook()
@@ -1186,14 +1187,11 @@ class PayloadBuilderTests(unittest.TestCase):
 
         sidecar = Path(f"{self.stata / 'persons.dta'}.names.json")
         sidecar.write_text('{"revision": 1}', encoding="utf-8")
-
-        with self.assertRaisesRegex(
-                builder.PayloadBuildError, "no longer readable"):
-            builder.load_current_payload(self.survey)
-        second = self.build()
-        self.assertEqual("missing",
-                         self.read(second.reviewed_labels_path)["status"])
-        self.assertEqual(second, builder.load_current_payload(self.survey))
+        # CHANGED (2026-09-29, raw inputs): the payload reads only the
+        # confirmed assembled dataset and never opens a raw input file, so a
+        # change to a raw file or its name map leaves the payload usable and
+        # keeps the reviewed labels (the owner ruled that labels are trusted).
+        self.assertEqual(first, builder.load_current_payload(self.survey))
 
     def test_withheld_string_profile_reports_review_conflict_privately(self) -> None:
         frame = pd.DataFrame({"sex_code": ["M", "F", "M", "F"]})

@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: the payload never opens a raw input file (hash: pending)
+
+What changed: the payload build reads only the confirmed assembled dataset.
+It no longer reopens the raw input files, such as a lookup file merged in the
+assembly, to check them against the label workbook. The reviewed labels map
+onto the assembled columns through the columns that the workbook records.
+
+Why: a THA run stopped with "A payload source changed or disappeared:
+changwad_subnatid2_prev.dta", because the check looked for every raw input in
+one Data/Stata folder. The owner ruled that labels are trusted, and yes on the
+plan page already fixes the assembled dataset.
+
+What you will see: a moved, missing or changed raw file no longer stops the
+run. A column that the workbook does not list gets no reviewed label, and the
+other reviewed labels stay.
+
 ## 2026-09-29: labor status reads every filed questionnaire, and the review screen is short (hash: add7b12)
 
 What changed: four changes to the labor-status run.

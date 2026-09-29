@@ -62,7 +62,9 @@ provenance values are `source_data`, `exact_recovery`, `human_reviewed`,
 
 The payload builder maps reviewed raw labels to assembled columns through the
 approved assembly lineage. It never matches a reviewed label by variable name
-alone. A real label already stored in `assembled.dta` is trusted as metadata of
+alone. The lineage takes the columns of each assembly input from the label
+workbook. The payload never opens a raw input file, so a moved, missing or
+changed raw file does not stop the run. A real label already stored in `assembled.dta` is trusted as metadata of
 the confirmed final dataset and remains the effective source label when no
 verified review overlay is available. If the review workbook or its derivative
 is absent, locked, stale, malformed, or inconsistent with the assembly, the

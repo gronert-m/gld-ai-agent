@@ -407,7 +407,6 @@ def _verify_inputs_unchanged(
     )
     if reviewed_document is not None \
             and reviewed_document.get("status") != "missing":
-        _verified_profile_input_paths(inputs, reviewed_document)
         try:
             workbook = reviewed_labels.source_workbook(
                 inputs.survey, reviewed_document
@@ -839,69 +838,39 @@ def _complete_source_inventory(
     snapshot: Mapping[str, Any],
     reviewed_document: Mapping[str, Any],
 ) -> dict[str, dict[str, str]]:
-    """Verify every included workbook row against raw dataset metadata.
+    """The source columns of every assembly input, from the label workbook.
 
-    Lineage cannot safely use a partial workbook inventory: when one append
-    member's row is absent, the remaining member can otherwise appear to be
-    the sole source of a combined column. Read column names only (no rows) from
-    each executable-plan input and require an exact workbook inventory before
-    any reviewed label is mapped.
+    The payload reads only the confirmed assembled dataset. It never opens a
+    raw input file. The workbook already records the columns of each dataset
+    that prep profiled, so the lineage uses that record.
+
+    Lineage cannot safely use a partial inventory: when one append member is
+    absent, the other member can look like the only source of a combined
+    column. An input that the workbook does not cover therefore stops the
+    overlay, and the run uses the labels stored in assembled.dta.
     """
-    paths = _verified_profile_input_paths(inputs, reviewed_document)
-    included = list(paths)
-
-    workbook_columns: dict[str, set[str]] = {}
+    del reviewed_document  # kept for the caller's signature
+    workbook_columns: dict[str, list[str]] = {}
     for entry in snapshot.get("entries") or []:
         dataset = str(entry.get("dataset") or "")
         variable = str(entry.get("variable") or "")
         if dataset and variable:
-            workbook_columns.setdefault(dataset, set()).add(variable)
-
-    inventory = _source_header_inventory(paths)
-    for dataset in included:
-        raw_columns = list(inventory[dataset])
-        if len(set(raw_columns)) != len(raw_columns) \
-                or workbook_columns.get(dataset, set()) != set(raw_columns):
-            raise PayloadBuildError(
-                "The reviewed-label workbook inventory does not match the "
-                f"raw columns of an included dataset: {dataset}."
-            )
-    return inventory
-
-
-def _source_header_inventory(
-    paths: Mapping[str, Path],
-) -> dict[str, dict[str, str]]:
-    """Read only source column identities needed for exact plan lineage."""
-    import pyreadstat  # noqa: PLC0415
-    import python_profiles  # noqa: PLC0415
+            workbook_columns.setdefault(dataset, []).append(variable)
 
     inventory: dict[str, dict[str, str]] = {}
-    for dataset, path in paths.items():
-        try:
-            try:
-                _, metadata = pyreadstat.read_dta(
-                    str(path), metadataonly=True,
-                    disable_datetime_conversion=True,
-                )
-            except UnicodeDecodeError:
-                _, metadata = pyreadstat.read_dta(
-                    str(path), metadataonly=True,
-                    encoding=python_profiles.FALLBACK_ENCODING,
-                    disable_datetime_conversion=True,
-                )
-            raw_columns = [str(name) for name in metadata.column_names]
-        except Exception as error:
+    for dataset in _included_source_names(inputs.plan):
+        columns = workbook_columns.get(dataset)
+        if not columns:
             raise PayloadBuildError(
-                "A raw dataset header needed for label lineage cannot be read "
-                f"({type(error).__name__})."
-            ) from None
-        if len(set(raw_columns)) != len(raw_columns):
-            raise PayloadBuildError(
-                "A raw dataset has duplicate column identities needed for "
-                f"label lineage: {dataset}."
+                "The reviewed-label workbook does not cover an assembly "
+                f"input: {dataset}."
             )
-        inventory[dataset] = {name: name for name in raw_columns}
+        if len(set(columns)) != len(columns):
+            raise PayloadBuildError(
+                "The reviewed-label workbook repeats a column of an "
+                f"assembly input: {dataset}."
+            )
+        inventory[dataset] = {name: name for name in columns}
     return inventory
 
 
@@ -918,72 +887,6 @@ def _included_source_names(plan: Mapping[str, Any]) -> list[str]:
             "The assembly plan has invalid or repeated source dataset identities."
         )
     return names
-
-
-def _verified_profile_input_paths(
-    inputs: _AssemblyInputs,
-    reviewed_document: Mapping[str, Any],
-) -> dict[str, Path]:
-    """Recheck the raw bytes named by the profiler receipt.
-
-    Column-name equality cannot detect a changed coding scheme.  A reviewed
-    label is therefore usable only while every assembly input still has the
-    exact SHA-256 recorded by the profile build that produced its workbook.
-    """
-    if reviewed_document.get("status") == "missing":
-        return {}
-    try:
-        profile_build = reviewed_document["input_revision"]["profile_build"]
-        expected = {
-            str(item["name"]): str(item["sha256"])
-            for item in profile_build["inputs"]
-        }
-        expected_name_mappings = dict(profile_build["name_mapping_sha256"])
-    except (KeyError, TypeError):
-        raise PayloadBuildError(
-            "The reviewed labels have no valid profile-build input revision."
-        ) from None
-    if set(expected_name_mappings) != set(expected):
-        raise PayloadBuildError(
-            "The reviewed labels have inconsistent profile input revisions."
-        )
-    included = _included_source_names(inputs.plan)
-    if any(name not in expected for name in included):
-        raise PayloadBuildError(
-            "The profile build receipt does not cover every assembly input."
-        )
-    from survey_paths import find_stata_dir  # noqa: PLC0415
-    raw_dir = find_stata_dir(inputs.survey)
-    if raw_dir is None:
-        raise PayloadBuildError(
-            "The raw Stata folder needed to verify reviewed labels is missing."
-        )
-    raw_dir = Path(raw_dir)
-    paths: dict[str, Path] = {}
-    for name in included:
-        path = _assert_trusted_input_file(
-            raw_dir / name, inputs.survey, direct_parent=raw_dir
-        )
-        if _fingerprint(path)[1] != expected[name]:
-            raise PayloadBuildError(
-                "A raw assembly input changed after the label workbook was "
-                f"profiled: {name}. Rebuild the variable profile."
-            )
-        sidecar = Path(f"{path}.names.json")
-        if sidecar.exists() or _link_like(sidecar):
-            sidecar = _assert_trusted_input_file(
-                sidecar, inputs.survey, direct_parent=raw_dir
-            )
-            current_name_mapping = _fingerprint(sidecar)[1]
-        else:
-            current_name_mapping = None
-        if current_name_mapping != expected_name_mappings[name]:
-            raise PayloadBuildError(
-                "A raw name mapping changed after the label workbook was "
-                f"profiled: {name}. Rebuild the variable profile."
-            )
-        paths[name] = path
-    return paths
 
 
 def _slug(text: str) -> str:
@@ -1989,7 +1892,6 @@ def load_current_payload(
             current_reviewed = reviewed_labels.build_artifact(
                 survey, workbook_path=workbook
             )
-            _verified_profile_input_paths(current_inputs, reviewed)
         except Exception as error:
             raise PayloadBuildError(
                 "The reviewed-label source or artifact is no longer readable "
