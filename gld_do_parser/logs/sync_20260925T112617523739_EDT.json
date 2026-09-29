@@ -1,0 +1,30 @@
+{
+  "run_id": "sync_20260925T112617523739_EDT",
+  "timestamp_utc": "2026-09-25T15:26:17.523739+00:00",
+  "phase": "sync",
+  "status": "completed",
+  "inputs": {
+    "mode": "sample",
+    "commit": "29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca"
+  },
+  "outputs": [
+    "data\\corpus\\gld_blocks_sample.jsonl",
+    "data\\runs\\sync_20260925T112612621057_EDT"
+  ],
+  "metrics": {
+    "run_id": "sync_20260925T112612621057_EDT",
+    "mode": "sample",
+    "repository_commit": "29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca",
+    "catalog_files": 2132,
+    "eligible_files": 1946,
+    "selected_files": 25,
+    "parsed_files": 25,
+    "segments": 4363,
+    "issues": 0,
+    "automatic_events": 69,
+    "download_failures": 0,
+    "exceptional_changes": 0,
+    "random_seed": 20260924,
+    "sample_size": 25
+  }
+}
