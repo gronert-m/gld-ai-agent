@@ -3,6 +3,8 @@
 folder, arguments forwarded, and the old profile block cleaned away."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,14 +48,14 @@ class ShortcutCase(unittest.TestCase):
                          "the writer does not shortcut itself")
 
     def test_the_harmonization_launcher_calls_harmonize_py(self):
-        """The launcher text of c104cea: the full Python path, then the
-        full path of Codes/harmonization/harmonize.py."""
+        """The full Python and script paths run in copy-safe wait mode."""
         setup_shortcuts.write_launchers(self.target)
         script = (setup_shortcuts.REPO / "Codes" / "harmonization"
                   / "harmonize.py")
         self.assertTrue(script.is_file())
         self.assertEqual(setup_shortcuts.bat_text(sys.executable,
-                                                  str(script)),
+                                                  str(script),
+                                                  copy_safe=True),
                          (self.target / "harmonization.bat").read_text())
 
     def test_the_wba_launcher_calls_wba_py_with_the_full_python_path(self):
@@ -86,6 +88,38 @@ class ShortcutCase(unittest.TestCase):
                           '"C:\\py\\python.exe" "C:\\repo\\harmonize.py" %*'],
                          lines)
         self.assertFalse(any(line.rstrip().endswith("(") for line in lines))
+
+    def test_harmonization_launcher_reserves_ctrl_c_for_copying(self):
+        text = setup_shortcuts.bat_text(
+            "C:\\py\\python.exe", "C:\\repo\\harmonize.py",
+            copy_safe=True,
+        )
+        self.assertEqual(
+            ["@echo off",
+             'start "" /wait /b "C:\\py\\python.exe" '
+             '"C:\\repo\\harmonize.py" %*',
+             "exit /b %ERRORLEVEL%"],
+            text.splitlines(),
+        )
+
+    @unittest.skipUnless(os.name == "nt", "the test runs cmd.exe")
+    def test_copy_safe_launcher_waits_and_returns_the_child_exit_code(self):
+        helper = Path(self._tmp.name) / "exit_37.py"
+        helper.write_text("raise SystemExit(37)\n", encoding="ascii")
+        launcher = Path(self._tmp.name) / "copy-safe.bat"
+        launcher.write_text(
+            setup_shortcuts.bat_text(
+                sys.executable, str(helper), copy_safe=True
+            ),
+            encoding="ascii",
+        )
+        completed = subprocess.run(
+            ["cmd.exe", "/d", "/c", str(launcher)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(37, completed.returncode, completed.stderr)
 
     def test_harmonization_is_not_a_mailbox_command(self):
         import request_run

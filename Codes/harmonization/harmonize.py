@@ -30,8 +30,11 @@ yes to start <survey>, any other responses spawns an agent. ".
 * The end of input (a closed pipe): "Nothing ran." before any agent starts.
   After the planning agent ran, it says labor status did not start and any
   completed planning work was kept. Both cases exit 0.
-* Ctrl-C at the initial prompt: "Nothing ran.", and exit 130 with no traceback.
-  After yes, an interruption says that any completed work was kept.
+* On Windows, Ctrl-C is reserved for the terminal's copy shortcut and does
+  not stop the command. Ctrl-Break is the deliberate stop shortcut. On other
+  systems, Ctrl-C at the initial prompt says "Nothing ran." and exits 130
+  with no traceback. After yes, an interruption says that any completed work
+  was kept.
 * A survey folder that does not exist: the two lines of c104cea, and
   exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
   and exit 1.
@@ -115,6 +118,60 @@ class ConfirmationStatus(int):
 
 def _on_windows() -> bool:
     return os.name == "nt"
+
+
+def reserve_windows_ctrl_c_for_copying(
+    *,
+    os_name: str | None = None,
+    set_console_ctrl_handler: Callable[[Any, bool], Any] | None = None,
+    set_signal_handler: Callable[[Any, Any], Any] | None = None,
+    sigbreak: Any = None,
+) -> bool:
+    """Make Ctrl-C harmless for the Windows command and its children.
+
+    Windows normally broadcasts Ctrl-C to every console process.  The
+    documented ``SetConsoleCtrlHandler(NULL, TRUE)`` form marks this process
+    as ignoring that event, and Windows passes the same setting to child
+    processes.  Ctrl-Break remains a signal, so it is still the explicit way
+    to stop a run.
+
+    Ctrl-Break is bound to Python's ordinary interrupt handler so the existing
+    save-and-stop path still runs. If Windows refuses the Ctrl-C policy, the
+    command fails before starting rather than falsely claiming to be
+    copy-safe.
+
+    Return ``True`` when the Windows policy was installed and ``False`` on
+    other systems. The injectable arguments keep the Windows-only calls
+    testable without pretending that a Unix signal is a Windows console
+    event.
+    """
+    platform = os.name if os_name is None else os_name
+    if platform != "nt":
+        return False
+
+    setter = set_console_ctrl_handler
+    if setter is None:
+        import ctypes  # noqa: PLC0415 - Windows-only standard library path
+        from ctypes import wintypes  # noqa: PLC0415
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        setter = kernel32.SetConsoleCtrlHandler
+        setter.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+        setter.restype = wintypes.BOOL
+
+    signal_writer = signal.signal if set_signal_handler is None \
+        else set_signal_handler
+    if not setter(None, True):
+        raise OSError(
+            "Windows could not reserve Ctrl-C for copying; harmonization "
+            "did not start."
+        )
+
+    break_signal = getattr(signal, "SIGBREAK", None) \
+        if sigbreak is None else sigbreak
+    if break_signal is not None:
+        signal_writer(break_signal, signal.default_int_handler)
+    return True
 
 
 def missing_folder_text(survey: Path | str) -> tuple[str, str]:
@@ -234,9 +291,11 @@ def run_agent(command: list[str]) -> int:
     """Run the planning agent and wait for its end. The return value is
     its exit code.
 
-    A Ctrl-C while it runs stops the agent's turn or the agent, and the
-    page stays. The handler is a function and not SIG_IGN, because a
-    child keeps an ignored signal, and the agent needs its own Ctrl-C.
+    On Unix, a Ctrl-C while it runs stops the agent's turn or the agent,
+    and the page stays. The temporary parent handler is a function and not
+    SIG_IGN, because a child keeps an ignored signal. On Windows, the CLI's
+    separate console ignore flag stays in force and is inherited by the
+    child; Ctrl-Break is the deliberate stop shortcut there.
     """
     held = signal.signal(signal.SIGINT, _agent_has_ctrl_c)
     try:
@@ -362,6 +421,15 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Install this before argument parsing so Ctrl-C cannot stop any part of
+    # the Windows command. Ctrl-Break and closing the terminal remain escape
+    # routes for a genuinely stuck run.
+    try:
+        reserve_windows_ctrl_c_for_copying()
+    except OSError as error:
+        print(f"harmonization: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("survey_dir", type=Path,
                         help="the survey folder the run works on")

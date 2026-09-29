@@ -5,8 +5,9 @@ dataset of the page in plan.json and exits 0 with nothing more (with
 no assembled dataset it prints NO_DATASET and exits 1); an empty line
 asks again; any other text opens the planning agent as a child process,
 and then the page shows again from the disk; the end of input prints
-"Nothing ran." and exits 0; Ctrl-C at the prompt prints "Nothing ran."
-and exits 130 with no traceback.
+"Nothing ran." and exits 0. On Unix, Ctrl-C at the prompt prints "Nothing
+ran." and exits 130 with no traceback. The Windows CLI reserves Ctrl-C for
+copying and uses Ctrl-Break as its deliberate interrupt.
 
 The in-process tests call harmonize.run under a refusing socket. A
 fake stands in for harmonize.run_agent there, so no process starts.
@@ -771,6 +772,70 @@ class ConfirmTests(_Survey):
 # ---------------------------------------------------------------------------
 
 
+class WindowsCopyShortcutTests(unittest.TestCase):
+
+    def test_non_windows_does_not_change_signal_handlers(self):
+        console_calls: list[tuple] = []
+        signal_calls: list[tuple] = []
+        installed = harmonize.reserve_windows_ctrl_c_for_copying(
+            os_name="posix",
+            set_console_ctrl_handler=lambda *parts: console_calls.append(parts),
+            set_signal_handler=lambda *parts: signal_calls.append(parts),
+            sigbreak=21,
+        )
+        self.assertFalse(installed)
+        self.assertEqual([], console_calls)
+        self.assertEqual([], signal_calls)
+
+    def test_windows_ignores_ctrl_c_and_keeps_ctrl_break_as_interrupt(self):
+        console_calls: list[tuple] = []
+        signal_calls: list[tuple] = []
+
+        def set_console(*parts):
+            console_calls.append(parts)
+            return True
+
+        installed = harmonize.reserve_windows_ctrl_c_for_copying(
+            os_name="nt",
+            set_console_ctrl_handler=set_console,
+            set_signal_handler=lambda *parts: signal_calls.append(parts),
+            sigbreak=21,
+        )
+        self.assertTrue(installed)
+        self.assertEqual([(None, True)], console_calls)
+        self.assertEqual([(21, signal.default_int_handler)], signal_calls)
+
+    def test_windows_refuses_to_start_when_copy_safety_cannot_be_set(self):
+        signal_calls: list[tuple] = []
+        with self.assertRaisesRegex(OSError, "did not start"):
+            harmonize.reserve_windows_ctrl_c_for_copying(
+                os_name="nt",
+                set_console_ctrl_handler=lambda *_parts: False,
+                set_signal_handler=lambda *parts: signal_calls.append(parts),
+                sigbreak=21,
+            )
+        self.assertEqual([], signal_calls)
+
+    def test_main_installs_the_policy_before_the_run(self):
+        order: list[str] = []
+
+        def reserve():
+            order.append("reserve")
+            return True
+
+        def run(*_args, **_kwargs):
+            order.append("run")
+            return 0
+
+        with mock.patch.object(
+            harmonize, "reserve_windows_ctrl_c_for_copying", side_effect=reserve
+        ), mock.patch.object(harmonize, "run", side_effect=run):
+            with self.assertRaises(SystemExit) as stopped:
+                harmonize.main(["/survey"])
+        self.assertEqual(0, stopped.exception.code)
+        self.assertEqual(["reserve", "run"], order)
+
+
 class StopTests(_Survey):
 
     def test_ctrl_c_at_the_prompt_exits_130_with_nothing_ran(self):
@@ -1261,8 +1326,9 @@ class LauncherTests(unittest.TestCase):
                          "every line ends in CRLF")
         text = data.decode("ascii")
         self.assertIn(r"..\Codes\harmonization\harmonize.py", text)
-        for call in ('py -3 "%DOOR%" %*', 'python3 "%DOOR%" %*',
-                     'python "%DOOR%" %*'):
+        for call in ('start "" /wait /b py -3 "%DOOR%" %*',
+                     'start "" /wait /b python3 "%DOOR%" %*',
+                     'start "" /wait /b python "%DOOR%" %*'):
             self.assertIn(call, text)
         self.assertLess(text.index("py -3"), text.index("python3 \""))
 
@@ -1273,8 +1339,9 @@ class LauncherTests(unittest.TestCase):
             encoding="ascii")
         self.assertEqual([], errorlevel_in_block(text))
         lines = [line.strip() for line in text.splitlines()]
-        for call in ('py -3 "%DOOR%" %*', 'python3 "%DOOR%" %*',
-                     'python "%DOOR%" %*'):
+        for call in ('start "" /wait /b py -3 "%DOOR%" %*',
+                     'start "" /wait /b python3 "%DOOR%" %*',
+                     'start "" /wait /b python "%DOOR%" %*'):
             self.assertEqual("exit /b %ERRORLEVEL%",
                              lines[lines.index(call) + 1], call)
         # The check finds the fault of the launcher of c70cc32.
