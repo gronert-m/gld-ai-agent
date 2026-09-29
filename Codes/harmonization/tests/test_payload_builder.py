@@ -438,7 +438,7 @@ class PayloadBuilderTests(unittest.TestCase):
 
     def test_build_hashes_the_confirmed_dataset_once(self) -> None:
         self.plant()
-        original = plan_choices.fingerprint
+        original = plan_choices._fingerprint_with_signature
         dataset_hashes = []
 
         def tracked(path):
@@ -447,7 +447,9 @@ class PayloadBuilderTests(unittest.TestCase):
                 dataset_hashes.append(candidate)
             return original(path)
 
-        with mock.patch.object(plan_choices, "fingerprint", side_effect=tracked):
+        with mock.patch.object(
+            plan_choices, "_fingerprint_with_signature", side_effect=tracked
+        ):
             built = self.build()
         self.assertEqual([self.dataset.resolve()],
                          [path.resolve() for path in dataset_hashes])
@@ -459,6 +461,40 @@ class PayloadBuilderTests(unittest.TestCase):
                          shared["input_revision"]["assembly_manifest"]["sha256"])
         self.assertEqual(hashlib.sha256(data_bytes).hexdigest(),
                          shared["input_revision"]["assembled_dataset"]["sha256"])
+
+    def test_metadata_touch_while_profiling_keeps_identical_dataset(self) -> None:
+        self.plant()
+        varprofile = HARMONIZATION.parent / "varprofile"
+        if str(varprofile) not in sys.path:
+            sys.path.insert(0, str(varprofile))
+        import python_profiles
+
+        original = python_profiles.read_dta
+        reads = 0
+
+        def touch_after_read(path):
+            nonlocal reads
+            reads += 1
+            result = original(path)
+            if reads == 1:
+                stat = self.dataset.stat()
+                os.utime(
+                    self.dataset,
+                    ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000),
+                )
+            return result
+
+        with mock.patch.object(
+            python_profiles, "read_dta", side_effect=touch_after_read
+        ):
+            built = self.build()
+
+        self.assertTrue(built.shared_path.is_file())
+        self.assertEqual(2, reads)
+        self.assertEqual(
+            plan_choices.dataset_stat_signature(self.dataset),
+            built.dataset_stat,
+        )
 
     def test_just_confirmed_token_avoids_a_second_dataset_hash(self) -> None:
         self.plant()

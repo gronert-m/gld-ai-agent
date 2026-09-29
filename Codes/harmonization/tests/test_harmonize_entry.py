@@ -527,6 +527,129 @@ class ConfirmTests(_Survey):
         saved = json.loads((survey / PLAN_JSON).read_text(encoding="utf-8"))
         self.assertEqual(saved["dataset"], confirmation.record())
 
+    def test_windows_path_and_handle_ctime_difference_is_not_a_change(self):
+        """Python 3.14 reports different NTFS ctime meanings by API."""
+        survey = self.prepped(b"abcdef")
+        dataset = survey / DATASET
+        path_stat = (7, 11, 6, 100, 200)
+        handle_stat = (7, 11, 6, 100, 300)
+
+        with mock.patch.object(
+            plan_choices,
+            "_stat_signature",
+            side_effect=(path_stat, handle_stat, handle_stat, path_stat),
+        ):
+            size, digest, signature = plan_choices._fingerprint_with_signature(
+                dataset
+            )
+
+        self.assertEqual((6, hashlib.sha256(b"abcdef").hexdigest(), path_stat),
+                         (size, digest, signature))
+
+    def test_confirmation_retries_one_transient_metadata_change(self):
+        survey = self.prepped(b"abcdef")
+        dataset = survey / DATASET
+        original = plan_choices._fingerprint_with_signature
+        calls = 0
+
+        def hydrate_once(path):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise plan_choices.DatasetChangedDuringRead("hydrated")
+            return original(path)
+
+        with mock.patch.object(
+            plan_choices, "_fingerprint_with_signature", side_effect=hydrate_once
+        ):
+            confirmation = plan_choices.save_dataset(
+                survey, dataset, retain_confirmation=True
+            )
+
+        self.assertEqual(2, calls)
+        self.assertEqual(hashlib.sha256(b"abcdef").hexdigest(),
+                         confirmation.sha256)
+        self.assertTrue((survey / PLAN_JSON).is_file())
+
+    def test_continued_dataset_change_stops_before_the_next_stage(self):
+        survey = self.prepped(b"abcdef")
+        continuation = mock.Mock(return_value=0)
+        lines: list[str] = []
+
+        with mock.patch.object(
+            plan_choices,
+            "_fingerprint_with_signature",
+            side_effect=plan_choices.DatasetChangedDuringRead("changing"),
+        ):
+            code = harmonize.run(
+                survey,
+                gld_schema=self.schema,
+                ask=lambda _prompt: "yes",
+                say=lines.append,
+                after_confirmation=continuation,
+            )
+
+        self.assertEqual(1, code)
+        continuation.assert_not_called()
+        self.assertFalse((survey / PLAN_JSON).exists())
+        self.assertTrue(any("after a second read" in line for line in lines))
+        self.assertTrue(any("nothing was billed" in line for line in lines))
+
+    def test_unreadable_dataset_is_not_reported_as_changed(self):
+        survey = self.prepped(b"abcdef")
+        dataset = survey / DATASET
+
+        with mock.patch.object(
+            plan_choices,
+            "_fingerprint_with_signature",
+            side_effect=PermissionError("denied"),
+        ):
+            with self.assertRaises(plan_choices.DatasetError) as held:
+                plan_choices.save_dataset(survey, dataset)
+
+        message = str(held.exception)
+        self.assertIn("could not be read (PermissionError)", message)
+        self.assertIn("nothing was billed", message)
+        self.assertNotIn("changed while", message)
+        self.assertFalse((survey / PLAN_JSON).exists())
+
+    def test_metadata_only_drift_is_verified_by_content(self):
+        survey = self.prepped(b"abcdef")
+        dataset = survey / DATASET
+        confirmation = plan_choices.save_dataset(
+            survey, dataset, retain_confirmation=True
+        )
+        stat = dataset.stat()
+        os.utime(
+            dataset,
+            ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000),
+        )
+
+        refreshed = plan_choices.verified_dataset_signature(
+            dataset,
+            expected_bytes=confirmation.bytes,
+            expected_sha256=confirmation.sha256,
+            expected_signature=confirmation.stat_signature,
+        )
+
+        self.assertEqual(plan_choices.dataset_stat_signature(dataset), refreshed)
+
+    def test_same_size_content_change_is_not_metadata_drift(self):
+        survey = self.prepped(b"abcdef")
+        dataset = survey / DATASET
+        confirmation = plan_choices.save_dataset(
+            survey, dataset, retain_confirmation=True
+        )
+        dataset.write_bytes(b"abcdeX")
+
+        with self.assertRaises(plan_choices.DatasetContentChanged):
+            plan_choices.verified_dataset_signature(
+                dataset,
+                expected_bytes=confirmation.bytes,
+                expected_sha256=confirmation.sha256,
+                expected_signature=confirmation.stat_signature,
+            )
+
     def test_yes_refuses_a_symlinked_harmonization_output(self):
         survey = self.prepped()
         harmonization = fx.work_folder(survey) / "harmonization"

@@ -55,6 +55,14 @@ class DatasetError(Exception):
     sentence that names the file."""
 
 
+class DatasetChangedDuringRead(OSError):
+    """The dataset's identity or version changed during one complete read."""
+
+
+class DatasetContentChanged(OSError):
+    """The dataset's bytes no longer match its confirmed fingerprint."""
+
+
 FileStatSignature = tuple[int, int, int, int, int]
 
 
@@ -191,6 +199,22 @@ def dataset_stat_signature(path: Path | str) -> FileStatSignature:
     return _stat_signature(Path(path).stat())
 
 
+def _same_cross_api_snapshot(
+    path_stat: FileStatSignature,
+    handle_stat: FileStatSignature,
+) -> bool:
+    """Compare one path stat with one handle stat without Windows ``ctime``.
+
+    CPython 3.14 on Windows can expose creation time through ``stat(path)``
+    and change time through ``fstat(handle)`` for the same NTFS file.  The
+    object identity, size and modification time still describe the same
+    snapshot.  Path-to-path and handle-to-handle comparisons below retain the
+    full signature, including ``ctime``, so a real change during the read is
+    still detected.
+    """
+    return path_stat[:4] == handle_stat[:4]
+
+
 def _fingerprint_with_signature(
     path: Path | str,
 ) -> tuple[int, str, FileStatSignature]:
@@ -201,16 +225,22 @@ def _fingerprint_with_signature(
     size = 0
     with candidate.open("rb") as handle:
         before_handle = _stat_signature(os.fstat(handle.fileno()))
-        if before_handle != before_path:
-            raise OSError("file identity changed before hashing")
+        if not _same_cross_api_snapshot(before_path, before_handle):
+            raise DatasetChangedDuringRead(
+                "file identity changed before hashing"
+            )
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
             size += len(block)
         after_handle = _stat_signature(os.fstat(handle.fileno()))
     after_path = dataset_stat_signature(candidate)
-    if before_path != before_handle or before_handle != after_handle \
-            or after_handle != after_path or size != after_path[2]:
-        raise OSError("file identity changed while hashing")
+    if before_path != after_path or before_handle != after_handle \
+            or not _same_cross_api_snapshot(before_path, before_handle) \
+            or not _same_cross_api_snapshot(after_path, after_handle) \
+            or size != after_path[2]:
+        raise DatasetChangedDuringRead(
+            "file identity changed while hashing"
+        )
     return size, digest.hexdigest(), after_path
 
 
@@ -224,13 +254,45 @@ def fingerprint(path: Path | str) -> tuple[int, str]:
 def _confirmed_fingerprint(
     path: Path | str,
 ) -> tuple[int, str, FileStatSignature]:
-    """Use the public hash boundary and retain its surrounding identity."""
-    before = dataset_stat_signature(path)
-    size, sha256 = fingerprint(path)
-    after = dataset_stat_signature(path)
-    if before != after or size != after[2]:
-        raise OSError("file identity changed around hashing")
-    return size, sha256, after
+    """Hash a confirmed dataset, retrying one transient metadata transition.
+
+    Opening a Files On-Demand or network-backed file can hydrate it and change
+    metadata during the first read.  A second complete, stable read is safe to
+    accept.  Continued change is rejected.  Ordinary I/O failures are never
+    retried or mislabeled as a data change.
+    """
+    for attempt in range(2):
+        try:
+            return _fingerprint_with_signature(path)
+        except DatasetChangedDuringRead:
+            if attempt:
+                raise
+    raise AssertionError("unreachable dataset fingerprint retry")
+
+
+def verified_dataset_signature(
+    path: Path | str,
+    *,
+    expected_bytes: int,
+    expected_sha256: str,
+    expected_signature: FileStatSignature,
+) -> FileStatSignature:
+    """Return a current signature, rehashing only after metadata drift.
+
+    The ordinary path is one cheap stat.  If OneDrive or another filesystem
+    changes metadata, a content hash distinguishes an unchanged file from a
+    same-size data edit.  Callers can then carry the refreshed signature into
+    their next guarded read.
+    """
+    current = dataset_stat_signature(path)
+    if current == expected_signature:
+        return current
+    size, sha256, signature = _confirmed_fingerprint(path)
+    if (size, sha256) != (expected_bytes, expected_sha256):
+        raise DatasetContentChanged(
+            "dataset bytes differ from the confirmed fingerprint"
+        )
+    return signature
 
 
 def save_dataset(
@@ -253,9 +315,17 @@ def save_dataset(
     safe_dataset = _safe_dataset_path(survey_root, dataset)
     try:
         size, sha256, signature = _confirmed_fingerprint(safe_dataset)
-    except OSError:
+    except DatasetChangedDuringRead:
         raise DatasetError(
-            f"The confirmed dataset {safe_dataset} changed while it was read."
+            f"The confirmed dataset {safe_dataset} was still changing after "
+            "a second read. No payload or model request started; nothing was "
+            "billed."
+        ) from None
+    except OSError as error:
+        raise DatasetError(
+            f"The confirmed dataset {safe_dataset} could not be read "
+            f"({type(error).__name__}). No payload or model request started; "
+            "nothing was billed."
         ) from None
     confirmed_at = utc_now()
     entry = {"path": str(safe_dataset), "bytes": size, "sha256": sha256,
@@ -329,9 +399,14 @@ def confirmed_dataset_confirmation(
     try:
         dataset = _safe_dataset_path(survey, dataset)
         size, sha256, signature = _confirmed_fingerprint(dataset)
-    except OSError:
+    except DatasetChangedDuringRead:
+        raise DatasetError(
+            f"The confirmed dataset {dataset} was still changing while it "
+            "was verified."
+        ) from None
+    except OSError as error:
         raise DatasetError(f"The confirmed dataset {dataset} is "
-                           "missing.") from None
+                           f"not readable ({type(error).__name__}).") from None
     if (size, sha256) != (entry["bytes"], entry["sha256"]):
         raise DatasetError(f"The confirmed dataset {dataset} changed after "
                            "the yes on the plan page.")

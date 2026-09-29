@@ -254,9 +254,14 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 pd.DataFrame({"person_id": [1, 2], "q_work": [1, 2]}),
                 str(dataset),
             )
+            data = dataset.read_bytes()
             payload = SimpleNamespace(
                 dataset_path=dataset,
                 dataset_stat=plan_choices.dataset_stat_signature(dataset),
+                input_revision={"assembled_dataset": {
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }},
                 available_columns=("person_id", "q_work"),
             )
 
@@ -279,9 +284,14 @@ class LstatusPilotEntryTests(unittest.TestCase):
                 pd.DataFrame({"person_id": [1, 2], "q_work": [1, 2]}),
                 str(dataset),
             )
+            data = dataset.read_bytes()
             payload = SimpleNamespace(
                 dataset_path=dataset,
                 dataset_stat=plan_choices.dataset_stat_signature(dataset),
+                input_revision={"assembled_dataset": {
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }},
                 available_columns=("person_id", "q_work"),
             )
             varprofile = HERE.parents[1] / "varprofile"
@@ -303,6 +313,54 @@ class LstatusPilotEntryTests(unittest.TestCase):
                     lstatus_pilot.LstatusPilotError, "changed while"
                 ):
                     lstatus_pilot._load_columns(payload)
+
+    def test_column_loader_accepts_metadata_touch_with_identical_bytes(self):
+        import os
+        import pandas as pd
+        import pyreadstat
+
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "assembled.dta"
+            pyreadstat.write_dta(
+                pd.DataFrame({"person_id": [1, 2], "q_work": [1, 2]}),
+                str(dataset),
+            )
+            data = dataset.read_bytes()
+            payload = SimpleNamespace(
+                dataset_path=dataset,
+                dataset_stat=plan_choices.dataset_stat_signature(dataset),
+                input_revision={"assembled_dataset": {
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }},
+                available_columns=("person_id", "q_work"),
+            )
+            varprofile = HERE.parents[1] / "varprofile"
+            if str(varprofile) not in sys.path:
+                sys.path.insert(0, str(varprofile))
+            import python_profiles
+            original = python_profiles.read_dta
+            reads = 0
+
+            def touch_after_read(path):
+                nonlocal reads
+                reads += 1
+                result = original(path)
+                if reads == 1:
+                    stat = dataset.stat()
+                    os.utime(
+                        dataset,
+                        ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000),
+                    )
+                return result
+
+            with mock.patch.object(
+                python_profiles, "read_dta", side_effect=touch_after_read
+            ):
+                columns = lstatus_pilot._load_columns(payload)
+
+            self.assertEqual(2, reads)
+            self.assertEqual([1.0, 2.0], list(columns["person_id"]))
 
     def test_quote_checker_refuses_questionnaire_changed_after_model_session(self):
         with tempfile.TemporaryDirectory() as temporary:
