@@ -135,6 +135,93 @@ a person.
 dataset sitting in the folder under two names, and lists those so a person can
 decide which copy to keep.
 
+## Possible alternate representations of one dataset
+
+One dataset can arrive in several representations. One file holds the raw
+category codes. A second file holds text labels in place of the codes. A third
+file holds the codes with Stata value labels. The strict comparison rejects
+each pair, and that is correct. But harmonization-prep must not merge or append
+them.
+
+**Strict equivalence and a possible alternate representation are two claims.**
+`compare_profiles` decides strict equivalence with the six criteria above. Its
+`agrees` result still means that all six passed. `compare_possible_variants`
+asks a weaker question: can the two files be one dataset stored in two ways?
+Its result has `is_possible_variant`, `evidence` and `differences`. It never
+says `agrees`, and it never names an authoritative file.
+
+A pair is a possible alternate representation only when all of these hold:
+
+- the same number of rows
+- the same number of columns
+- at least 95% of the columns have a unique correspondence after the safe name
+  normalization
+- at least five aligned numeric columns can be compared
+- at least 80% of those agree on the mean, median, minimum, maximum and missing
+  count, with the tolerances of the strict comparison
+
+The safe name normalization removes case differences, surrounding whitespace
+and a leading U+FEFF. It also removes the visible UTF-8 byte order mark
+artifact (`ï»¿`) at the start of the first variable name. A lone `ï` there is
+removed only when the rest of the name then matches exactly one name in the
+other file. There is no fuzzy matching. A name that maps to two columns is
+unmatched.
+
+**Matching dimensions alone are not enough.** Two unrelated datasets can have
+the same row and column counts. The name rule and the numeric rule stop that
+pair.
+
+The differences name the variable and the kind of difference, with counts where
+counts exist. These are the kinds:
+
+- category storage: codes in one file, text labels in the other
+- numeric and text storage: numbers in one file, text in the other
+- variable names without a unique match
+- missing counts, with the two counts
+- numeric summaries, with the names of the statistics that differ
+- distinct counts, with the two counts
+- text lengths
+
+No difference holds a data value: no mean, median, minimum or maximum, no text
+value and no label text.
+
+**Where the check runs.** The conversion step, `ensure_stata_inputs.py`, runs it
+as a third guard, after the name match and the strict content match. A source
+that may be an alternate representation of an unmatched `.dta` is held back
+with the action `held_back_possible_dataset_variant`, and the note names every
+candidate. The hold counts like the other held-back actions: in the plan JSON,
+in `conversion_history.json`, in the printed plan and on the readiness screen.
+Without pandas the guard cannot run, and the hold for an unreadable source
+applies, as before.
+
+The data check, `data_check.py`, looks for groups among the top-level `.dta`
+files of `Data/Stata`. The row and column counts in the file header shortlist
+the pairs. Then the normalized names of the two headers must correspond. Only a
+pair that passes both is profiled and compared, and a profile in the cache is
+not built again. Connected pairs form one group. A pair of identical bytes
+stays a duplicate finding and is not also a group. Files in `Data/Archive` and
+in any subfolder are not read.
+
+**Why the conversion is held and not skipped.** A skip says that the source is
+already converted, which is a claim of equivalence the evidence does not
+support. A conversion writes one more copy of the same records. A hold converts
+nothing, claims nothing and asks a person.
+
+**How a reviewer resolves a group.** Choose the authoritative current dataset.
+Move the alternate or superseded representations to `Data/Archive`, then rerun
+harmonization-readiness. A raw source in `Data/Original` that the kept `.dta`
+represents is an alternate too. Move it as well, or its conversion stays held.
+No tool chooses, moves, renames or deletes a file. There is no waiver and no
+exclusion list, because the files that stay active are the decision.
+
+**What a group changes.** `data_check.json` gets the field
+`possible_variant_groups`, and `counts` gets a count of the same name. Both are
+absent when there is no group, so the report of such a survey is unchanged. A
+group makes the status `completed_with_findings`. The screen then says REVIEW,
+and the data log records REVIEW. harmonization-prep reads that state and does
+not start. `data_check.md` has one section per group, and the row of each file
+carries a note.
+
 ## The run log
 
 `data_log.jsonl` holds one line per decision or change, oldest first. A run
@@ -169,7 +256,7 @@ with `--metadata-dir`. Nothing is written into the raw `_M` folder.
 |---|---|
 | `data_check.md` | the review table, one row per dataset name, with the full reasons and the notes |
 | `data_check.csv` | the same table with the reasons cell capped |
-| `data_check.json` | the machine record: rows, counts, per-name detail, duplicate groups |
+| `data_check.json` | the machine record: rows, counts, per-name detail, duplicate groups, and any possible-variant groups |
 | `conversion_log.md` | one line per non-`.dta` file, converted yes or no |
 | `dataset_profiles.json` | the profile of every file that was opened and read |
 | `data_log.jsonl` | the append-only history: every run, every conversion, every refusal |

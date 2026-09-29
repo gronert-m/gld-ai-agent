@@ -86,6 +86,19 @@ applies. The label steps skip a `Data/Archive` inside a survey copy
 below those folders, because their skip rule matches any `Archive`
 folder directly inside a folder named `Data`.
 
+**Possible alternate representation.** A dataset that may hold the same
+records as another file of the survey, stored in another way. Examples
+are raw category codes in one file and text labels or value labels in
+the other. The data check uses the name for two `.dta` files in
+`Data/Stata` when three things hold. The row and column counts are
+equal, the variable names correspond, and most numeric summaries agree.
+It is a weaker finding than the strict comparison, which says whether
+two copies agree. It is not a claim that the files are identical. The
+data check lists the files of one group together. It stays in REVIEW
+until a person keeps one file and moves the others to `Data/Archive`.
+The conversion step holds back a source that may be one, and names the
+candidate files.
+
 ## Keys and how datasets connect
 
 **Key.** A column used to connect rows across datasets.
