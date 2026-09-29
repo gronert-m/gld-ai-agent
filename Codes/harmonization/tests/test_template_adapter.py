@@ -61,6 +61,13 @@ def calculation(operator='divide'):
     return p
 
 
+def output_schema(variable):
+    path = catalog.ROOT / 'output schema' / f'output_{variable}.json'
+    if not path.is_file():
+        raise ValueError(f'No active output schema for {variable}')
+    return json.loads(path.read_text())
+
+
 def trusted(proposals, *, available_columns=None, column_types=None,
             approved_dependencies=None):
     """Trusted runtime context used by the adapter's production entry points."""
@@ -76,7 +83,6 @@ def trusted(proposals, *, available_columns=None, column_types=None,
         'expected_survey_id': identity['survey_id'],
         'expected_input_revision': identity['input_revision'],
         'expected_shared_payload_sha256': identity['shared_payload_sha256'],
-        'expected_evidence_revision': identity['evidence_revision'],
         'approved_dependencies': ({} if approved_dependencies is None
                                   else approved_dependencies),
         'column_types': column_types,
@@ -88,6 +94,7 @@ def render(proposal, *, available_columns=None, column_types=None,
     context = trusted([proposal], available_columns=available_columns,
                       column_types=column_types,
                       approved_dependencies=approved_dependencies)
+    kwargs.setdefault('proposal_schema', output_schema(proposal['variable']))
     return adapter.render_proposal(proposal, **context, **kwargs)
 
 
@@ -97,6 +104,11 @@ def render_batch(proposals, *, available_columns=None, column_types=None,
     context = trusted(proposals, available_columns=available_columns,
                       column_types=column_types,
                       approved_dependencies=approved_dependencies)
+    kwargs.setdefault(
+        'proposal_schemas',
+        {proposal['variable']: output_schema(proposal['variable'])
+         for proposal in proposals},
+    )
     return adapter.render_template(proposals, **context, **kwargs)
 
 
@@ -171,6 +183,10 @@ class TemplateAdapterTests(unittest.TestCase):
         bad = age_exact(); bad['construction']['conversion'] = 'guess'
         with self.assertRaises(ValidationError):
             render_batch([bad])
+        with self.assertRaises(ValidationError):
+            render(age_exact(), proposal_schema=output_schema('male'))
+        with self.assertRaisesRegex(ValueError, 'exactly the proposal variables'):
+            render_batch([age_exact()], proposal_schemas={})
         with self.assertRaisesRegex(ValueError, 'absent from the approved assembly'):
             render(age_exact(), available_columns=['another_column'])
         with self.assertRaisesRegex(adapter.TemplateError, 'Duplicate proposal'):
@@ -345,10 +361,12 @@ class TemplateAdapterTests(unittest.TestCase):
             render_batch([first, second], column_types={'raw_value': 'numeric'})
 
         context = trusted([first])
+        context['proposal_schemas'] = {'age': output_schema('age')}
         context['expected_survey_id'] = 'WRONG_SURVEY'
         with self.assertRaisesRegex(ValueError, 'trusted expected survey'):
             adapter.render_template([first], **context)
         context = trusted([first])
+        context['proposal_schemas'] = {'age': output_schema('age')}
         context['expected_input_revision'] = copy.deepcopy(first['input_revision'])
         context['expected_input_revision']['assembly_manifest']['sha256'] = 'd' * 64
         with self.assertRaisesRegex(ValueError, 'trusted expected revision'):
@@ -436,7 +454,6 @@ class TemplateAdapterTests(unittest.TestCase):
                 'survey_id': p['survey_id'],
                 'input_revision': copy.deepcopy(p['input_revision']),
                 'shared_payload_sha256': p['shared_payload_sha256'],
-                'evidence_revision': p['evidence_revision'],
                 'result_revision': 'c' * 64,
             },
         }
@@ -455,10 +472,6 @@ class TemplateAdapterTests(unittest.TestCase):
         approved['age']['result_revision'] = 'c' * 64
         approved['age']['shared_payload_sha256'] = 'e' * 64
         self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
-        approved['age']['evidence_revision'] = 'e' * 64
-        with self.assertRaisesRegex(ValueError, 'evidence revision'):
-            render(p, approved_dependencies=approved)
-        approved['age']['evidence_revision'] = p['evidence_revision']
         approved['age']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
         with self.assertRaisesRegex(ValueError, 'trusted revision'):
             render(p, approved_dependencies=approved)
@@ -478,7 +491,6 @@ class TemplateAdapterTests(unittest.TestCase):
                 'survey_id': p['survey_id'],
                 'input_revision': copy.deepcopy(p['input_revision']),
                 'shared_payload_sha256': p['shared_payload_sha256'],
-                'evidence_revision': p['evidence_revision'],
                 'result_revision': 'c' * 64,
             },
         }

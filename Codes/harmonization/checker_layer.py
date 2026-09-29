@@ -180,23 +180,19 @@ class Run:
         self.invalid_dependency_records = []
         trusted_survey = self.context.get('expected_survey_id')
         trusted_revision = self.context.get('expected_revision')
-        trusted_evidence = self.context.get('expected_evidence_revision')
         for name, identity in self.approved_dependency_records.items():
             valid = (
                 isinstance(name, str) and bool(name) and
                 isinstance(identity, Mapping) and
                 set(identity) == {
                     'survey_id', 'input_revision', 'shared_payload_sha256',
-                    'evidence_revision', 'result_revision'} and
+                    'result_revision'} and
                 isinstance(trusted_survey, str) and bool(trusted_survey) and
                 identity.get('survey_id') == trusted_survey and
                 identity.get('input_revision') == trusted_revision and
                 isinstance(identity.get('shared_payload_sha256'), str) and
                 re.fullmatch(r'[0-9a-f]{64}',
                              identity['shared_payload_sha256']) is not None and
-                isinstance(trusted_evidence, str) and
-                re.fullmatch(r'[0-9a-f]{64}', trusted_evidence) is not None and
-                identity.get('evidence_revision') == trusted_evidence and
                 isinstance(identity.get('result_revision'), str) and
                 re.fullmatch(r'[0-9a-f]{64}', identity['result_revision']) is not None
             )
@@ -384,18 +380,6 @@ def _common(run):
                 'Caller must verify the current dataset and manifest against the approved revision.')
     else:
         run.add('revision', 'pass', 'Trusted current and approved input revisions agree.')
-    if p:
-        expected_evidence = ctx.get('expected_evidence_revision')
-        if (not isinstance(expected_evidence, str)
-                or re.fullmatch(r'[0-9a-f]{64}', expected_evidence) is None):
-            run.add('evidence_revision', 'blocked',
-                    'Trusted shared-evidence revision was not supplied.')
-        elif p.get('evidence_revision') != expected_evidence:
-            run.add('evidence_revision', 'fail',
-                    'Proposal belongs to a different shared-evidence revision.')
-        else:
-            run.add('evidence_revision', 'pass',
-                    'Proposal and trusted shared evidence revisions agree.')
     deps = set(p.get('dependencies', []))
     if run.rule['scope'] == 'automatic':
         derivation = ctx.get('derivation')
@@ -696,8 +680,7 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     Context is caller-owned, never copied from a model answer. Required:
     expected_revision/actual_revision and stable row_keys (or row_ids_before /
     row_ids_after). Dependencies additionally require expected_survey_id,
-    expected_evidence_revision, approved_dependencies identity records and
-    actual_dependency_revisions.
+    approved_dependencies identity records and actual_dependency_revisions.
     Optional: expected_values, universe_mask, evidence_documents,
     comparison_maps and group-specific data.
     Missing specialized prerequisites remain visible. No pass grants approval.

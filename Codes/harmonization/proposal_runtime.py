@@ -1,10 +1,11 @@
 """Run one validated GLD proposal through rendering, execution and review.
 
-This module is the callable boundary between a model response and the owning
-harmonization application.  It deliberately does not start Stata or Python
-itself.  The caller supplies a controlled executor that receives only the
-locally rendered template block and returns the resulting columns, the saved
-result fingerprint, and revisions of any materialized dependency columns.
+This module stages the callable boundary between a model response and a future
+owning harmonization application.  It is not connected to the product flow.
+It deliberately does not start Stata or Python itself.  A future caller must
+supply a controlled executor that receives only the locally rendered template
+block and returns the resulting columns, the saved result fingerprint, and
+revisions of any materialized dependency columns.
 
 The sequence is fixed:
 
@@ -55,7 +56,6 @@ class PreparedProposal:
     validation: dict[str, Any]
     rendered_block: str
     proposal_revision: str
-    evidence_revision: str
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,6 @@ def _dependency_revisions(
     *,
     expected_survey_id: str,
     expected_input_revision: Mapping[str, Any],
-    expected_evidence_revision: str,
 ) -> dict[str, str]:
     if not isinstance(approved_dependencies, Mapping):
         raise ProposalRuntimeError("approved_dependencies must be a trusted mapping")
@@ -112,9 +111,6 @@ def _dependency_revisions(
         raise ProposalRuntimeError("expected_survey_id must be a trusted nonempty string")
     if not isinstance(expected_input_revision, Mapping):
         raise ProposalRuntimeError("expected_input_revision must be a trusted mapping")
-    evidence_revision = _revision(
-        expected_evidence_revision, "expected_evidence_revision"
-    )
     input_revision = dict(expected_input_revision)
     revisions: dict[str, str] = {}
     for variable, identity in approved_dependencies.items():
@@ -122,12 +118,11 @@ def _dependency_revisions(
             raise ProposalRuntimeError("approved_dependencies contains an invalid record")
         if set(identity) != {
             "survey_id", "input_revision", "shared_payload_sha256",
-            "evidence_revision", "result_revision",
+            "result_revision",
         }:
             raise ProposalRuntimeError(
                 "approved dependency identities must contain only survey_id, "
-                "input_revision, shared_payload_sha256, evidence_revision "
-                "and result_revision"
+                "input_revision, shared_payload_sha256 and result_revision"
             )
         if identity["survey_id"] != expected_survey_id:
             raise ProposalRuntimeError(
@@ -141,10 +136,6 @@ def _dependency_revisions(
             identity["shared_payload_sha256"],
             f"approved dependency {variable} shared_payload_sha256",
         )
-        if identity["evidence_revision"] != evidence_revision:
-            raise ProposalRuntimeError(
-                f"approved dependency {variable} belongs to a different evidence revision"
-            )
         revisions[variable] = _revision(
             identity.get("result_revision"),
             f"approved dependency {variable} result_revision",
@@ -161,7 +152,7 @@ def prepare_submission(
     expected_row_unit: str,
     expected_input_revision: Mapping[str, Any],
     expected_shared_payload_sha256: str,
-    expected_evidence_revision: str,
+    proposal_schema: Mapping[str, Any],
     approved_dependencies: Mapping[str, Mapping[str, Any]],
     questionnaire_documents: Mapping[str, int] | None = None,
     column_types: Mapping[str, str] | None = None,
@@ -172,7 +163,6 @@ def prepare_submission(
         approved_dependencies,
         expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
-        expected_evidence_revision=expected_evidence_revision,
     )
     questionnaire_variables = set(
         proposal_transport.schema_catalog.QUESTIONNAIRE_VARIABLES
@@ -186,9 +176,9 @@ def prepare_submission(
         arguments,
         expected_variable=expected_variable,
         available_columns=available_columns,
+        proposal_schema=proposal_schema,
         expected_input_revision=expected_input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
-        expected_evidence_revision=expected_evidence_revision,
         expected_survey_id=expected_survey_id,
         expected_row_unit=expected_row_unit,
         questionnaire_documents=questionnaire_documents,
@@ -202,7 +192,7 @@ def prepare_submission(
         expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
-        expected_evidence_revision=expected_evidence_revision,
+        proposal_schema=proposal_schema,
         approved_dependencies=approved_dependencies,
         column_types=column_types,
         crosswalks=crosswalks,
@@ -212,9 +202,6 @@ def prepare_submission(
         validation=validation,
         rendered_block=rendered,
         proposal_revision=_canonical_revision(proposal),
-        evidence_revision=_revision(
-            expected_evidence_revision, "expected_evidence_revision"
-        ),
     )
 
 
@@ -228,7 +215,7 @@ def run_submission(
     expected_row_unit: str,
     expected_input_revision: Mapping[str, Any],
     expected_shared_payload_sha256: str,
-    expected_evidence_revision: str,
+    proposal_schema: Mapping[str, Any],
     approved_dependencies: Mapping[str, Mapping[str, Any]],
     checker_context: Mapping[str, Any],
     executor: Executor,
@@ -247,7 +234,8 @@ def run_submission(
         raise ProposalRuntimeError(
             "expected_shared_payload_sha256 must be a trusted SHA-256"
         )
-    _revision(expected_evidence_revision, "expected_evidence_revision")
+    if not isinstance(proposal_schema, Mapping):
+        raise ProposalRuntimeError("proposal_schema must be a trusted mapping")
     if not isinstance(approved_dependencies, Mapping):
         raise ProposalRuntimeError("approved_dependencies must be a trusted mapping")
     before_snapshot = copy.deepcopy(dict(before))
@@ -300,7 +288,7 @@ def run_submission(
         expected_row_unit=expected_row_unit,
         expected_input_revision=input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
-        expected_evidence_revision=expected_evidence_revision,
+        proposal_schema=proposal_schema,
         approved_dependencies=dependency_store,
         questionnaire_documents=questionnaire_documents,
         column_types=column_types,
@@ -316,7 +304,6 @@ def run_submission(
         dependency_store,
         expected_survey_id=expected_survey_id,
         expected_input_revision=input_revision,
-        expected_evidence_revision=expected_evidence_revision,
     )
     dependencies = frozenset(prepared.proposal.get("dependencies", []))
     if not dependencies <= approved_revisions.keys():
@@ -333,7 +320,6 @@ def run_submission(
     context["expected_revision"] = input_revision
     context["expected_shared_payload_sha256"] = \
         expected_shared_payload_sha256
-    context["expected_evidence_revision"] = expected_evidence_revision
     context["expected_survey_id"] = expected_survey_id
     context["approved_dependencies"] = dependency_store
     context["actual_dependency_revisions"] = actual_revisions
@@ -396,10 +382,6 @@ def approve_result(
             "shared_payload_sha256": _revision(
                 proposal["shared_payload_sha256"],
                 "proposal shared_payload_sha256",
-            ),
-            "evidence_revision": _revision(
-                checked.prepared.evidence_revision,
-                "evidence revision",
             ),
             "result_revision": _revision(
                 checked.execution.result_revision, "executor result_revision"

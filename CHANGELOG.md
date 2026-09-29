@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-28: hold the deterministic result runtime for later integration (hash: pending)
+
+What changed: a separate, inactive layer can render a validated proposal into
+the pinned GLD template, receive results from a caller-owned executor, run
+deterministic checks, and prepare an approval identity after an explicit human
+decision. It uses the exact output schema embedded in the variable task and the
+same four-field approved-dependency identity as the payload workflow. Correct
+missing outputs from unresolved multi-question routes now reach review, while a
+wrong nonmissing output fails. Numeric classification recodes use Stata's text
+form, and questionnaire quote checks normalize harmless PDF extraction changes.
+
+Why: these components were mixed into the proposal-only stack before any product
+flow called them. Isolating them makes the code reviewable without claiming that
+execution, checking, approval, or survey-loop screens already exist.
+
+What you will see differently: nothing in the current prep or proposal pilot.
+All 65 output schemas remain marked `not_connected`. This layer stays held until
+an owning review flow supplies the controlled executor and exercises the full
+boundary end to end.
+
 ## 2026-09-28: preserve accepted proposals and stop stalled model sessions (hash: pending)
 
 What changed: the labor-status pilot now saves a valid proposal as soon as the

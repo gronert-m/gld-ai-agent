@@ -18,14 +18,12 @@ report = check_result(
         "expected_revision": approved_revision,
         "actual_revision": independently_verified_current_revision,
         "expected_survey_id": "GEO_2024_LFS",
-        "expected_evidence_revision": current_evidence_revision,
         "row_keys": ["hhid", "pid"],
         "approved_dependencies": {
             "lstatus": {
                 "survey_id": "GEO_2024_LFS",
                 "input_revision": approved_revision,
                 "shared_payload_sha256": generating_shared_payload_sha256,
-                "evidence_revision": current_evidence_revision,
                 "result_revision": approved_lstatus_sha256,
             },
         },
@@ -90,9 +88,9 @@ proposal's stored-code maps. Circular or unresolved questionnaire routing remain
 unknown rather than recursing indefinitely.
 
 Every proposal dependency needs an approval record containing exactly
-`survey_id`, `input_revision`, `shared_payload_sha256`, `evidence_revision`, and
-`result_revision`. The survey, assembly, evidence revision, and proposal's
-`dependency_revisions` pin are compatibility checks. The shared-payload hash
+`survey_id`, `input_revision`, `shared_payload_sha256`, and `result_revision`.
+The survey, assembly, and proposal's `dependency_revisions` pin are compatibility
+checks. The shared-payload hash
 records which exact payload generated the approved result; it is validated as a
 SHA-256 but does not need to equal the downstream section payload. The current
 independently observed result revision is also required. A missing approval or
@@ -130,12 +128,9 @@ not assume equivalent definitions, overwrite a source or silently reconcile them
   unchanged key columns are available.
 - `expected_survey_id`: trusted survey identity used to validate every approved
   dependency record.
-- `expected_evidence_revision`: trusted section-independent revision over the
-  assembly, profiles, reviewed labels, questionnaires, crosswalks, active
-  contract/output schemas, pinned template, and restricted implementation.
 - `approved_dependencies`: mapping from dependency name to exact `survey_id`,
-  `input_revision`, generating `shared_payload_sha256`, `evidence_revision`, and
-  lowercase SHA-256 `result_revision`.
+  `input_revision`, generating `shared_payload_sha256`, and lowercase SHA-256
+  `result_revision`.
 - `actual_dependency_revisions`: current independently observed result SHA-256
   for every dependency, used to detect stale upstream outputs.
 - `universe_mask`: an independent Boolean/unknown mask for expected applicability.

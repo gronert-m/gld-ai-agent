@@ -19,13 +19,12 @@ trusted = {
     "expected_survey_id": survey_id,
     "expected_input_revision": verified_input_revision,
     "expected_shared_payload_sha256": verified_shared_payload_sha256,
-    "expected_evidence_revision": verified_evidence_revision,
+    "proposal_schema": exact_task_output_schema,
     "approved_dependencies": {
         # Only an already human-approved result can satisfy a dependency.
         "age": {"survey_id": survey_id,
                 "input_revision": verified_input_revision,
                 "shared_payload_sha256": generating_age_payload_sha256,
-                "evidence_revision": verified_evidence_revision,
                 "result_revision": approved_age_result_sha256},
     },
     "column_types": assembled_column_types,
@@ -33,12 +32,16 @@ trusted = {
 block = render_proposal(proposal, **trusted)
 
 # Fill several blocks in the original template.
-draft = render_template(proposals, **trusted)
+batch_trusted = dict(trusted)
+batch_trusted["proposal_schemas"] = {p["variable"]: schema_by_variable[p["variable"]]
+                                      for p in proposals}
+batch_trusted.pop("proposal_schema")
+draft = render_template(proposals, **batch_trusted)
 ```
 
 The trusted identity, payload revision, inventory and dependency arguments are
 required. Every proposal in a batch must match the expected survey, verified
-input revision, current shared-payload SHA-256, and evidence revision. The adapter
+input revision, current shared-payload SHA-256, and its exact task output schema. The adapter
 uses `available_columns`, rather than proposal-authored source declarations, to
 decide whether a target already exists. An existing target requires verified
 retention or an explicit collision-free preservation alias; an unresolved card
@@ -48,13 +51,11 @@ An executable `gld_variable` or `derived_source` dependency must precede its
 consumer in the official template. `dependencies` contains only GLD outputs the
 proposal actually reads, and `dependency_revisions` contains exactly the same
 names. For each name, `approved_dependencies` must carry the same lowercase
-SHA-256 result revision, as well as the same trusted survey, input revision and
-evidence revision. The approval's `shared_payload_sha256` records the exact
+SHA-256 result revision, as well as the same trusted survey and input revision.
+The approval's `shared_payload_sha256` records the exact
 upstream payload that generated it and must be a valid SHA-256, but it does not
-need to equal the downstream section payload. The section-independent evidence
-revision makes cross-section reuse possible while invalidating approvals after
-changes to labels, questionnaires, profiles, contracts, the pinned template, or
-the restricted implementation.
+need to equal the downstream section payload. This permits reviewed results to
+cross section boundaries while retaining their generating-payload provenance.
 
 A proposal elsewhere in the same batch does not satisfy this gate. The upstream
 result must first be reviewed and approved; the downstream proposal is then

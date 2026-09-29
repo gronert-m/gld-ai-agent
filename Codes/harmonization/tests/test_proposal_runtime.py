@@ -1,4 +1,4 @@
-"""End-to-end tests for the callable proposal runtime boundary."""
+"""End-to-end tests for the staged proposal runtime boundary."""
 from __future__ import annotations
 
 import copy
@@ -25,7 +25,6 @@ REVISION = {
     },
 }
 SHARED_PAYLOAD_SHA256 = "c" * 64
-EVIDENCE_REVISION = "d" * 64
 
 
 class ProposalRuntimeTests(unittest.TestCase):
@@ -39,13 +38,13 @@ class ProposalRuntimeTests(unittest.TestCase):
             "row_ids_after": [0, 1, 2],
         }
 
-    def test_active_output_schemas_name_the_callable_runtime_boundary(self):
+    def test_output_schemas_explicitly_leave_runtime_disconnected(self):
         root = runtime.proposal_transport.schema_catalog.ROOT / "output schema"
         paths = sorted(root.glob("output_*.json"))
         self.assertEqual(len(paths), 65)
         self.assertTrue(all(
             json.loads(path.read_text(encoding="utf-8"))["x-contract"]["runtime_integration"]
-            == "callable_proposal_boundary"
+            == "not_connected"
             for path in paths
         ))
 
@@ -68,7 +67,7 @@ class ProposalRuntimeTests(unittest.TestCase):
             expected_row_unit="person",
             expected_input_revision=REVISION,
             expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-            expected_evidence_revision=EVIDENCE_REVISION,
+            proposal_schema=runtime.proposal_transport.load_output_schema("age"),
             approved_dependencies={},
             checker_context=self.context,
             executor=executor,
@@ -101,7 +100,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                     expected_row_unit="person",
                     expected_input_revision=REVISION,
                     expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                    expected_evidence_revision=EVIDENCE_REVISION,
+                    proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                     approved_dependencies={},
                     checker_context=self.context,
                     executor=lambda block: executed.append(block),
@@ -123,7 +122,9 @@ class ProposalRuntimeTests(unittest.TestCase):
             "expected_shared_payload_sha256": (
                 proposal["shared_payload_sha256"]
             ),
-            "expected_evidence_revision": proposal["evidence_revision"],
+            "proposal_schema": runtime.proposal_transport.load_output_schema(
+                "lstatus"
+            ),
             "approved_dependencies": {},
         }
         with self.assertRaisesRegex(runtime.ProposalRuntimeError,
@@ -174,7 +175,6 @@ class ProposalRuntimeTests(unittest.TestCase):
             "survey_id": self.proposal["survey_id"],
             "input_revision": REVISION,
             "shared_payload_sha256": SHARED_PAYLOAD_SHA256,
-            "evidence_revision": EVIDENCE_REVISION,
             "result_revision": "c" * 64,
         })
         self.assertIn(record["checker_status"], {"pass", "review"})
@@ -207,11 +207,17 @@ class ProposalRuntimeTests(unittest.TestCase):
             return runtime.run_submission(
                 envelope,
                 expected_variable="lstatus",
+                proposal_schema=runtime.proposal_transport.load_output_schema(
+                    "lstatus"
+                ),
                 before=before,
                 available_columns=set(before),
                 expected_survey_id=proposal["survey_id"],
+                expected_row_unit="person",
                 expected_input_revision=REVISION,
+                expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
                 approved_dependencies={},
+                questionnaire_documents={"synthetic-form": 1},
                 checker_context=context,
                 executor=lambda block: runtime.ExecutionResult(
                     after={**before, "lstatus": values},
@@ -245,7 +251,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context=self.context,
                 executor=lambda block: {"age": [21, 0, None]},
@@ -263,7 +269,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context=bad_context,
                 executor=lambda block: calls.append(block),
@@ -282,7 +288,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context=stale_context,
                 executor=lambda block: calls.append(block),
@@ -302,7 +308,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context=self.context,
                 executor=lambda block: calls.append(block),
@@ -318,7 +324,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context=self.context,
                 executor=lambda block: calls.append(block),
@@ -343,7 +349,7 @@ class ProposalRuntimeTests(unittest.TestCase):
             expected_row_unit="person",
             expected_input_revision=REVISION,
             expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-            expected_evidence_revision=EVIDENCE_REVISION,
+            proposal_schema=runtime.proposal_transport.load_output_schema("age"),
             approved_dependencies={},
             checker_context=self.context,
             executor=executor,
@@ -372,7 +378,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
                 approved_dependencies={},
                 checker_context={
                     "actual_revision": copy.deepcopy(REVISION),
@@ -427,7 +433,7 @@ class ProposalRuntimeTests(unittest.TestCase):
             expected_row_unit="person",
             expected_input_revision=REVISION,
             expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-            expected_evidence_revision=EVIDENCE_REVISION,
+            proposal_schema=runtime.proposal_transport.load_output_schema("male"),
             approved_dependencies=approved,
             checker_context={
                 "actual_revision": copy.deepcopy(REVISION),
@@ -452,7 +458,7 @@ class ProposalRuntimeTests(unittest.TestCase):
             expected_row_unit="person",
             expected_input_revision=REVISION,
             expected_shared_payload_sha256="e" * 64,
-            expected_evidence_revision=EVIDENCE_REVISION,
+            proposal_schema=runtime.proposal_transport.load_output_schema("male"),
             approved_dependencies=approved,
             checker_context={
                 "actual_revision": copy.deepcopy(REVISION),
@@ -464,10 +470,10 @@ class ProposalRuntimeTests(unittest.TestCase):
         )
         self.assertIn(cross_section.report["status"], {"pass", "review"})
 
-        old_evidence = copy.deepcopy(approved)
-        old_evidence["age"]["evidence_revision"] = "e" * 64
+        obsolete_identity = copy.deepcopy(approved)
+        obsolete_identity["age"]["evidence_revision"] = "e" * 64
         with self.assertRaisesRegex(
-                runtime.ProposalRuntimeError, "different evidence revision"):
+                runtime.ProposalRuntimeError, "identities must contain only"):
             runtime.run_submission(
                 {"variable": "male", "proposal": proposal},
                 expected_variable="male", before=before,
@@ -475,8 +481,8 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_survey_id=proposal["survey_id"],
                 expected_row_unit="person", expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
-                approved_dependencies=old_evidence,
+                proposal_schema=runtime.proposal_transport.load_output_schema("male"),
+                approved_dependencies=obsolete_identity,
                 checker_context={
                     "actual_revision": copy.deepcopy(REVISION),
                     "row_ids_before": [0, 1], "row_ids_after": [0, 1],
@@ -493,7 +499,7 @@ class ProposalRuntimeTests(unittest.TestCase):
             expected_row_unit="person",
             expected_input_revision=REVISION,
             expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-            expected_evidence_revision=EVIDENCE_REVISION,
+            proposal_schema=runtime.proposal_transport.load_output_schema("male"),
             approved_dependencies=approved,
             checker_context={
                 "actual_revision": copy.deepcopy(REVISION),
@@ -519,7 +525,7 @@ class ProposalRuntimeTests(unittest.TestCase):
                 expected_row_unit="person",
                 expected_input_revision=REVISION,
                 expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
-                expected_evidence_revision=EVIDENCE_REVISION,
+                proposal_schema=runtime.proposal_transport.load_output_schema("male"),
                 approved_dependencies=approved,
                 checker_context={
                     "actual_revision": copy.deepcopy(REVISION),

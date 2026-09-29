@@ -272,8 +272,7 @@ def _column_types(value: Mapping[str, str] | None) -> dict[str, str]:
 
 def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
                             expected_input_revision: Mapping[str, Any],
-                            expected_shared_payload_sha256: str,
-                            expected_evidence_revision: str) -> None:
+                            expected_shared_payload_sha256: str) -> None:
     if not isinstance(expected_survey_id, str) or not expected_survey_id:
         raise ValueError("expected_survey_id must be a trusted nonempty string")
     if not isinstance(expected_input_revision, Mapping):
@@ -283,9 +282,6 @@ def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
         raise ValueError(
             "expected_shared_payload_sha256 must be a trusted SHA-256"
         )
-    if (not isinstance(expected_evidence_revision, str)
-            or not _SHA256.fullmatch(expected_evidence_revision)):
-        raise ValueError("expected_evidence_revision must be a trusted SHA-256")
     proposals = tuple(proposals)
     if proposals:
         first_survey = proposals[0].get("survey_id")
@@ -300,10 +296,6 @@ def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
             raise ValueError(
                 "Batch proposals must share one shared_payload_sha256"
             )
-        first_evidence = proposals[0].get("evidence_revision")
-        if any(proposal.get("evidence_revision") != first_evidence
-               for proposal in proposals[1:]):
-            raise ValueError("Batch proposals must share one evidence_revision")
     revision = dict(expected_input_revision)
     for proposal in proposals:
         if proposal.get("survey_id") != expected_survey_id:
@@ -315,16 +307,11 @@ def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
             raise ValueError(
                 "Proposal shared_payload_sha256 does not match the trusted payload"
             )
-        if proposal.get("evidence_revision") != expected_evidence_revision:
-            raise ValueError(
-                "Proposal evidence_revision does not match the trusted evidence"
-            )
 
 
 def _approved_dependency_revisions(
         approved_dependencies: Mapping[str, Mapping[str, Any]], *,
         expected_survey_id: str, expected_input_revision: Mapping[str, Any],
-        expected_evidence_revision: str,
         official_template: Template) -> dict[str, str]:
     """Validate approved results and bind each one to this exact input."""
     if not isinstance(approved_dependencies, Mapping):
@@ -337,10 +324,10 @@ def _approved_dependency_revisions(
             raise ValueError("Approved dependency is not a GLD template variable: " + variable)
         if not isinstance(identity, Mapping) or set(identity) != {
                 "survey_id", "input_revision", "shared_payload_sha256",
-                "evidence_revision", "result_revision"}:
+                "result_revision"}:
             raise ValueError(
                 "Each approved dependency must contain only survey_id, input_revision "
-                "shared_payload_sha256, evidence_revision and result_revision")
+                "shared_payload_sha256 and result_revision")
         if identity["survey_id"] != expected_survey_id:
             raise ValueError("Approved dependency survey_id does not match the trusted survey: " + variable)
         if identity["input_revision"] != expected_revision:
@@ -350,10 +337,6 @@ def _approved_dependency_revisions(
             raise ValueError(
                 "Approved dependency shared_payload_sha256 must be a lowercase "
                 "SHA-256: " + variable)
-        if identity["evidence_revision"] != expected_evidence_revision:
-            raise ValueError(
-                "Approved dependency evidence revision does not match the trusted "
-                "evidence: " + variable)
         revision = identity["result_revision"]
         if not isinstance(revision, str) or not _SHA256.fullmatch(revision):
             raise ValueError(
@@ -806,11 +789,18 @@ class _Compiler:
 
 
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
+                          proposal_schema: Mapping[str, Any],
                           official_template: Template,
                           approved_dependency_revisions: Mapping[str, str],
                           column_types: Mapping[str, str] | None,
                           crosswalks: Mapping[str, list[dict]] | None) -> str:
-    schema_catalog.validate_proposal(proposal, available_columns=available_columns)
+    if not isinstance(proposal_schema, Mapping):
+        raise ValueError("proposal_schema must be the trusted task output schema")
+    schema_catalog.validate_proposal(
+        proposal,
+        available_columns=available_columns,
+        output_schema=proposal_schema,
+    )
     order = {name: index for index, name in enumerate(official_template.blocks)}
     compiler = _Compiler(proposal, available_columns=available_columns,
                          template_order=order,
@@ -821,10 +811,10 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
 
 
 def render_construction(proposal: dict, *, available_columns: Iterable[str],
+                        proposal_schema: Mapping[str, Any],
                         expected_survey_id: str,
                         expected_input_revision: Mapping[str, Any],
                         expected_shared_payload_sha256: str,
-                        expected_evidence_revision: str,
                         approved_dependencies: Mapping[str, Mapping[str, Any]],
                         template: Template | None = None,
                         column_types: Mapping[str, str] | None = None,
@@ -843,25 +833,25 @@ def render_construction(proposal: dict, *, available_columns: Iterable[str],
     columns = _columns(available_columns)
     _check_expected_context(
         (proposal,), expected_survey_id, expected_input_revision,
-        expected_shared_payload_sha256, expected_evidence_revision,
+        expected_shared_payload_sha256,
     )
     approved = _approved_dependency_revisions(
         approved_dependencies, expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
-        expected_evidence_revision=expected_evidence_revision,
         official_template=official_template)
     _check_global_preservation_names((proposal,), official_template, columns)
     return _compile_construction(
-        proposal, available_columns=columns, official_template=official_template,
+        proposal, available_columns=columns, proposal_schema=proposal_schema,
+        official_template=official_template,
         approved_dependency_revisions=approved,
         column_types=column_types, crosswalks=crosswalks)
 
 
 def render_template(proposals: Iterable[dict], *, available_columns: Iterable[str],
+                    proposal_schemas: Mapping[str, Mapping[str, Any]],
                     expected_survey_id: str,
                     expected_input_revision: Mapping[str, Any],
                     expected_shared_payload_sha256: str,
-                    expected_evidence_revision: str,
                     approved_dependencies: Mapping[str, Mapping[str, Any]],
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
@@ -879,18 +869,23 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
     columns = _columns(available_columns)
     _check_expected_context(
         proposals, expected_survey_id, expected_input_revision,
-        expected_shared_payload_sha256, expected_evidence_revision,
+        expected_shared_payload_sha256,
     )
     approved = _approved_dependency_revisions(
         approved_dependencies, expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
-        expected_evidence_revision=expected_evidence_revision,
         official_template=official_template)
     _check_global_preservation_names(proposals, official_template, columns)
     variables = [proposal["variable"] for proposal in proposals]
     if len(set(variables)) != len(variables):
         duplicate = next(variable for variable in variables if variables.count(variable) > 1)
         raise TemplateError("Duplicate proposal: " + duplicate)
+    if not isinstance(proposal_schemas, Mapping):
+        raise ValueError("proposal_schemas must map each target to its trusted task output schema")
+    if set(proposal_schemas) != set(variables):
+        raise ValueError("proposal_schemas must contain exactly the proposal variables")
+    if not all(isinstance(schema, Mapping) for schema in proposal_schemas.values()):
+        raise ValueError("proposal_schemas must contain trusted task output schemas")
     replacements = []
     for proposal in proposals:
         variable = proposal["variable"]
@@ -898,6 +893,7 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
             raise TemplateError("Proposal target has no official template block: " + variable)
         construction = _compile_construction(
             proposal, available_columns=columns,
+            proposal_schema=proposal_schemas[variable],
             official_template=official_template,
             approved_dependency_revisions=approved,
             column_types=column_types,
@@ -913,10 +909,10 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
 
 
 def render_proposal(proposal: dict, *, available_columns: Iterable[str],
+                    proposal_schema: Mapping[str, Any],
                     expected_survey_id: str,
                     expected_input_revision: Mapping[str, Any],
                     expected_shared_payload_sha256: str,
-                    expected_evidence_revision: str,
                     approved_dependencies: Mapping[str, Mapping[str, Any]],
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
@@ -926,10 +922,10 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
     variable = proposal["variable"]
     rendered = render_template(
         [proposal], template=template, available_columns=available_columns,
+        proposal_schemas={variable: proposal_schema},
         expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
-        expected_evidence_revision=expected_evidence_revision,
         approved_dependencies=approved_dependencies,
         column_types=column_types, crosswalks=crosswalks)
     block = template.blocks[variable]

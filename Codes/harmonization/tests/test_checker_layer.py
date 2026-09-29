@@ -20,7 +20,6 @@ REVISION = {'assembly_manifest': {'ref': 'assembly-plan.json', 'sha256': 'a' * 6
 SURVEY_ID = 'SYNTHETIC_SCHEMA_EXAMPLE'
 RESULT_REVISION = 'c' * 64
 SHARED_PAYLOAD_SHA256 = 'c' * 64
-EVIDENCE_REVISION = 'd' * 64
 
 
 def proposal(name='age-exact'):
@@ -29,7 +28,6 @@ def proposal(name='age-exact'):
 
 def context(n=3, **extras):
     return {'expected_revision': copy.deepcopy(REVISION), 'actual_revision': copy.deepcopy(REVISION),
-            'expected_evidence_revision': EVIDENCE_REVISION,
             'row_ids_before': list(range(n)), 'row_ids_after': list(range(n)), **extras}
 
 
@@ -39,7 +37,6 @@ def approved_dependency(name, result_revision=RESULT_REVISION):
             'survey_id': SURVEY_ID,
             'input_revision': copy.deepcopy(REVISION),
             'shared_payload_sha256': SHARED_PAYLOAD_SHA256,
-            'evidence_revision': EVIDENCE_REVISION,
             'result_revision': result_revision,
         }
     }
@@ -225,7 +222,7 @@ class CommonTests(unittest.TestCase):
         })
         self.assertEqual(finding(r, 'dependency_revision')['status'], 'pass')
 
-    def test_dependency_approval_is_bound_to_survey_input_evidence_and_result(self):
+    def test_dependency_approval_is_bound_to_exact_current_identity(self):
         p = proposal_with_dependency()
         columns = {'lstatus': [1]}
         wrong_result = approved_dependency('lstatus', 'd' * 64)
@@ -251,11 +248,11 @@ class CommonTests(unittest.TestCase):
             'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
         })
         self.assertEqual(finding(r, 'dependencies')['status'], 'pass')
-        wrong_evidence = approved_dependency('lstatus')
-        wrong_evidence['lstatus']['evidence_revision'] = 'e' * 64
+        legacy_identity = approved_dependency('lstatus')
+        legacy_identity['lstatus']['evidence_revision'] = 'e' * 64
         r = result('age', [20], columns=columns, p=p, ctx={
             'expected_survey_id': SURVEY_ID,
-            'approved_dependencies': wrong_evidence,
+            'approved_dependencies': legacy_identity,
             'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
         })
         self.assertEqual(finding(r, 'dependencies')['status'], 'fail')
@@ -459,6 +456,8 @@ class CommonTests(unittest.TestCase):
         }, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
+        self.assertNotIn('evidence_revision',
+                         {item['check'] for item in r['findings']})
         self.assertEqual(r['status'], 'review')
         p['construction']['routes'] = p['construction']['routes'][:1]
         r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
