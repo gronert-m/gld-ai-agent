@@ -1,0 +1,662 @@
+"""Synthetic result checks; no model calls, survey files or Stata process."""
+from __future__ import annotations
+import copy
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+import unittest
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import checker_layer as checks
+from specialized_checks import HANDLERS
+
+FIXTURES = Path(__file__).parent / 'schema_fixtures'
+REVISION = {'assembly_manifest': {'ref': 'assembly-plan.json', 'sha256': 'a' * 64},
+            'assembled_dataset': {'ref': 'assembled.dta', 'sha256': 'b' * 64, 'size': 4096}}
+SURVEY_ID = 'SYNTHETIC_SCHEMA_EXAMPLE'
+RESULT_REVISION = 'c' * 64
+SHARED_PAYLOAD_SHA256 = 'c' * 64
+EVIDENCE_REVISION = 'd' * 64
+
+
+def proposal(name='age-exact'):
+    return json.loads((FIXTURES / f'{name}.json').read_text())
+
+
+def context(n=3, **extras):
+    return {'expected_revision': copy.deepcopy(REVISION), 'actual_revision': copy.deepcopy(REVISION),
+            'expected_evidence_revision': EVIDENCE_REVISION,
+            'row_ids_before': list(range(n)), 'row_ids_after': list(range(n)), **extras}
+
+
+def approved_dependency(name, result_revision=RESULT_REVISION):
+    return {
+        name: {
+            'survey_id': SURVEY_ID,
+            'input_revision': copy.deepcopy(REVISION),
+            'shared_payload_sha256': SHARED_PAYLOAD_SHA256,
+            'evidence_revision': EVIDENCE_REVISION,
+            'result_revision': result_revision,
+        }
+    }
+
+
+def proposal_with_dependency(name='lstatus', result_revision=RESULT_REVISION):
+    p = proposal()
+    p['scope']['applies_if'] = {
+        'input': {'gld_variable': name}, 'operator': 'eq', 'value': 1,
+    }
+    p['dependencies'] = [name]
+    p['dependency_revisions'] = {name: result_revision}
+    return p
+
+
+def finding(result, check):
+    return next(f for f in result['findings'] if f['check'] == check)
+
+
+def derivation_record(parent='educat7', formula='recode educat7 to educat4'):
+    return {
+        'formula': formula,
+        'parents': [parent],
+        'has_formula': True,
+        'formula_sha256': hashlib.sha256(formula.encode('utf-8')).hexdigest(),
+        'provenance': {
+            'repository': 'worldbank/gld',
+            'commit': '29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca',
+            'path': 'Support/B - GLD Harmonization Template.do',
+            'sha256': 'd' * 64,
+        },
+    }
+
+
+def result(variable, values, *, columns=None, p=None, ctx=None, before=None):
+    columns = dict(columns or {})
+    columns.setdefault('raw_value', list(values))
+    previous = dict(columns) if before is None else before
+    output = {**columns, variable: values}
+    return checks.check_result(variable, previous, output, proposal=p,
+                               context=context(len(values), **(ctx or {})))
+
+
+class RegistryTests(unittest.TestCase):
+    def test_exact_catalog_and_handler_coverage(self):
+        counts = checks.check_registry()
+        self.assertEqual(counts, {'active': 65, 'automatic': 6, 'deferred': 2})
+        scopes = {scope: set(variables)
+                  for scope, variables in checks.schema_catalog.catalog_scopes().items()}
+        for scope, variables in scopes.items():
+            self.assertEqual(
+                variables,
+                {name for name, rule in checks.REGISTRY.items()
+                 if rule['scope'] == scope},
+            )
+        self.assertEqual(set(HANDLERS), {r['group'] for r in checks.REGISTRY.values()} - {'deferred'})
+        self.assertEqual(len(checks.registry()), 73)
+
+    def test_every_registered_variable_has_a_deterministic_report(self):
+        for variable in checks.REGISTRY:
+            with self.subTest(variable=variable):
+                report = result(variable, [None])
+                self.assertEqual(report['variable'], variable)
+                self.assertFalse(report['approved'])
+                self.assertTrue(report['findings'])
+                json.dumps(report, allow_nan=False)
+
+    def test_unknown_variable_refused(self):
+        with self.assertRaises(ValueError):
+            checks.check_result('invented', {}, {})
+
+    def test_deferred_is_missing_and_never_approved(self):
+        self.assertEqual(finding(result('educat_isced', [None]), 'deferred')['status'], 'pass')
+        self.assertEqual(finding(result('educat_isced', [1]), 'deferred')['status'], 'fail')
+        self.assertEqual(finding(result('isced_version', [1997]), 'deferred')['status'], 'fail')
+
+    def test_automatic_requires_reviewed_parents_and_expected_formula(self):
+        r = result('educat4', [2], columns={'educat7': [3]})
+        self.assertEqual(finding(r, 'automatic_formula')['status'], 'blocked')
+        r = result('educat4', [2], columns={'educat7': [3]}, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': approved_dependency('educat7'),
+            'actual_dependency_revisions': {'educat7': RESULT_REVISION},
+            'expected_values': [1],
+        })
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+
+
+    def test_automatic_formula_requires_pinned_provenance_and_real_parents(self):
+        record = derivation_record()
+        ctx = {'expected_values': [2],
+               'expected_survey_id': SURVEY_ID,
+               'approved_dependencies': approved_dependency('educat7'),
+               'actual_dependency_revisions': {'educat7': RESULT_REVISION},
+               'derivation': copy.deepcopy(record),
+               'trusted_derivation_registry': {'educat4': copy.deepcopy(record)}}
+        r = result('educat4', [2], columns={'educat7': [3]}, ctx=ctx)
+        self.assertEqual(finding(r, 'automatic_formula')['status'], 'pass')
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        ctx['derivation']['parents'] = ['not_available']
+        r = result('educat4', [2], columns={'educat7': [3]}, ctx=ctx)
+        self.assertEqual(finding(r, 'automatic_formula')['status'], 'fail')
+        self.assertEqual(finding(r, 'dependencies')['status'], 'blocked')
+
+    def test_automatic_rejects_arbitrary_or_unhashed_derivation_claims(self):
+        record = derivation_record()
+        base = {'expected_values': [2],
+                'expected_survey_id': SURVEY_ID,
+                'approved_dependencies': approved_dependency('educat7'),
+                'actual_dependency_revisions': {'educat7': RESULT_REVISION}}
+        r = result('educat4', [2], columns={'educat7': [3]},
+                   ctx={**base, 'derivation': record})
+        self.assertEqual(finding(r, 'automatic_formula')['status'], 'blocked')
+        forged = copy.deepcopy(record)
+        forged['formula'] += ' changed'
+        r = result('educat4', [2], columns={'educat7': [3]},
+                   ctx={**base, 'derivation': forged,
+                        'trusted_derivation_registry': {'educat4': record}})
+        self.assertEqual(finding(r, 'automatic_formula')['status'], 'blocked')
+
+
+class CommonTests(unittest.TestCase):
+    def test_age_copy_is_measured_and_input_not_mutated(self):
+        p = proposal()
+        sid = p['sources'][0]['id']
+        before = {sid: [20, 0, None]}
+        after = {**before, 'age': [20, 0, None]}
+        original = copy.deepcopy((p, before, after))
+        r = checks.check_result('age', before, after, proposal=p, context=context())
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        self.assertEqual(finding(r, 'type_domain')['status'], 'pass')
+        self.assertEqual(finding(r, 'missingness')['metrics']['missing_rows'], 1)
+        self.assertEqual(original, (p, before, after))
+        self.assertFalse(r['approved'])
+
+    def test_mismatched_copy(self):
+        p = proposal(); sid = p['sources'][0]['id']
+        r = result('age', [22], columns={sid: [21]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['metrics']['affected_rows'], 1)
+
+    def test_row_count_and_order(self):
+        r = checks.check_result('age', {'id': [1, 2]}, {'id': [2, 1], 'age': [20, 30]}, context=context(2, row_keys=['id']))
+        self.assertEqual(finding(r, 'row_stability')['status'], 'fail')
+        r = checks.check_result('age', {'id': [1, 2]}, {'id': [1], 'age': [20]})
+        self.assertEqual(r['status'], 'fail')
+
+    def test_nonunique_keys_do_not_establish_row_stability(self):
+        r = checks.check_result('age', {'id': [1, 1]}, {'id': [1, 1], 'age': [20, 30]}, context=context(2, row_keys=['id']))
+        self.assertEqual(finding(r, 'row_stability')['status'], 'blocked')
+
+    def test_contract_relations_are_not_execution_dependencies(self):
+        r = result('lstatus', [1])
+        self.assertEqual(finding(r, 'dependencies')['metrics']['unavailable'], [])
+
+    def test_upstream_revision_change_fails(self):
+        p = proposal_with_dependency()
+        r = result('age', [20], columns={'lstatus': [1]}, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': approved_dependency('lstatus'),
+            'actual_dependency_revisions': {'lstatus': 'd' * 64},
+        })
+        self.assertEqual(finding(r, 'dependency_revision')['status'], 'fail')
+        self.assertEqual(
+            finding(r, 'dependency_revision')['metrics']['stale_dependencies'],
+            ['lstatus'],
+        )
+
+    def test_every_dependency_requires_approved_and_current_revision(self):
+        p = proposal_with_dependency()
+        columns = {'lstatus': [1]}
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': approved_dependency('lstatus'),
+        })
+        revision = finding(r, 'dependency_revision')
+        self.assertEqual(revision['status'], 'blocked')
+        self.assertEqual(revision['metrics']['missing_pins'], [])
+        self.assertEqual(revision['metrics']['missing_current'], ['lstatus'])
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': approved_dependency('lstatus'),
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'dependency_revision')['status'], 'pass')
+
+    def test_dependency_approval_is_bound_to_survey_input_evidence_and_result(self):
+        p = proposal_with_dependency()
+        columns = {'lstatus': [1]}
+        wrong_result = approved_dependency('lstatus', 'd' * 64)
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': wrong_result,
+            'actual_dependency_revisions': {'lstatus': 'd' * 64},
+        })
+        self.assertEqual(finding(r, 'dependency_revision')['status'], 'fail')
+        wrong_survey = approved_dependency('lstatus')
+        wrong_survey['lstatus']['survey_id'] = 'OTHER_SURVEY'
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': wrong_survey,
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'dependencies')['status'], 'fail')
+        wrong_payload = approved_dependency('lstatus')
+        wrong_payload['lstatus']['shared_payload_sha256'] = 'd' * 64
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': wrong_payload,
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'dependencies')['status'], 'pass')
+        wrong_evidence = approved_dependency('lstatus')
+        wrong_evidence['lstatus']['evidence_revision'] = 'e' * 64
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': wrong_evidence,
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'dependencies')['status'], 'fail')
+        r = result('age', [20], columns=columns, p=p, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': ['lstatus'],
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'dependencies')['status'], 'fail')
+
+    def test_derived_source_must_be_declared_pinned_and_approved(self):
+        p = proposal()
+        p['sources'][0]['kind'] = 'derived_source'
+        r = result('age', [20], columns={'row_id': [1]}, p=p,
+                   before={'row_id': [1]})
+        self.assertEqual(finding(r, 'proposal')['status'], 'fail')
+
+        p = proposal_with_dependency('lstatus')
+        p['sources'] = [{
+            'id': 'lstatus', 'kind': 'derived_source', 'missing_codes': [],
+        }]
+        p['construction']['source_id'] = 'lstatus'
+        r = result('age', [1], columns={'row_id': [1], 'lstatus': [1]}, p=p,
+                   before={'row_id': [1]}, ctx={
+            'expected_survey_id': SURVEY_ID,
+            'approved_dependencies': approved_dependency('lstatus'),
+            'actual_dependency_revisions': {'lstatus': RESULT_REVISION},
+        })
+        self.assertEqual(finding(r, 'derived_source_dependency')['status'], 'pass')
+        self.assertEqual(finding(r, 'sources')['status'], 'pass')
+
+    def test_question_universe_is_checked_against_answers(self):
+        p = proposal('lstatus-routing')
+        p['questions'][1]['applies_if'] = {'input': {'source_id': 'q1'}, 'operator': 'eq', 'value': 1}
+        r = result('lstatus', [None], columns={'q1': [2], 'q2': [1]}, p=p)
+        findings = [f for f in r['findings'] if f['check'] == 'question_universe']
+        self.assertEqual(findings[1]['status'], 'fail')
+
+    def test_recursive_question_routing_remains_unknown(self):
+        p = proposal('lstatus-routing')
+        p['questions'][0]['applies_if'] = {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': 1}
+        r = result('lstatus', [None], columns={'q1': [1], 'q2': [1]}, p=p)
+        self.assertEqual(finding(r, 'proposal')['status'], 'pass')
+        self.assertEqual(finding(r, 'question_universe_unknown')['status'], 'review')
+
+    def test_malformed_proposals_fail_safely_and_stop_semantic_checks(self):
+        for malformed in ([], {}, {'scope': []}, {'sources': ['bad']}):
+            with self.subTest(malformed=malformed):
+                r = result('age', [20], p=malformed)
+                self.assertEqual(finding(r, 'proposal')['status'], 'fail')
+                self.assertEqual(r['status'], 'fail')
+                self.assertNotIn('mapping', [item['check'] for item in r['findings']])
+
+    def test_missing_row_identity_is_blocked(self):
+        r = checks.check_result('age', {'raw': [20]}, {'raw': [20], 'age': [20]})
+        self.assertEqual(finding(r, 'row_stability')['status'], 'blocked')
+
+    def test_revision_must_be_independently_verified(self):
+        p = proposal()
+        r = result('age', [20], p=p, ctx={'actual_revision': {}})
+        self.assertEqual(finding(r, 'revision')['status'], 'fail')
+        p['input_revision']['assembled_dataset']['sha256'] = 'c' * 64
+        r = result('age', [20], p=p)
+        self.assertEqual(finding(r, 'revision')['status'], 'fail')
+
+    def test_input_column_loss_or_change_fails(self):
+        r = checks.check_result('age', {'raw': [20], 'other': [4]}, {'raw': [21], 'age': [21]}, context=context(1))
+        self.assertEqual(finding(r, 'input_preservation')['metrics']['columns'], ['raw', 'other'])
+
+    def test_literal_domain_and_nonfinite_values(self):
+        r = result('male', [0, 1, 2, True, math.inf, None])
+        self.assertEqual(finding(r, 'type_domain')['metrics']['affected_rows'], 3)
+        r = result('age', [4.5, 5.5, -1, 121, 0])
+        self.assertEqual(finding(r, 'type_domain')['metrics']['affected_rows'], 3)
+        self.assertEqual(finding(r, 'age_integer')['metrics']['affected_rows'], 1)
+
+    def test_placeholders_do_not_become_real_values(self):
+        p = proposal(); sid = p['sources'][0]['id']; p['sources'][0]['missing_codes'] = [99]
+        r = result('age', [99], columns={sid: [99]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+        r = result('age', [None], columns={sid: [99]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+
+    def test_eq_and_ne_compare_null_parity(self):
+        p = proposal(); sid = p['sources'][0]['id']
+        p['scope']['applies_if'] = {'input': {'source_id': sid}, 'operator': 'ne', 'value': 1}
+        r = result('age', [30, 30], columns={sid: [1, None]}, p=p)
+        self.assertEqual(finding(r, 'universe')['metrics']['affected_rows'], 1)
+        self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 1)
+        p['scope']['applies_if'] = {'input': {'source_id': sid}, 'operator': 'eq', 'value': None}
+        r = result('age', [None, 30], columns={sid: [None, 1]}, p=p)
+        self.assertEqual(finding(r, 'universe')['metrics']['affected_rows'], 1)
+        self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 0)
+
+    def test_missing_equality_blocks_later_route_for_all_missing_scalars(self):
+        for missing_value in (None, pd.NA, 99):
+            with self.subTest(missing_value=repr(missing_value)):
+                p = proposal('lstatus-routing')
+                if missing_value is not pd.NA and missing_value == 99:
+                    p['sources'][0]['missing_codes'] = [99]
+                evidence = p['construction']['routes'][0]['evidence_refs']
+                p['construction']['routes'] = [
+                    {'when': {'input': {'source_id': 'q1'},
+                              'operator': 'eq', 'value': 1},
+                     'assign': {'variable': 'lstatus', 'value': 1},
+                     'evidence_refs': evidence,
+                     'explanation': 'Earlier route with unresolved response.'},
+                    {'when': {'always': True},
+                     'assign': {'variable': 'lstatus', 'value': 3},
+                     'evidence_refs': evidence,
+                     'explanation': 'Later fallback route.'},
+                ]
+                r = result('lstatus', [3],
+                           columns={'q1': [missing_value], 'q2': [2]}, p=p)
+                self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+
+    def test_evidence_quote_match_and_missing_text(self):
+        p = proposal(); p['evidence'][0]['quote'] = 'How old are you?'
+        ref = p['evidence'][0]['reference']
+        r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'How old are you?'}})
+        self.assertEqual(finding(r, 'evidence')['metrics']['checked_quotes'], 1)
+        r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'Other text'}})
+        self.assertEqual(finding(r, 'evidence')['status'], 'fail')
+        r = result('age', [20], p=p)
+        self.assertEqual(finding(r, 'evidence')['status'], 'review')
+
+    def test_provided_comparison_uses_reviewed_code_alignment(self):
+        p = proposal()
+        p['sources'].append({'id': 'provided', 'kind': 'provided_classification',
+                             'missing_codes': []})
+        p['preserve_and_compare']['provided_source_ids'] = ['provided']
+        p['preserve_and_compare']['comparison'] = 'requested'
+        r = result('age', [20, 21], columns={'provided': [1, 2]}, p=p,
+                   ctx={'comparison_maps': {'provided': [{'source_codes': [1], 'target': 20}, {'source_codes': [2], 'target': 30}]}})
+        f = finding(r, 'provided_comparison')
+        self.assertEqual(f['metrics']['disagreements'], 1)
+        self.assertEqual(f['metrics']['compared_rows'], 2)
+        self.assertEqual(f['status'], 'review')
+
+    def test_provided_comparison_counts_missing_state_disagreements(self):
+        p = proposal()
+        p['sources'].append({'id': 'provided', 'kind': 'provided_classification',
+                             'missing_codes': []})
+        p['preserve_and_compare']['provided_source_ids'] = ['provided']
+        p['preserve_and_compare']['comparison'] = 'requested'
+        r = result('age', [20, None, None], columns={'provided': [None, 1, None]}, p=p,
+                   ctx={'comparison_maps': {'provided': [
+                       {'source_codes': [1], 'target': 20},
+                   ]}})
+        f = finding(r, 'provided_comparison')
+        self.assertEqual(f['metrics']['compared_rows'], 3)
+        self.assertEqual(f['metrics']['disagreements'], 2)
+        self.assertEqual(f['metrics']['missing_state_disagreements'], 2)
+
+    def test_ordered_routes_block_on_earlier_unknown_and_no_true_route(self):
+        p = proposal('lstatus-routing')
+        evidence = p['construction']['routes'][0]['evidence_refs']
+        p['construction']['routes'] = [
+            {'when': {'input': {'source_id': 'q1'}, 'operator': 'gt', 'value': 0},
+             'assign': {'variable': 'lstatus', 'value': 1},
+             'evidence_refs': evidence, 'explanation': 'First route.'},
+            {'when': {'always': True},
+             'assign': {'variable': 'lstatus', 'value': 2},
+             'evidence_refs': evidence, 'explanation': 'Later route.'},
+        ]
+        r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p)
+        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+        p['construction']['routes'] = p['construction']['routes'][:1]
+        r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
+        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+
+    def test_unmapped_question_code_blocks_later_true_route(self):
+        p = proposal('lstatus-routing')
+        evidence = p['construction']['routes'][0]['evidence_refs']
+        p['construction']['routes'] = [
+            {'when': {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': 1},
+             'assign': {'variable': 'lstatus', 'value': 1},
+             'evidence_refs': evidence, 'explanation': 'Mapped answer route.'},
+            {'when': {'always': True},
+             'assign': {'variable': 'lstatus', 'value': 2},
+             'evidence_refs': evidence, 'explanation': 'Later route.'},
+        ]
+        r = result('lstatus', [2], columns={'q1': [9], 'q2': [2]}, p=p)
+        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+
+    def test_pandas_missing_scalars_are_safe_and_null_equal(self):
+        self.assertTrue(checks.missing(pd.NA))
+        self.assertTrue(checks.equal(pd.NA, None))
+        self.assertFalse(checks.equal(pd.NA, 1))
+        p = proposal()
+        r = result('age', [pd.NA, 20], columns={'raw_value': [pd.NA, 20]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        self.assertEqual(finding(r, 'missingness')['metrics']['missing_rows'], 1)
+        json.dumps(r, allow_nan=False)
+        r = result('empstat', [1], columns={'lstatus': [pd.NA]})
+        self.assertEqual(finding(r, 'employed_universe')['metrics']['affected_rows'], 1)
+
+    def test_package_import_uses_sibling_modules(self):
+        from Codes.harmonization import checker_layer as packaged
+        r = packaged.check_result('age', {'raw': [20]}, {'raw': [20], 'age': [20]},
+                                  context=context(1))
+        self.assertEqual(r['variable'], 'age')
+
+    def test_reports_do_not_contain_source_row_values(self):
+        p = proposal(); p['sources'][0]['id'] = 'secret_source'
+        r = result('age', [5], columns={'secret_source': ['private respondent value']}, p=p)
+        self.assertNotIn('private respondent value', json.dumps(r))
+
+    def test_empty_result_does_not_pass(self):
+        r = result('age', [], p=proposal())
+        self.assertEqual(finding(r, 'empty_result')['status'], 'blocked')
+
+
+class SpecializedTests(unittest.TestCase):
+    def test_household_heads_allow_multiple_reported_heads(self):
+        r = result('relationharm', [1, 1, 2], columns={'hhid': ['h', 'h', 'h']},
+                   ctx={'reported_relation_values': [1, 1, 2]})
+        f = finding(r, 'household_heads')
+        self.assertEqual(f['status'], 'pass')
+        self.assertEqual(f['metrics']['multiple_head_households'], 1)
+        r = result('relationharm', [1, 2, 2], columns={'hhid': ['h', 'h', 'h']},
+                   ctx={'reported_relation_values': [1, 1, 2]})
+        self.assertEqual(finding(r, 'reported_heads_preserved')['status'], 'fail')
+
+    def test_hsize_requires_complete_roster_to_compare_count(self):
+        r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']})
+        self.assertEqual(finding(r, 'household_roster_size')['status'], 'review')
+        r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']}, ctx={'complete_roster': True})
+        self.assertEqual(finding(r, 'household_roster_size')['status'], 'fail')
+
+    def test_marital_age_does_not_invent_age_threshold(self):
+        r = result('marital', [1], columns={'age': [12]})
+        self.assertEqual(finding(r, 'marital_age')['status'], 'review')
+        r = result('marital', [1], columns={'age': [12]}, ctx={'marital_review_age': 15})
+        self.assertEqual(finding(r, 'marital_age')['metrics']['affected_rows'], 1)
+
+    def test_labor_questions_bind_and_unknown_is_not_outside_lf(self):
+        p = proposal('lstatus-routing')
+        r = result('lstatus', [1, None], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        r = result('lstatus', [1, 3], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
+        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+
+    def test_potential_lf_requires_outside_labor_force_for_any_value(self):
+        r = result('potential_lf', [0, 1, None],
+                   columns={'lstatus': [1, 3, 1]})
+        self.assertEqual(finding(r, 'labor_status_universe')['metrics']['affected_rows'], 1)
+
+    def test_labor_employment_priority(self):
+        p = proposal('lstatus-routing')
+        r = result('lstatus', [2], columns={'q1': [1], 'q2': [1]}, p=p)
+        self.assertEqual(finding(r, 'employment_priority')['status'], 'fail')
+
+    def test_employed_job_universe_includes_unknown(self):
+        for var in ('empstat', 'ocusec', 'contract', 'underemployment', 'whours', 'wage_no_compen'):
+            with self.subTest(var=var):
+                r = result(var, [1, 1], columns={'lstatus': [2, None]})
+                self.assertEqual(finding(r, 'employed_universe')['metrics']['affected_rows'], 2)
+
+    def test_second_job_needs_its_own_universe(self):
+        r = result('empstat_2', [1], columns={'lstatus': [1]})
+        self.assertEqual(finding(r, 'second_job_universe')['status'], 'blocked')
+        r = result('empstat_2', [1], columns={'lstatus': [1]}, ctx={'second_job_mask': [False]})
+        self.assertEqual(finding(r, 'second_job_universe')['status'], 'fail')
+
+    def test_interval_bounds_and_open_ends(self):
+        r = result('firmsize_l', [20, 100], columns={'firmsize_u': [10, None], 'lstatus': [1, 1]})
+        self.assertEqual(finding(r, 'paired_interval')['metrics']['affected_rows'], 1)
+        self.assertEqual(finding(r, 'open_interval')['status'], 'review')
+
+    def test_hours_and_wage_unit(self):
+        r = result('whours', [169, -1], columns={'lstatus': [1, 1]})
+        self.assertEqual(finding(r, 'weekly_hours')['metrics']['affected_rows'], 2)
+        r = result('wage_no_compen', [200, 0], columns={'lstatus': [1, 1], 'unitwage': [None, 5]})
+        self.assertEqual(finding(r, 'wage_unit_pair')['metrics']['affected_rows'], 1)
+        self.assertEqual(finding(r, 'wage_nonnegative')['status'], 'pass')
+
+    def test_annual_hours_are_not_rejected_as_weekly_hours(self):
+        r = result('t_hours_total', [2000], columns={'lstatus': [3]})
+        self.assertEqual(finding(r, 'annual_hours_nonnegative')['status'], 'pass')
+        self.assertNotIn('weekly_hours', [f['check'] for f in r['findings']])
+        self.assertNotIn('employed_universe', [f['check'] for f in r['findings']])
+        r = result('t_hours_others', [300])
+        self.assertEqual(finding(r, 'other_jobs_definition')['status'], 'review')
+
+    def test_secondary_hours_and_classification_do_not_repeat_findings(self):
+        for variable in ('whours_2', 'industry_orig_2'):
+            with self.subTest(variable=variable):
+                r = result(variable, [1], columns={'lstatus': [1]},
+                           ctx={'second_job_mask': [True]})
+                ids = [item['check'] for item in r['findings']]
+                self.assertEqual(ids.count('employed_universe'), 1)
+                self.assertEqual(ids.count('second_job_universe'), 1)
+
+    def test_original_industry_zero_preserved(self):
+        p = proposal(); p['variable'] = 'industry_orig'
+        sid = p['sources'][0]['id']
+        p['domain'] = {
+            'selected_source_id': sid,
+            'preserve_original_codes': True,
+            'zero_handling': {
+                'treatment': 'preserve_as_observed_code',
+                'evidence_refs': ['e1'],
+                'explanation': 'Zero is an observed source code.',
+            },
+        }
+        r = result('industry_orig', [None, '1'], columns={sid: [0, 1], 'lstatus': [1, 1]}, p=p)
+        self.assertEqual(finding(r, 'original_industry_zero')['status'], 'fail')
+
+    def test_classification_matches_and_independent_candidate_inventory(self):
+        p = proposal('isco-recode')
+        revision = p['domain']['target_revision']
+        r = result('occup_isco', ['1234', '9999'], columns={'lstatus': [1, 1]}, p=p,
+                   ctx={'classification_reference': {'revision': revision, 'codes': ['1234']},
+                        'classification_candidate_columns': ['unlisted_detail']})
+        self.assertEqual(finding(r, 'classification_reference')['status'], 'fail')
+        self.assertEqual(finding(r, 'classification_matches')['metrics']['matched_records'], 1)
+        self.assertEqual(finding(r, 'classification_inventory')['status'], 'fail')
+
+    def test_weight_positive_and_benchmark(self):
+        r = result('weight', [0, -1, math.inf, 5])
+        self.assertEqual(finding(r, 'weight_positive')['metrics']['affected_rows'], 3)
+        r = result('weight', [2, 3], ctx={'weight_population_total': 6})
+        self.assertEqual(finding(r, 'weight_population_total')['status'], 'review')
+
+    def test_person_period_uniqueness(self):
+        p = proposal(); p['variable'] = 'pid'; p['domain'] = {}
+        p['scope']['row_unit'] = 'person_period'
+        r = result('pid', ['p', 'p'], columns={'wave': [1, 2]}, p=p,
+                   ctx={'person_keys': ['pid', 'wave'], 'period_keys': ['wave']})
+        self.assertEqual(finding(r, 'person_key')['status'], 'pass')
+        r = result('pid', ['p', 'p'], columns={'wave': [1, 1]}, p=p,
+                   ctx={'person_keys': ['pid', 'wave'], 'period_keys': ['wave']})
+        self.assertEqual(finding(r, 'person_key')['metrics']['duplicate_rows'], 1)
+
+    def test_geography_and_metadata_use_trusted_reference(self):
+        r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01']})
+        self.assertEqual(finding(r, 'geography_codes')['metrics']['affected_rows'], 1)
+        r = result('year', [2024, 2025], ctx={'metadata_expected': {'year': 2024}})
+        self.assertEqual(finding(r, 'metadata_value')['metrics']['affected_rows'], 1)
+
+    def test_subnatidsurvey_requires_exact_trusted_sampling_design(self):
+        design = {
+            'representative_level': 'admin1',
+            'representative_dimensions': ['admin1'],
+            'component_source_ids': ['strata'],
+            'intersection': {
+                'used': False,
+                'supported_by_design': False,
+                'dimensions': [],
+            },
+        }
+        p = {'domain': {**copy.deepcopy(design), 'evidence_refs': ['design:1']}}
+        run = checks.Run('subnatidsurvey', {}, {'subnatidsurvey': ['admin1']}, p,
+                         {'sampling_design': {**copy.deepcopy(design),
+                                              'evidence_refs': ['trusted:1']}})
+        HANDLERS['geography'](run)
+        self.assertEqual(next(item for item in run.findings
+                              if item['check'] == 'subnatidsurvey_design')['status'], 'pass')
+        run = checks.Run('subnatidsurvey', {}, {'subnatidsurvey': ['admin1']}, p,
+                         {'sampling_design': {**copy.deepcopy(design),
+                                              'representative_level': 'national'}})
+        HANDLERS['geography'](run)
+        self.assertEqual(next(item for item in run.findings
+                              if item['check'] == 'subnatidsurvey_design')['status'], 'fail')
+        run = checks.Run('subnatidsurvey', {}, {'subnatidsurvey': ['admin1']}, p, {})
+        HANDLERS['geography'](run)
+        self.assertEqual(next(item for item in run.findings
+                              if item['check'] == 'subnatidsurvey_design')['status'], 'blocked')
+
+    def test_current_job_count_has_strict_employment_universe(self):
+        r = result('njobs', [0, None, 2, None],
+                   columns={'lstatus': [1, 1, 2, 3]},
+                   ctx={'job_count_current_reference': True})
+        self.assertEqual(finding(r, 'job_count_employment')['metrics']['affected_rows'], 3)
+        r = result('njobs', [0, 2], columns={'lstatus': [1, 2]},
+                   ctx={'job_count_current_reference': False})
+        self.assertEqual(finding(r, 'job_count_employment')['status'], 'review')
+
+    def test_job_count_respects_documented_questionnaire_maximum(self):
+        p = proposal()
+        p['variable'] = 'njobs'
+        p['domain'] = {
+            'job_definition': 'Distinct jobs held in the documented current period.',
+            'reference_periods_included': ['current'],
+            'source_or_routing': 'direct_total',
+            'routing_exhaustive': True,
+            'documented_maximum': 2,
+            'documented_maximum_evidence_refs': ['e1'],
+            'all_jobs_included': True,
+            'double_count_treatment': 'deduplicate_or_flag',
+            'outside_employed_universe': 'missing',
+            'evidence_refs': ['e1'],
+        }
+        r = result('njobs', [2, 3], columns={'lstatus': [1, 1]}, p=p,
+                   ctx={'job_count_current_reference': True})
+        maximum = finding(r, 'job_count_documented_maximum')
+        self.assertEqual(maximum['status'], 'fail')
+        self.assertEqual(maximum['metrics']['affected_rows'], 1)
+        self.assertEqual(maximum['metrics']['documented_maximum'], 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

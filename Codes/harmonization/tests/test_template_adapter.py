@@ -1,0 +1,608 @@
+"""Official-template fidelity and structured-construction regression checks."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+
+from jsonschema import ValidationError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import schema_catalog as catalog
+import template_adapter as adapter
+try:
+    from .test_schema_catalog import (
+        age_bands, age_dates, age_exact, base, classification,
+        industry_original, lstatus_routing, source, unresolved, wage_brackets,
+    )
+except ImportError:
+    from test_schema_catalog import (
+        age_bands, age_dates, age_exact, base, classification,
+        industry_original, lstatus_routing, source, unresolved, wage_brackets,
+    )
+
+
+def recode():
+    p = base('male')
+    p['construction'] = {
+        'strategy': 'recode_or_standardize', 'source_id': 'raw_value',
+        'mapping': [
+            {'source_codes': [1], 'target': 1, 'evidence_refs': ['e1']},
+            {'source_codes': [2], 'target': 0, 'evidence_refs': ['e1']},
+        ], 'unmapped': 'missing_and_flag', 'evidence_refs': ['e1'],
+        'explanation': 'Map survey sex codes to the GLD indicator.',
+    }
+    return p
+
+
+def constant():
+    p = base('year')
+    p['sources'] = []
+    p['construction'] = {
+        'strategy': 'fixed_value_or_metadata', 'value': 2024,
+        'context_basis': 'The documented survey year.', 'evidence_refs': ['e1'],
+        'explanation': 'Use the documented year.',
+    }
+    return p
+
+
+def calculation(operator='divide'):
+    p = base('whours')
+    p['construction'] = {
+        'strategy': 'calculation_or_derivation',
+        'expression': {'operator': operator,
+                       'arguments': [{'input': {'source_id': 'raw_value'}}, {'literal': 60}],
+                       'parameters': []},
+        'input_units': [{'input': {'source_id': 'raw_value'}, 'unit_or_format': 'minutes'}],
+        'evidence_refs': ['e1'], 'explanation': 'Convert minutes to hours.',
+    }
+    return p
+
+
+def trusted(proposals, *, available_columns=None, column_types=None,
+            approved_dependencies=None):
+    """Trusted runtime context used by the adapter's production entry points."""
+    proposals = list(proposals)
+    identity = proposals[0] if proposals else base()
+    if available_columns is None:
+        available_columns = {
+            source['id'] for proposal in proposals for source in proposal['sources']
+            if source['kind'] != 'derived_source'
+        }
+    return {
+        'available_columns': available_columns,
+        'expected_survey_id': identity['survey_id'],
+        'expected_input_revision': identity['input_revision'],
+        'expected_shared_payload_sha256': identity['shared_payload_sha256'],
+        'expected_evidence_revision': identity['evidence_revision'],
+        'approved_dependencies': ({} if approved_dependencies is None
+                                  else approved_dependencies),
+        'column_types': column_types,
+    }
+
+
+def render(proposal, *, available_columns=None, column_types=None,
+           approved_dependencies=None, **kwargs):
+    context = trusted([proposal], available_columns=available_columns,
+                      column_types=column_types,
+                      approved_dependencies=approved_dependencies)
+    return adapter.render_proposal(proposal, **context, **kwargs)
+
+
+def render_batch(proposals, *, available_columns=None, column_types=None,
+                 approved_dependencies=None, **kwargs):
+    proposals = list(proposals)
+    context = trusted(proposals, available_columns=available_columns,
+                      column_types=column_types,
+                      approved_dependencies=approved_dependencies)
+    return adapter.render_template(proposals, **context, **kwargs)
+
+
+class TemplateAdapterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.template = adapter.Template.from_path()
+
+    def test_pinned_official_template_hash_and_identity(self):
+        manifest = json.loads((adapter.TEMPLATES / 'template-source.json').read_text())
+        self.assertEqual(manifest['repository'], 'https://github.com/worldbank/gld')
+        self.assertEqual(manifest['commit'], '29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca')
+        self.assertEqual(manifest['sha256'], hashlib.sha256(adapter.DEFAULT_TEMPLATE.read_bytes()).hexdigest())
+        self.assertEqual(render_batch([]), self.template.text)
+
+    def test_all_active_variables_map_and_keep_every_nonconstruction_byte(self):
+        policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
+        self.assertGreater(len(policies), 60)
+        self.template.check_catalog()
+        for variable in policies:
+            with self.subTest(variable=variable):
+                block = self.template.blocks[variable]
+                rendered = render_batch([unresolved(variable)])
+                self.assertEqual(rendered[:block.slot_start], self.template.text[:block.slot_start])
+                tail = self.template.text[block.slot_end:]
+                self.assertTrue(rendered.endswith(tail))
+                original_labels = re.findall(r'^\s*(?:label|la)\s.*$', self.template.text, re.M)
+                self.assertEqual(re.findall(r'^\s*(?:label|la)\s.*$', rendered, re.M), original_labels)
+                self.assertEqual(rendered.count(f'*<_{variable}_>'), 1)
+                self.assertEqual(rendered.count(f'*</_{variable}_>'), 1)
+
+    def test_labels_come_from_template_not_canonical_label(self):
+        age = render(age_exact())
+        male = render(recode(), column_types={'raw_value': 'numeric'})
+        self.assertIn('label var age "Individual age"', age)
+        self.assertNotIn('label var age "Age in years"', age)
+        self.assertIn('label var male "Sex - Ind is male"', male)
+        self.assertIn('la de lblmale 1 "Male" 0 "Female"', male)
+
+    def test_notes_cleanup_and_deferred_blocks_are_exact(self):
+        rendered = render_batch(
+            [unresolved('hhid'), lstatus_routing(), recode()],
+            column_types={'q1': 'numeric', 'q2': 'numeric', 'raw_value': 'numeric'})
+        # No education-isced proposal can accidentally populate the deferred block.
+        for variable in ['educat_isced', 'educat4', 'educat5', 'industrycat4']:
+            self.assertIn(self.template.block(variable), rendered)
+        self.assertIn('replace lstatus = . if age < minlaborage', rendered)
+        self.assertIn(self.template.block('hhid').split('egen hhid')[0], rendered)
+        with self.assertRaises(ValueError):
+            render_batch([unresolved('educat_isced')])
+
+    def test_inline_tag_comments_and_crlf_are_preserved(self):
+        text = self.template.text.replace('*<_age_>\n', '*<_age_> // official comment\n')
+        text = text.replace('*</_age_>\n', '*</_age_> // closing comment\n').replace('\n', '\r\n')
+        rendered = render_batch([age_exact()], template=adapter.Template.parse(text))
+        self.assertIn('*<_age_> // official comment\r\n', rendered)
+        self.assertIn('*</_age_> // closing comment\r\n', rendered)
+        self.assertNotIn('\n', rendered.replace('\r\n', ''))
+
+    def test_malformed_tags_and_ambiguous_slots_fail(self):
+        for text in [
+            '*<_age_>\ngen age=.\n',
+            '*<_age_>\ngen age=.\n*</_male_>\n',
+            '*<_age_>\ngen age=.\ngen age=.\n*</_age_>\n',
+            '*<_age_>\nlabel var age "Age"\n*</_age_>\n',
+            '*<_age_>\ngen age=.\n*</_age_>\n' * 2,
+        ]:
+            with self.subTest(text=text), self.assertRaises(adapter.TemplateError):
+                adapter.Template.parse(text)
+
+    def test_validation_happens_before_rendering(self):
+        bad = age_exact(); bad['construction']['conversion'] = 'guess'
+        with self.assertRaises(ValidationError):
+            render_batch([bad])
+        with self.assertRaisesRegex(ValueError, 'absent from the approved assembly'):
+            render(age_exact(), available_columns=['another_column'])
+        with self.assertRaisesRegex(adapter.TemplateError, 'Duplicate proposal'):
+            render_batch([age_exact(), age_exact()])
+
+    def test_direct_copy_honors_missing_codes(self):
+        p = age_exact(); p['sources'][0]['missing_codes'] = [999]
+        result = render(p, available_columns=['raw_value'],
+                        column_types={'raw_value': 'numeric'})
+        self.assertIn('confirm numeric variable raw_value', result)
+        self.assertIn('raw_value != 999', result)
+        self.assertIn('!missing(raw_value)', result)
+        self.assertIn("rename `gld_result2' age", result)
+
+    def test_recode_initializes_missing_without_implicit_carrythrough(self):
+        result = render(recode(), column_types={'raw_value': 'numeric'})
+        self.assertIn("generate double `gld_result2' = .", result)
+        self.assertIn('raw_value == 1', result)
+        self.assertIn('raw_value == 2', result)
+        self.assertNotIn('recode raw_value', result)
+        self.assertNotIn("replace `gld_result2' = raw_value", result)
+
+    def test_constant_and_numeric_expression(self):
+        self.assertIn("replace `gld_result2' = 2024", render(constant()))
+        rendered = render(calculation(), column_types={'raw_value': 'numeric'})
+        self.assertIn('(raw_value / 60)', rendered)
+        self.assertIn('(60 != 0)', rendered)
+        self.assertIn('replace whours = . if lstatus != 1', rendered)
+
+    def test_interval_imputation_and_original_zero(self):
+        result = render(age_bands(), column_types={'raw_value': 'string'})
+        self.assertIn("replace `gld_result2' = 2", result)
+        self.assertIn("replace `gld_result2' = 85", result)
+        self.assertIn('raw_value == "85+"', result)
+        self.assertIn('150.0', render(wage_brackets(), column_types={'raw_value': 'numeric'}))
+        original = render(industry_original())
+        self.assertNotIn('raw_value != 0', original)
+        self.assertIn('assert real(', original)
+
+    def test_question_binding_routes_keep_unknowns_and_universe(self):
+        p = lstatus_routing()
+        p['questions'][0]['applies_if'] = {'input': {'source_id': 'q2'}, 'operator': 'eq', 'value': 1}
+        result = render(p, column_types={'q1': 'numeric', 'q2': 'numeric'})
+        self.assertIn('!missing(q1)', result)
+        self.assertIn('!missing(q2)', result)
+        self.assertIn('cond(', result)
+        self.assertIn('replace lstatus = . if age < minlaborage', result)
+        # Unknown earlier routes cannot silently fall through to an OLF default.
+        second = copy.deepcopy(p['construction']['routes'][0])
+        second['when'] = {'always': True}; second['assign']['value'] = 3
+        p['construction']['routes'].append(second)
+        self.assertIn("(`gld_route3' == 0)",
+                      render(p, column_types={'q1': 'numeric', 'q2': 'numeric'}))
+
+    def test_unmapped_questionnaire_codes_are_unknown_and_maps_cannot_overlap(self):
+        p = lstatus_routing()
+        result = render(p, column_types={'q1': 'numeric', 'q2': 'numeric'})
+        # The route tests only code 1. Code 2 appears because the generated
+        # guard first proves that the stored value is represented at all.
+        self.assertIn('(q1 == 2)', result)
+        self.assertIn('(q2 == 2)', result)
+        self.assertRegex(result, r"cond\(\(cond\(.+q1 == 2.+\)\) == 1, cond\(")
+
+        overlap = lstatus_routing()
+        overlap['bindings'][0]['code_map'][1]['stored_codes'] = [1.0]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'Overlapping single-choice'):
+            render(overlap, column_types={'q1': 'numeric', 'q2': 'numeric'})
+
+        boolean = lstatus_routing()
+        boolean['bindings'][0]['code_map'][0]['stored_codes'] = [True]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Boolean'):
+            render(boolean, column_types={'q1': 'numeric', 'q2': 'numeric'})
+
+    def test_source_code_equality_uses_stata_numeric_semantics(self):
+        p = recode()
+        p['construction']['mapping'].append(
+            {'source_codes': [1.0], 'target': 0, 'evidence_refs': ['e1']})
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Stata equality'):
+            render(p, column_types={'raw_value': 'numeric'})
+
+        p = recode()
+        p['construction']['mapping'][0]['source_codes'] = [0]
+        p['construction']['mapping'][1]['source_codes'] = [-0.0]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Stata equality'):
+            render(p, column_types={'raw_value': 'numeric'})
+
+        p = recode()
+        p['construction']['mapping'][0]['source_codes'] = [True]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Boolean'):
+            render(p, column_types={'raw_value': 'numeric'})
+
+    def test_source_literals_must_match_trusted_column_types(self):
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'trusted column_types'):
+            render(recode())
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'raw_value is string'):
+            render(recode(), column_types={'raw_value': 'string'})
+
+        p = age_exact()
+        p['scope']['applies_if'] = {
+            'input': {'source_id': 'raw_value'}, 'operator': 'eq', 'value': '18'}
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'raw_value is numeric'):
+            render(p, column_types={'raw_value': 'numeric'})
+
+        p = constant()
+        p['sources'] = [source('unused')]
+        p['sources'][0]['missing_codes'] = [999]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'trusted column_types'):
+            render(p)
+
+    def test_existing_target_requires_retention_or_preservation(self):
+        p = age_exact(); p['sources'][0]['id'] = 'age'; p['construction']['source_id'] = 'age'
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'explicit preservation'):
+            render(p)
+        p['preserve_and_compare'] = {
+            'provided_source_ids': ['age'], 'preserved_names': [{'source_id': 'age', 'name': 'age_provided'}],
+            'comparison': 'requested', 'reason': 'Retain original source for comparison.',
+        }
+        result = render(p)
+        self.assertLess(result.index('clonevar age_provided = age'), result.index('drop age'))
+
+    def test_target_existence_comes_only_from_trusted_assembly_columns(self):
+        p = age_exact()
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'Existing target needs'):
+            render(p, available_columns={'raw_value', 'age'})
+
+        p = unresolved('age')
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'Unresolved proposal cannot replace'):
+            render(p, available_columns={'age'})
+
+        # A proposal-authored retention claim cannot make the target
+        # "existing" when the trusted inventory says otherwise.
+        p = age_exact()
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'Verified retained target|new variable|absent'):
+            p['construction'] = {
+                'strategy': 'verified_gld_variable_retained', 'source_id': 'raw_value',
+                'alignment': {key: {'evidence_refs': ['e1'], 'finding': 'Checked.'}
+                              for key in ['definition', 'universe', 'reference_period',
+                                          'codes_and_units']},
+                'evidence_refs': ['e1'], 'explanation': 'Claimed retained output.',
+            }
+            render(p, available_columns={'raw_value'})
+
+    def test_verified_retention_does_not_drop_source(self):
+        p = age_exact(); p['sources'][0]['id'] = 'age'; p['construction'] = {
+            'strategy': 'verified_gld_variable_retained', 'source_id': 'age',
+            'alignment': {k: {'evidence_refs': ['e1'], 'finding': 'Checked.'}
+                          for k in ['definition', 'universe', 'reference_period', 'codes_and_units']},
+            'evidence_refs': ['e1'], 'explanation': 'Verified age in years.',
+        }
+        result = render(p)
+        self.assertIn("replace age = `gld_result2'", result)
+        self.assertNotIn('drop age', result)
+
+    def test_batch_identity_and_trusted_expected_revision_are_enforced(self):
+        first, second = age_exact(), recode()
+        second['survey_id'] = 'OTHER_SURVEY'
+        with self.assertRaisesRegex(ValueError, 'share one survey_id'):
+            render_batch([first, second], column_types={'raw_value': 'numeric'})
+
+        second = recode()
+        second['input_revision'] = copy.deepcopy(second['input_revision'])
+        second['input_revision']['assembled_dataset']['sha256'] = 'c' * 64
+        with self.assertRaisesRegex(ValueError, 'share one input_revision'):
+            render_batch([first, second], column_types={'raw_value': 'numeric'})
+
+        context = trusted([first])
+        context['expected_survey_id'] = 'WRONG_SURVEY'
+        with self.assertRaisesRegex(ValueError, 'trusted expected survey'):
+            adapter.render_template([first], **context)
+        context = trusted([first])
+        context['expected_input_revision'] = copy.deepcopy(first['input_revision'])
+        context['expected_input_revision']['assembly_manifest']['sha256'] = 'd' * 64
+        with self.assertRaisesRegex(ValueError, 'trusted expected revision'):
+            adapter.render_template([first], **context)
+
+        with self.assertRaises(TypeError):
+            adapter.render_template([first])
+
+    def test_expression_type_arity_and_target_compatibility(self):
+        p = calculation('minimum')
+        p['construction']['expression']['arguments'] = [
+            {'input': {'source_id': 'raw_value'}}]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'at least two'):
+            render(p, column_types={'raw_value': 'numeric'})
+
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'requires numeric'):
+            render(calculation('add'), column_types={'raw_value': 'string'})
+
+        p = base('hhid')
+        p['sources'] = [source('left'), source('right')]
+        p['construction'] = {
+            'strategy': 'calculation_or_derivation',
+            'expression': {
+                'operator': 'concatenate',
+                'arguments': [
+                    {'input': {'source_id': 'left'}},
+                    {'input': {'source_id': 'right'}},
+                ],
+                'parameters': [{'name': 'separator', 'value': '-'}],
+            },
+            'input_units': [
+                {'input': {'source_id': 'left'}, 'unit_or_format': 'text'},
+                {'input': {'source_id': 'right'}, 'unit_or_format': 'text'},
+            ],
+            'evidence_refs': ['e1'], 'explanation': 'Join documented text identifiers.',
+        }
+        result = render(p, column_types={'left': 'string', 'right': 'string'})
+        self.assertIn('left + "-" + right', result)
+
+        p = calculation('concatenate')
+        p['sources'] = [source('left'), source('right')]
+        p['construction']['expression']['arguments'] = [
+            {'input': {'source_id': 'left'}}, {'input': {'source_id': 'right'}}]
+        p['construction']['input_units'] = [
+            {'input': {'source_id': 'left'}, 'unit_or_format': 'text'},
+            {'input': {'source_id': 'right'}, 'unit_or_format': 'text'},
+        ]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'target whours is numeric'):
+            render(p, column_types={'left': 'string', 'right': 'string'})
+
+    def test_forward_gld_dependencies_are_rejected_by_template_order(self):
+        p = age_exact()
+        p['dependencies'] = ['whours']
+        p['dependency_revisions'] = {'whours': 'd' * 64}
+        p['scope']['applies_if'] = {
+            'input': {'gld_variable': 'whours'}, 'operator': 'ge', 'value': 0,
+        }
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'Forward GLD dependency whours'):
+            render(p)
+
+        p = calculation('add')
+        p['sources'] = []
+        p['dependencies'] = ['age']
+        p['dependency_revisions'] = {'age': 'c' * 64}
+        p['construction']['expression']['arguments'] = [
+            {'input': {'gld_variable': 'age'}}, {'literal': 1}]
+        p['construction']['input_units'] = [
+            {'input': {'gld_variable': 'age'}, 'unit_or_format': 'years'}]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'no trusted approved result'):
+            render(p)
+
+        # A same-batch proposal is still only a proposal. The downstream card
+        # must be regenerated after age has an approved result revision.
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'no trusted approved result'):
+            render_batch([age_exact(), p])
+
+        approved = {
+            'age': {
+                'survey_id': p['survey_id'],
+                'input_revision': copy.deepcopy(p['input_revision']),
+                'shared_payload_sha256': p['shared_payload_sha256'],
+                'evidence_revision': p['evidence_revision'],
+                'result_revision': 'c' * 64,
+            },
+        }
+        self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
+
+        approved['age']['result_revision'] = 'e' * 64
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'does not match'):
+            render(p, approved_dependencies=approved)
+        approved['age']['result_revision'] = 'C' * 64
+        with self.assertRaisesRegex(ValueError, 'lowercase SHA-256'):
+            render(p, approved_dependencies=approved)
+        approved['age'].pop('result_revision')
+        with self.assertRaisesRegex(ValueError, 'must contain only'):
+            render(p, approved_dependencies=approved)
+        approved['age']['result_revision'] = 'c' * 64
+        approved['age']['shared_payload_sha256'] = 'e' * 64
+        self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
+        approved['age']['evidence_revision'] = 'e' * 64
+        with self.assertRaisesRegex(ValueError, 'evidence revision'):
+            render(p, approved_dependencies=approved)
+        approved['age']['evidence_revision'] = p['evidence_revision']
+        approved['age']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
+        with self.assertRaisesRegex(ValueError, 'trusted revision'):
+            render(p, approved_dependencies=approved)
+
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'no trusted approved result'):
+            render_batch([unresolved('age'), p])
+
+    def test_derived_source_requires_declared_revision_pinned_approval(self):
+        p = base('male')
+        p['sources'] = [source('age', 'derived_source')]
+        p['construction']['source_id'] = 'age'
+        p['dependencies'] = ['age']
+        p['dependency_revisions'] = {'age': 'c' * 64}
+        approved = {
+            'age': {
+                'survey_id': p['survey_id'],
+                'input_revision': copy.deepcopy(p['input_revision']),
+                'shared_payload_sha256': p['shared_payload_sha256'],
+                'evidence_revision': p['evidence_revision'],
+                'result_revision': 'c' * 64,
+            },
+        }
+        self.assertIn('confirm numeric variable age',
+                      render(p, approved_dependencies=approved))
+
+        q = copy.deepcopy(p)
+        q['dependencies'] = []
+        q['dependency_revisions'] = {}
+        with self.assertRaisesRegex(ValueError, 'exactly the referenced'):
+            render(q, approved_dependencies=approved)
+
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'no trusted approved result'):
+            render(p)
+
+        approved['age']['result_revision'] = 'e' * 64
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'does not match'):
+            render(p, approved_dependencies=approved)
+
+    def test_preservation_aliases_are_globally_collision_free(self):
+        p = age_exact()
+        p['sources'][0]['id'] = 'age'
+        p['construction']['source_id'] = 'age'
+        p['preserve_and_compare'] = {
+            'provided_source_ids': ['age'],
+            'preserved_names': [{'source_id': 'age', 'name': 'male'}],
+            'comparison': 'requested', 'reason': 'Retain for comparison.',
+        }
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction,
+                                    'GLD template variable'):
+            render(p)
+
+        first = age_exact()
+        first['sources'][0]['id'] = 'age'
+        first['construction']['source_id'] = 'age'
+        first['preserve_and_compare'] = {
+            'provided_source_ids': ['age'],
+            'preserved_names': [{'source_id': 'age', 'name': 'original_value'}],
+            'comparison': 'requested', 'reason': 'Retain for comparison.',
+        }
+        second = recode()
+        second['sources'][0]['id'] = 'male'
+        second['construction']['source_id'] = 'male'
+        second['preserve_and_compare'] = {
+            'provided_source_ids': ['male'],
+            'preserved_names': [{'source_id': 'male', 'name': 'original_value'}],
+            'comparison': 'requested', 'reason': 'Retain for comparison.',
+        }
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'reused'):
+            render_batch([first, second], available_columns={'age', 'male'},
+                         column_types={'male': 'numeric'})
+
+    def test_crosswalk_requires_rows_and_validates_target_values(self):
+        p = classification('industrycat_isic')
+        p['construction'] = {
+            'strategy': 'classification_crosswalk', 'source_id': 'raw_value',
+            'crosswalk_reference': 'approved:crosswalk', 'source_classification': 'national',
+            'target_classification': 'isic_4', 'mapping_direction': 'source_to_target',
+            'ambiguous_matches': 'flag_for_review', 'unmatched': 'missing_and_flag',
+            'evidence_refs': ['e1'], 'explanation': 'Approved one-to-one crosswalk.',
+        }
+        p['domain']['crosswalk'] = {'availability': 'available', 'reference': 'approved:crosswalk', 'reason': 'Official.'}
+        p['domain']['source_selection']['candidates'][0]['transformation'] = 'documented_crosswalk'
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'mapping rows'):
+            render(p, column_types={'raw_value': 'string'})
+        rows = [{'source_codes': ['health'], 'target': '8610'}]
+        self.assertIn('"8610"', render(
+            p, column_types={'raw_value': 'string'},
+            crosswalks={'approved:crosswalk': rows}))
+        rows.append({'source_codes': ['health'], 'target': '8620'})
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Overlapping'):
+            render(p, column_types={'raw_value': 'string'},
+                   crosswalks={'approved:crosswalk': rows})
+        numeric_rows = [
+            {'source_codes': [1], 'target': '8610'},
+            {'source_codes': [1.0], 'target': '8620'},
+        ]
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'Stata equality'):
+            render(p, column_types={'raw_value': 'numeric'},
+                   crosswalks={'approved:crosswalk': numeric_rows})
+
+    def test_unsupported_operations_and_literal_injection_fail(self):
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'completed_years|age_at_interview'):
+            render(age_dates())
+        p = calculation('normalize_weights')
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'normalize_weights'):
+            render(p)
+        p = age_exact()
+        p['scope']['applies_if'] = {'input': {'source_id': 'raw_value'},
+                                   'operator': 'eq', 'value': 'LFS "$SECRET"'}
+        with self.assertRaisesRegex(adapter.UnsupportedConstruction, 'escaping'):
+            render(p, column_types={'raw_value': 'string'})
+
+    def test_automatic_metadata_distinguishes_formulas_from_placeholders(self):
+        records = adapter.automatic_derivatives()
+        self.assertEqual(set(records), {
+            'educat4', 'educat5', 'industrycat4', 'industrycat4_2',
+            'occup_skill', 'occup_skill_2',
+        })
+        self.assertEqual(records['educat4']['parents'], ['educat7'])
+        self.assertEqual(records['occup_skill_2']['parents'], ['occup_2'])
+        self.assertEqual(records['industrycat4_2']['parents'], ['industrycat10_2'])
+        diagnostics = adapter.derivative_diagnostics()
+        self.assertEqual(len(diagnostics), 10)
+        for variable in ['njobs', 'subnatidsurvey', 't_hours_others', 't_hours_total']:
+            self.assertFalse(diagnostics[variable]['has_formula'])
+            self.assertEqual(diagnostics[variable]['parents'], [])
+        for variable, record in records.items():
+            self.assertEqual(set(record), {
+                'formula', 'formula_sha256', 'parents', 'has_formula', 'provenance',
+            })
+            self.assertEqual(
+                record['formula_sha256'],
+                hashlib.sha256(record['formula'].encode('utf-8')).hexdigest())
+            manifest = json.loads((adapter.TEMPLATES / 'template-source.json').read_text())
+            self.assertEqual(record['provenance'], {
+                key: manifest[key]
+                for key in ('repository', 'commit', 'path', 'sha256')
+            })
+            for line in record['formula'].splitlines():
+                self.assertIn(line, diagnostics[variable]['block'])
+
+
+if __name__ == '__main__':
+    unittest.main()
