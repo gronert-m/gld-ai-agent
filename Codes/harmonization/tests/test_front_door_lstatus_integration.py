@@ -257,6 +257,7 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
 
         shown = "\n".join(lines)
         self.assertIn("calculate/check routing", shown)
+        self.assertIn(lstatus_pilot.LABEL_FALLBACK_MESSAGE, shown)
         self.assertIn("Labor-status proposal received", shown)
         self.assertIn("question to data mapping", shown)
         self.assertIn("preliminary result before the labor-age rule", shown)

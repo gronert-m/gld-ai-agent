@@ -34,6 +34,16 @@ def artifact(*variables):
     }
 
 
+def missing_artifact():
+    return {
+        "schema_version": reviewed_labels.SCHEMA_VERSION,
+        "status": "missing",
+        "survey_id": "TST_2026_LFS",
+        "input_revision": None,
+        "variables": [],
+    }
+
+
 def source(dataset, variable, *, variable_label=None, values=(),
            variable_rejected=False, rejected_values=()):
     result = {
@@ -122,6 +132,36 @@ class LabelOverlayTests(unittest.TestCase):
         self.assertEqual("Affirmative", coded[0]["values"][0]["value_label"])
         self.assertEqual("assembled_data",
                          coded[0]["values"][0]["value_label_source"])
+
+    def test_missing_overlay_keeps_assembled_labels_for_multiple_origins(self):
+        columns, categories = self.profiles(
+            variable_label="Work for pay or profit",
+            value_label="Affirmative",
+        )
+        lineage = {"work": [
+            {"dataset": "men.dta", "variable": "work"},
+            {"dataset": "women.dta", "variable": "work"},
+        ]}
+
+        enriched, coded = label_overlay.apply_reviewed_labels(
+            columns, categories, missing_artifact(), lineage
+        )
+
+        self.assertEqual("Work for pay or profit",
+                         enriched[0]["effective_variable_label"])
+        self.assertEqual("assembled_data",
+                         enriched[0]["variable_label_source"])
+        self.assertEqual([], enriched[0]["label_issues"])
+        answer = coded[0]["values"][0]
+        self.assertEqual("Affirmative", answer["effective_value_label"])
+        self.assertEqual("assembled_data", answer["value_label_source"])
+        self.assertEqual([], answer["label_issues"])
+        self.assertEqual(
+            set(),
+            label_overlay.reviewed_code_identities(
+                missing_artifact(), lineage, "work", "numeric"
+            ),
+        )
 
     def test_explicit_rejections_veto_inherited_single_origin_labels(self):
         columns, categories = self.profiles(

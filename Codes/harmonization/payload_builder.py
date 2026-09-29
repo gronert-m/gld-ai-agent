@@ -405,7 +405,8 @@ def _verify_inputs_unchanged(
         expected_sha256=str(dataset_record["sha256"]),
         changed_message="assembled.dta changed while the payload was built.",
     )
-    if reviewed_document is not None:
+    if reviewed_document is not None \
+            and reviewed_document.get("status") != "missing":
         _verified_profile_input_paths(inputs, reviewed_document)
         try:
             workbook = reviewed_labels.source_workbook(
@@ -693,21 +694,49 @@ _NONBLOCKING_LINEAGE_ISSUES = {
 }
 
 
+def _empty_reviewed_label_inputs(
+    inputs: _AssemblyInputs,
+    final_columns: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, list[dict[str, str]]]]:
+    """Return a valid empty overlay while retaining assembled-data labels.
+
+    Reviewed labels are optional evidence.  When that evidence is absent or
+    cannot be verified, the payload still uses the variable and value labels
+    stored in the confirmed ``assembled.dta``.  Empty lineage prevents a
+    workbook entry from being selected by name and tells ``label_overlay``
+    that there is no reviewed raw-source evidence to apply.
+    """
+    survey_id = inputs.survey.name
+    document = {
+        "schema_version": reviewed_labels.SCHEMA_VERSION,
+        "status": "missing",
+        "survey_id": survey_id,
+        "input_revision": None,
+        "variables": [],
+    }
+    reviewed_labels.validate_artifact(document)
+    return document, {str(column): [] for column in final_columns}
+
+
 def _reviewed_label_inputs(
     inputs: _AssemblyInputs,
     final_columns: Sequence[str],
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, str]]]]:
     """Publish the current review snapshot and derive exact output lineage.
 
-    A missing workbook is a valid empty overlay.  A present but malformed or
-    changing workbook blocks the build so an old label artifact cannot look
-    current.  Lineage gaps merely leave those columns without an overlay;
-    contradictory lineage facts block rather than selecting a label by name.
+    A missing, malformed, stale or changing workbook is a valid empty overlay.
+    The payload never uses an old or unverified reviewed label, but label-only
+    trouble does not block harmonization because ``assembled.dta`` remains the
+    trusted source for its own embedded labels.  Contradictory lineage facts
+    therefore discard the optional overlay instead of stopping the run.
     """
     expected = inputs.prep / "labels" / REVIEWED_LABELS_NAME
     prior_workbook = None
-    try:
-        if expected.is_file():
+
+    # A broken old derivative must not prevent a valid canonical workbook from
+    # being rebuilt.  It is used only as a workbook locator when it validates.
+    if expected.is_file():
+        try:
             _assert_trusted_input_file(
                 expected, inputs.survey, direct_parent=expected.parent
             )
@@ -720,60 +749,57 @@ def _reviewed_label_inputs(
                     prior_workbook, inputs.survey,
                     direct_parent=prior_workbook.parent,
                 )
+        except Exception:
+            prior_workbook = None
+
+    try:
         written = reviewed_labels.write_artifact(
             inputs.survey, workbook_path=prior_workbook
         )
         document = reviewed_labels.load_artifact(written)
-    except Exception as error:
-        raise PayloadBuildError(
-            "The reviewed-label artifact could not be refreshed safely "
-            f"({type(error).__name__})."
-        ) from None
-
-    try:
-        same_target = os.path.samefile(written, expected)
-    except OSError:
-        same_target = False
-    if not same_target:
-        raise PayloadBuildError(
-            "The reviewed-label artifact was written outside harmonization-prep."
+        try:
+            same_target = os.path.samefile(written, expected)
+        except OSError:
+            same_target = False
+        if not same_target:
+            raise PayloadBuildError(
+                "The reviewed-label artifact was written outside harmonization-prep."
+            )
+        _assert_trusted_input_file(
+            expected, inputs.survey, direct_parent=expected.parent
         )
-    _assert_trusted_input_file(
-        expected, inputs.survey, direct_parent=expected.parent
+        if document.get("status") == "missing":
+            return _empty_reviewed_label_inputs(inputs, final_columns)
+
+        return document, _verified_reviewed_label_lineage(
+            inputs, document, final_columns
+        )
+    except Exception:
+        # The workbook and its durable derivative are optional inputs.  A
+        # failure here must never make stale text look current, so discard the
+        # entire overlay for this immutable payload and continue from the
+        # confirmed assembled dataset.
+        return _empty_reviewed_label_inputs(inputs, final_columns)
+
+
+def _verified_reviewed_label_lineage(
+    inputs: _AssemblyInputs,
+    document: Mapping[str, Any],
+    final_columns: Sequence[str],
+) -> dict[str, list[dict[str, str]]]:
+    """Verify a ready reviewed-label document and return exact lineage."""
+    if document.get("status") != "ready":
+        raise PayloadBuildError("The reviewed-label overlay is not ready.")
+    workbook = reviewed_labels.source_workbook(inputs.survey, document)
+    if workbook is None:
+        raise ValueError("the ready artifact has no workbook")
+    workbook = _assert_trusted_input_file(
+        workbook, inputs.survey, direct_parent=workbook.parent
     )
-    if document.get("status") == "missing":
-        # No profile receipt binds the raw inputs to the assembled revision.
-        # Reading today's raw headers could therefore make a stale input look
-        # like exact assembly lineage. Conservatively treat every included
-        # dataset as a possible contributor to every final column. A true
-        # single-input assembly keeps its source labels; any multi-input plan
-        # is withheld as incomplete until reviewed, receipt-bound evidence
-        # establishes exact contributors.
-        included = _included_source_names(inputs.plan)
-        return document, {
-            str(column): [
-                {"dataset": dataset, "variable": str(column)}
-                for dataset in included
-            ]
-            for column in final_columns
-        }
-
-    try:
-        workbook = reviewed_labels.source_workbook(inputs.survey, document)
-        if workbook is None:
-            raise ValueError("the ready artifact has no workbook")
-        workbook = _assert_trusted_input_file(
-            workbook, inputs.survey, direct_parent=workbook.parent
-        )
-        snapshot = workbook_metadata.load_metadata(
-            inputs.survey, workbook_path=workbook
-        )
-        workbook_metadata.assert_unchanged(snapshot)
-    except Exception as error:
-        raise PayloadBuildError(
-            "The reviewed-label workbook could not be rechecked safely "
-            f"({type(error).__name__})."
-        ) from None
+    snapshot = workbook_metadata.load_metadata(
+        inputs.survey, workbook_path=workbook
+    )
+    workbook_metadata.assert_unchanged(snapshot)
     reference = workbook_metadata.metadata_reference(snapshot)
     expected_revision = document.get("input_revision") or {}
     observed_revision = {
@@ -805,7 +831,7 @@ def _reviewed_label_inputs(
             "Reviewed labels cannot be mapped through the assembly plan: "
             + "; ".join(issue.code for issue in blocking[:5])
         )
-    return document, result.mapping
+    return result.mapping
 
 
 def _complete_source_inventory(
@@ -1894,30 +1920,52 @@ def load_current_payload(
     current_inputs = _assembly_inputs(survey, confirmation)
     if shared.get("input_revision") != current_inputs.input_revision:
         raise PayloadBuildError("The current payload belongs to a different assembly revision.")
-    try:
-        published_path = reviewed_labels.artifact_path(survey)
-        published_path = _assert_trusted_input_file(
-            published_path, survey, direct_parent=published_path.parent
-        )
-        published_reviewed = reviewed_labels.load_artifact(published_path)
-        workbook = reviewed_labels.source_workbook(survey, reviewed)
-        if workbook is not None:
-            workbook = _assert_trusted_input_file(
-                workbook, survey, direct_parent=workbook.parent
+    if reviewed.get("status") == "missing":
+        # An immutable payload with an empty overlay stays usable even when an
+        # external workbook is locked, stale or malformed.  If a valid ready
+        # workbook has since appeared, reject this old payload so the caller
+        # rebuilds it and gains the newly verified labels.
+        try:
+            current_reviewed = reviewed_labels.build_artifact(survey)
+            if current_reviewed.get("status") == "ready":
+                _verified_reviewed_label_lineage(
+                    current_inputs,
+                    current_reviewed,
+                    [str(column["variable"])
+                     for column in shared.get("columns") or []],
+                )
+        except Exception:
+            current_reviewed = None
+        if isinstance(current_reviewed, Mapping) \
+                and current_reviewed.get("status") == "ready":
+            raise PayloadBuildError(
+                "Verified reviewed labels became available after this payload was built."
             )
-        current_reviewed = reviewed_labels.build_artifact(
-            survey, workbook_path=workbook
-        )
-        _verified_profile_input_paths(current_inputs, reviewed)
-    except Exception as error:
-        raise PayloadBuildError(
-            "The reviewed-label source or artifact is no longer readable "
-            f"({type(error).__name__})."
-        ) from None
-    if published_reviewed != reviewed or current_reviewed != reviewed:
-        raise PayloadBuildError(
-            "The reviewed labels changed after this payload was built."
-        )
+    else:
+        try:
+            published_path = reviewed_labels.artifact_path(survey)
+            published_path = _assert_trusted_input_file(
+                published_path, survey, direct_parent=published_path.parent
+            )
+            published_reviewed = reviewed_labels.load_artifact(published_path)
+            workbook = reviewed_labels.source_workbook(survey, reviewed)
+            if workbook is not None:
+                workbook = _assert_trusted_input_file(
+                    workbook, survey, direct_parent=workbook.parent
+                )
+            current_reviewed = reviewed_labels.build_artifact(
+                survey, workbook_path=workbook
+            )
+            _verified_profile_input_paths(current_inputs, reviewed)
+        except Exception as error:
+            raise PayloadBuildError(
+                "The reviewed-label source or artifact is no longer readable "
+                f"({type(error).__name__})."
+            ) from None
+        if published_reviewed != reviewed or current_reviewed != reviewed:
+            raise PayloadBuildError(
+                "The reviewed labels changed after this payload was built."
+            )
     expected_tasks = {f"tasks/{variable}.json" for variable in shared["assigned_variables"]}
     expected_artifacts = {
         SHARED_NAME, CATEGORIES_NAME, REVIEWED_LABELS_NAME, *expected_tasks,

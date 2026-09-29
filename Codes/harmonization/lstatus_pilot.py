@@ -52,6 +52,10 @@ FAILED_SKIPPED_MESSAGE = (
     "The failed labor-status attempt was skipped for now. No checked result was "
     "approved, and no other GLD variable ran."
 )
+LABEL_FALLBACK_MESSAGE = (
+    "Reviewed labels are unavailable. Continuing with the variable and value "
+    "labels stored in assembled.dta; no old or unverified reviewed labels were used."
+)
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -230,6 +234,19 @@ def _load_or_build_payload(
     return payload_builder.build_and_persist_lstatus_payload(
         survey, confirmation=confirmation
     )
+
+
+def _show_label_status(
+    screen: plan_page.Screen,
+    payload: object,
+) -> None:
+    """Make the optional reviewed-label fallback explicit before model use."""
+    path = getattr(payload, "reviewed_labels_path", None)
+    if not isinstance(path, Path):
+        return
+    reviewed = _read_json(path, "payload reviewed-label artifact")
+    if reviewed.get("status") == "missing":
+        screen.mark("flag", LABEL_FALLBACK_MESSAGE, whole=True)
 
 
 def _document_pages(shared: Mapping[str, Any]) -> dict[str, int]:
@@ -695,6 +712,7 @@ def run(
             payload = build_payload(survey)
         else:
             payload = build_payload(survey, confirmation=confirmation)
+        _show_label_status(screen, payload)
         feedback: str | None = None
         while True:
             attempt = _current_attempt(survey, payload)

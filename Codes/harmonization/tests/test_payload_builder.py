@@ -348,6 +348,45 @@ class PayloadBuilderTests(unittest.TestCase):
     def read(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def assert_assembled_work_labels_used(
+        self,
+        built: builder.PayloadBuild,
+    ) -> None:
+        reviewed = self.read(built.reviewed_labels_path)
+        self.assertEqual({
+            "schema_version": reviewed_labels.SCHEMA_VERSION,
+            "status": "missing",
+            "survey_id": SURVEY_ID,
+            "input_revision": None,
+            "variables": [],
+        }, reviewed)
+        shared = self.read(built.shared_path)
+        work = next(row for row in shared["columns"]
+                    if row["variable"] == "q_work")
+        self.assertEqual("Worked for pay or profit last week",
+                         work["source_variable_label"])
+        self.assertIsNone(work["reviewed_variable_label"])
+        self.assertEqual("Worked for pay or profit last week",
+                         work["effective_variable_label"])
+        self.assertEqual("assembled_data", work["variable_label_source"])
+        self.assertEqual("source", work["label_review_status"])
+        self.assertEqual([], work["label_issues"])
+
+        categories = self.read(built.categorical_profiles_path)
+        answers = next(row for row in categories["columns"]
+                       if row["variable"] == "q_work")["values"]
+        self.assertEqual(["Yes", "No"],
+                         [row["source_value_label"] for row in answers])
+        self.assertEqual(["Yes", "No"],
+                         [row["effective_value_label"] for row in answers])
+        self.assertTrue(all(row["reviewed_value_label"] is None
+                            for row in answers))
+        self.assertTrue(all(row["value_label_source"] == "assembled_data"
+                            for row in answers))
+        self.assertTrue(all(row["label_review_status"] == "source"
+                            for row in answers))
+        self.assertTrue(all(row["label_issues"] == [] for row in answers))
+
     def approval_identity(self, built: builder.PayloadBuild,
                           result_revision: str) -> dict:
         shared = self.read(built.shared_path)
@@ -582,14 +621,14 @@ class PayloadBuilderTests(unittest.TestCase):
         self.assertEqual("enumerated", work["status"])
         self.assertEqual(["Yes", "No"],
                          [row["source_value_label"] for row in work["values"]])
-        self.assertEqual(["", ""],
+        self.assertEqual(["Yes", "No"],
                          [row["value_label"] for row in work["values"]])
-        self.assertTrue(all(
-            row["label_issues"] == ["incomplete_reviewed_label_coverage"]
-            for row in work["values"]
-        ))
+        self.assertTrue(all(row["value_label_source"] == "assembled_data"
+                            for row in work["values"]))
+        self.assertTrue(all(row["label_issues"] == []
+                            for row in work["values"]))
 
-    def test_append_without_workbook_suppresses_inherited_labels(self) -> None:
+    def test_append_without_workbook_keeps_assembled_labels(self) -> None:
         import assembly
 
         self.plant()
@@ -644,9 +683,9 @@ class PayloadBuilderTests(unittest.TestCase):
             json.dumps(plan, indent=2) + "\n", encoding="utf-8"
         )
         plan_choices.save_dataset(self.survey, self.dataset)
-        # There is no profile receipt in this case. Mutating a current raw
-        # header after the assembled revision was saved must not narrow the
-        # conservative multi-input lineage and revive the master's labels.
+        # There is no profile receipt in this case. The confirmed assembled
+        # dataset remains the source of its own labels even when a current raw
+        # input has drifted and no reviewed-label overlay can be used.
         changed_second = second.drop(columns=["q_work"])
         _write_dta(
             self.stata / "persons_wave2.dta",
@@ -656,30 +695,7 @@ class PayloadBuilderTests(unittest.TestCase):
             value_labels={},
         )
 
-        built = self.build()
-        self.assertEqual("missing",
-                         self.read(built.reviewed_labels_path)["status"])
-        shared = self.read(built.shared_path)
-        work = next(row for row in shared["columns"]
-                    if row["variable"] == "q_work")
-        self.assertEqual("Worked for pay or profit last week",
-                         work["source_variable_label"])
-        self.assertEqual("", work["effective_variable_label"])
-        self.assertEqual("missing", work["variable_label_source"])
-        self.assertEqual(
-            ["incomplete_reviewed_label_coverage"], work["label_issues"]
-        )
-        categories = self.read(built.categorical_profiles_path)
-        answers = next(row for row in categories["columns"]
-                       if row["variable"] == "q_work")["values"]
-        self.assertEqual({"Yes", "No"},
-                         {row["source_value_label"] for row in answers})
-        self.assertTrue(all(row["effective_value_label"] == ""
-                            for row in answers))
-        self.assertTrue(all(
-            row["label_issues"] == ["incomplete_reviewed_label_coverage"]
-            for row in answers
-        ))
+        self.assert_assembled_work_labels_used(self.build())
 
     def test_string_value_echoes_do_not_authorize_enumeration(self) -> None:
         frame = pd.DataFrame({"sex_code": ["M", "F", "M", "F"]})
@@ -746,7 +762,7 @@ class PayloadBuilderTests(unittest.TestCase):
         self.assertNotIn("SECRET REVIEW NOTE", serialized)
         self.assertNotIn(str(self.root), serialized)
 
-    def test_review_snapshot_missing_an_included_dataset_is_rejected(self) -> None:
+    def test_review_snapshot_missing_an_included_dataset_falls_back(self) -> None:
         self.plant()
         workbook = self.write_reviewed_workbook()
         book = openpyxl.load_workbook(workbook)
@@ -757,12 +773,14 @@ class PayloadBuilderTests(unittest.TestCase):
         book.save(workbook)
         book.close()
 
-        with self.assertRaisesRegex(
-                builder.PayloadBuildError,
-                "reviewed-label artifact could not be refreshed safely"):
-            self.build()
+        built = self.build()
+        self.assert_assembled_work_labels_used(built)
+        self.assertNotIn("Worked last week",
+                         json.dumps([self.read(built.shared_path),
+                                     self.read(built.categorical_profiles_path),
+                                     self.read(built.reviewed_labels_path)]))
 
-    def test_review_snapshot_missing_one_included_column_is_rejected(self) -> None:
+    def test_review_snapshot_missing_one_included_column_falls_back(self) -> None:
         self.plant()
         workbook = self.write_reviewed_workbook()
         book = openpyxl.load_workbook(workbook)
@@ -774,9 +792,41 @@ class PayloadBuilderTests(unittest.TestCase):
         book.save(workbook)
         book.close()
 
-        with self.assertRaisesRegex(
-                builder.PayloadBuildError, "inventory does not match"):
-            self.build()
+        self.assert_assembled_work_labels_used(self.build())
+
+    def test_reviewed_label_refresh_failure_uses_assembled_labels(self) -> None:
+        self.plant()
+        self.write_reviewed_workbook(
+            variable_label="STALE REVIEWED VARIABLE LABEL",
+            value_one="STALE REVIEWED VALUE ONE",
+            value_two="STALE REVIEWED VALUE TWO",
+        )
+        with mock.patch.object(
+                builder.reviewed_labels, "write_artifact",
+                side_effect=PermissionError("locked workbook")):
+            built = self.build()
+        self.assert_assembled_work_labels_used(built)
+        serialized = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in built.root.rglob("*.json")
+        )
+        self.assertNotIn("STALE REVIEWED", serialized)
+
+    def test_missing_overlay_resumes_with_malformed_external_files(self) -> None:
+        self.plant()
+        built = self.build()
+        self.assert_assembled_work_labels_used(built)
+
+        external = reviewed_labels.artifact_path(self.survey)
+        external.write_text("{not-json", encoding="utf-8")
+        self.assertEqual(built, builder.load_current_payload(self.survey))
+
+        workbook = workbook_labels.prep_workbook_path(self.survey)
+        assert workbook is not None
+        workbook.parent.mkdir(parents=True, exist_ok=True)
+        workbook.write_bytes(b"not-an-xlsx")
+
+        self.assertEqual(built, builder.load_current_payload(self.survey))
 
     def test_unmarked_workbook_label_is_not_given_guessed_provenance(self) -> None:
         self.plant()
@@ -998,6 +1048,7 @@ class PayloadBuilderTests(unittest.TestCase):
         self.strip_assembled_work_labels()
         workbook = self.write_reviewed_workbook()
         first = self.build()
+        self.assertEqual("ready", self.read(first.reviewed_labels_path)["status"])
         first_inputs = first.input_revision
         first_task = self.read(first.task_paths["lstatus"])
         old_approval = {"age": self.approval_identity(first, "f" * 64)}
@@ -1089,18 +1140,23 @@ class PayloadBuilderTests(unittest.TestCase):
         self.plant()
         self.strip_assembled_work_labels()
         self.write_reviewed_workbook()
-        self.build()
+        first = self.build()
+        self.assertEqual("ready", self.read(first.reviewed_labels_path)["status"])
 
         changed = self.frame()
         changed["q_work"] = changed["q_work"].map({1: 2, 2: 1})
         _write_dta(self.stata / "persons.dta", changed)
 
         with self.assertRaisesRegex(
-                builder.PayloadBuildError, "changed after.*profiled"):
-            self.build()
-        with self.assertRaisesRegex(
                 builder.PayloadBuildError, "no longer readable"):
             builder.load_current_payload(self.survey)
+        second = self.build()
+        self.assertEqual("missing",
+                         self.read(second.reviewed_labels_path)["status"])
+        self.assertNotIn("Worked last week",
+                         second.root.joinpath(builder.SHARED_NAME)
+                         .read_text(encoding="utf-8"))
+        self.assertEqual(second, builder.load_current_payload(self.survey))
 
     def test_name_mapping_change_invalidates_reviewed_labels(self) -> None:
         self.plant()
@@ -1108,32 +1164,36 @@ class PayloadBuilderTests(unittest.TestCase):
         sidecar = Path(f"{self.stata / 'persons.dta'}.names.json")
         sidecar.write_text('{"revision": 1}', encoding="utf-8")
         self.write_reviewed_workbook()
-        self.build()
+        first = self.build()
+        self.assertEqual("ready", self.read(first.reviewed_labels_path)["status"])
 
         sidecar.write_text('{"revision": 2}', encoding="utf-8")
 
         with self.assertRaisesRegex(
-                builder.PayloadBuildError, "name mapping changed after.*profiled"):
-            self.build()
-        with self.assertRaisesRegex(
                 builder.PayloadBuildError, "no longer readable"):
             builder.load_current_payload(self.survey)
+        second = self.build()
+        self.assertEqual("missing",
+                         self.read(second.reviewed_labels_path)["status"])
+        self.assertEqual(second, builder.load_current_payload(self.survey))
 
     def test_new_name_mapping_invalidates_a_receipt_that_recorded_none(self) -> None:
         self.plant()
         self.strip_assembled_work_labels()
         self.write_reviewed_workbook()
-        self.build()
+        first = self.build()
+        self.assertEqual("ready", self.read(first.reviewed_labels_path)["status"])
 
         sidecar = Path(f"{self.stata / 'persons.dta'}.names.json")
         sidecar.write_text('{"revision": 1}', encoding="utf-8")
 
         with self.assertRaisesRegex(
-                builder.PayloadBuildError, "name mapping changed after.*profiled"):
-            self.build()
-        with self.assertRaisesRegex(
                 builder.PayloadBuildError, "no longer readable"):
             builder.load_current_payload(self.survey)
+        second = self.build()
+        self.assertEqual("missing",
+                         self.read(second.reviewed_labels_path)["status"])
+        self.assertEqual(second, builder.load_current_payload(self.survey))
 
     def test_withheld_string_profile_reports_review_conflict_privately(self) -> None:
         frame = pd.DataFrame({"sex_code": ["M", "F", "M", "F"]})

@@ -204,11 +204,14 @@ def reviewed_code_assessment(
     if kind not in {"numeric", "string"}:
         raise LabelOverlayError("A categorical profile has an invalid kind.")
     index = _artifact_index(artifact)
+    overlay_missing = artifact.get("status") == "missing"
     grouped: dict[str, list[dict[str, Any]]] = {}
     rejected: set[str] = set()
     origins = _origins(lineage, variable)
-    expected = {(dataset, source) for dataset, source, value_safe in origins
-                if value_safe}
+    expected = None if overlay_missing else {
+        (dataset, source) for dataset, source, value_safe in origins
+        if value_safe
+    }
     for dataset, source, value_safe in origins:
         if not value_safe:
             continue
@@ -243,7 +246,7 @@ def reviewed_code_assessment(
         if selected is not None:
             accepted.add(code)
         found_issues.update(issues)
-    if len(expected) > 1 and not grouped:
+    if expected is not None and len(expected) > 1 and not grouped:
         found_issues.add("incomplete_reviewed_label_coverage")
     if rejected:
         found_issues.add("reviewed_label_rejected")
@@ -266,6 +269,7 @@ def apply_reviewed_labels(
     did not contribute to that column is therefore invisible here.
     """
     index = _artifact_index(artifact)
+    overlay_missing = artifact.get("status") == "missing"
     output_columns: list[dict[str, Any]] = []
     by_variable: dict[str, list[tuple[str, str, bool]]] = {}
 
@@ -292,10 +296,10 @@ def apply_reviewed_labels(
                 found = _candidate(label, identity)
                 if found is not None:
                     candidates.append(found)
-        selected, issues = _choose(
-            candidates,
-            {(dataset, source) for dataset, source, _ in origins},
-        )
+        expected = None if overlay_missing else {
+            (dataset, source) for dataset, source, _ in origins
+        }
+        selected, issues = _choose(candidates, expected)
         if selected is not None and not _real_variable_label(
                 variable, selected["text"]):
             selected = None
@@ -374,12 +378,12 @@ def apply_reviewed_labels(
                     found = _candidate(label, identity)
                     if found is not None:
                         candidates.append(found)
-            selected, issues = _choose(
-                candidates,
-                {(dataset, source)
-                 for dataset, source, value_safe in by_variable[variable]
-                 if value_safe},
-            )
+            expected = None if overlay_missing else {
+                (dataset, source)
+                for dataset, source, value_safe in by_variable[variable]
+                if value_safe
+            }
+            selected, issues = _choose(candidates, expected)
             if rejected:
                 selected = None
                 issues.append("reviewed_label_rejected")
