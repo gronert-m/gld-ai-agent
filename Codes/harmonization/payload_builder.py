@@ -29,7 +29,7 @@ import re
 import shutil
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence, TypedDict
 
@@ -228,6 +228,31 @@ def _stat_signature(path: Path) -> plan_choices.FileStatSignature:
         ) from None
 
 
+def _verified_dataset_stat(
+    dataset: Path,
+    *,
+    expected_stat: plan_choices.FileStatSignature,
+    expected_bytes: int,
+    expected_sha256: str,
+    changed_message: str,
+) -> plan_choices.FileStatSignature:
+    """Refresh harmless metadata drift and reject changed dataset bytes."""
+    try:
+        return plan_choices.verified_dataset_signature(
+            dataset,
+            expected_bytes=expected_bytes,
+            expected_sha256=expected_sha256,
+            expected_signature=expected_stat,
+        )
+    except (plan_choices.DatasetChangedDuringRead,
+            plan_choices.DatasetContentChanged):
+        raise PayloadBuildError(changed_message) from None
+    except OSError:
+        raise PayloadBuildError(
+            f"A payload source changed or disappeared: {dataset.name}"
+        ) from None
+
+
 def _assembly_inputs(
     survey_dir: Path | str,
     confirmation: plan_choices.DatasetConfirmation | None = None,
@@ -289,10 +314,13 @@ def _assembly_inputs(
         raise PayloadBuildError(
             "The in-process dataset confirmation does not match plan.json."
         )
-    if _stat_signature(dataset) != confirmation.stat_signature:
-        raise PayloadBuildError(
-            "The confirmed dataset changed after it was verified."
-        )
+    dataset_stat = _verified_dataset_stat(
+        dataset,
+        expected_stat=confirmation.stat_signature,
+        expected_bytes=confirmation.bytes,
+        expected_sha256=confirmation.sha256,
+        changed_message="The confirmed dataset changed after it was verified.",
+    )
     try:
         same_dataset = os.path.samefile(dataset, expected_dataset)
     except OSError:
@@ -357,21 +385,26 @@ def _assembly_inputs(
     }
     return _AssemblyInputs(
         survey, prep, dataset, plan_path, plan, input_revision,
-        confirmation.stat_signature,
+        dataset_stat,
     )
 
 
 def _verify_inputs_unchanged(
     inputs: _AssemblyInputs,
     reviewed_document: Mapping[str, Any] | None = None,
-) -> None:
+) -> plan_choices.FileStatSignature:
     plan_sha = _fingerprint(inputs.plan_path)[1]
-    current_dataset_stat = _stat_signature(inputs.dataset)
     expected_plan = inputs.input_revision["assembly_manifest"]["sha256"]
     if plan_sha != expected_plan:
         raise PayloadBuildError("assembly-plan.json changed while the payload was built.")
-    if current_dataset_stat != inputs.dataset_stat:
-        raise PayloadBuildError("assembled.dta changed while the payload was built.")
+    dataset_record = inputs.input_revision["assembled_dataset"]
+    current_dataset_stat = _verified_dataset_stat(
+        inputs.dataset,
+        expected_stat=inputs.dataset_stat,
+        expected_bytes=int(dataset_record["size"]),
+        expected_sha256=str(dataset_record["sha256"]),
+        changed_message="assembled.dta changed while the payload was built.",
+    )
     if reviewed_document is not None:
         _verified_profile_input_paths(inputs, reviewed_document)
         try:
@@ -390,6 +423,7 @@ def _verify_inputs_unchanged(
             raise PayloadBuildError(
                 "The reviewed-label source changed while the payload was built."
             )
+    return current_dataset_stat
 
 
 def _level_for_master(plan: Mapping[str, Any]) -> str:
@@ -466,21 +500,44 @@ def _profile_dataset(
     dataset: Path,
     *,
     expected_stat: plan_choices.FileStatSignature,
-) -> tuple[Any, Any, list[dict[str, Any]]]:
+    expected_bytes: int,
+    expected_sha256: str,
+) -> tuple[Any, Any, list[dict[str, Any]], plan_choices.FileStatSignature]:
     """Read once with the profiler while holding the confirmed identity."""
     import python_profiles  # noqa: PLC0415
 
     try:
-        before = _stat_signature(dataset)
-        if before != expected_stat:
-            raise PayloadBuildError(
+        before = _verified_dataset_stat(
+            dataset,
+            expected_stat=expected_stat,
+            expected_bytes=expected_bytes,
+            expected_sha256=expected_sha256,
+            changed_message=(
                 "assembled.dta changed immediately before it was profiled."
+            ),
+        )
+        for attempt in range(2):
+            frame, metadata = python_profiles.read_dta(dataset)
+            current = _stat_signature(dataset)
+            if current == before:
+                after = current
+                break
+            after = _verified_dataset_stat(
+                dataset,
+                expected_stat=before,
+                expected_bytes=expected_bytes,
+                expected_sha256=expected_sha256,
+                changed_message="assembled.dta changed while it was profiled.",
             )
-        frame, metadata = python_profiles.read_dta(dataset)
-        if _stat_signature(dataset) != before:
-            raise PayloadBuildError(
-                "assembled.dta changed while it was profiled."
-            )
+            if attempt:
+                raise PayloadBuildError(
+                    "assembled.dta metadata kept changing while it was profiled."
+                )
+            # The bytes are unchanged, but repeat the parse from the refreshed
+            # stable snapshot rather than trusting a frame read during drift.
+            before = after
+        else:  # pragma: no cover - the bounded loop always breaks or raises
+            raise AssertionError("unreachable profile retry")
         records = python_profiles._profile_frame(
             frame, metadata, dataset, dataset.name
         )
@@ -490,7 +547,7 @@ def _profile_dataset(
         raise PayloadBuildError(
             f"assembled.dta could not be profiled ({type(error).__name__})."
         ) from None
-    return frame, metadata, records
+    return frame, metadata, records, after
 
 
 def _number_or_none(value: Any) -> float | None:
@@ -1463,9 +1520,14 @@ def build_and_persist_payload(
         raise PayloadBuildError("At least one non-empty assigned variable is required.")
     inputs = _assembly_inputs(survey_dir, confirmation)
 
-    frame, metadata, records = _profile_dataset(
-        inputs.dataset, expected_stat=inputs.dataset_stat
+    dataset_record = inputs.input_revision["assembled_dataset"]
+    frame, metadata, records, dataset_stat = _profile_dataset(
+        inputs.dataset,
+        expected_stat=inputs.dataset_stat,
+        expected_bytes=int(dataset_record["size"]),
+        expected_sha256=str(dataset_record["sha256"]),
     )
+    inputs = replace(inputs, dataset_stat=dataset_stat)
     scope = _scope(frame, inputs.plan)
     if "lstatus" in variables and scope["row_unit"] not in {"person", "person_period"}:
         raise PayloadBuildError("lstatus requires a person or person-period assembly.")
@@ -1573,7 +1635,10 @@ def build_and_persist_payload(
         _validate("task", task)
         artifacts[f"tasks/{variable}.json"] = _json_bytes(task)
 
-    _verify_inputs_unchanged(inputs, reviewed_document)
+    inputs = replace(
+        inputs,
+        dataset_stat=_verify_inputs_unchanged(inputs, reviewed_document),
+    )
     artifact_records = {
         ref: _artifact_record(data) for ref, data in sorted(artifacts.items())
     }

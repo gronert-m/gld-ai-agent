@@ -273,22 +273,72 @@ def _load_columns(payload: payload_builder.PayloadBuild) -> dict[str, Any]:
         raise LstatusPilotError(
             "The payload did not retain its confirmed dataset identity."
         )
+    dataset_record = payload.input_revision.get("assembled_dataset")
+    if not isinstance(dataset_record, Mapping):
+        raise LstatusPilotError(
+            "The payload did not retain its confirmed dataset fingerprint."
+        )
+    expected_bytes = dataset_record.get("size")
+    expected_sha256 = dataset_record.get("sha256")
+    if (isinstance(expected_bytes, bool)
+            or not isinstance(expected_bytes, int)
+            or expected_bytes < 0
+            or not isinstance(expected_sha256, str)
+            or not _SHA256.fullmatch(expected_sha256)):
+        raise LstatusPilotError(
+            "The payload did not retain its confirmed dataset fingerprint."
+        )
+
+    def verified(
+        signature: plan_choices.FileStatSignature,
+        changed_message: str,
+    ) -> plan_choices.FileStatSignature:
+        try:
+            return plan_choices.verified_dataset_signature(
+                dataset,
+                expected_bytes=expected_bytes,
+                expected_sha256=expected_sha256,
+                expected_signature=signature,
+            )
+        except (plan_choices.DatasetChangedDuringRead,
+                plan_choices.DatasetContentChanged):
+            raise LstatusPilotError(changed_message) from None
+        except OSError as error:
+            raise LstatusPilotError(
+                "The confirmed assembly could not be read "
+                f"({type(error).__name__})."
+            ) from None
+
     varprofile = HERE.parent / "varprofile"
     if str(varprofile) not in sys.path:
         sys.path.insert(0, str(varprofile))
     try:
         import python_profiles  # noqa: PLC0415
 
-        before = plan_choices.dataset_stat_signature(dataset)
-        if before != expected_stat:
-            raise LstatusPilotError(
-                "The confirmed assembly changed immediately before it was read."
+        before = verified(
+            expected_stat,
+            "The confirmed assembly changed immediately before it was read.",
+        )
+        for attempt in range(2):
+            frame, _ = python_profiles.read_dta(Path(dataset))
+            current = plan_choices.dataset_stat_signature(dataset)
+            if current == before:
+                break
+            after = verified(
+                before,
+                "The confirmed assembly changed while it was read.",
             )
-        frame, _ = python_profiles.read_dta(Path(dataset))
-        if plan_choices.dataset_stat_signature(dataset) != before:
-            raise LstatusPilotError(
-                "The confirmed assembly changed while it was read."
-            )
+            if attempt:
+                raise LstatusPilotError(
+                    "The confirmed assembly metadata kept changing while it "
+                    "was read."
+                )
+            # Identical bytes with changed metadata are safe, but repeat the
+            # parse from the refreshed snapshot rather than trusting a frame
+            # that was produced while the file's metadata moved.
+            before = after
+        else:  # pragma: no cover - the bounded loop always breaks or raises
+            raise AssertionError("unreachable assembled-data retry")
     except Exception as error:
         if isinstance(error, LstatusPilotError):
             raise

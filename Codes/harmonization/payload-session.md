@@ -32,7 +32,10 @@ The connected front door retains the `DatasetConfirmation` produced while the
 yes is saved and passes it directly into payload construction. A direct resume
 uses `confirmed_dataset_confirmation` to obtain the same verified object. The
 object carries the assembly identity and file-stat observations, so the large
-assembled dataset is fully hashed once per run rather than once at every stage.
+assembled dataset is fully hashed once on the normal run path rather than once
+at every stage. If OneDrive or another filesystem changes only its metadata,
+the next guarded read performs one defensive content recheck, accepts identical
+bytes, and carries the refreshed metadata forward. Changed bytes are refused.
 
 It profiles that assembled dataset once with `python_profiles.py`. The shared
 payload contains column names, labels, storage types, counts, and numeric
@@ -224,11 +227,12 @@ keeps that original byte fingerprint, so a concurrently replaced proposal
 cannot inherit another proposal's validation.
 
 The command builds and validates the payload before the billable session. It
-does not re-hash the large assembled dataset after acceptance. Immediately
-before local execution it does recheck the small shared/task artifacts and the
-questionnaire bytes used for quote evidence against their saved manifest
-identities. The saved proposal remains bound to the immutable task and
-shared-payload hashes recorded in `task.json`.
+does not routinely re-hash the large assembled dataset after acceptance; a
+defensive rehash occurs only when the cheap metadata signature has drifted.
+Immediately before local execution it rechecks the small shared/task artifacts
+and the questionnaire bytes used for quote evidence against their saved
+manifest identities. The saved proposal remains bound to the immutable task
+and shared-payload hashes recorded in `task.json`.
 
 Attempt and request-log writers apply the same output-path confinement as the
 payload publisher.
