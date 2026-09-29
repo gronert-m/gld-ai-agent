@@ -1,0 +1,241 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:varprofile:reviewed-labels:1.2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "status",
+    "survey_id",
+    "input_revision",
+    "variables"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.2"},
+    "status": {"enum": ["ready", "missing"]},
+    "survey_id": {"type": "string", "minLength": 1},
+    "input_revision": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/input_revision"}
+      ]
+    },
+    "variables": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/variable"}
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "missing"}}},
+      "then": {
+        "properties": {
+          "input_revision": {"type": "null"},
+          "variables": {"maxItems": 0}
+        }
+      },
+      "else": {
+        "properties": {
+          "input_revision": {"$ref": "#/$defs/input_revision"}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "relative_dataset": {
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {"not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/]|\\\\\\\\)"}},
+        {"not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+        {"not": {"pattern": "\\\\"}}
+      ]
+    },
+    "provenance": {
+      "enum": [
+        "source_data",
+        "human_reviewed",
+        "exact_recovery",
+        "model_proposal_sure",
+        "model_proposal_unsure"
+      ]
+    },
+    "label": {
+      "type": "object",
+      "required": ["text", "provenance"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "provenance": {"$ref": "#/$defs/provenance"}
+      },
+      "additionalProperties": false
+    },
+    "value_label": {
+      "type": "object",
+      "required": [
+        "value_kind",
+        "raw_value_text",
+        "code_identity",
+        "text",
+        "provenance"
+      ],
+      "properties": {
+        "value_kind": {"enum": ["numeric", "string"]},
+        "raw_value_text": {"type": "string"},
+        "code_identity": {
+          "type": "string",
+          "pattern": "^(?:numeric|string):"
+        },
+        "text": {"type": "string", "minLength": 1},
+        "provenance": {"$ref": "#/$defs/provenance"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"value_kind": {"const": "numeric"}}},
+          "then": {
+            "properties": {"code_identity": {"pattern": "^numeric:"}}
+          },
+          "else": {
+            "properties": {"code_identity": {"pattern": "^string:"}}
+          }
+        }
+      ]
+    },
+    "rejected_value_label": {
+      "type": "object",
+      "required": [
+        "value_kind",
+        "raw_value_text",
+        "code_identity"
+      ],
+      "properties": {
+        "value_kind": {"enum": ["numeric", "string"]},
+        "raw_value_text": {"type": "string"},
+        "code_identity": {
+          "type": "string",
+          "pattern": "^(?:numeric|string):"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"value_kind": {"const": "numeric"}}},
+          "then": {
+            "properties": {"code_identity": {"pattern": "^numeric:"}}
+          },
+          "else": {
+            "properties": {"code_identity": {"pattern": "^string:"}}
+          }
+        }
+      ]
+    },
+    "variable": {
+      "type": "object",
+      "required": ["source_dataset", "source_variable", "value_labels"],
+      "properties": {
+        "source_dataset": {"$ref": "#/$defs/relative_dataset"},
+        "source_variable": {"type": "string", "minLength": 1},
+        "variable_label": {"$ref": "#/$defs/label"},
+        "variable_label_rejected": {"const": true},
+        "value_labels": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/value_label"}
+        },
+        "rejected_value_labels": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/rejected_value_label"}
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["variable_label"]},
+        {"required": ["variable_label_rejected"]},
+        {"properties": {"value_labels": {"minItems": 1}}},
+        {
+          "required": ["rejected_value_labels"],
+          "properties": {"rejected_value_labels": {"minItems": 1}}
+        }
+      ]
+    },
+    "input_revision": {
+      "type": "object",
+      "required": ["workbook", "metadata_snapshot_sha256", "profile_build"],
+      "properties": {
+        "workbook": {
+          "type": "object",
+          "required": ["ref", "file", "sha256", "size"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/relative_dataset"},
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$"
+            },
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "size": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "metadata_snapshot_sha256": {"$ref": "#/$defs/sha256"},
+        "profile_build": {
+          "type": "object",
+          "required": [
+            "ref",
+            "sha256",
+            "size",
+            "build_id",
+            "inputs",
+            "name_mapping_sha256"
+          ],
+          "properties": {
+            "ref": {"$ref": "#/$defs/relative_dataset"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "size": {"type": "integer", "minimum": 1},
+            "build_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,80}$"
+            },
+            "inputs": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "required": ["name", "sha256"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[^/\\\\]+$"
+                  },
+                  "sha256": {"$ref": "#/$defs/sha256"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "name_mapping_sha256": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "minLength": 1,
+                "pattern": "^[^/\\\\]+$"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {"$ref": "#/$defs/sha256"},
+                  {"type": "null"}
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

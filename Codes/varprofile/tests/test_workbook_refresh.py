@@ -18,6 +18,7 @@ VARPROFILE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(VARPROFILE))
 import build_profiles as bp
 import python_profiles as pp
+import reviewed_labels as rl
 import workbook_labels as wl
 
 SCRIPT = (bp.PROFILER_SOURCE / "scripts" / "build_harmonizer_workbook.py")
@@ -245,6 +246,69 @@ class TestWorkbookRefresh(unittest.TestCase):
         row = next(r for r in records(book, wl.PROFILE_SHEET) if r["variable"] == "answer")
         self.assertEqual("My checked label", row["variable_label"])
         self.assertEqual("reviewed", row["label_source"])
+
+    def test_new_raw_variable_label_clears_old_rejection_tombstone(self):
+        proposals = {
+            "variables": {("hh.dta", "answer"): ("Proposed answer", wl.REVIEWED)},
+            "values": {}, "value_kinds": {},
+        }
+        wl.apply_review_decisions(
+            self.book, proposals,
+            [{"key": ("hh.dta", "answer"), "action": "reject"}],
+        )
+        pyreadstat.write_dta(
+            pd.DataFrame({"answer": [1, 2, 1, 2], "region": [1, 2, 1, 2]}),
+            str(self.raw / "hh.dta"),
+            column_labels={"answer": "Authoritative survey answer",
+                           "region": "Region"},
+            variable_value_labels={"region": {1: "North", 2: "South"}},
+        )
+
+        self.build()
+
+        book = openpyxl.load_workbook(self.book)
+        self.addCleanup(book.close)
+        answer = next(row for row in records(book, wl.PROFILE_SHEET)
+                      if row["variable"] == "answer")
+        self.assertEqual("Authoritative survey answer", answer["variable_label"])
+        self.assertEqual("raw", answer["label_source"])
+        self.assertNotEqual("rejected", answer.get("label_review_status"))
+        exported = rl.build_artifact(self.survey, workbook_path=self.book)
+        item = next(row for row in exported["variables"]
+                    if row["source_variable"] == "answer")
+        self.assertEqual("source_data", item["variable_label"]["provenance"])
+
+    def test_new_raw_category_label_clears_old_approval(self):
+        proposals = {
+            "variables": {},
+            "values": {("hh.dta", "answer", "1"): ("Proposed yes", wl.REVIEWED)},
+            "value_kinds": {("hh.dta", "answer", "1"): "numeric"},
+        }
+        wl.apply_review_decisions(
+            self.book, proposals,
+            [{"key": ("hh.dta", "answer", "numeric:1e0"),
+              "action": "accept"}],
+        )
+        pyreadstat.write_dta(
+            pd.DataFrame({"answer": [1, 2, 1, 2], "region": [1, 2, 1, 2]}),
+            str(self.raw / "hh.dta"),
+            column_labels={"region": "Region"},
+            variable_value_labels={
+                "answer": {1: "Yes from source", 2: "No from source"},
+                "region": {1: "North", 2: "South"},
+            },
+        )
+
+        self.build()
+
+        book = openpyxl.load_workbook(self.book)
+        self.addCleanup(book.close)
+        answer = next(row for row in records(book, wl.VALUES_SHEET)
+                      if row["variable"] == "answer"
+                      and float(row["raw_value"]) == 1)
+        self.assertEqual("Yes from source", answer["value_label"])
+        self.assertEqual("raw", answer["label_source"])
+        self.assertNotEqual("approved", answer.get("label_review_status"))
 
     def test_legacy_human_category_label_without_provenance_is_preserved(self):
         fresh = self.fresh_sheets()
@@ -478,6 +542,32 @@ class TestIdentityValidation(unittest.TestCase):
         self.assertEqual("current-build", receipt["build_id"])
         self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(),
                          receipt["workbook_sha256"])
+        book = openpyxl.load_workbook(self.path, read_only=True)
+        self.addCleanup(book.close)
+        marker = book[builder.BUILD_MARKER_SHEET]
+        self.assertEqual("veryHidden", marker.sheet_state)
+        self.assertEqual(
+            [("key", "value"), ("schema_version", "1"),
+             ("build_id", "current-build")],
+            list(marker.values),
+        )
+
+    def test_unidentified_refresh_removes_a_stale_reserved_marker(self):
+        sheets = self.sheets()
+        builder.write_workbook(self.path, sheets, build_id="old-build")
+        marked = openpyxl.load_workbook(self.path, read_only=True)
+        try:
+            self.assertIn(builder.BUILD_MARKER_SHEET, marked.sheetnames)
+        finally:
+            marked.close()
+
+        builder.write_workbook(self.path, sheets)
+
+        refreshed = openpyxl.load_workbook(self.path, read_only=True)
+        try:
+            self.assertNotIn(builder.BUILD_MARKER_SHEET, refreshed.sheetnames)
+        finally:
+            refreshed.close()
 
 
 

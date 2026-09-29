@@ -1,8 +1,10 @@
-"""The plan page of `harmonization "<folder>"` (harmonization-2, milestone 1).
+"""The plan page of ``harmonization "<folder>"``.
 
 The owner set the first milestone on 2026-09-26. The command shows the
 plan page that the harmonization branch showed at c104cea, and it asks
-for one typed yes. Nothing runs after the yes.
+for one typed yes. The entry command then builds or resumes the labor-status
+proposal, calculates and checks it locally, and shows the result for review.
+This module only draws the plan page; it does not run that next stage itself.
 
 This module builds the page. It keeps the words, the layout, the colors
 and the plain form of c104cea (pilot.py: plan and plan_fresh). The
@@ -372,7 +374,8 @@ class Screen:
         shown = self.c("b", prompt) if self.styled else prompt
         self.asking = True
         try:
-            answer = str(self._ask(shown) or "")
+            raw_answer = self._ask(shown)
+            answer = None if raw_answer is None else str(raw_answer)
         except EOFError:
             answer = None
         self.asking = False
@@ -543,10 +546,13 @@ class PlanPage:
     form, with the assembled dataset section above the prompt)."""
 
     def __init__(self, screen: Screen, tasks: PlanTasks,
-                 survey_name: str) -> None:
+                 survey_name: str, *, proposal_only: bool = False,
+                 confirmation_only: bool = False) -> None:
         self.screen = screen
         self.tasks = tasks
         self.survey_name = survey_name
+        self.proposal_only = proposal_only
+        self.confirmation_only = confirmation_only
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
         self.facts: dict[str, Any] | None = None
@@ -554,8 +560,32 @@ class PlanPage:
     def show(self) -> None:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
-        self.fresh()
+        self.pilot() if self.proposal_only else self.fresh()
         self.assembled()
+
+    def pilot(self) -> None:
+        """Truthful scope and consent screen for the first lstatus run."""
+        s = self.screen
+        s.rule("planned labor-status run" if self.confirmation_only
+               else "what this run does")
+        if self.confirmation_only:
+            s.dim("Plan-only mode: yes confirms the assembled dataset and stops. "
+                  "No payload or model session starts.")
+        self.row(1, "use approved assembly", s.c("dim", "free"))
+        self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
+        self.row(3, "propose lstatus", s.c("y", "billable"))
+        s.dim("One model session per attempt; up to one schema repair.", 4)
+        s.dim("At most eight billable model requests per attempt.", 4)
+        s.dim("Three consecutive no-progress responses stop the session.", 4)
+        self.row(4, "calculate/check routing", s.c("dim", "free, local Python"))
+        self.row(5, "show routing for review", s.c("dim", "free"))
+        s.dim("The model receives the assembled column metadata and summaries, "
+              "bounded categorical codes, and every listed questionnaire PDF.")
+        s.dim("Row-key values and unlabeled free-text values are withheld.")
+        s.dim("Column names and non-key numeric summaries are included.")
+        s.dim("The labor-age rule waits for reviewed age and minimum labor age.")
+        s.dim("The run stays within lstatus. Approval, skip, or a paused review ends it.")
+        s.dim("It does not start the other GLD variables or build the final do-file.")
 
     # -- the pieces of a row -------------------------------------------
 
@@ -691,4 +721,13 @@ class PlanPage:
 
     def prompt(self) -> str:
         """The owner's prompt. It is the same in every state."""
+        if self.proposal_only:
+            if self.confirmation_only:
+                return ("Type yes to confirm the assembled dataset and stop before "
+                        f"labor status starts for {self.survey_name}; any other "
+                        "response spawns an agent. ")
+            return ("Type yes to build the payload, start one billable lstatus "
+                    "session when needed for the current attempt, and show its "
+                    f"routing result for {self.survey_name}; "
+                    "any other response spawns an agent. ")
         return PROMPT.format(name=self.survey_name)

@@ -10,6 +10,8 @@ test fails the moment the two commands stop agreeing on a state word.
 from __future__ import annotations
 
 import contextlib
+import csv
+import hashlib
 import io
 import json
 import sys
@@ -288,6 +290,7 @@ class TestFullLabelCompletion(unittest.TestCase):
         self.out = self.survey / "Work" / prep.PREP_DIRNAME
         self.metadata = self.out
         self.book = self.out / "varprofile" / "output" / "geo_harmonizer_workbook.xlsx"
+        self.reviewed = self.out / "labels" / "reviewed-labels.json"
         self.targets = {name: self.metadata / "variable_completeness" / name
                         for name in ("exact", "gapped")}
         self.events = []
@@ -313,6 +316,7 @@ class TestFullLabelCompletion(unittest.TestCase):
 
         with mock.patch.object(sys, "path", [str(prep.CODES / "varprofile"), *sys.path]):
             import propose_from_documents
+            import reviewed_labels
             # label_dofile binds completeness when it is imported. It is
             # imported here, before the test replaces completeness.
             import label_dofile  # noqa: F401
@@ -330,10 +334,89 @@ class TestFullLabelCompletion(unittest.TestCase):
             sheet.append(["gapped.dta", "age", None, "int"])
             values = book.create_sheet("categorical_values")
             values.append(["source_dataset", "variable", "raw_value", "value_label"])
+            build_id = "full-readiness-test"
+            marker = book.create_sheet(reviewed_labels.BUILD_MARKER_SHEET)
+            marker.append(["key", "value"])
+            marker.append(["schema_version", "1"])
+            marker.append(["build_id", build_id])
+            marker.sheet_state = "veryHidden"
             book.save(self.book)
             book.close()
+            stub = self.book.name.removesuffix("_harmonizer_workbook.xlsx")
+            build_root = self.book.parent / "builds" / build_id
+            profile_csv = (
+                build_root / "csv"
+                / f"{stub}_variable_profile_combined.csv"
+            )
+            profile_csv.parent.mkdir(parents=True, exist_ok=True)
+            with profile_csv.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "source_dataset", "variable", "variable_label",
+                ], lineterminator="\n")
+                writer.writeheader()
+                for name in ("exact.dta", "gapped.dta"):
+                    writer.writerow({
+                        "source_dataset": name,
+                        "variable": "age",
+                        "variable_label": "",
+                    })
+            category_csv = (
+                build_root / "categorical_csv"
+                / f"{stub}_categorical_breakdown_combined.csv"
+            )
+            category_csv.parent.mkdir(parents=True, exist_ok=True)
+            with category_csv.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "source_dataset", "variable", "raw_value",
+                    "value_label", "value_kind",
+                ], lineterminator="\n")
+                writer.writeheader()
+            candidate_csv = (
+                build_root / "candidate_csv"
+                / f"{stub}_gld_candidate_mapping.csv"
+            )
+            candidate_xlsx = (
+                build_root / "candidate_xlsx"
+                / f"{stub}_gld_candidate_mapping.xlsx"
+            )
+            for candidate in (candidate_csv, candidate_xlsx):
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                candidate.write_bytes(b"fixture")
+            project_root = self.book.parent.parent
+            artifact_paths = (
+                self.book, profile_csv, category_csv,
+                candidate_csv, candidate_xlsx,
+            )
+            artifacts = {
+                item.relative_to(project_root).as_posix(): hashlib.sha256(
+                    item.read_bytes()
+                ).hexdigest()
+                for item in artifact_paths
+            }
+            receipt = self.book.with_name(f"{stub}_build.json")
+            receipt.write_text(json.dumps({
+                "schema_version": 2,
+                "state": "complete",
+                "build_id": build_id,
+                "workbook": self.book.name,
+                "workbook_sha256": hashlib.sha256(
+                    self.book.read_bytes()
+                ).hexdigest(),
+                "inputs": [{
+                    "name": name,
+                    "sha256": hashlib.sha256(
+                        (self.stata / name).read_bytes()
+                    ).hexdigest(),
+                } for name in ("exact.dta", "gapped.dta")],
+                "artifacts": artifacts,
+                "name_mapping_sha256": {
+                    "exact.dta": None,
+                    "gapped.dta": None,
+                },
+            }), encoding="utf-8")
             return {"status": "built", "datasets": ["exact.dta", "gapped.dta"],
-                    "workbook": str(self.book)}
+                    "workbook": str(self.book), "receipt": str(receipt),
+                    "build_id": build_id}
 
         def write_summary(summary, target):
             target.mkdir(parents=True, exist_ok=True)
@@ -430,6 +513,13 @@ class TestFullLabelCompletion(unittest.TestCase):
                       '// recovered (exact)', text)
         self.assertIn('label variable age "Age from document"  '
                       '// proposed (unsure)', text)
+        artifact = json.loads(self.reviewed.read_text(encoding="utf-8"))
+        self.assertEqual("ready", artifact["status"])
+        self.assertEqual(
+            {"exact_recovery", "model_proposal_unsure"},
+            {item["variable_label"]["provenance"]
+             for item in artifact["variables"]},
+        )
         self.assertIn("D01", screen)
         self.assertIn("D02", screen)
         self.assertNotIn("variable(s) without a label:", screen)
@@ -710,5 +800,3 @@ class TestMasterRootedEntry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-

@@ -10,6 +10,7 @@ import math
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -172,6 +173,22 @@ class TestCategoricalRows(unittest.TestCase):
         """
         values = [r["raw_value"] for r in self.rows_for("longcat")]
         self.assertTrue(any(len(v) == 100 for v in values))
+
+    def test_string_label_lookup_preserves_whitespace_identity(self) -> None:
+        meta = types.SimpleNamespace(
+            readstat_variable_types={"code": "string"},
+            column_names_to_labels={"code": "Response code"},
+            variable_value_labels={
+                "code": {"M": "No leading space", " M": "Leading space"}
+            },
+        )
+        rows = pp.categorical_rows_for_variable(
+            ["M", " M", "M", " M"], meta, "code", "survey.dta"
+        )
+        self.assertEqual(
+            {"M": "No leading space", " M": "Leading space"},
+            {row["raw_value"]: row["value_label"] for row in rows},
+        )
 
     def test_a_string_category_has_no_label_of_its_own_value(self) -> None:
         """The value is not a label. A string category with no label in
@@ -342,17 +359,24 @@ class TestTheTwinBuild(unittest.TestCase):
         self.assertEqual("review_flag", header[15])
         self.assertEqual(["harmonizer_note", "label_source"], header[-2:])
 
-    def test_the_workbook_carries_no_engine_marker(self) -> None:
-        """Engine attribution lives in the result dict and the logs
-        only. A marker inside the workbook would break the
-        cell-for-cell equality on purpose."""
+    def test_the_workbook_carries_its_verified_build_marker(self) -> None:
         from openpyxl import load_workbook
         survey, out = self.make_survey("B", "TWINB_2022_TEST")
         result = bp.build(survey, out, "", engine="python")
-        book = load_workbook(result["workbook"])
-        self.assertEqual(["instructions", "column_dictionary",
-                          "raw_variable_profile", "categorical_values"],
-                         book.sheetnames)
+        book = load_workbook(result["workbook"], read_only=True)
+        self.addCleanup(book.close)
+        self.assertEqual(
+            ["instructions", "column_dictionary", "raw_variable_profile",
+             "categorical_values", pp.BUILD_MARKER_SHEET],
+            book.sheetnames,
+        )
+        marker = book[pp.BUILD_MARKER_SHEET]
+        self.assertEqual("veryHidden", marker.sheet_state)
+        self.assertEqual(
+            [("key", "value"), ("schema_version", "1"),
+             ("build_id", result["build_id"])],
+            list(marker.values),
+        )
 
 
 class TestMeanAccumulation(unittest.TestCase):

@@ -30,6 +30,14 @@ class ProposalTransportTests(unittest.TestCase):
             expected_input_revision=kwargs.pop(
                 "expected_input_revision", proposal["input_revision"]
             ),
+            expected_shared_payload_sha256=kwargs.pop(
+                "expected_shared_payload_sha256",
+                proposal["shared_payload_sha256"],
+            ),
+            proposal_schema=kwargs.pop(
+                "proposal_schema",
+                transport.load_output_schema(proposal["variable"]),
+            ),
             available_columns=kwargs.pop("available_columns", ["raw_value"]),
             **kwargs,
         )
@@ -41,6 +49,24 @@ class ProposalTransportTests(unittest.TestCase):
         self.assertEqual(input_schema["properties"]["variable"]["enum"], ["age"])
         self.assertEqual(set(input_schema["properties"]), {"variable", "proposal"})
         self.assertFalse(input_schema["additionalProperties"])
+
+    def test_section_and_repair_tools_have_stable_allowed_variable_enums(self):
+        submit = transport.section_tool_schema(["age", "male"])
+        repair = transport.repair_tool_schema(["age", "male"])
+        self.assertEqual(
+            submit["input_schema"]["properties"]["variable"]["enum"],
+            ["age", "male"],
+        )
+        self.assertEqual(repair["name"], "repair_variable_proposal")
+        self.assertEqual(
+            repair["input_schema"]["properties"]["variable"]["enum"],
+            ["age", "male"],
+        )
+        self.assertEqual(
+            repair["input_schema"]["properties"]["patch"]["items"]
+            ["properties"]["op"]["enum"],
+            ["add", "replace", "remove"],
+        )
 
     def test_every_active_variable_has_a_transport_schema_and_full_schema(self):
         paths = sorted((transport.schema_catalog.ROOT / "output schema").glob("output_*.json"))
@@ -67,6 +93,85 @@ class ProposalTransportTests(unittest.TestCase):
         self.assertTrue(result["schema_valid"])
         self.assertTrue(result["assembly_columns_checked"])
 
+    def test_questionnaire_evidence_is_bound_to_manifest_document_and_page(self):
+        proposal = json.loads((
+            Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
+        ).read_text(encoding="utf-8"))
+        proposal["evidence"][0] = {
+            "id": "e1", "kind": "questionnaire",
+            "reference": "synthetic-form:Q1", "page": 1,
+            "quote": "Question wording",
+        }
+        envelope = self.envelope(proposal)
+        decoded, result = transport.decode_submission(
+            envelope,
+            expected_variable="lstatus",
+            proposal_schema=transport.load_output_schema("lstatus"),
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            expected_survey_id=proposal["survey_id"],
+            expected_row_unit="person",
+            available_columns=["q1", "q2"],
+            questionnaire_documents={"synthetic-form": 1},
+        )
+        self.assertEqual(proposal, decoded)
+        self.assertTrue(result["questionnaire_locations_checked"])
+
+        for reference, page, pointer in (
+            ("invented-document:Q999", 1, "/evidence/0/reference"),
+            ("synthetic-form:Q1", 999, "/evidence/0/page"),
+        ):
+            with self.subTest(reference=reference, page=page):
+                invalid = copy.deepcopy(proposal)
+                invalid["evidence"][0]["reference"] = reference
+                invalid["evidence"][0]["page"] = page
+                with self.assertRaises(transport.ProposalTransportError) as caught:
+                    transport.decode_submission(
+                        self.envelope(invalid),
+                        expected_variable="lstatus",
+                        proposal_schema=transport.load_output_schema("lstatus"),
+                        expected_input_revision=invalid["input_revision"],
+                        expected_shared_payload_sha256=(
+                            invalid["shared_payload_sha256"]
+                        ),
+                        expected_survey_id=invalid["survey_id"],
+                        expected_row_unit="person",
+                        available_columns=["q1", "q2"],
+                        questionnaire_documents={"synthetic-form": 1},
+                    )
+                self.assertIn(pointer, str(caught.exception))
+
+    def test_proposal_dependencies_are_bound_to_approved_revisions(self):
+        proposal = json.loads((
+            Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
+        ).read_text(encoding="utf-8"))
+        proposal["dependencies"] = ["age"]
+        proposal["dependency_revisions"] = {"age": "f" * 64}
+        common = {
+            "expected_variable": "lstatus",
+            "expected_input_revision": proposal["input_revision"],
+            "expected_shared_payload_sha256": proposal["shared_payload_sha256"],
+            "proposal_schema": transport.load_output_schema("lstatus"),
+            "expected_survey_id": proposal["survey_id"],
+            "expected_row_unit": "person",
+            "available_columns": ["q1", "q2"],
+            "questionnaire_documents": {"synthetic-form": 1},
+        }
+        with self.assertRaisesRegex(
+                transport.ProposalTransportError, "without an approved result"):
+            transport.decode_submission(
+                self.envelope(proposal),
+                expected_dependency_revisions={},
+                **common,
+            )
+        with self.assertRaisesRegex(
+                transport.ProposalTransportError, "do not match"):
+            transport.decode_submission(
+                self.envelope(proposal),
+                expected_dependency_revisions={"age": "e" * 64},
+                **common,
+            )
+
     def test_rejects_wrong_variable_in_envelope_or_body(self):
         envelope = self.envelope()
         envelope["variable"] = "male"
@@ -92,19 +197,46 @@ class ProposalTransportTests(unittest.TestCase):
                 available_columns=["another_column"],
             )
 
+    def test_rejects_stale_shared_payload_revision(self):
+        proposal = age_exact()
+        with self.assertRaisesRegex(
+                transport.ProposalTransportError, "different shared payload"):
+            self.decode(
+                self.envelope(proposal),
+                expected_shared_payload_sha256="d" * 64,
+            )
+
+        decoded, result = self.decode(self.envelope(proposal))
+        self.assertEqual(proposal, decoded)
+        self.assertTrue(result["schema_valid"])
+
     def test_trusted_revision_and_column_inventory_are_mandatory(self):
         proposal = age_exact()
         with self.assertRaisesRegex(transport.ProposalTransportError, "revision is required"):
             transport.decode_submission(
                 self.envelope(proposal),
                 expected_variable="age",
+                proposal_schema=transport.load_output_schema("age"),
                 available_columns=["raw_value"],
             )
         with self.assertRaisesRegex(transport.ProposalTransportError, "column inventory"):
             transport.decode_submission(
                 self.envelope(proposal),
                 expected_variable="age",
+                proposal_schema=transport.load_output_schema("age"),
                 expected_input_revision=proposal["input_revision"],
+                expected_shared_payload_sha256=(
+                    proposal["shared_payload_sha256"]
+                ),
+            )
+        with self.assertRaisesRegex(
+                transport.ProposalTransportError, "shared-payload revision"):
+            transport.decode_submission(
+                self.envelope(proposal),
+                expected_variable="age",
+                proposal_schema=transport.load_output_schema("age"),
+                expected_input_revision=proposal["input_revision"],
+                available_columns=["raw_value"],
             )
 
     def test_rejects_duplicate_keys_extra_envelope_keys_and_nonfinite_numbers(self):
@@ -216,6 +348,259 @@ class ProposalTransportTests(unittest.TestCase):
                     transport.ProposalTransportError, "Unknown active"
                 ):
                     transport.tool_schema(variable)
+
+
+class ProposalDraftSessionTests(unittest.TestCase):
+    def session(self):
+        proposal = age_exact()
+        return transport.ProposalDraftSession(
+            expected_variable="age",
+            proposal_schema=transport.load_output_schema("age"),
+            available_columns=["raw_value"],
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+        )
+
+    @staticmethod
+    def envelope(proposal):
+        return {"variable": "age", "proposal": proposal}
+
+    @staticmethod
+    def repair(revision, patch, variable="age"):
+        return {
+            "variable": variable,
+            "base_revision": revision,
+            "patch": patch,
+        }
+
+    def test_invalid_full_draft_can_be_repaired_without_resending_it(self):
+        session = self.session()
+        invalid = age_exact()
+        domain = invalid.pop("domain")
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        self.assertEqual(caught.exception.base_revision, 1)
+        self.assertTrue(caught.exception.locations)
+        self.assertTrue(all(location.startswith("/")
+                            for location in caught.exception.locations))
+        self.assertIn("/domain", caught.exception.locations)
+        self.assertTrue(session.has_draft)
+        self.assertFalse(session.is_valid)
+        with self.assertRaisesRegex(transport.ProposalTransportError, "not passed"):
+            session.accepted()
+
+        proposal, validation = session.repair(
+            self.repair(
+                caught.exception.base_revision,
+                [{"op": "add", "path": "/domain", "value": domain}],
+            )
+        )
+        self.assertTrue(session.is_valid)
+        self.assertEqual(session.revision, 2)
+        self.assertEqual(proposal, age_exact())
+        self.assertTrue(validation["schema_valid"])
+
+        # Results are defensive copies and cannot mutate the retained draft.
+        proposal["domain"]["unit"] = "days"
+        self.assertEqual(session.accepted()[0]["domain"]["unit"], "years")
+
+    def test_required_questionnaire_evidence_cannot_be_skipped(self):
+        proposal = age_exact()
+        session = transport.ProposalDraftSession(
+            expected_variable="age",
+            proposal_schema=transport.load_output_schema("age"),
+            available_columns=["raw_value"],
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            questionnaire_documents={"household-form": 10},
+            require_questionnaire_evidence=True,
+        )
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(proposal))
+        self.assertIn("/questions", caught.exception.locations)
+
+    def test_required_questionnaire_routes_need_matched_source_bindings(self):
+        proposal = json.loads((
+            Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
+        ).read_text(encoding="utf-8"))
+        for binding in proposal["bindings"]:
+            binding.update(status="missing", source_ids=[], code_map=[])
+        session = transport.ProposalDraftSession(
+            expected_variable="lstatus",
+            proposal_schema=transport.load_output_schema("lstatus"),
+            available_columns=["q1", "q2"],
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            expected_survey_id=proposal["survey_id"],
+            expected_row_unit="person",
+            questionnaire_documents={"synthetic-form": 1},
+            require_questionnaire_evidence=True,
+        )
+        envelope = {"variable": "lstatus", "proposal": proposal}
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(envelope)
+        self.assertIn("/bindings", caught.exception.locations)
+
+    def test_stale_revision_and_wrong_variable_do_not_change_the_draft(self):
+        session = self.session()
+        invalid = age_exact()
+        invalid["domain"]["unit"] = "months"
+        with self.assertRaises(transport.ProposalRepairRequired):
+            session.submit(self.envelope(invalid))
+        with self.assertRaisesRegex(transport.ProposalTransportError, "stale"):
+            session.repair(
+                self.repair(
+                    99,
+                    [{"op": "replace", "path": "/domain/unit", "value": "years"}],
+                )
+            )
+        self.assertEqual(session.revision, 1)
+        with self.assertRaisesRegex(transport.ProposalTransportError, "expected 'age'"):
+            session.repair(
+                self.repair(
+                    1,
+                    [{"op": "replace", "path": "/domain/unit", "value": "years"}],
+                    variable="male",
+                )
+            )
+        self.assertEqual(session.revision, 1)
+        self.assertFalse(session.is_valid)
+
+    def test_malformed_unsupported_unsafe_and_overlapping_paths_are_rejected(self):
+        invalid_patches = [
+            [{"op": "move", "path": "/domain/unit"}],
+            [{"op": "replace", "path": "domain/unit", "value": "years"}],
+            [{"op": "replace", "path": "/domain/~2unit", "value": "years"}],
+            [{"op": "replace", "path": "/input_revision", "value": {}}],
+            [{"op": "replace", "path": "/shared_payload_sha256",
+              "value": "d" * 64}],
+            [{"op": "add", "path": "/domain/__proto__/x", "value": 1}],
+            [
+                {"op": "replace", "path": "/domain", "value": {}},
+                {"op": "replace", "path": "/domain/unit", "value": "years"},
+            ],
+        ]
+        for patch in invalid_patches:
+            with self.subTest(patch=patch):
+                session = self.session()
+                session.submit(self.envelope(age_exact()))
+                with self.assertRaises(transport.ProposalTransportError):
+                    session.repair(self.repair(1, patch))
+                self.assertEqual(session.revision, 1)
+                self.assertTrue(session.is_valid)
+
+    def test_operation_fields_array_locations_and_nonfinite_values_are_checked(self):
+        invalid_patches = [
+            [{"op": "replace", "path": "/domain/unit"}],
+            [{"op": "remove", "path": "/domain/unit", "value": "years"}],
+            [{"op": "replace", "path": "/limitations/01", "value": {}}],
+            [{"op": "replace", "path": "/domain/unit", "value": float("nan")}],
+        ]
+        for patch in invalid_patches:
+            with self.subTest(patch=patch):
+                session = self.session()
+                session.submit(self.envelope(age_exact()))
+                with self.assertRaises(transport.ProposalTransportError):
+                    session.repair(self.repair(1, patch))
+                self.assertEqual(session.revision, 1)
+
+    def test_complete_patched_result_is_validated_and_can_be_repaired_again(self):
+        session = self.session()
+        invalid = age_exact()
+        invalid["domain"]["unit"] = "months"
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        with self.assertRaises(transport.ProposalRepairRequired) as second:
+            session.repair(
+                self.repair(
+                    caught.exception.base_revision,
+                    [{"op": "replace", "path": "/domain/unit", "value": "days"}],
+                )
+            )
+        self.assertEqual(second.exception.base_revision, 2)
+        self.assertFalse(session.is_valid)
+        self.assertNotIn("days", str(second.exception))
+        proposal, validation = session.repair(
+            self.repair(
+                2,
+                [{"op": "replace", "path": "/domain/unit", "value": "years"}],
+            )
+        )
+        self.assertEqual(proposal["domain"]["unit"], "years")
+        self.assertTrue(validation["schema_valid"])
+
+    def test_repair_cannot_change_an_unreported_part_of_the_proposal(self):
+        session = self.session()
+        invalid = age_exact()
+        invalid.pop("domain")
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        with self.assertRaisesRegex(transport.ProposalTransportError,
+                                    "outside the reported repair locations"):
+            session.repair(self.repair(
+                caught.exception.base_revision,
+                [{"op": "replace", "path": "/status", "value": "partial"}],
+            ))
+        self.assertEqual(1, session.revision)
+        self.assertFalse(session.is_valid)
+
+    def test_repair_has_its_own_small_byte_limit(self):
+        proposal = age_exact()
+        session = transport.ProposalDraftSession(
+            expected_variable="age",
+            proposal_schema=transport.load_output_schema("age"),
+            available_columns=["raw_value"],
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            max_patch_bytes=100,
+        )
+        invalid = age_exact()
+        invalid.pop("domain")
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        with self.assertRaisesRegex(transport.ProposalTransportError,
+                                    "Patch exceeds"):
+            session.repair(self.repair(
+                caught.exception.base_revision,
+                [{"op": "add", "path": "/domain",
+                  "value": {"padding": "x" * 200}}],
+            ))
+
+    def test_remove_operation_can_clear_an_invalid_extra_field(self):
+        session = self.session()
+        invalid = age_exact()
+        invalid["unexpected_private_field"] = "not echoed"
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        proposal, validation = session.repair(
+            self.repair(
+                caught.exception.base_revision,
+                [{"op": "remove", "path": "/unexpected_private_field"}],
+            )
+        )
+        self.assertNotIn("unexpected_private_field", proposal)
+        self.assertTrue(validation["schema_valid"])
+
+    def test_bound_invalid_private_values_do_not_enter_public_error_traceback(self):
+        session = self.session()
+        invalid = age_exact()
+        secret = "private-draft-questionnaire-like-text"
+        invalid["domain"] = {"private": secret}
+        try:
+            session.submit(self.envelope(invalid))
+        except transport.ProposalRepairRequired as error:
+            self.assertNotIn(secret, str(error))
+            self.assertIsNone(error.__cause__)
+            self.assertIsNone(error.__context__)
+            frames = []
+            frame = error.__traceback__
+            while frame is not None:
+                if Path(frame.tb_frame.f_code.co_filename).name == "proposal_transport.py":
+                    frames.append(repr(frame.tb_frame.f_locals))
+                frame = frame.tb_next
+            self.assertNotIn(secret, "\n".join(frames))
+        else:
+            self.fail("Invalid private proposal was accepted")
 
 
 if __name__ == "__main__":

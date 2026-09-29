@@ -63,7 +63,7 @@ Every file prep and its agent write goes into ONE folder, the survey's
 `varprofile`, the classification table, the assembly plan, `assembly.do`,
 the label reports and `label-summary.md`, the prep log, the Stata logs and
 scratch in `stata_scratch`, the assembled dataset in
-`assembly/assembled.dta`, and the label do-file in `labels`. The readiness
+`assembly/assembled.dta`, and the accepted label outputs in `labels`. The readiness
 outputs stay in `Work/harmonization-readiness`, and prep only reads them
 there, for the gate. Until 2026-09-19 prep wrote into
 `Work/harmonization-readiness/metadata`. Prep never moves or deletes those
@@ -110,10 +110,11 @@ Prep asks one question first:
 
 ```
 Run the variable and categories profile and the labels? This builds the
-profile workbook, checks the labels and asks the model to propose variable
-labels from the survey's documents, which is billable. For each variable
-that needs a label, the model gets the name, the current label and up to
-40 distinct observed values from the data. (y/n)
+profile workbook, checks the labels and asks the model to propose missing
+variable and category labels from the survey questionnaires, which is
+billable. For each variable that needs a label, the model gets the name, the
+current label and up to 40 distinct observed values from the data. When
+questionnaires are available, their full PDFs are attached. (y/n)
 ```
 
 The observed values are data values. The owner keeps them in the label
@@ -144,7 +145,10 @@ after its removal on 2026-09-18.
    data are never changed. `--profiles-only` builds the workbook alone and
    runs no other step. `--fresh-workbook` builds it without the labels and
    notes of the earlier workbook, and replaces the old one only after the
-   new build validates.
+   new build validates. Every newly published profile retires a questionnaire
+   proposal bound to the older workbook before any label step, including on
+   `--profiles-only`, when labels are skipped and when no model backend is
+   available. A failed or skipped build does not retire the current proposal.
 2. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset. Short dataset IDs remain the same in
    the proposal table. The counts are variables, not individual category
@@ -154,23 +158,52 @@ after its removal on 2026-09-18.
 3. **label proposals** run under the yes of the one question.
    `--labels-live` is the older spelling of `--profile`, and `--no-labels`
    skips the proposals while the profile and the label check still run. The
-   result table separates proposals, no eligible gaps, nothing found,
-   unreadable documents and failures. Only VARIABLE labels are proposed. A
-   category with no label is counted and reported; no model is asked to write
-   one, because that costs a call per dataset for a guess a person still has
-   to check code by code.
+   result table separates proposals, no eligible gaps, unresolved answers,
+   conflicts and failures. When questionnaire PDFs exist, each bounded batch
+   receives the full verified PDFs plus questionnaire search and exact-page
+   tools. It can propose a variable label and category labels tied to the same
+   printed codes or to an explicit documented crosswalk. A local validator
+   checks the cited question, every option text and printed code, and every
+   documented-crosswalk quote against the exact extracted text of the cited PDF
+   page. It rejects mismatches, guessed option order, unknown pages, unsafe text
+   values, stale inputs and overwrites. Evidence that can be checked only
+   visually, including translated evidence whose original wording cannot be
+   checked, is downgraded and requires item review. Category labels are limited
+   to 32,000 characters. With no usable questionnaire PDF, the older bounded
+   document-excerpt path remains the fallback and proposes variable labels
+   only.
 4. **labels into the variable profile** lists the proposals and the exact
-   recoveries, numbered per dataset. You write all of a group, choose
-   numbers, or press Enter to skip, and one typed yes at the end writes the
-   chosen labels into the BLANK cells of the workbook, with a
-   `label_source` column, and into
+   recoveries, numbered per dataset. Questionnaire proposals appear in a
+   compact proposal table followed by a matching evidence table with the exact
+   question, page, match basis, limitations and unresolved mappings. Each item
+   can be accepted, edited, rejected or
+   deferred; one typed yes at the end records those decisions. Accepted and
+   edited labels enter BLANK workbook cells, rejected labels leave text-free
+   tombstones, and deferred labels remain blank and eligible for a later run.
+   Once any decisions are confirmed, prep retires the proposal file because
+   the workbook now has a newer revision. The workbook carries a
+   `label_source` column. Prep writes the accepted variable labels into
    `Work/harmonization-prep/labels/variable_labels.do`: a comment per
    dataset, then one `label variable` line per label the workbook accepted.
+   Prep also publishes the accepted workbook labels as
+   `Work/harmonization-prep/labels/reviewed-labels.json`. This is the
+   machine-readable input used by harmonization; it includes accepted variable
+   and category labels with their provenance plus text-free tombstones for
+   explicitly rejected labels, and does not alter the raw or assembled `.dta`
+   files.
+   Every confirmed questionnaire review also writes an immutable
+   `labels/questionnaire-label-review-*.json` receipt. It keeps the proposal and
+   workbook revisions, the decisions, unresolved and conflict facts, and every
+   deferred candidate explicitly marked unapproved. If that receipt cannot be
+   published, the workbook is restored to its state before the review.
    The do-file opens no dataset and saves none; you run it in Stata after
-   `use`. `--apply-proposed-labels` writes every eligible label without a
-   question, and `--workbook` names the workbook when the prep folder holds
-   more than one. In the agent, `apply_label_proposals` writes a chosen set
-   into the same do-file after a typed yes.
+   `use`. `--apply-proposed-labels` asks no question, but automatically accepts
+   only the locally verified `bulk_exact` questionnaire items. Semantic and
+   visual-only items remain deferred for individual review. `--workbook` names
+   the workbook when the prep folder holds more than one. In the agent,
+   `apply_label_proposals` writes a chosen set into the same do-file after a
+   typed yes. When the workbook has no approved variable label to emit, prep
+   removes an older `variable_labels.do` rather than leaving a stale script.
 5. **the label gate** runs when the profile did not run. It counts the
    variable labels of each dataset, from the file header only. A dataset
    is unlabelled when more than 50 percent of its variables have no real
@@ -183,10 +216,11 @@ after its removal on 2026-09-18.
    The dataset classification cannot be done because the variables are unlabelled:
      hh.dta: 180 of 200 variables have no label
    The variable and categories profile is necessary. A yes builds the
-   profile workbook, checks the labels and asks the model to propose
-   variable labels from the survey's documents, which is billable. For each
-   variable that needs a label, the model gets the name, the current label
-   and up to 40 distinct observed values from the data. Confirm (y/n)
+   profile workbook, checks the labels and asks the model to propose missing
+   variable and category labels from the survey questionnaires, which is
+   billable. For each variable that needs a label, the model gets the name,
+   the current label and up to 40 distinct observed values from the data.
+   When questionnaires are available, their full PDFs are attached. Confirm (y/n)
    ```
 
    On yes prep runs the profile, the labels and then the classification.
@@ -309,6 +343,12 @@ ignores capitals, and reads both sides as numbers when both sides are numbers,
 so the value `01` and the label `1` are equal too. A real label, such as
 `Primary`, still counts as present.
 
+Prep does not infer an unlabelled code's meaning from its number or frequency.
+It keeps real source labels, exact recoveries from the survey's own metadata,
+and labels a person accepted in the workbook. Everything else remains missing
+until it is reviewed. The separate reviewed-label artifact lets harmonization
+use those accepted meanings without writing them into the raw data.
+
 `harmonization-prep` writes into its own `<*_A_GLD>/Work/harmonization-prep/`
 folder, beside readiness's `harmonization-readiness` folder, which it only
 reads.
@@ -341,7 +381,10 @@ The survey's `Work/harmonization-prep/` contains:
 | `document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
 | `apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
 | `label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
-| `labels/variable_labels.do` | The labels you accepted, one `label variable` line each; written after a typed yes, by the label step with the workbook or by `apply_label_proposals` |
+| `labels/questionnaire-label-proposals.json` | Pending, revision-bound variable and category label proposals, their exact questionnaire question/page evidence, unresolved answers and conflicts; none are approved by this file, and prep retires it after confirmed decisions change the workbook or a new profile replaces its bound workbook |
+| `labels/questionnaire-label-review-*.json` | Immutable receipts for confirmed questionnaire reviews: proposal and workbook revisions, approved decisions, explicitly unapproved deferred candidates, and sanitized unresolved/conflict facts |
+| `labels/variable_labels.do` | The approved variable labels, one `label variable` line each; rewritten after the workbook review or by `apply_label_proposals`, and removed when there are zero approved variable labels |
+| `labels/reviewed-labels.json` | Accepted variable and category labels plus text-free rejection tombstones from the workbook, keyed to their exact source dataset, variable and typed code with provenance; harmonization overlays them through the approved assembly lineage |
 | `prep_log.jsonl` and `prep_log.md` | The prep log: the answers to the profile question and the label gate, the label writes, the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
 
 The readiness outputs stay in `Work/harmonization-readiness/`. Prep reads

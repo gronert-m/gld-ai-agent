@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
 """Building the variable profile and the categories profile.
 
-Stata is never launched here. The runner is injected, so every path is
-exercised offline, including the ones a real Stata would take minutes to
-reach.
-
 Python builds require a receipt from the current call with matching output
-hashes. Tests of the retained Stata compatibility path select it explicitly.
+hashes. The retired Stata engine must fail before it launches anything.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
 import types
@@ -50,6 +44,14 @@ def write_python_receipt(project, raw, stub, workbook, files, build_id, *, fresh
         "workbook_sha256": artifacts[f"output/{workbook.name}"],
         "inputs": [{"name": name, "sha256": hashlib.sha256((raw / name).read_bytes()).hexdigest()}
                    for name in files],
+        "name_mapping_sha256": {
+            name: (
+                hashlib.sha256(Path(f"{raw / name}.names.json").read_bytes()).hexdigest()
+                if Path(f"{raw / name}.names.json").is_file()
+                else None
+            )
+            for name in files
+        },
         "artifacts": artifacts,
     }
     path = project / "output" / f"{stub}_build.json"
@@ -70,26 +72,6 @@ class BuildCase(unittest.TestCase):
         self.out_root = (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD"
                          / "Work" / "harmonization-readiness")
         self.out_root.mkdir(parents=True)
-        self.calls: list[dict] = []
-
-    def runner(self, writes: bool = True, returncode: int = 0):
-        """A stand-in for Stata. Writes the workbook the config asks for."""
-        def run(cmd, cwd=None, **kwargs):
-            self.calls.append({"cmd": cmd, "cwd": cwd})
-            if writes:
-                config = Path(cmd[-1]).read_text(encoding="utf-8")
-                target = Path(re.search(r'GLDVP_workbook_xlsx "([^"]+)"',
-                                        config).group(1))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(b"a workbook")
-            return types.SimpleNamespace(returncode=returncode, stdout="",
-                                         stderr="")
-        return run
-
-    def build(self, **kwargs):
-        return bp.build(self.survey, self.out_root, STATA,
-                        runner=self.runner(**kwargs), engine="stata")
-
 
 class TestReadingTheSurvey(BuildCase):
     def test_it_finds_the_raw_stata_folder(self) -> None:
@@ -144,9 +126,13 @@ class TestTheStagedCopy(BuildCase):
 
 class TestTheConfig(BuildCase):
     def config_text(self) -> str:
-        self.build()
-        return (self.out_root / bp.STAGE_DIRNAME
-                / bp.CONFIG_NAME).read_text(encoding="utf-8")
+        project = bp.stage_profiler(self.out_root)
+        stub = bp.output_stub(self.survey)
+        config = bp.write_config(
+            project, self.stata_dir, stub, bp.workbook_path(project, stub),
+            bp.raw_files(self.stata_dir),
+        )
+        return config.read_text(encoding="utf-8")
 
     def test_every_global_the_profiler_reads_is_set(self) -> None:
         text = self.config_text()
@@ -172,57 +158,20 @@ class TestTheConfig(BuildCase):
 
 
 class TestTheBuild(BuildCase):
-    def test_a_workbook_that_appears_is_a_success(self) -> None:
-        result = self.build()
-        self.assertEqual("built", result["status"])
-        self.assertTrue(Path(result["workbook"]).is_file())
-
-    def test_the_workbook_lands_under_the_survey_work_folder(self) -> None:
-        """Which is where the label step looks for it."""
-        result = self.build()
-        self.assertIn(str(self.out_root), result["workbook"])
-
-    def test_a_clean_exit_code_with_no_workbook_is_still_a_failure(self) -> None:
-        """Stata in batch mode reports 0 for a do-file that stopped early."""
-        result = self.build(writes=False, returncode=0)
-        self.assertEqual("failed", result["status"])
-        self.assertEqual(0, result["returncode"])
-
-    def test_a_workbook_that_was_not_rewritten_is_reported_stale(self) -> None:
-        self.build()
-        result = self.build(writes=False)
-        self.assertEqual("stale", result["status"])
-
-    def test_no_stata_is_said_plainly_and_nothing_runs(self) -> None:
-        result = bp.build(self.survey, self.out_root, "",
-                          runner=self.runner(), engine="stata")
-        self.assertEqual("no_stata", result["status"])
-        self.assertEqual([], self.calls)
-
-    def test_no_datasets_is_said_plainly_and_nothing_runs(self) -> None:
-        for path in self.stata_dir.glob("*.dta"):
-            path.unlink()
-        result = self.build()
-        self.assertEqual("no_datasets", result["status"])
-        self.assertEqual([], self.calls)
-
-    def test_stata_runs_inside_the_staged_copy(self) -> None:
-        self.build()
-        self.assertEqual(str(self.out_root / bp.STAGE_DIRNAME),
-                         self.calls[0]["cwd"])
-
-    def test_it_runs_run_all_with_the_generated_config(self) -> None:
-        self.build()
-        cmd = self.calls[0]["cmd"]
-        self.assertEqual(STATA, cmd[0])
-        self.assertEqual(["-b", "do"], cmd[1:3])
-        self.assertTrue(cmd[3].endswith("do/run_all.do"), cmd[3])
-        self.assertTrue(cmd[4].endswith(bp.CONFIG_NAME), cmd[4])
-
-    def test_the_raw_datasets_are_not_touched(self) -> None:
-        """The profiler reads them. Nothing here writes to Data/Stata."""
+    def test_stata_is_rejected_before_discovery_staging_or_launch(self) -> None:
         before = {p.name: p.read_bytes() for p in self.stata_dir.iterdir()}
-        self.build()
+        runner = mock.Mock()
+        result = bp.build(
+            self.survey, self.out_root, STATA,
+            runner=runner, engine="stata",
+        )
+
+        self.assertEqual("failed", result["status"])
+        self.assertEqual("stata", result["engine"])
+        self.assertIn("Use engine='python'", result["reason"])
+        self.assertIsNone(result["workbook"])
+        runner.assert_not_called()
+        self.assertFalse((self.out_root / bp.STAGE_DIRNAME).exists())
         after = {p.name: p.read_bytes() for p in self.stata_dir.iterdir()}
         self.assertEqual(before, after)
 
@@ -244,95 +193,21 @@ class TestTemporaryOutputAlias(BuildCase):
         self.assertIn(f'GLDVP_raw_stata_dir "{self.stata_dir.as_posix()}"', text)
         self.assertNotIn(self.alias.as_posix(), text)
 
-    def assert_runtime_config(self, command):
-        runtime = Path(command[-1])
-        self.assertTrue(runtime.is_file())
-        self.assertTrue(runtime.name.startswith("config-runtime-"))
-        self.assertEqual(self.project, runtime.parent)
-        text = runtime.read_text(encoding="utf-8")
-        self.assertIn(f'GLDVP_project_root "{self.project.as_posix()}"', text)
-        workbook = bp.workbook_path(self.project, bp.output_stub(self.survey))
-        self.assertIn(f'GLDVP_workbook_xlsx "{workbook.as_posix()}"', text)
-        self.assertIn(f'GLDVP_raw_stata_dir "{self.stata_dir.as_posix()}"', text)
-        self.assert_durable_config()
-        return runtime
-
     def assert_runtime_removed(self):
         self.assertEqual([], list(self.project.glob("config-runtime-*.do")))
         self.assert_durable_config()
 
-    def test_stata_uses_alias_during_run_and_keeps_durable_config(self):
-        runtime_paths = []
-        raw_before = {path.name: path.read_bytes() for path in self.stata_dir.iterdir()}
-
-        def run(command, **kwargs):
-            runtime = self.assert_runtime_config(command)
-            runtime_paths.append(runtime)
-            self.assertEqual(str(self.project), kwargs["cwd"])
-            self.assertEqual([STATA, "-b", "do", (self.project / "do" / "run_all.do").as_posix()],
-                             command[:-1])
-            self.assertTrue(kwargs["text"])
-            self.assertTrue(kwargs["capture_output"])
-            # macOS names its batch log for the config passed to run_all.do.
-            runtime.with_suffix(".log").write_text("this run")
-            return self.runner()(command, **kwargs)
-
-        result = bp.build(self.survey, self.alias, STATA, runner=run,
-                          engine="stata", durable_out_root=self.out_root)
-
-        self.assertEqual("built", result["status"])
-        durable_project = self.out_root / bp.STAGE_DIRNAME
-        self.assertEqual(str(bp.workbook_path(durable_project, bp.output_stub(self.survey))),
-                         result["workbook"])
-        self.assertEqual(str(durable_project / runtime_paths[0].with_suffix(".log").name), result["log"])
-        self.assertTrue(runtime_paths[0].with_suffix(".log").is_file())
-        self.assert_runtime_removed()
-        self.assertEqual(raw_before, {path.name: path.read_bytes() for path in self.stata_dir.iterdir()})
-
-    def test_failed_stata_still_keeps_durable_config_and_removes_runtime(self):
-        def run(command, **kwargs):
-            self.assert_runtime_config(command)
-            (self.project / "run_all.log").write_text("Windows batch failure")
-            return self.runner(writes=False, returncode=1)(command, **kwargs)
-
-        result = bp.build(self.survey, self.alias, STATA, runner=run,
-                          engine="stata", durable_out_root=str(self.out_root))
+    def test_stata_rejection_does_not_create_alias_or_runtime_config(self):
+        runner = mock.Mock()
+        result = bp.build(
+            self.survey, self.alias, STATA, runner=runner,
+            engine="stata", durable_out_root=self.out_root,
+        )
 
         self.assertEqual("failed", result["status"])
-        self.assertEqual(1, result["returncode"])
-        self.assertEqual(str(self.out_root / bp.STAGE_DIRNAME / "run_all.log"), result["log"])
-        self.assertNotIn(str(self.alias), result["reason"])
-        self.assert_runtime_removed()
-
-    def test_runner_exception_and_timeout_remove_runtime_before_propagating(self):
-        for failure in (OSError("could not launch"), subprocess.TimeoutExpired("Stata", 1)):
-            with self.subTest(failure=type(failure).__name__):
-                def run(command, **kwargs):
-                    self.assert_runtime_config(command)
-                    raise failure
-
-                with self.assertRaises(type(failure)):
-                    bp.build(self.survey, self.alias, STATA, runner=run,
-                             engine="stata", durable_out_root=self.out_root)
-
-                self.assert_runtime_removed()
-
-    def test_runtime_write_error_also_removes_temporary_file(self):
-        original = bp.write_config
-
-        def write(*args, **kwargs):
-            if Path(kwargs["output_path"]).name != bp.CONFIG_NAME:
-                raise OSError("runtime config could not be written")
-            return original(*args, **kwargs)
-
-        runner = mock.Mock()
-        with mock.patch.object(bp, "write_config", side_effect=write), \
-                self.assertRaisesRegex(OSError, "runtime config"):
-            bp.build(self.survey, self.alias, STATA, runner=runner,
-                     engine="stata", durable_out_root=self.out_root)
-
+        self.assertIn("Use engine='python'", result["reason"])
         runner.assert_not_called()
-        self.assert_runtime_removed()
+        self.assertFalse(self.alias.exists())
 
     def test_python_uses_alias_paths_but_never_writes_runtime_config(self):
         def compute(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False, public_text=str):
@@ -385,15 +260,6 @@ class TestTemporaryOutputAlias(BuildCase):
         self.assertNotIn(str(self.alias), result["reason"])
         self.assert_runtime_removed()
 
-    def test_runtime_batch_log_search_ignores_a_previous_config_log(self):
-        self.project.mkdir(parents=True)
-        (self.project / "config.log").write_text("old canonical-config run")
-        runtime = self.project / "config-runtime-unique.do"
-        self.assertIsNone(bp._stata_batch_log(self.project, runtime))
-        runtime.with_suffix(".log").write_text("current alias run")
-        self.assertEqual(runtime.with_suffix(".log"), bp._stata_batch_log(self.project, runtime))
-
-
 class TestPythonBuildReceipt(BuildCase):
     def producer(self, project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
         workbook.parent.mkdir(parents=True, exist_ok=True)
@@ -444,10 +310,10 @@ class TestPythonBuildReceipt(BuildCase):
         self.assertEqual("failed", result["status"])
         self.assertIn("different workbook refresh mode", result["reason"])
 
-    def test_fresh_workbook_is_not_silently_ignored_by_legacy_stata(self):
+    def test_legacy_stata_engine_is_rejected_with_python_direction(self):
         result = self.python_build(engine="stata", fresh_workbook=True)
         self.assertEqual("failed", result["status"])
-        self.assertIn("requires the Python", result["reason"])
+        self.assertIn("Use engine='python'", result["reason"])
 
     def test_valid_current_receipt_does_not_depend_on_workbook_mtime(self):
         old = self.python_build()
@@ -513,6 +379,12 @@ class TestPythonBuildReceipt(BuildCase):
             "input omission": lambda receipt: receipt["inputs"].pop(),
             "input duplicate": lambda receipt: receipt["inputs"].__setitem__(1, receipt["inputs"][0]),
             "input hash": lambda receipt: receipt["inputs"][0].update(sha256="invalid"),
+            "name mapping omission": lambda receipt: receipt[
+                "name_mapping_sha256"
+            ].pop(next(iter(receipt["name_mapping_sha256"]))),
+            "name mapping hash": lambda receipt: receipt[
+                "name_mapping_sha256"
+            ].update({receipt["inputs"][0]["name"]: "invalid"}),
             "extra artifact": lambda receipt: receipt["artifacts"].update({"../outside.csv": "0" * 64}),
             "missing artifact": lambda receipt: receipt["artifacts"].pop(next(iter(receipt["artifacts"]))),
         }

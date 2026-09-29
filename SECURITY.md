@@ -10,16 +10,16 @@ it says so.
 
 ## What the tooling is
 
-Two programs, both driven by a person at a terminal, both calling the Bank's
-own model gateway.
+Three programs, each driven by a person at a terminal and using the Bank's own
+model gateway for its model work.
 
 | Tool | Purpose | Reach |
 |---|---|---|
 | `Codes/readiness` | Survey quality assurance: compares dataset copies, classifies survey documents, files them by the GLD naming standard, converts a Nesstar container to Stata | One survey folder at a time |
+| `Codes/harmonization` (`harmonization`) | Previews the labor-status plan, builds or resumes its trusted payload and model attempt, calculates the validated proposal with restricted local Python, checks it, and presents the result for review | One confirmed assembled dataset and `lstatus` only |
 | `wba` | General workspace assistant: reads and edits files, runs commands | One folder the user names at launch |
 
-Neither runs unattended. Neither is a service. Both exit when the terminal
-closes.
+None runs unattended. None is a service. They exit when the terminal closes.
 
 ## 1. Data egress
 
@@ -56,7 +56,9 @@ a personal API key. Two checks run before any client is built:
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset metadata for the classification and the key search | harmonization-prep (dataset classification, key agent) | No data value: file names, row counts, variable names and labels, category counts, and the key agent's counts. When the profile and the labels ran, also the proposed variable labels, marked "proposed from the questionnaire, not in the file", and the texts of the value labels (metadata). A label that repeats the variable name and a category text that repeats its code are sent as no label |
 | **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label gate, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label gate name the values before the yes. The owner keeps this path (2026-09-19) |
-| Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. The harmonization-2 branch removed the rest of the harmonization block (the variable agent, the section agent, the email draft) on 2026-09-25 |
+| Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. |
+| Questionnaire PDFs and bounded assembled-data evidence | default harmonization `lstatus` run | After the plan page previews the current labor-status run and the person types yes, the model receives every questionnaire PDF listed in the trusted payload, assembled column names, labels, types, counts and non-key numeric summaries, and at most 40 integer, digit-like or explicitly labelled category codes with counts. Approved row-key values and their numeric summaries are withheld. Unlabelled free text is not enumerated. No microdata row is sent. One attempt uses one model session, although that session may make several evidence requests. If there is no questionnaire, no document tool is mounted and the model must record the evidence gap. `--plan-only` previews the planned labor-status run, confirms the dataset, and stops without a payload or model session. |
+| Human retry instructions | default harmonization `lstatus` run (`agent: <instructions>`) | The human text after `agent:` is saved verbatim and sent to the replacement model session, together with fixed value-free local validation feedback when applicable. The text is arbitrary human input; the program does not sanitize it into value-free metadata. Do not put respondent-level values in these instructions. |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
@@ -87,23 +89,73 @@ Only a code change can stop `read_document`, `search_document` and
 `read_file` from opening a dataset. If policy forbids the row preview,
 remove the `preview_rows` tool; everything else keeps working.
 
-For the harmonization block, the owner confirmed with IT (2026-09-23)
-that the data environment is sandboxed. The model may therefore read
-raw data rows and distinct values in prompts and tool answers. The
-boundary sat on the persisted outputs instead: the saved cards, the
-rendered screens, the reports, the logs and the do-files carried no
-raw values, through one enumeration allow-list. The harmonization-2
-branch removed that block and its allow-list
-(`Codes/harmonization/enumeration.py`) on 2026-09-25, and the design
-restarts. A new design must state its own boundary here.
+For the default harmonization `lstatus` run, the boundary is both what the
+model receives and what the program saves. It reads only the confirmed
+assembled dataset recorded by the current assembly plan. It profiles that
+dataset once in Python and sends the bounded evidence described in the table.
+Full questionnaire PDFs are sent because labor-status routing depends on their
+exact wording and skips. The model may request cached profiles and exact pages;
+it cannot request arbitrary files or rows. Questionnaire document IDs and page
+numbers in the proposal are checked against the payload manifest. The runtime
+does not claim that a model-written quote is an exact text match.
+
+The plan-page yes is one consent for this harmonization run. It covers the
+create-once payload and attempt artifacts and the first billable model session.
+At review, `approve`, `skip`, and `agent: <instructions>` are decisions about
+the displayed result. Each `agent:` decision starts another billable session
+and continues the same run without another yes. One attempt still contains only
+one model session: that session may make at most eight billable requests, has at
+most one schema repair, and is stopped sooner by three consecutive no-progress
+responses. Varying evidence searches cannot bypass the eight-request ceiling.
+The production transport enforces that ceiling before each request. A custom
+runner without the same limit hook is refused before it can call a model, and a
+runner that later reports more than eight requests fails the attempt.
+
+An invalid proposal and its one repair remain in memory. The repair is limited
+to the reported invalid locations, 128 operations and 64 KiB. A valid proposal
+may persist assembled column names, questionnaire wording, response codes and
+their mapping under `Work/harmonization/variables/lstatus/attempts/`. Request
+and failure logs contain metadata only. Attempt task and retry records also
+store the person's explicit retry instructions and the allowlisted local
+validation feedback sent to the replacement model. Those human instructions
+may contain arbitrary text and therefore are not guaranteed to be value-free;
+users must not put respondent values in them. Apart from that human field, the
+records do not store model text, tool arguments, questionnaire wording,
+category values or invalid drafts. The
+confirmed-plan writer, payload inputs, and payload and attempt outputs refuse
+symlink or junction paths.
+
+After acceptance, restricted local Python interprets the validated structured
+proposal against read-only in-memory column views from the confirmed assembly.
+It does not execute model-written Python or Stata and does not change the
+assembly. The rendered Stata block is saved for review; it is not executed by
+the current front door. The review artifacts save that block, aggregate
+`lstatus` counts and percentages, result and checker fingerprints, checker
+findings, and the human decision. They do not save respondent-level source
+columns, row keys, or the calculated output column. Because reviewed `age` and
+`minlaborage` columns are not yet materialized, those counts are a preliminary
+routing result and the top-level approval says
+`lstatus_routing_pending_labor_age_rule`. Its nested dependency identity has
+`approval_scope: routing_only`; downstream payload, adapter, runtime, and
+checker boundaries accept only `approval_scope: complete`.
+
+Attempt folders and their named artifacts are create-once. A same-payload run
+may resume an accepted attempt without another model request. Choosing
+`agent: <instructions>` stores those instructions in that attempt and
+intentionally starts a new billable attempt.
+Although `skip.json` is create-once, skip means "for now": the same attempt may
+later gain an approval or retry record that supersedes the skip for current use.
+The command stops after labor status; it does not run other variables or build
+the final do-file.
 
 The benchmark fetch (`Codes/benchmarks/benchmarks.py`) makes a free
 network call after a plain yes or `--yes`. It sends the country code
 and the year of the survey inside a URL to api.worldbank.org and
 rplumber.ilo.org, and no survey data.
 
-**The escape hatch is closed.** Both tools used to accept a personal-key
-provider that sent the same content to a public API off the Bank network.
+**The escape hatch is closed.** The older readiness and wba entry points used to
+accept a personal-key provider that sent the same content to a public API off
+the Bank network.
 That code path was removed on 2026-09-18. A test fails if any non-test file
 under `Codes` or `wba` imports that SDK, reads its key, or offers that
 provider again.
@@ -319,11 +371,11 @@ continue for any new capability.
 | Team-name stop | Every entry point stops before a client is built when `WB_TEAM_NAME` is missing | A wrong team name, which the gateway rejects |
 | Gateway address guard | A changed `MAIFACTORY_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_KEY` cannot send a request outside `worldbank.org` | DNS or proxy settings of the machine |
 | Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `preview_rows`, `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `variable_profile`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, the label proposals of harmonization-prep, and the reports |
-| Path confinement | All file tools in both programs | Shell commands |
-| Typed confirmation | Writes, moves, copies, waivers, conversions, commands | A user who approves without reading |
-| No delete tool | Both programs | A confirmed shell command that deletes |
+| Path confinement | Readiness and wba file tools, plus harmonization payload and attempt writers | Shell commands |
+| Typed confirmation | Writes, moves, copies, waivers, conversions and commands; harmonization instead uses one run consent followed by review decisions | A user who approves without reading |
+| No delete tool | All three programs | A confirmed shell command that deletes |
 | Backup before overwrite | `wba` file writes | Files changed by a confirmed command |
-| Never overwrite on file/move | Both programs | As above |
+| Never overwrite on file/move | Readiness and wba file/move tools | As above |
 | Publish only after full validation | Nesstar conversion | A parser that validates its own wrong answer |
 | Generated code carries no survey values | The conversion script | A person editing the generated file by hand |
 | Records bound at mount, not model-named | Where conversion records are written | Nothing else |

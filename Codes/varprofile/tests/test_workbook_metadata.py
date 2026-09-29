@@ -124,23 +124,51 @@ class WorkbookMetadataTests(unittest.TestCase):
         entry = wm.lookup_variable(wm.load_metadata(self.survey), "p.dta", "age")
         self.assertTrue(entry["uncertain"])
         self.assertEqual("approved", entry["review_status"])
+        self.assertEqual("", entry["explicit_label_review_status"])
+
+    def test_mapping_rejection_does_not_reject_source_labels(self):
+        write_book(
+            self.path,
+            [["p.dta", "age", "Age in years", "byte", "raw", "rejected"]],
+            [["p.dta", "age", 1, "One year", "numeric", "raw",
+              "rejected", 4]],
+        )
+        book = openpyxl.load_workbook(self.path)
+        book["raw_variable_profile"].cell(1, 6).value = \
+            "harmonizer_review_status"
+        book["categorical_values"].cell(1, 7).value = \
+            "harmonizer_review_status"
+        book.save(self.path)
+        book.close()
+
+        entry = wm.lookup_variable(
+            wm.load_metadata(self.survey), "p.dta", "age"
+        )
+        self.assertEqual("Age in years", entry["variable_label"])
+        self.assertFalse(entry["rejected"])
+        self.assertEqual("One year", entry["categories"][0]["label"])
+        self.assertFalse(entry["categories"][0]["rejected"])
 
     def test_exact_identity_no_basename_guessing(self):
         snapshot = self.load([["nested/persons.dta", "age", "Age", "byte", "raw"]])
         self.assertEqual("missing", wm.lookup_variable(snapshot, "persons.dta", "age")["status"])
         self.assertEqual("ready", wm.lookup_variable(snapshot, "nested/persons.dta", "age")["status"])
 
-    def test_rejected_labels_and_unlabelled_string_values_not_used(self):
+    def test_rejected_labels_are_tombstones_and_string_echoes_are_not_used(self):
         snapshot = self.load([["p.dta", "status", "Incorrect", "str20", "proposed (sure)", "rejected"]], [
             ["p.dta", "status", "name", "name", "string", "raw"],
             ["p.dta", "status", "01", "Wrong", "string", "reviewed", "rejected"]])
         entry = wm.lookup_variable(snapshot, "p.dta", "status")
         self.assertIsNone(entry["variable_label"])
         self.assertTrue(entry["rejected"])
-        # A rejected category loses its label, so keeping the entry would
-        # carry only the raw value into the candidate inventory. It is
-        # dropped, together with the unlabelled string echo.
-        self.assertEqual([], entry["categories"])
+        # The explanatory text is removed, but the exact typed identity stays
+        # as a rejection tombstone. The unlabelled string echo is still absent.
+        self.assertEqual(1, len(entry["categories"]))
+        rejected = entry["categories"][0]
+        self.assertIsNone(rejected["label"])
+        self.assertTrue(rejected["rejected"])
+        self.assertTrue(rejected["had_label"])
+        self.assertEqual("string:01", rejected["code_identity"])
 
     def test_duplicate_numeric_alias_blocks(self):
         snapshot = self.load([["p.dta", "sex", "Sex", "byte", "raw"]], [

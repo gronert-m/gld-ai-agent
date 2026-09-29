@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -246,6 +247,7 @@ ORIGINAL_NAME_COLUMNS = ("original_source_file", "original_variable_name",
                          "original_column_ordinal", "name_mapping_status")
 PROFILE_SHEET = "raw_variable_profile"
 VALUES_SHEET = "categorical_values"
+BUILD_MARKER_SHEET = "_gld_profile_build"
 
 
 def _text(value) -> str:
@@ -412,6 +414,14 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                     # as one that filled a blank cell is kept.
                     new_label = ""
                 origin = _text(old.get("label_source"))
+                fresh_origin = _text(current.get("label_source"))
+                # A label-review decision applies to the proposal/source gap
+                # the reviewer saw. If a later raw-data revision supplies an
+                # authoritative label, archive that old decision instead of
+                # letting an approval or rejection attach to new source text.
+                authoritative_label_arrived = bool(
+                    new_label and fresh_origin == "raw" and origin != "raw"
+                )
                 if name == VALUES_SHEET and not new_label and origin in ("", "raw"):
                     # Before provenance was added, no-set numeric codes
                     # were copied into value_label. Do not adopt those
@@ -432,6 +442,8 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                 if ((origin == "raw" and old_label and labels_differ)
                         or (new_label and labels_differ)):
                     altered.append(label)
+                if authoritative_label_arrived and "label_source" not in altered:
+                    altered.append("label_source")
                 if altered:
                     reason = "source changed: " + ", ".join(altered)
                 for column in REVIEW_COLUMNS:
@@ -443,6 +455,9 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                 for column, value in old.items():
                     if (column and column not in current and column not in REVIEW_COLUMNS
                             and column not in ORIGINAL_NAME_COLUMNS):
+                        if (column == "label_review_status"
+                                and authoritative_label_arrived):
+                            continue
                         if column not in fresh:
                             fresh[column] = ""
                         fresh.at[index, column] = value
@@ -482,7 +497,8 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
     return archive
 
 
-def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
+def write_workbook(path: Path, sheets: dict[str, pd.DataFrame], *,
+                   build_id: str | None = None) -> None:
     """Publish a complete refresh, retaining the old file on any failure."""
     import openpyxl
 
@@ -537,6 +553,16 @@ def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
                             cell.data_type = "s"
                             if column == "raw_value":
                                 cell.number_format = "@"
+            if BUILD_MARKER_SHEET in writer.book.sheetnames:
+                del writer.book[BUILD_MARKER_SHEET]
+            if build_id is not None:
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", build_id):
+                    raise ValueError("invalid profile build identifier")
+                marker = writer.book.create_sheet(BUILD_MARKER_SHEET)
+                marker.append(["key", "value"])
+                marker.append(["schema_version", "1"])
+                marker.append(["build_id", build_id])
+                marker.sheet_state = "veryHidden"
         # Validate the complete ZIP before replacing a usable workbook.
         check = openpyxl.load_workbook(temp, read_only=True)
         check.close()
@@ -712,7 +738,7 @@ def main() -> int:
         "column_dictionary": column_dictionary_sheet,
         PROFILE_SHEET: profile_sheet,
         VALUES_SHEET: categorical_sheet,
-    })
+    }, build_id=args.build_id)
 
     if args.build_id:
         out_xlsx.with_suffix(".built.json").write_text(json.dumps({

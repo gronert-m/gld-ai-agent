@@ -21,3 +21,7 @@
 *.pptx binary
 *.pyc binary
 *.bat text eol=crlf
+
+# This vendored template is pinned byte-for-byte by template-source.json.
+# Ignore whitespace diagnostics here so validation does not rewrite its source bytes.
+Codes/harmonization/templates/GLD_Harmonization_Template.do whitespace=-trailing-space
