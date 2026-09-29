@@ -91,14 +91,19 @@ matching contract to prevent the two files from drifting. A future model adapter
 must check its own structured-output dialect; this catalog does not claim that
 every API supports recursive Draft-07 schemas unchanged.
 
-Version 3 of the output envelope starts after dataset assembly. Every proposal
+Version 3.4 of the output envelope starts after dataset assembly. Every proposal
 has an `input_revision` that identifies and hashes both the approved assembly
-manifest and the assembled dataset. A source record contains only `id`, `kind`
-and `missing_codes`; `id` is the exact column name used for execution. Raw file,
-original-column and rename provenance belongs in the assembly manifest and is
-not repeated as a second naming layer in every variable proposal. Consequently,
-synthetic aliases such as `src_sex` have no role unless that is literally a
-column in the approved assembled dataset.
+manifest and the assembled dataset. It also copies the task's exact
+`shared_payload_sha256`, which binds the proposal to the confirmed assembly and
+the shared evidence referenced by that task. Exact file hashes in the payload
+manifest bind profiles, reviewed labels, questionnaires, crosswalks and the
+embedded output schema without treating unrelated implementation files as
+evidence. A source record contains only `id`, `kind` and `missing_codes`; `id`
+is the exact column name used for execution.
+Raw file, original-column and rename provenance belongs in the assembly manifest
+and is not repeated as a second naming layer in every variable proposal.
+Consequently, synthetic aliases such as `src_sex` have no role unless that is
+literally a column in the approved assembled dataset.
 
 Proposal `dependencies` has a narrower executable meaning: it lists exactly the
 GLD outputs referenced through `gld_variable` inputs in that proposal's conditions

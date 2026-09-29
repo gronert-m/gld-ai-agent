@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:harmonization:payload-manifest:1",
+  "type": "object",
+  "required": ["schema_version", "revision", "artifacts"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifacts": {
+      "type": "object",
+      "minProperties": 3,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "allOf": [
+          {"not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/])"}},
+          {"not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+          {"not": {"pattern": "\\\\"}}
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["sha256", "size"],
+        "properties": {
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "size": {"type": "integer", "minimum": 1}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

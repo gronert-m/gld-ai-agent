@@ -150,12 +150,16 @@ def _base(variable):
             'assembly_manifest': {'ref': 'assembly-plan.json', 'sha256': 'a' * 64},
             'assembled_dataset': {'ref': 'assembled.dta', 'sha256': 'b' * 64, 'size': 1},
         },
+        'shared_payload_sha256': 'c' * 64,
         'status': 'proposed',
         'scope': {'row_unit': 'person', 'applies_if': {'always': True}, 'reference_period': None},
         'dependencies': [],
         'dependency_revisions': {},
         'sources': [_source()],
         'evidence': [{'id': 'e1', 'kind': 'gld_rule', 'reference': 'synthetic:audit', 'page': None, 'quote': None}],
+        'questions': [],
+        'bindings': [],
+        'label_review_requests': [],
         'construction': {
             'strategy': 'verified_gld_variable_retained',
             'source_id': 'raw_value',
@@ -173,8 +177,6 @@ def _base(variable):
         },
         'limitations': [],
     }
-    if variable in catalog.QUESTIONNAIRE_VARIABLES:
-        proposal.update(questions=[], bindings=[])
     return proposal
 
 

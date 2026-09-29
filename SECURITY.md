@@ -56,7 +56,8 @@ a personal API key. Two checks run before any client is built:
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset metadata for the classification and the key search | harmonization-prep (dataset classification, key agent) | No data value: file names, row counts, variable names and labels, category counts, and the key agent's counts. When the profile and the labels ran, also the proposed variable labels, marked "proposed from the questionnaire, not in the file", and the texts of the value labels (metadata). A label that repeats the variable name and a category text that repeats its code are sent as no label |
 | **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label gate, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label gate name the values before the yes. The owner keeps this path (2026-09-19) |
-| Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. The harmonization-2 branch removed the rest of the harmonization block (the variable agent, the section agent, the email draft) on 2026-09-25 |
+| Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. |
+| Questionnaire PDFs and bounded assembled-data evidence | harmonization `lstatus` proposal pilot (`--lstatus-pilot`) | After the plan page names one billable proposal session and the person types yes, the model receives every questionnaire PDF listed in the trusted payload, assembled column names, labels, types, counts and non-key numeric summaries, and at most 40 integer, digit-like or explicitly labelled category codes with counts. Approved row-key values and their numeric summaries are withheld. Unlabelled free text is not enumerated. No microdata row is sent. If there is no questionnaire, no document tool is mounted and the model must record the evidence gap. |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
@@ -87,15 +88,25 @@ Only a code change can stop `read_document`, `search_document` and
 `read_file` from opening a dataset. If policy forbids the row preview,
 remove the `preview_rows` tool; everything else keeps working.
 
-For the harmonization block, the owner confirmed with IT (2026-09-23)
-that the data environment is sandboxed. The model may therefore read
-raw data rows and distinct values in prompts and tool answers. The
-boundary sat on the persisted outputs instead: the saved cards, the
-rendered screens, the reports, the logs and the do-files carried no
-raw values, through one enumeration allow-list. The harmonization-2
-branch removed that block and its allow-list
-(`Codes/harmonization/enumeration.py`) on 2026-09-25, and the design
-restarts. A new design must state its own boundary here.
+For the harmonization `lstatus` proposal pilot, the boundary is both what the
+model receives and what the program saves. It reads only the confirmed
+assembled dataset recorded by the current assembly plan. It profiles that
+dataset once in Python and sends the bounded evidence described in the table.
+Full questionnaire PDFs are sent because labor-status routing depends on their
+exact wording and skips. The model may request cached profiles and exact pages;
+it cannot request arbitrary files or rows. Questionnaire document IDs and page
+numbers in the proposal are checked against the payload manifest. The runtime
+does not claim that a model-written quote is an exact text match.
+
+An invalid proposal and its one repair remain in memory. The repair is limited
+to the reported invalid locations, 128 operations and 64 KiB. A valid proposal
+may persist assembled column names, questionnaire wording, response codes and
+their mapping under `Work/harmonization/variables/lstatus/attempts/`. Request,
+task and failure logs contain metadata only; they do not store model text, tool
+arguments, questionnaire wording, category values or invalid drafts. The
+confirmed-plan writer, payload inputs, and payload and attempt outputs refuse
+symlink or junction paths. The pilot stops after saving the proposal. It does
+not execute generated code, check resulting data, or create an approval record.
 
 The benchmark fetch (`Codes/benchmarks/benchmarks.py`) makes a free
 network call after a plain yes or `--yes`. It sends the country code

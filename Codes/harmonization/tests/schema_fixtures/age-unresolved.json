@@ -1,5 +1,5 @@
 {
-  "schema_version": "3.0",
+  "schema_version": "3.4",
   "variable": "age",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
   "input_revision": {
@@ -39,5 +39,9 @@
       "issue": "No defensible source identified in this synthetic example.",
       "needed_evidence": "Retained answers or a supported provided classification."
     }
-  ]
+  ],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "questions": [],
+  "bindings": [],
+  "label_review_requests": []
 }

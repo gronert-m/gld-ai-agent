@@ -215,8 +215,9 @@ def write(path: Path | str, items: list[dict]) -> dict:
         "* Each block names one dataset. Open that dataset with use, then",
         "* run the lines of its block. Each variable had no label when the",
         "* label check read the dataset. The comment after a line says where",
-        "* the label came from: recovered (exact) from a source file, or",
-        "* proposed (sure or unsure) by a model from the survey documents.",
+        "* the label came from: reviewed after a person's label decision,",
+        "* recovered (exact) from a source file, or proposed (sure or unsure)",
+        "* by a model from the survey documents.",
         "* This file saves no dataset.",
     ]
     held: list[str] = []

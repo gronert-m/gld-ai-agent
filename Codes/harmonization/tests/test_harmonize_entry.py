@@ -507,6 +507,19 @@ class ConfirmTests(_Survey):
         self.assertEqual(Path(entry["path"]),
                          plan_choices.confirmed_dataset(survey))
 
+    def test_yes_refuses_a_symlinked_harmonization_output(self):
+        survey = self.prepped()
+        harmonization = fx.work_folder(survey) / "harmonization"
+        outside = self.root / "outside-harmonization"
+        outside.mkdir()
+        harmonization.symlink_to(outside, target_is_directory=True)
+
+        code, held = self.lines(survey, "yes")
+
+        self.assertEqual(1, code)
+        self.assertIn("symlink or junction", held[-1])
+        self.assertEqual([], list(outside.iterdir()))
+
     def test_yes_with_no_assembled_dataset_saves_nothing(self):
         def fresh():
             return fx.build_survey(self.root, "fresh")

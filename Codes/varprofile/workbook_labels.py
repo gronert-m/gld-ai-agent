@@ -41,6 +41,8 @@ it alone, and does not re-mark a row an earlier run decided.
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import importlib.util
 import sys
@@ -51,6 +53,13 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import category_labels  # noqa: E402 - the name-as-label rule
+
+# Stata's maximum variable-label length.  Keep the constraint here because
+# this module is the last boundary before a reviewed edit enters the workbook.
+STATA_VARIABLE_LABEL_MAX = 80
+# Stay below Excel's 32,767-character cell ceiling and Stata's long value-label
+# ceiling so no accepted category text can be silently truncated on save.
+CATEGORY_LABEL_MAX = 32_000
 
 _identity_spec = importlib.util.spec_from_file_location(
     "gld_category_identity", Path(__file__).resolve().parents[1]
@@ -68,6 +77,7 @@ REVIEWED = "reviewed"
 RECOVERED = "recovered (exact)"
 SURE = "proposed (sure)"
 UNSURE = "proposed (unsure)"
+UNKNOWN = "unknown"
 
 
 # --- finding the workbook -------------------------------------------------
@@ -335,8 +345,15 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup, *,
         return []
     label_at = headers[label_column]
     source_at = headers.get(SOURCE_COLUMN)
+    review_at = headers.get("label_review_status")
     changes: list[dict] = []
     for row in range(2, sheet.max_row + 1):
+        review_status = sheet.cell(row, review_at).value if review_at else None
+        if str(review_status or "").strip().casefold() == "rejected":
+            # A rejection is an explicit, text-free decision.  It must block
+            # every later questionnaire, exact-source, and legacy proposal in
+            # the same way that a filled label blocks them.
+            continue
         marked = sheet.cell(row, source_at).value if source_at else None
         label = sheet.cell(row, label_at).value
         repeats_name = bool(names_are_blank and not _blank(label)
@@ -344,7 +361,7 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup, *,
                                 sheet.cell(row, headers["variable"]).value,
                                 label))
         if (not _blank(marked) and marked != "missing"
-                and not (repeats_name and marked == RAW)):
+                and not (repeats_name and marked in {RAW, UNKNOWN})):
             # An earlier run already decided about this row. Deciding again
             # would relabel a proposal as raw the moment it was written.
             continue
@@ -355,14 +372,20 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup, *,
             # A proposal that only repeats the name is no better.
             found = None
         if not _blank(label) and found is None:
-            if marked != RAW:
+            if marked not in {RAW, UNKNOWN}:
                 changes.append({"row": row,
-                                "mark": REVIEWED if marked == "missing" else RAW,
+                                "mark": (REVIEWED if marked == "missing"
+                                         else UNKNOWN),
                                 "label": None,
                                 "key": key})
             continue
         if found is None:
             continue
+        if (not names_are_blank
+                and len(str(found[0])) > CATEGORY_LABEL_MAX):
+            raise ValueError(
+                f"a category label exceeds {CATEGORY_LABEL_MAX} characters"
+            )
         changes.append({"row": row, "mark": found[1], "label": found[0],
                         "key": key})
         if "raw_value" in headers:
@@ -436,6 +459,45 @@ def _category_lookup(book, proposals):
     return metadata, lookup
 
 
+def _plan_open_workbook(book, path: Path, proposals: dict) -> dict:
+    """Plan against the exact open workbook instance a caller supplies."""
+    metadata, category_lookup = _category_lookup(book, proposals)
+    result: dict[str, Any] = {"workbook": str(path), "sheets": {},
+                              "filled": 0, "marked_raw": 0,
+                              "marked_reviewed": 0,
+                              "marked_unknown": 0,
+                              "recovered_exact": 0,
+                              "missing": []}
+    for sheet_name, label_column, key_of, lookup in (
+            (PROFILE_SHEET, "variable_label", _variable_key,
+             proposals["variables"]),
+            (VALUES_SHEET, "value_label",
+             lambda sheet, headers, row: _value_key(sheet, headers, row, metadata),
+             category_lookup)):
+        if sheet_name not in book.sheetnames:
+            result["missing"].append(sheet_name)
+            continue
+        changes = _plan_sheet(book[sheet_name], label_column, key_of, lookup,
+                              names_are_blank=sheet_name == PROFILE_SHEET)
+        filled = [c for c in changes if c["label"] is not None]
+        result["sheets"][sheet_name] = {
+            "filled": len(filled),
+            "sure": sum(1 for c in filled if c["mark"] == SURE),
+            "unsure": sum(1 for c in filled if c["mark"] == UNSURE),
+            "recovered_exact": sum(c["mark"] == RECOVERED for c in filled),
+            "marked_raw": sum(c["mark"] == RAW for c in changes),
+            "marked_reviewed": sum(c["mark"] == REVIEWED for c in changes),
+            "marked_unknown": sum(c["mark"] == UNKNOWN for c in changes),
+            "changes": changes,
+        }
+        result["filled"] += len(filled)
+        result["recovered_exact"] += result["sheets"][sheet_name]["recovered_exact"]
+        result["marked_raw"] += result["sheets"][sheet_name]["marked_raw"]
+        result["marked_reviewed"] += result["sheets"][sheet_name]["marked_reviewed"]
+        result["marked_unknown"] += result["sheets"][sheet_name]["marked_unknown"]
+    return result
+
+
 def plan(workbook_path: Path | str, proposals: dict) -> dict:
     """What writing the proposals would do, without writing anything.
 
@@ -447,39 +509,14 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
     path = Path(workbook_path)
     book = openpyxl.load_workbook(path)
     try:
-        metadata, category_lookup = _category_lookup(book, proposals)
-        result: dict[str, Any] = {"workbook": str(path), "sheets": {},
-                                  "filled": 0, "marked_raw": 0,
-                                  "marked_reviewed": 0, "recovered_exact": 0,
-                                  "missing": []}
-        for sheet_name, label_column, key_of, lookup in (
-                (PROFILE_SHEET, "variable_label", _variable_key,
-                 proposals["variables"]),
-                (VALUES_SHEET, "value_label",
-                 lambda sheet, headers, row: _value_key(sheet, headers, row, metadata),
-                 category_lookup)):
-            if sheet_name not in book.sheetnames:
-                result["missing"].append(sheet_name)
-                continue
-            changes = _plan_sheet(book[sheet_name], label_column, key_of, lookup,
-                                  names_are_blank=sheet_name == PROFILE_SHEET)
-            filled = [c for c in changes if c["label"] is not None]
-            result["sheets"][sheet_name] = {
-                "filled": len(filled),
-                "sure": sum(1 for c in filled if c["mark"] == SURE),
-                "unsure": sum(1 for c in filled if c["mark"] == UNSURE),
-                "recovered_exact": sum(c["mark"] == RECOVERED for c in filled),
-                "marked_raw": sum(c["mark"] == RAW for c in changes),
-                "marked_reviewed": sum(c["mark"] == REVIEWED for c in changes),
-                "changes": changes,
-            }
-            result["filled"] += len(filled)
-            result["recovered_exact"] += result["sheets"][sheet_name]["recovered_exact"]
-            result["marked_raw"] += result["sheets"][sheet_name]["marked_raw"]
-            result["marked_reviewed"] += result["sheets"][sheet_name]["marked_reviewed"]
-        return result
+        return _plan_open_workbook(book, path, proposals)
     finally:
         book.close()
+
+
+def _file_fingerprint(path: Path) -> str:
+    """SHA-256 of a workbook at the instant it is about to be replaced."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def apply(workbook_path: Path | str, proposals: dict,
@@ -523,6 +560,7 @@ def apply(workbook_path: Path | str, proposals: dict,
             detail["recovered_exact"] = sum(c["mark"] == RECOVERED for c in filled)
             detail["marked_raw"] = sum(c["mark"] == RAW for c in kept)
             detail["marked_reviewed"] = sum(c["mark"] == REVIEWED for c in kept)
+            detail["marked_unknown"] = sum(c["mark"] == UNKNOWN for c in kept)
         outcome["filled"] = sum(d["filled"]
                                 for d in outcome["sheets"].values())
         outcome["recovered_exact"] = sum(d["recovered_exact"]
@@ -530,8 +568,11 @@ def apply(workbook_path: Path | str, proposals: dict,
         outcome["marked_raw"] = sum(d["marked_raw"]
                                     for d in outcome["sheets"].values())
         outcome["marked_reviewed"] = sum(d["marked_reviewed"]
+                                          for d in outcome["sheets"].values())
+        outcome["marked_unknown"] = sum(d["marked_unknown"]
                                          for d in outcome["sheets"].values())
-    if not (outcome["filled"] or outcome["marked_raw"] or outcome["marked_reviewed"]):
+    if not (outcome["filled"] or outcome["marked_raw"]
+            or outcome["marked_reviewed"] or outcome["marked_unknown"]):
         outcome["written"] = False
         return outcome
 
@@ -564,16 +605,184 @@ def apply(workbook_path: Path | str, proposals: dict,
     return outcome
 
 
+def apply_review_decisions(workbook_path: Path | str, proposals: dict,
+                           decisions: Iterable[dict]) -> dict:
+    """Apply explicit accept/edit/reject decisions to the review workbook.
+
+    ``decisions`` are keyed by the stable keys returned by :func:`plan`.
+    Accepted labels keep their proposal provenance, edited labels become
+    ``reviewed``, and rejected blank cells receive a text-free
+    ``label_review_status`` tombstone. Deferred proposals are omitted.
+
+    The raw datasets are never opened. The plan and write use the same
+    in-memory workbook snapshot, so a row number from an earlier screen can
+    never target a different label. Its file fingerprint is checked again
+    immediately before replacement, preserving any concurrent human edit.
+    """
+    import openpyxl  # noqa: PLC0415 - only this step needs it
+
+    normalized: dict[tuple, dict] = {}
+    for raw in decisions:
+        if not isinstance(raw, dict):
+            raise ValueError("a label review decision is not an object")
+        key_value = raw.get("key")
+        if (not isinstance(key_value, (tuple, list))
+                or len(key_value) not in {2, 3}):
+            raise ValueError("a label review decision has no stable key")
+        key = tuple(key_value)
+        action = raw.get("action")
+        if action not in {"accept", "edit", "reject", "defer"}:
+            raise ValueError(f"unknown label review action: {action!r}")
+        if key in normalized:
+            raise ValueError(f"duplicate label review decision: {key}")
+        label = raw.get("label")
+        if action == "edit" and (not isinstance(label, str)
+                                  or not label.strip()):
+            raise ValueError("an edited label must contain text")
+        normalized[key] = {"action": action,
+                           "label": label.strip() if isinstance(label, str)
+                           else None}
+
+    path = Path(workbook_path)
+    snapshot = path.read_bytes()
+    snapshot_fingerprint = hashlib.sha256(snapshot).hexdigest()
+    book = openpyxl.load_workbook(io.BytesIO(snapshot))
+    try:
+        outcome = _plan_open_workbook(book, path, proposals)
+        available = {
+            tuple(change["key"])
+            for detail in outcome["sheets"].values()
+            for change in detail.get("changes", [])
+            if change.get("label") is not None
+        }
+        unknown = sorted(key for key, decision in normalized.items()
+                         if decision["action"] != "defer" and key not in available)
+        if unknown:
+            raise ValueError(
+                f"label review decision no longer matches the workbook: {unknown[0]}"
+            )
+
+        changes_by_key = {
+            tuple(change["key"]): change
+            for detail in outcome["sheets"].values()
+            for change in detail.get("changes", [])
+            if change.get("label") is not None
+        }
+        for key, decision in normalized.items():
+            if decision["action"] not in {"accept", "edit"}:
+                continue
+            text = (decision["label"] if decision["action"] == "edit"
+                    else str(changes_by_key[key]["label"]))
+            if len(key) == 2:
+                if (decision["action"] == "edit"
+                        and len(text) > STATA_VARIABLE_LABEL_MAX):
+                    raise ValueError(
+                        "an edited variable label exceeds "
+                        f"{STATA_VARIABLE_LABEL_MAX} characters"
+                    )
+                if (decision["action"] == "edit"
+                        and not category_labels.is_real_variable_label(
+                            key[1], text)):
+                    raise ValueError(
+                        "an edited variable label must describe the variable"
+                    )
+            else:
+                if len(text) > CATEGORY_LABEL_MAX:
+                    raise ValueError(
+                        "a category label exceeds "
+                        f"{CATEGORY_LABEL_MAX} characters"
+                    )
+                raw_value = changes_by_key[key].get("raw_value")
+                if (decision["action"] == "edit"
+                        and category_labels.is_value_as_label(raw_value, text)):
+                    raise ValueError(
+                        "an edited category label must not repeat its raw code"
+                    )
+    except Exception:
+        book.close()
+        raise
+
+    accepted = edited = rejected = 0
+    temp = path.with_name(path.name + ".part")
+    written_fingerprint = None
+    try:
+        for sheet_name, label_column in ((PROFILE_SHEET, "variable_label"),
+                                         (VALUES_SHEET, "value_label")):
+            detail = outcome["sheets"].get(sheet_name)
+            if detail is None:
+                continue
+            sheet = book[sheet_name]
+            headers = _headers(sheet)
+            source_at = headers.get(SOURCE_COLUMN)
+            if source_at is None:
+                source_at = (max(headers.values()) if headers else 0) + 1
+                sheet.cell(1, source_at).value = SOURCE_COLUMN
+                headers[SOURCE_COLUMN] = source_at
+            review_at = headers.get("label_review_status")
+            if review_at is None:
+                review_at = max(headers.values()) + 1
+                sheet.cell(1, review_at).value = "label_review_status"
+                headers["label_review_status"] = review_at
+            label_at = headers[label_column]
+            for change in detail.get("changes", []):
+                if change.get("label") is None:
+                    continue
+                key = tuple(change["key"])
+                decision = normalized.get(key, {"action": "defer", "label": None})
+                action = decision["action"]
+                if action == "defer":
+                    continue
+                if action == "reject":
+                    sheet.cell(change["row"], review_at).value = "rejected"
+                    rejected += 1
+                    continue
+                text = (decision["label"] if action == "edit"
+                        else change["label"])
+                cell = sheet.cell(change["row"], label_at)
+                cell.value = text
+                cell.data_type = "s"
+                sheet.cell(change["row"], source_at).value = (
+                    REVIEWED if action == "edit" else change["mark"]
+                )
+                sheet.cell(change["row"], review_at).value = "approved"
+                if action == "edit":
+                    edited += 1
+                else:
+                    accepted += 1
+        if not (accepted or edited or rejected):
+            return {**outcome, "written": False, "accepted": 0,
+                    "edited": 0, "rejected": 0, "deferred": len(normalized)}
+        book.save(temp)
+        written_fingerprint = _file_fingerprint(temp)
+    finally:
+        book.close()
+    try:
+        current_fingerprint = _file_fingerprint(path)
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
+    if current_fingerprint != snapshot_fingerprint:
+        temp.unlink(missing_ok=True)
+        raise ValueError("workbook changed while label decisions were being applied")
+    temp.replace(path)
+    return {**outcome, "written": True, "accepted": accepted,
+            "edited": edited, "rejected": rejected,
+            "workbook_sha256": written_fingerprint,
+            "deferred": sum(1 for item in normalized.values()
+                            if item["action"] == "defer")}
+
+
 # The marks of a label the workbook carries because a person accepted it
-# in harmonization-prep: an exact recovery or a model's proposal.
-ACCEPTED_MARKS = (RECOVERED, SURE, UNSURE)
+# in harmonization-prep: a human-reviewed entry, exact recovery, or a model's
+# proposal that the person explicitly accepted.
+ACCEPTED_MARKS = (REVIEWED, RECOVERED, SURE, UNSURE)
 
 
 def accepted_labels(workbook_path: Path | str) -> list[tuple[str, str, str, str]]:
     """(dataset, variable, label, mark) of every accepted variable label.
 
     Read from the raw_variable_profile sheet: each row whose label_source
-    is recovered (exact), proposed (sure) or proposed (unsure) and whose
+    is reviewed, recovered (exact), proposed (sure) or proposed (unsure) and whose
     label cell is filled. The order is the sheet's. harmonization-prep
     writes these into variable_labels.do after the workbook write, so the
     do-file holds the same labels the workbook holds. Nothing is written.
@@ -595,12 +804,20 @@ def accepted_labels(workbook_path: Path | str) -> list[tuple[str, str, str, str]
         for row in rows:
             mark = row[at[SOURCE_COLUMN]] if at[SOURCE_COLUMN] < len(row) else None
             label = row[at["variable_label"]] if at["variable_label"] < len(row) else None
+            variable = str(row[at["variable"]] or "")
             if mark not in ACCEPTED_MARKS or _blank(label):
+                continue
+            # Human edits enter through a stricter boundary and must remain
+            # descriptive.  Preserve historical SURE/UNSURE/RECOVERED rows,
+            # including old labels such as ``sex`` -> ``Sex`` whose semantics
+            # predate that review rule.
+            if (mark == REVIEWED
+                    and not category_labels.is_real_variable_label(
+                        variable, label)):
                 continue
             dataset = (_dataset_name(row[at["source_dataset"]])
                        if "source_dataset" in at else "")
-            found.append((dataset, str(row[at["variable"]] or ""), str(label),
-                          str(mark)))
+            found.append((dataset, variable, str(label), str(mark)))
         return found
     finally:
         book.close()

@@ -1,0 +1,1759 @@
+"""Build trusted, revisioned inputs for a harmonization section session.
+
+The builder sits before every model call.  It accepts only the dataset saved
+by :func:`plan_choices.confirmed_dataset`, proves that the successful assembly
+run belongs to the current assembly plan, profiles that dataset once, and
+writes model-facing JSON with relative references only.
+
+No model or network call happens here.  Rejected inputs leave ``current.json``
+untouched.  A successful build is immutable and content addressed under::
+
+    <Work>/harmonization/payloads/<revision>/
+        shared-section.json
+        categorical-profiles.json
+        reviewed-labels.json
+        tasks/<variable>.json
+        manifest.json
+
+``current.json`` is replaced only after the complete revision validates and
+lands on disk.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Mapping, Sequence, TypedDict
+
+from jsonschema import Draft7Validator
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+REPO = HERE.parents[1]
+for _folder in (
+    HERE,
+    CODES / "readiness",
+    CODES / "varprofile",
+    CODES / "assembly",
+    CODES / "questionnaire_index",
+):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import plan_choices  # noqa: E402
+import proposal_transport  # noqa: E402
+import schema_catalog  # noqa: E402
+import column_lineage  # noqa: E402
+import label_overlay  # noqa: E402
+import reviewed_labels  # noqa: E402
+import workbook_metadata  # noqa: E402
+
+SCHEMA_VERSION = "1.0"
+PROFILE_SCHEMA_VERSION = "1.2"
+SHARED_SCHEMA_VERSION = "1.3"
+TASK_SCHEMA_VERSION = "1.3"
+PAYLOAD_FOLDER = "payloads"
+SHARED_NAME = "shared-section.json"
+CATEGORIES_NAME = "categorical-profiles.json"
+REVIEWED_LABELS_NAME = "reviewed-labels.json"
+MANIFEST_NAME = "manifest.json"
+CURRENT_NAME = "current.json"
+
+SCHEMAS = HERE / "payload_schemas"
+_SCHEMA_FILES = {
+    "shared": SCHEMAS / "shared_section_payload.schema.json",
+    "categories": SCHEMAS / "categorical_profiles.schema.json",
+    "reviewed": CODES / "varprofile" / "schemas" / "reviewed-labels.schema.json",
+    "task": SCHEMAS / "variable_task_payload.schema.json",
+    "manifest": SCHEMAS / "payload_manifest.schema.json",
+}
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SECTION = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
+_PERIOD_WORDS = re.compile(
+    r"(?:^|[^a-z])(period|month|quarter|round|wave|visit|panel|time)(?:$|[^a-z])"
+)
+_CROSSWALK_ROLES = {
+    "crosswalk",
+    "lookup",
+    "geography-lookup",
+    "industry-lookup",
+    "occupation-lookup",
+    "education-lookup",
+}
+CATEGORY_ENUMERATION_MAX = 40
+_DIGIT_CODE = re.compile(r"^[+-]?\d+(?:\.0+)?$")
+QUESTIONNAIRE_CAPTURES = (
+    "question_wording",
+    "response_options",
+    "source_column_bindings",
+    "universe",
+    "routing",
+    "reference_period",
+    "document_page_evidence",
+)
+
+
+class PayloadBuildError(ValueError):
+    """A trusted payload cannot be built from the current survey state."""
+
+
+class InputRevision(TypedDict):
+    assembly_manifest: dict[str, Any]
+    assembled_dataset: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class PayloadBuild:
+    """Paths and trusted identities of one complete payload revision."""
+
+    revision: str
+    root: Path
+    shared_path: Path
+    categorical_profiles_path: Path
+    reviewed_labels_path: Path
+    task_paths: dict[str, Path]
+    input_revision: InputRevision
+    available_columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _AssemblyInputs:
+    survey: Path
+    prep: Path
+    dataset: Path
+    plan_path: Path
+    plan: dict[str, Any]
+    input_revision: InputRevision
+    dataset_stat: tuple[int, int, int]
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(value: Any) -> bytes:
+    """Stable, readable bytes; these exact bytes receive the artifact hash."""
+    return (json.dumps(value, ensure_ascii=False, allow_nan=False,
+                       sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False,
+                      sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _load_json_bytes(path: Path) -> tuple[dict[str, Any], bytes]:
+    try:
+        raw = path.read_bytes()
+        value = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        raise PayloadBuildError(f"Required file is missing: {path.name}") from None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise PayloadBuildError(
+            f"Required JSON cannot be read: {path.name} ({type(error).__name__})"
+        ) from None
+    if not isinstance(value, dict):
+        raise PayloadBuildError(f"Required JSON is not an object: {path.name}")
+    return value, raw
+
+
+def _schema(name: str) -> dict[str, Any]:
+    value, _ = _load_json_bytes(_SCHEMA_FILES[name])
+    Draft7Validator.check_schema(value)
+    return value
+
+
+def _validate(name: str, value: Mapping[str, Any]) -> None:
+    errors = sorted(Draft7Validator(_schema(name)).iter_errors(value),
+                    key=lambda error: tuple(str(part) for part in error.path))
+    if errors:
+        first = errors[0]
+        location = "/".join(str(part) for part in first.absolute_path) or "<root>"
+        raise PayloadBuildError(
+            f"The {name} payload failed local validation at {location}: "
+            f"{first.validator}."
+        )
+
+
+def _relative_ref(path: Path, root: Path) -> str:
+    """A POSIX reference confined to ``root``; never an absolute path."""
+    try:
+        relative = path.resolve(strict=True).relative_to(root.resolve(strict=True))
+    except (OSError, ValueError):
+        raise PayloadBuildError(
+            f"A payload source is outside the survey folder: {path.name}"
+        ) from None
+    ref = relative.as_posix()
+    if not ref or ref.startswith("/") or _WINDOWS_ABSOLUTE.match(ref):
+        raise PayloadBuildError(f"A relative payload reference could not be made: {path.name}")
+    return ref
+
+
+def _safe_name(value: Any) -> str:
+    """A dataset name from a plan, with any host-specific parent removed."""
+    text = str(value or "").replace("\\", "/")
+    return PurePosixPath(text).name
+
+
+def _fingerprint(path: Path) -> tuple[int, str]:
+    try:
+        return plan_choices.fingerprint(path)
+    except OSError:
+        raise PayloadBuildError(f"A payload source changed or disappeared: {path.name}") from None
+
+
+def _stat_signature(path: Path) -> tuple[int, int, int]:
+    """Cheaply detect an in-progress file replacement after its one full hash."""
+    try:
+        value = path.stat()
+    except OSError:
+        raise PayloadBuildError(
+            f"A payload source changed or disappeared: {path.name}"
+        ) from None
+    return value.st_size, value.st_mtime_ns, getattr(value, "st_ino", 0)
+
+
+def _assembly_inputs(survey_dir: Path | str) -> _AssemblyInputs:
+    """Read and bind the confirmed dataset to the successful assembly plan."""
+    import assembly  # noqa: PLC0415
+    import prep_paths  # noqa: PLC0415
+
+    survey = Path(survey_dir).resolve()
+    if not survey.is_dir():
+        raise PayloadBuildError(f"The survey folder does not exist: {survey}")
+
+    # Discover the durable Work folder once, then validate every path before
+    # reading the confirmed dataset. In particular, do not let
+    # confirmed_dataset() fingerprint a file reached through a symlinked prep
+    # tree before this trust boundary has been checked.
+    harmonization_root = _harmonization_output_root(survey)
+    confirmation_path = harmonization_root / plan_choices.FILE_NAME
+    _assert_trusted_input_file(confirmation_path, survey,
+                               direct_parent=harmonization_root)
+    confirmation, _ = _load_json_bytes(confirmation_path)
+    confirmation_entry = confirmation.get("dataset")
+    if not isinstance(confirmation_entry, dict) \
+            or not isinstance(confirmation_entry.get("path"), str) \
+            or not confirmation_entry["path"]:
+        raise PayloadBuildError("plan.json holds no confirmed dataset.")
+
+    prep_lexical = harmonization_root.parent / prep_paths.PREP_DIRNAME
+    assembly_lexical = prep_lexical / prep_paths.ASSEMBLY_FOLDER
+    expected_lexical = assembly_lexical / "assembled.dta"
+    expected_dataset = _assert_trusted_input_file(
+        expected_lexical, survey, direct_parent=assembly_lexical
+    )
+
+    confirmed_lexical = Path(confirmation_entry["path"])
+    if not confirmed_lexical.is_absolute():
+        raise PayloadBuildError(
+            "The confirmed dataset path in plan.json is not absolute."
+        )
+    _assert_trusted_input_file(
+        confirmed_lexical, survey, direct_parent=assembly_lexical
+    )
+    try:
+        dataset, confirmed_entry = plan_choices.confirmed_dataset_record(survey)
+        dataset = dataset.resolve(strict=True)
+    except plan_choices.DatasetError as error:
+        raise PayloadBuildError(str(error)) from None
+    try:
+        same_dataset = os.path.samefile(dataset, expected_dataset)
+    except OSError:
+        same_dataset = False
+    if not same_dataset:
+        raise PayloadBuildError(
+            "The confirmed dataset is not the assembled.dta produced by harmonization-prep."
+        )
+
+    prep = prep_lexical.resolve(strict=True)
+    plan_path = _assert_trusted_input_file(
+        prep_lexical / "assembly-plan.json", survey, direct_parent=prep_lexical
+    )
+    plan, plan_raw = _load_json_bytes(plan_path)
+    if plan.get("status") != "assembled":
+        raise PayloadBuildError("assembly-plan.json is not in assembled status.")
+    if plan.get("no_join") or plan.get("incomplete"):
+        raise PayloadBuildError("assembly-plan.json still records an incomplete assembly.")
+
+    stata = plan.get("stata") if isinstance(plan.get("stata"), dict) else {}
+    final_run = stata.get("final_run") if isinstance(stata.get("final_run"), dict) else {}
+    if stata.get("status") != "saved" or final_run.get("ok") is not True \
+            or final_run.get("saves") is not True:
+        raise PayloadBuildError("assembly-plan.json has no successful final saved run.")
+    expected_plan_fingerprint = assembly.plan_fingerprint(plan)
+    if final_run.get("plan_fingerprint") != expected_plan_fingerprint:
+        raise PayloadBuildError(
+            "The saved assembly was produced from a different assembly plan."
+        )
+
+    saved = plan.get("saved") or final_run.get("saved")
+    if saved:
+        saved_path = Path(str(saved))
+        if not saved_path.is_absolute():
+            raise PayloadBuildError(
+                "The successful assembly run saved a non-absolute dataset path."
+            )
+        saved_path = _assert_trusted_input_file(
+            saved_path, survey, direct_parent=assembly_lexical
+        )
+        try:
+            same_saved = os.path.samefile(dataset, saved_path)
+        except OSError:
+            same_saved = False
+        if not same_saved:
+            raise PayloadBuildError(
+                "The successful assembly run names a different saved dataset."
+            )
+
+    dataset_size = int(confirmed_entry["bytes"])
+    dataset_sha = str(confirmed_entry["sha256"])
+    input_revision: InputRevision = {
+        "assembly_manifest": {
+            "ref": "harmonization-prep/assembly-plan.json",
+            "sha256": _sha256(plan_raw),
+        },
+        "assembled_dataset": {
+            "ref": "harmonization-prep/assembly/assembled.dta",
+            "sha256": dataset_sha,
+            "size": dataset_size,
+        },
+    }
+    return _AssemblyInputs(
+        survey, prep, dataset, plan_path, plan, input_revision,
+        _stat_signature(dataset),
+    )
+
+
+def _verify_inputs_unchanged(
+    inputs: _AssemblyInputs,
+    reviewed_document: Mapping[str, Any] | None = None,
+) -> None:
+    plan_sha = _fingerprint(inputs.plan_path)[1]
+    current_dataset_stat = _stat_signature(inputs.dataset)
+    expected_plan = inputs.input_revision["assembly_manifest"]["sha256"]
+    if plan_sha != expected_plan:
+        raise PayloadBuildError("assembly-plan.json changed while the payload was built.")
+    if current_dataset_stat != inputs.dataset_stat:
+        raise PayloadBuildError("assembled.dta changed while the payload was built.")
+    if reviewed_document is not None:
+        _verified_profile_input_paths(inputs, reviewed_document)
+        try:
+            workbook = reviewed_labels.source_workbook(
+                inputs.survey, reviewed_document
+            )
+            current = reviewed_labels.build_artifact(
+                inputs.survey, workbook_path=workbook
+            )
+        except Exception as error:
+            raise PayloadBuildError(
+                "The reviewed-label source changed or became unreadable while "
+                f"the payload was built ({type(error).__name__})."
+            ) from None
+        if current != dict(reviewed_document):
+            raise PayloadBuildError(
+                "The reviewed-label source changed while the payload was built."
+            )
+
+
+def _level_for_master(plan: Mapping[str, Any]) -> str:
+    level = str(plan.get("master_level") or "").strip()
+    if level:
+        return level
+    master = str(plan.get("master") or "")
+    for record in plan.get("keys") or []:
+        if isinstance(record, dict) and str(record.get("dataset") or "") == master:
+            return str(record.get("grain") or record.get("level") or "").strip()
+    return ""
+
+
+def _row_unit(plan: Mapping[str, Any], row_key: Sequence[str]) -> str:
+    level = _level_for_master(plan).casefold().replace("_", " ").replace("-", " ")
+    shared_period = str(plan.get("shared_period_column") or "")
+    has_period = bool(shared_period and shared_period in row_key)
+    has_period = has_period or bool(_PERIOD_WORDS.search(level))
+    if "person" in level or "individual" in level or "member" in level:
+        return "person_period" if has_period else "person"
+    if "household" in level or "dwelling" in level:
+        return "household"
+    if level == "survey":
+        return "survey"
+    raise PayloadBuildError(
+        "The assembly plan does not establish a supported final row unit."
+    )
+
+
+def _scope(frame: Any, plan: Mapping[str, Any]) -> dict[str, Any]:
+    row_key = list(plan.get("append_key") or plan.get("master_key") or [])
+    if not row_key or any(not isinstance(name, str) or not name for name in row_key):
+        raise PayloadBuildError("The assembly plan does not establish a final row key.")
+    if len(set(row_key)) != len(row_key):
+        raise PayloadBuildError("The final row key repeats a column name.")
+    missing_columns = [name for name in row_key if name not in frame.columns]
+    if missing_columns:
+        raise PayloadBuildError(
+            "The final row key names columns absent from assembled.dta: "
+            + ", ".join(missing_columns)
+        )
+    if len(frame) < 1:
+        raise PayloadBuildError("assembled.dta contains no rows.")
+    if bool(frame[row_key].isna().any(axis=None)):
+        raise PayloadBuildError("The final row key contains missing values.")
+    if bool(frame.duplicated(subset=row_key, keep=False).any()):
+        raise PayloadBuildError("The final row key is not unique in assembled.dta.")
+
+    stata = plan.get("stata") or {}
+    final = ((stata.get("final_run") or {}).get("final") or {})
+    if final.get("rows") is not None and int(final["rows"]) != len(frame):
+        raise PayloadBuildError("The saved assembly row count does not match assembled.dta.")
+    if final.get("columns") is not None and int(final["columns"]) != len(frame.columns):
+        raise PayloadBuildError("The saved assembly column count does not match assembled.dta.")
+    return {
+        "row_unit": _row_unit(plan, row_key),
+        "row_key": row_key,
+        "row_count": int(len(frame)),
+    }
+
+
+def _finite_number(value: Any) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("not finite")
+    return float(f"{number:.12g}")
+
+
+def _category_sort_key(value: Mapping[str, Any]) -> bytes:
+    return _canonical_bytes(value["raw_value"])
+
+
+def _profile_dataset(dataset: Path) -> tuple[Any, Any, list[dict[str, Any]]]:
+    """Read once with python_profiles and apply its established profiler."""
+    import python_profiles  # noqa: PLC0415
+
+    try:
+        frame, metadata = python_profiles.read_dta(dataset)
+        records = python_profiles._profile_frame(
+            frame, metadata, dataset, dataset.name
+        )
+    except Exception as error:  # the class is enough; source values stay out
+        raise PayloadBuildError(
+            f"assembled.dta could not be profiled ({type(error).__name__})."
+        ) from None
+    return frame, metadata, records
+
+
+def _number_or_none(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return _finite_number(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
+              *, row_key: Sequence[str],
+              reviewed_label_issues: Mapping[str, Sequence[str]] | None = None) \
+        -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Exact python_profiles facts plus bounded category evidence.
+
+    The raw profiler calls two distinct person names ``binary_string``.
+    That statistical type is useful, but it is not permission to send the
+    names.  Only integer numeric codes, digit-like strings, or string codes
+    with real source value labels cross this boundary, with at most 40 values.
+    A reviewed workbook label may improve an already-safe profile, but it does
+    not itself authorize disclosure of the underlying string values.
+    Approved row-key columns never send values or numeric summaries: those
+    identifiers locate records but do not explain labor status.
+    """
+    import category_labels  # noqa: PLC0415
+    import python_profiles  # noqa: PLC0415
+
+    by_name = {str(record["variable"]): record for record in records}
+    inventory: list[dict[str, Any]] = []
+    categories: list[dict[str, Any]] = []
+    identifier_columns = set(row_key)
+    reviewed_label_issues = reviewed_label_issues or {}
+
+    for name in frame.columns:
+        series = frame[name]
+        record = by_name[name]
+        has_categories = record["rule_based_type"] in python_profiles.CATEGORICAL_TYPES
+        is_identifier = name in identifier_columns
+        inventory.append({
+            "variable": str(name),
+            "storage_type": str(record["storage_type"]),
+            "variable_label": str(record.get("variable_label") or ""),
+            "display_format": str(record.get("display_format") or ""),
+            "value_label_name": str(record.get("value_label_name") or ""),
+            "total_obs": int(record["total_obs"]),
+            "nonmissing": int(record["nonmissing"]),
+            "missing": int(record["missing"]),
+            "distinct_nonmissing": int(record["distinct_nonmissing"]),
+            "mean": None if is_identifier else _number_or_none(record.get("mean")),
+            "min": None if is_identifier else _number_or_none(record.get("min")),
+            "max": None if is_identifier else _number_or_none(record.get("max")),
+            "rule_based_type": str(record["rule_based_type"]),
+            "classification_reason": str(record["classification_reason"]),
+            "review_flag": str(record["review_flag"]),
+            "has_categorical_profile": has_categories,
+        })
+
+        if not has_categories:
+            continue
+        distinct = int(record["distinct_nonmissing"])
+        is_string = str(record["rule_based_type"]).endswith("_string")
+        if is_identifier:
+            categories.append({
+                "variable": str(name),
+                "kind": "string" if is_string else "numeric",
+                "distinct_nonmissing": distinct,
+                "status": "withheld",
+                "withheld_reason": "row_identifier_values_not_enumerated",
+                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "values": [],
+            })
+            continue
+        safe_to_enumerate = False
+        withheld_reason = ""
+        if distinct > CATEGORY_ENUMERATION_MAX:
+            withheld_reason = "more_than_40_distinct_values"
+        elif not is_string:
+            try:
+                numeric_values = python_profiles._numeric_values(series)
+                safe_to_enumerate = all(
+                    math.isfinite(float(code)) and float(code).is_integer()
+                    for code in numeric_values
+                )
+            except (TypeError, ValueError, OverflowError):
+                safe_to_enumerate = False
+            if not safe_to_enumerate:
+                withheld_reason = "non_integer_numeric_values_not_enumerated"
+        else:
+            texts = [str(code)
+                     for code in python_profiles._string_values(series)]
+            raw_map = (metadata.variable_value_labels or {}).get(name) or {}
+            labelled_keys = {
+                str(key)
+                for key, label in raw_map.items()
+                if str(label or "").strip()
+                and not category_labels.is_value_as_label(key, label)
+            }
+            safe_to_enumerate = bool(texts) and (
+                all(_DIGIT_CODE.fullmatch(text) for text in texts)
+                or all(text in labelled_keys for text in texts)
+            )
+            if not safe_to_enumerate:
+                withheld_reason = "free_text_values_not_enumerated"
+
+        if not safe_to_enumerate:
+            categories.append({
+                "variable": str(name),
+                "kind": "string" if is_string else "numeric",
+                "distinct_nonmissing": distinct,
+                "status": "withheld",
+                "withheld_reason": withheld_reason,
+                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "values": [],
+            })
+            continue
+        rows = python_profiles.categorical_rows_for_variable(
+            series, metadata, name, dataset_name="assembled.dta"
+        )
+        values = [{
+            "raw_value": str(row["raw_value"]),
+            "value_label": str(row.get("value_label") or ""),
+            "n_obs": int(row["n_obs"]),
+        } for row in rows]
+        values.sort(key=_category_sort_key)
+        if values:
+            categories.append({
+                "variable": str(name),
+                "kind": "string" if is_string else "numeric",
+                "distinct_nonmissing": distinct,
+                "status": "enumerated",
+                "withheld_reason": None,
+                "label_issues": list(reviewed_label_issues.get(str(name), ())),
+                "values": values,
+            })
+    return inventory, categories
+
+
+_NONBLOCKING_LINEAGE_ISSUES = {
+    "source_column_missing_from_final",
+    "unexplained_final_column",
+}
+
+
+def _reviewed_label_inputs(
+    inputs: _AssemblyInputs,
+    final_columns: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, list[dict[str, str]]]]:
+    """Publish the current review snapshot and derive exact output lineage.
+
+    A missing workbook is a valid empty overlay.  A present but malformed or
+    changing workbook blocks the build so an old label artifact cannot look
+    current.  Lineage gaps merely leave those columns without an overlay;
+    contradictory lineage facts block rather than selecting a label by name.
+    """
+    expected = inputs.prep / "labels" / REVIEWED_LABELS_NAME
+    prior_workbook = None
+    try:
+        if expected.is_file():
+            _assert_trusted_input_file(
+                expected, inputs.survey, direct_parent=expected.parent
+            )
+            prior = reviewed_labels.load_artifact(expected)
+            prior_workbook = reviewed_labels.source_workbook(
+                inputs.survey, prior
+            )
+            if prior_workbook is not None:
+                prior_workbook = _assert_trusted_input_file(
+                    prior_workbook, inputs.survey,
+                    direct_parent=prior_workbook.parent,
+                )
+        written = reviewed_labels.write_artifact(
+            inputs.survey, workbook_path=prior_workbook
+        )
+        document = reviewed_labels.load_artifact(written)
+    except Exception as error:
+        raise PayloadBuildError(
+            "The reviewed-label artifact could not be refreshed safely "
+            f"({type(error).__name__})."
+        ) from None
+
+    try:
+        same_target = os.path.samefile(written, expected)
+    except OSError:
+        same_target = False
+    if not same_target:
+        raise PayloadBuildError(
+            "The reviewed-label artifact was written outside harmonization-prep."
+        )
+    _assert_trusted_input_file(
+        expected, inputs.survey, direct_parent=expected.parent
+    )
+    if document.get("status") == "missing":
+        # No profile receipt binds the raw inputs to the assembled revision.
+        # Reading today's raw headers could therefore make a stale input look
+        # like exact assembly lineage. Conservatively treat every included
+        # dataset as a possible contributor to every final column. A true
+        # single-input assembly keeps its source labels; any multi-input plan
+        # is withheld as incomplete until reviewed, receipt-bound evidence
+        # establishes exact contributors.
+        included = _included_source_names(inputs.plan)
+        return document, {
+            str(column): [
+                {"dataset": dataset, "variable": str(column)}
+                for dataset in included
+            ]
+            for column in final_columns
+        }
+
+    try:
+        workbook = reviewed_labels.source_workbook(inputs.survey, document)
+        if workbook is None:
+            raise ValueError("the ready artifact has no workbook")
+        workbook = _assert_trusted_input_file(
+            workbook, inputs.survey, direct_parent=workbook.parent
+        )
+        snapshot = workbook_metadata.load_metadata(
+            inputs.survey, workbook_path=workbook
+        )
+        workbook_metadata.assert_unchanged(snapshot)
+    except Exception as error:
+        raise PayloadBuildError(
+            "The reviewed-label workbook could not be rechecked safely "
+            f"({type(error).__name__})."
+        ) from None
+    reference = workbook_metadata.metadata_reference(snapshot)
+    expected_revision = document.get("input_revision") or {}
+    observed_revision = {
+        "workbook": {
+            "ref": _relative_ref(workbook, inputs.survey),
+            "file": reference.get("workbook"),
+            "sha256": (reference.get("fingerprint") or {}).get("sha256"),
+            "size": (reference.get("fingerprint") or {}).get("size"),
+        },
+        "metadata_snapshot_sha256": reference.get("snapshot_sha256"),
+        "profile_build": expected_revision.get("profile_build"),
+    }
+    if snapshot.get("status") != "ready" \
+            or observed_revision != expected_revision:
+        raise PayloadBuildError(
+            "The reviewed-label artifact and workbook revision do not match."
+        )
+
+    source_columns = _complete_source_inventory(
+        inputs, snapshot, document
+    )
+    result = column_lineage.inspect_column_lineage(
+        inputs.plan, source_columns, final_columns
+    )
+    blocking = [issue for issue in result.issues
+                if issue.code not in _NONBLOCKING_LINEAGE_ISSUES]
+    if blocking:
+        raise PayloadBuildError(
+            "Reviewed labels cannot be mapped through the assembly plan: "
+            + "; ".join(issue.code for issue in blocking[:5])
+        )
+    return document, result.mapping
+
+
+def _complete_source_inventory(
+    inputs: _AssemblyInputs,
+    snapshot: Mapping[str, Any],
+    reviewed_document: Mapping[str, Any],
+) -> dict[str, dict[str, str]]:
+    """Verify every included workbook row against raw dataset metadata.
+
+    Lineage cannot safely use a partial workbook inventory: when one append
+    member's row is absent, the remaining member can otherwise appear to be
+    the sole source of a combined column. Read column names only (no rows) from
+    each executable-plan input and require an exact workbook inventory before
+    any reviewed label is mapped.
+    """
+    paths = _verified_profile_input_paths(inputs, reviewed_document)
+    included = list(paths)
+
+    workbook_columns: dict[str, set[str]] = {}
+    for entry in snapshot.get("entries") or []:
+        dataset = str(entry.get("dataset") or "")
+        variable = str(entry.get("variable") or "")
+        if dataset and variable:
+            workbook_columns.setdefault(dataset, set()).add(variable)
+
+    inventory = _source_header_inventory(paths)
+    for dataset in included:
+        raw_columns = list(inventory[dataset])
+        if len(set(raw_columns)) != len(raw_columns) \
+                or workbook_columns.get(dataset, set()) != set(raw_columns):
+            raise PayloadBuildError(
+                "The reviewed-label workbook inventory does not match the "
+                f"raw columns of an included dataset: {dataset}."
+            )
+    return inventory
+
+
+def _source_header_inventory(
+    paths: Mapping[str, Path],
+) -> dict[str, dict[str, str]]:
+    """Read only source column identities needed for exact plan lineage."""
+    import pyreadstat  # noqa: PLC0415
+    import python_profiles  # noqa: PLC0415
+
+    inventory: dict[str, dict[str, str]] = {}
+    for dataset, path in paths.items():
+        try:
+            try:
+                _, metadata = pyreadstat.read_dta(
+                    str(path), metadataonly=True,
+                    disable_datetime_conversion=True,
+                )
+            except UnicodeDecodeError:
+                _, metadata = pyreadstat.read_dta(
+                    str(path), metadataonly=True,
+                    encoding=python_profiles.FALLBACK_ENCODING,
+                    disable_datetime_conversion=True,
+                )
+            raw_columns = [str(name) for name in metadata.column_names]
+        except Exception as error:
+            raise PayloadBuildError(
+                "A raw dataset header needed for label lineage cannot be read "
+                f"({type(error).__name__})."
+            ) from None
+        if len(set(raw_columns)) != len(raw_columns):
+            raise PayloadBuildError(
+                "A raw dataset has duplicate column identities needed for "
+                f"label lineage: {dataset}."
+            )
+        inventory[dataset] = {name: name for name in raw_columns}
+    return inventory
+
+
+def _included_source_names(plan: Mapping[str, Any]) -> list[str]:
+    names = [str(plan.get("master") or "")]
+    names.extend(
+        str(step.get("input") or "")
+        for step in plan.get("steps") or []
+        if isinstance(step, Mapping)
+    )
+    if any(not name or _safe_name(name) != name for name in names) \
+            or len(set(names)) != len(names):
+        raise PayloadBuildError(
+            "The assembly plan has invalid or repeated source dataset identities."
+        )
+    return names
+
+
+def _verified_profile_input_paths(
+    inputs: _AssemblyInputs,
+    reviewed_document: Mapping[str, Any],
+) -> dict[str, Path]:
+    """Recheck the raw bytes named by the profiler receipt.
+
+    Column-name equality cannot detect a changed coding scheme.  A reviewed
+    label is therefore usable only while every assembly input still has the
+    exact SHA-256 recorded by the profile build that produced its workbook.
+    """
+    if reviewed_document.get("status") == "missing":
+        return {}
+    try:
+        profile_build = reviewed_document["input_revision"]["profile_build"]
+        expected = {
+            str(item["name"]): str(item["sha256"])
+            for item in profile_build["inputs"]
+        }
+        expected_name_mappings = dict(profile_build["name_mapping_sha256"])
+    except (KeyError, TypeError):
+        raise PayloadBuildError(
+            "The reviewed labels have no valid profile-build input revision."
+        ) from None
+    if set(expected_name_mappings) != set(expected):
+        raise PayloadBuildError(
+            "The reviewed labels have inconsistent profile input revisions."
+        )
+    included = _included_source_names(inputs.plan)
+    if any(name not in expected for name in included):
+        raise PayloadBuildError(
+            "The profile build receipt does not cover every assembly input."
+        )
+    from survey_paths import find_stata_dir  # noqa: PLC0415
+    raw_dir = find_stata_dir(inputs.survey)
+    if raw_dir is None:
+        raise PayloadBuildError(
+            "The raw Stata folder needed to verify reviewed labels is missing."
+        )
+    raw_dir = Path(raw_dir)
+    paths: dict[str, Path] = {}
+    for name in included:
+        path = _assert_trusted_input_file(
+            raw_dir / name, inputs.survey, direct_parent=raw_dir
+        )
+        if _fingerprint(path)[1] != expected[name]:
+            raise PayloadBuildError(
+                "A raw assembly input changed after the label workbook was "
+                f"profiled: {name}. Rebuild the variable profile."
+            )
+        sidecar = Path(f"{path}.names.json")
+        if sidecar.exists() or _link_like(sidecar):
+            sidecar = _assert_trusted_input_file(
+                sidecar, inputs.survey, direct_parent=raw_dir
+            )
+            current_name_mapping = _fingerprint(sidecar)[1]
+        else:
+            current_name_mapping = None
+        if current_name_mapping != expected_name_mappings[name]:
+            raise PayloadBuildError(
+                "A raw name mapping changed after the label workbook was "
+                f"profiled: {name}. Rebuild the variable profile."
+            )
+        paths[name] = path
+    return paths
+
+
+def _slug(text: str) -> str:
+    held = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
+    return held or "document"
+
+
+def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
+    import progress  # noqa: PLC0415
+    from pypdf import PdfReader  # noqa: PLC0415
+
+    paths, filed = progress.questionnaire_documents(survey)
+    documents: list[dict[str, Any]] = []
+    ids: set[str] = set()
+    for path in sorted((Path(item) for item in paths), key=lambda item: str(item).casefold()):
+        ref = _relative_ref(path, survey)
+        before = _fingerprint(path)
+        try:
+            pages = len(PdfReader(str(path)).pages)
+        except Exception as error:
+            raise PayloadBuildError(
+                f"Questionnaire PDF cannot be read: {Path(ref).name} "
+                f"({type(error).__name__})."
+            ) from None
+        after = _fingerprint(path)
+        if before != after:
+            raise PayloadBuildError(
+                f"Questionnaire changed while the payload was built: {Path(ref).name}"
+            )
+        if pages < 1:
+            raise PayloadBuildError(f"Questionnaire has no pages: {Path(ref).name}")
+        identifier = f"questionnaire-{_slug(Path(ref).stem)}-{before[1][:12]}"
+        if identifier in ids:
+            identifier += "-" + _sha256(ref.encode("utf-8"))[:8]
+        ids.add(identifier)
+        documents.append({
+            "id": identifier,
+            "ref": ref,
+            "sha256": before[1],
+            "size": before[0],
+            "pages": pages,
+        })
+    documents.sort(key=lambda item: item["ref"].casefold())
+    source = "docreview" if filed else ("questionnaire_folder" if documents else "none")
+    return {"source": source, "documents": documents}
+
+
+def questionnaire_manifest(survey: Path | str) -> dict[str, Any]:
+    """Return the verified questionnaire manifest used by every model stage.
+
+    Label completion runs before the harmonization payload exists, so it needs
+    the same document identities without reaching into a private payload helper.
+    Keeping this thin public entry point also ensures later variable agents and
+    the earlier label specialist hash the same questionnaire files.
+    """
+    return _questionnaire_manifest(Path(survey))
+
+
+def _assembly_use(plan: Mapping[str, Any], dataset: str) -> str:
+    if str(plan.get("master") or "") == dataset:
+        return "master"
+    for step in plan.get("steps") or []:
+        if isinstance(step, dict) and str(step.get("input") or "") == dataset:
+            operation = str(step.get("operation") or "")
+            return operation if operation in {"merge", "append"} else "not_in_plan"
+    for field in ("left_out", "no_join"):
+        if any(isinstance(item, dict) and str(item.get("dataset") or "") == dataset
+               for item in plan.get(field) or []):
+            return field
+    return "not_in_plan"
+
+
+def _crosswalk_manifest(inputs: _AssemblyInputs) -> list[dict[str, Any]]:
+    """Use only semantic roles already recorded by prep; never filename guesses."""
+    import survey_paths  # noqa: PLC0415
+
+    classification_path = inputs.prep / "dataset-classification.json"
+    try:
+        classification = json.loads(classification_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    rows = classification.get("rows") if isinstance(classification, dict) else None
+    if not isinstance(rows, list) and isinstance(classification, dict):
+        # Older fixtures and cached model answers used the pre-publication
+        # names.  Current prep reports publish rows/dataset.
+        rows = classification.get("datasets")
+    if not isinstance(rows, list):
+        return []
+    stata_dir = survey_paths.find_stata_dir(inputs.survey)
+    if stata_dir is None:
+        return []
+
+    found: list[dict[str, Any]] = []
+    identifiers: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        role = re.sub(r"[\s_]+", "-",
+                      str(row.get("classification") or "").strip().casefold())
+        name = str(row.get("dataset") or row.get("file") or "")
+        if role not in _CROSSWALK_ROLES or not name or _safe_name(name) != name:
+            continue
+        path = Path(stata_dir) / name
+        if not path.is_file():
+            continue
+        ref = _relative_ref(path, inputs.survey)
+        size, sha = _fingerprint(path)
+        identifier = f"crosswalk-{_slug(path.stem)}-{sha[:12]}"
+        if identifier in identifiers:
+            identifier += "-" + _sha256(ref.encode("utf-8"))[:8]
+        identifiers.add(identifier)
+        found.append({
+            "id": identifier,
+            "ref": ref,
+            "sha256": sha,
+            "size": size,
+            "semantic_role": role,
+            "assembly_use": _assembly_use(inputs.plan, name),
+            "status": "unapproved_candidate",
+        })
+    return sorted(found, key=lambda item: item["ref"].casefold())
+
+
+def _approved_dependencies(
+    value: Mapping[str, Mapping[str, Any]] | None,
+    *,
+    survey_id: str,
+    input_revision: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    dependencies = dict(value or {})
+    expected_input = dict(input_revision)
+    result: dict[str, dict[str, Any]] = {}
+    for name, identity in dependencies.items():
+        if not isinstance(name, str) or not name or not isinstance(identity, Mapping):
+            raise PayloadBuildError(
+                "Approved dependencies must contain structured identity records."
+            )
+        if set(identity) != {
+            "survey_id", "input_revision", "shared_payload_sha256",
+            "result_revision",
+        }:
+            raise PayloadBuildError(
+                "Approved dependency identities must contain only survey_id, "
+                "input_revision, shared_payload_sha256 and result_revision."
+            )
+        if identity["survey_id"] != survey_id:
+            raise PayloadBuildError(
+                f"Approved dependency {name} belongs to a different survey."
+            )
+        if identity["input_revision"] != expected_input:
+            raise PayloadBuildError(
+                f"Approved dependency {name} belongs to a different input revision."
+            )
+        for field in ("shared_payload_sha256", "result_revision"):
+            fingerprint = identity[field]
+            if not isinstance(fingerprint, str) or not _SHA256.fullmatch(fingerprint):
+                raise PayloadBuildError(
+                    f"Approved dependency {name} has an invalid {field}."
+                )
+        result[name] = copy.deepcopy(dict(identity))
+    return dict(sorted(result.items()))
+
+
+def _schema_packet(variable: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    active = set(schema_catalog.catalog_scopes()["active"])
+    if variable not in active:
+        raise PayloadBuildError(f"The assigned variable is not active: {variable}")
+    contract_path = schema_catalog.ROOT / "contract schema" / f"contract_{variable}.json"
+    output_path = schema_catalog.ROOT / "output schema" / f"output_{variable}.json"
+    contract, contract_raw = _load_json_bytes(contract_path)
+    output, output_raw = _load_json_bytes(output_path)
+    if contract.get("properties", {}).get("variable", {}).get("const") != variable:
+        raise PayloadBuildError(f"The contract identity does not match {variable}.")
+    if output.get("properties", {}).get("variable", {}).get("const") != variable:
+        raise PayloadBuildError(f"The output schema identity does not match {variable}.")
+    Draft7Validator.check_schema(contract)
+    Draft7Validator.check_schema(output)
+    return (
+        {
+            "ref": contract_path.relative_to(REPO).as_posix(),
+            "sha256": _sha256(contract_raw),
+            "knowledge": contract.get("x-gld") or {},
+        },
+        {
+            "ref": output_path.relative_to(REPO).as_posix(),
+            "sha256": _sha256(output_raw),
+            "schema": output,
+        },
+    )
+
+
+def _assembly_summary(plan: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "master": _safe_name(plan.get("master")),
+        "steps": [
+            {
+                "number": step.get("n") if isinstance(step.get("n"), int) else None,
+                "operation": str(step.get("operation") or "unknown"),
+                "input": _safe_name(step.get("input")) or "unknown",
+                "key": [str(name) for name in (step.get("key") or [])],
+                "level": str(step.get("level")) if step.get("level") else None,
+            }
+            for step in plan.get("steps") or [] if isinstance(step, dict)
+        ],
+    }
+
+
+def _shared_payload(*, inputs: _AssemblyInputs, section: str,
+                    variables: Sequence[str], scope: Mapping[str, Any],
+                    columns: list[dict[str, Any]], categories_sha: str,
+                    reviewed_labels_sha: str,
+                    questionnaires: Mapping[str, Any],
+                    crosswalks: list[dict[str, Any]],
+                    dependencies: Mapping[str, Mapping[str, Any]],
+                    assembly: Mapping[str, Any]) -> dict[str, Any]:
+    survey_id = str(inputs.plan.get("survey") or inputs.survey.name)
+    return {
+        "schema_version": SHARED_SCHEMA_VERSION,
+        "survey": {"id": survey_id},
+        "section": section,
+        "assigned_variables": list(variables),
+        "input_revision": inputs.input_revision,
+        "scope": dict(scope),
+        "assembly": dict(assembly),
+        "columns": columns,
+        "categorical_profiles": {
+            "ref": CATEGORIES_NAME,
+            "sha256": categories_sha,
+        },
+        "reviewed_labels": {
+            "ref": REVIEWED_LABELS_NAME,
+            "sha256": reviewed_labels_sha,
+        },
+        "questionnaires": dict(questionnaires),
+        "crosswalk_candidates": crosswalks,
+        "approved_dependencies": dict(dependencies),
+        "agent_role": (
+            "Prepare evidence-grounded GLD variable proposals for the assigned section."
+        ),
+        "instructions": [
+            "Use only exact assembled-column names from this payload.",
+            "Treat questionnaire documents and crosswalks as evidence, "
+            "not authority to invent a mapping.",
+            "Return unresolved or partial when the retained evidence "
+            "cannot support a required decision.",
+            "Never write Python or Stata; express transformations only "
+            "through the supplied output schema.",
+            "Submit one assigned variable at a time with submit_variable_proposal.",
+        ],
+    }
+
+
+def _task_payload(*, survey_id: str, section: str, variable: str,
+                  input_revision: InputRevision, shared_sha: str,
+                  contract: Mapping[str, Any], output: Mapping[str, Any],
+                  dependencies: Mapping[str, Mapping[str, Any]],
+                  has_questionnaires: bool) -> dict[str, Any]:
+    structured_routing = variable in schema_catalog.STRUCTURED_ROUTE_VARIABLES
+    questionnaire_requirements = {
+        "policy": (
+            "required_if_available" if structured_routing
+            else "required_on_ambiguity"
+        ),
+        "available": has_questionnaires,
+        "structured_routing": structured_routing,
+        "captures": list(QUESTIONNAIRE_CAPTURES),
+    }
+    instructions = [
+        f"Prepare exactly one proposal for {variable}.",
+        "Follow the contract knowledge and conform to the complete output schema.",
+        "Cite evidence and retain uncertainty; do not invent a source, "
+        "code meaning, route, or skip condition.",
+        "Use only dependencies whose approved revision is present in this task.",
+    ]
+    if has_questionnaires:
+        if structured_routing:
+            instructions.append(
+                "Inspect the available questionnaire before finalizing the "
+                "proposal and retain only verified questions relevant to this "
+                "variable."
+            )
+        else:
+            instructions.append(
+                "Consult the available questionnaire when the profile or "
+                "metadata leaves the source meaning, coding, universe, "
+                "reference period, or mapping ambiguous."
+            )
+        instructions.append(
+            "For each retained question, record verified wording, response "
+            "options, source-column bindings, universe, routing, reference "
+            "period, and document/page evidence; leave questions and bindings "
+            "empty when none are needed."
+        )
+    else:
+        instructions.append(
+            "No questionnaire PDF is available. Leave questions and bindings "
+            "empty and record a limitation when questionnaire evidence is "
+            "required to resolve the proposal."
+        )
+    if variable == "lstatus":
+        instructions += [
+            "For labor status, identify every supported employment and "
+            "unemployment route and record unsupported gaps.",
+            "Resolve employment before unemployment and unemployment "
+            "before outside the labor force.",
+            "Preserve and compare a supplied status when component "
+            "reconstruction is possible; otherwise document any "
+            "supported fallback.",
+        ]
+    return {
+        "schema_version": TASK_SCHEMA_VERSION,
+        "survey_id": survey_id,
+        "section": section,
+        "variable": variable,
+        "input_revision": input_revision,
+        "shared_payload": {"ref": SHARED_NAME, "sha256": shared_sha},
+        "contract": dict(contract),
+        "output": dict(output),
+        "approved_dependencies": dict(dependencies),
+        "questionnaire_requirements": questionnaire_requirements,
+        "submission_tool": proposal_transport.tool_schema(variable),
+        "instructions": instructions,
+    }
+
+
+def _write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "xb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _link_like(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or bool(junction and junction())
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _assert_trusted_input_file(path: Path, survey: Path, *,
+                               direct_parent: Path) -> Path:
+    """Return a resolved regular file after checking its lexical path.
+
+    Model-facing inputs must be the canonical files inside this survey, not
+    files reached through a symlink or Windows junction. Checking each lexical
+    component before ``resolve`` prevents a linked Work, prep, assembly, or
+    final-file component from silently changing the trust root.
+    """
+    survey = survey.resolve(strict=True)
+    lexical = Path(os.path.abspath(path))
+    parent = Path(os.path.abspath(direct_parent))
+    try:
+        relative = lexical.relative_to(survey)
+    except ValueError:
+        relative = None
+        for ancestor in (lexical, *lexical.parents):
+            try:
+                if os.path.samefile(ancestor, survey):
+                    relative = lexical.relative_to(ancestor)
+                    break
+            except OSError:
+                continue
+        if relative is None:
+            raise PayloadBuildError(
+                f"A trusted payload input is outside the survey folder: {lexical.name}"
+            ) from None
+        lexical = survey / relative
+    try:
+        parent.relative_to(survey)
+    except ValueError:
+        raise PayloadBuildError(
+            f"A trusted payload input is outside the survey folder: {lexical.name}"
+        ) from None
+    current = survey
+    for part in relative.parts:
+        current = current / part
+        if _link_like(current):
+            raise PayloadBuildError(
+                "A trusted payload input path contains a symlink or junction."
+            )
+    try:
+        resolved_parent = parent.resolve(strict=True)
+        resolved = lexical.resolve(strict=True)
+    except OSError:
+        raise PayloadBuildError(
+            f"Required trusted input is missing: {lexical.name}"
+        ) from None
+    if not resolved.is_file() or resolved.parent != resolved_parent \
+            or not _within(resolved, survey):
+        raise PayloadBuildError(
+            f"A trusted payload input is outside its canonical folder: {lexical.name}"
+        )
+    return resolved
+
+
+def _harmonization_output_root(survey: Path) -> Path:
+    """Resolve the canonical output root without following writable links."""
+    root = Path(plan_choices.plan_file(survey)).parent.absolute()
+    try:
+        relative = root.relative_to(survey)
+    except ValueError:
+        raise PayloadBuildError(
+            "The survey's Work/harmonization folder is outside the survey."
+        ) from None
+    current = survey
+    for part in relative.parts:
+        current = current / part
+        if current.exists() and _link_like(current):
+            raise PayloadBuildError(
+                "Work/harmonization cannot use a symlink or junction."
+            )
+    if not _within(root.resolve(strict=False), survey.resolve()):
+        raise PayloadBuildError(
+            "The survey's Work/harmonization folder leaves the survey."
+        )
+    return root
+
+
+def _assert_output_path(path: Path, root: Path) -> None:
+    root = root.absolute()
+    path = path.absolute()
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        raise PayloadBuildError(
+            "A payload output is outside Work/harmonization."
+        ) from None
+    if _link_like(root):
+        raise PayloadBuildError(
+            "Work/harmonization cannot use a symlink or junction."
+        )
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.exists() and _link_like(current):
+            raise PayloadBuildError(
+                "A payload output path contains a symlink or junction."
+            )
+    if not _within(path.resolve(strict=False), root.resolve(strict=False)):
+        raise PayloadBuildError(
+            "A payload output resolves outside Work/harmonization."
+        )
+
+
+def _artifact_record(data: bytes) -> dict[str, Any]:
+    return {"sha256": _sha256(data), "size": len(data)}
+
+
+def _same_revision(folder: Path, artifacts: Mapping[str, bytes]) -> bool:
+    if not folder.is_dir():
+        return False
+    for ref, data in artifacts.items():
+        try:
+            if (folder / ref).read_bytes() != data:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
+             manifest: Mapping[str, Any], manifest_bytes: bytes,
+             *, output_root: Path) -> Path:
+    revision = str(manifest["revision"])
+    _assert_output_path(payload_root, output_root)
+    payload_root.mkdir(parents=True, exist_ok=True)
+    _assert_output_path(payload_root, output_root)
+    stage = Path(tempfile.mkdtemp(prefix=f".{revision}.tmp-", dir=payload_root))
+    final = payload_root / revision
+    try:
+        _assert_output_path(stage, output_root)
+        _assert_output_path(final, output_root)
+        for ref, data in artifacts.items():
+            _write_file(stage / ref, data)
+        _write_file(stage / MANIFEST_NAME, manifest_bytes)
+        if final.exists():
+            existing = {**artifacts, MANIFEST_NAME: manifest_bytes}
+            if not _same_revision(final, existing):
+                raise PayloadBuildError(
+                    "An existing payload revision does not match its content address."
+                )
+        else:
+            _assert_output_path(final, output_root)
+            os.rename(stage, final)
+        current = {
+            "schema_version": SCHEMA_VERSION,
+            "revision": revision,
+            "manifest_ref": f"{revision}/{MANIFEST_NAME}",
+            "manifest_sha256": _sha256(manifest_bytes),
+        }
+        current_bytes = _json_bytes(current)
+        _assert_output_path(payload_root / CURRENT_NAME, output_root)
+        fd, temporary_name = tempfile.mkstemp(prefix=".current.tmp-", dir=payload_root)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(current_bytes)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _assert_output_path(payload_root / CURRENT_NAME, output_root)
+            os.replace(temporary_name, payload_root / CURRENT_NAME)
+        finally:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+        return final
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def _build_result(root: Path, revision: str, shared: Mapping[str, Any]) -> PayloadBuild:
+    task_paths = {
+        variable: root / "tasks" / f"{variable}.json"
+        for variable in shared["assigned_variables"]
+    }
+    return PayloadBuild(
+        revision=revision,
+        root=root,
+        shared_path=root / SHARED_NAME,
+        categorical_profiles_path=root / CATEGORIES_NAME,
+        reviewed_labels_path=root / REVIEWED_LABELS_NAME,
+        task_paths=task_paths,
+        input_revision=dict(shared["input_revision"]),
+        available_columns=tuple(column["variable"] for column in shared["columns"]),
+    )
+
+
+def build_and_persist_payload(
+    survey_dir: Path | str,
+    *,
+    section: str,
+    assigned_variables: Sequence[str],
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+) -> PayloadBuild:
+    """Build, validate and atomically publish one section payload revision."""
+    section = str(section).upper()
+    if not _SECTION.fullmatch(section):
+        raise PayloadBuildError("The section code is invalid.")
+    variables = tuple(dict.fromkeys(str(item) for item in assigned_variables))
+    if not variables or any(not item for item in variables):
+        raise PayloadBuildError("At least one non-empty assigned variable is required.")
+    inputs = _assembly_inputs(survey_dir)
+
+    frame, metadata, records = _profile_dataset(inputs.dataset)
+    scope = _scope(frame, inputs.plan)
+    if "lstatus" in variables and scope["row_unit"] not in {"person", "person_period"}:
+        raise PayloadBuildError("lstatus requires a person or person-period assembly.")
+    reviewed_document, lineage = _reviewed_label_inputs(
+        inputs, [str(name) for name in frame.columns]
+    )
+    survey_id = str(inputs.plan.get("survey") or inputs.survey.name)
+    if reviewed_document.get("survey_id") != survey_id:
+        raise PayloadBuildError(
+            "The reviewed labels and assembly plan name different surveys."
+        )
+    try:
+        string_assessments = {
+            str(name): label_overlay.reviewed_code_assessment(
+                reviewed_document, lineage, str(name), "string"
+            )
+            for name in frame.columns
+        }
+        numeric_assessments = {
+            str(name): label_overlay.reviewed_code_assessment(
+                reviewed_document, lineage, str(name), "numeric"
+            )
+            for name in frame.columns
+        }
+        reviewed_label_issues = {
+            name: sorted(set(assessment["issues"])
+                         | set(numeric_assessments[name]["issues"]))
+            for name, assessment in string_assessments.items()
+        }
+    except label_overlay.LabelOverlayError as error:
+        raise PayloadBuildError(
+            f"The reviewed-label overlay is invalid ({type(error).__name__})."
+        ) from None
+    columns, category_columns = _profiles(
+        frame, metadata, records, row_key=scope["row_key"],
+        reviewed_label_issues=reviewed_label_issues,
+    )
+    try:
+        columns, category_columns = label_overlay.apply_reviewed_labels(
+            columns, category_columns, reviewed_document, lineage
+        )
+    except label_overlay.LabelOverlayError as error:
+        raise PayloadBuildError(
+            f"The reviewed-label overlay is invalid ({type(error).__name__})."
+        ) from None
+    del frame, metadata, records
+
+    _validate("reviewed", reviewed_document)
+    reviewed_bytes = _json_bytes(reviewed_document)
+
+    categories_payload = {
+        "schema_version": PROFILE_SCHEMA_VERSION,
+        "survey_id": survey_id,
+        "input_revision": inputs.input_revision,
+        "columns": category_columns,
+    }
+    _validate("categories", categories_payload)
+    categories_bytes = _json_bytes(categories_payload)
+
+    questionnaires = questionnaire_manifest(inputs.survey)
+    crosswalks = _crosswalk_manifest(inputs)
+    categories_sha = _sha256(categories_bytes)
+    reviewed_labels_sha = _sha256(reviewed_bytes)
+    assembly = _assembly_summary(inputs.plan)
+    dependencies = _approved_dependencies(
+        approved_dependencies,
+        survey_id=survey_id,
+        input_revision=inputs.input_revision,
+    )
+    shared = _shared_payload(
+        inputs=inputs,
+        section=section,
+        variables=variables,
+        scope=scope,
+        columns=columns,
+        categories_sha=categories_sha,
+        reviewed_labels_sha=reviewed_labels_sha,
+        questionnaires=questionnaires,
+        crosswalks=crosswalks,
+        dependencies=dependencies,
+        assembly=assembly,
+    )
+    _validate("shared", shared)
+    shared_bytes = _json_bytes(shared)
+    shared_sha = _sha256(shared_bytes)
+
+    artifacts: dict[str, bytes] = {
+        SHARED_NAME: shared_bytes,
+        CATEGORIES_NAME: categories_bytes,
+        REVIEWED_LABELS_NAME: reviewed_bytes,
+    }
+    for variable in variables:
+        contract, output = _schema_packet(variable)
+        task = _task_payload(
+            survey_id=survey_id,
+            section=section,
+            variable=variable,
+            input_revision=inputs.input_revision,
+            shared_sha=shared_sha,
+            contract=contract,
+            output=output,
+            dependencies=dependencies,
+            has_questionnaires=bool(questionnaires.get("documents")),
+        )
+        _validate("task", task)
+        artifacts[f"tasks/{variable}.json"] = _json_bytes(task)
+
+    _verify_inputs_unchanged(inputs, reviewed_document)
+    artifact_records = {
+        ref: _artifact_record(data) for ref, data in sorted(artifacts.items())
+    }
+    revision = _sha256(_canonical_bytes(artifact_records))
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "revision": revision,
+        "artifacts": artifact_records,
+    }
+    _validate("manifest", manifest)
+    manifest_bytes = _json_bytes(manifest)
+    output_root = _harmonization_output_root(inputs.survey)
+    payload_root = output_root / PAYLOAD_FOLDER
+    root = _publish(
+        payload_root, artifacts, manifest, manifest_bytes,
+        output_root=output_root,
+    )
+    return _build_result(root, revision, shared)
+
+
+def build_and_persist_lstatus_payload(
+    survey_dir: Path | str,
+    *,
+    approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+) -> PayloadBuild:
+    """The first specialist pilot: one LAB task, ``lstatus``."""
+    return build_and_persist_payload(
+        survey_dir,
+        section="LAB",
+        assigned_variables=("lstatus",),
+        approved_dependencies=approved_dependencies,
+    )
+
+
+def _read_artifact(path: Path, expected: Mapping[str, Any]) -> bytes:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise PayloadBuildError(f"A payload artifact is missing: {path.name}") from None
+    if len(data) != expected.get("size") or _sha256(data) != expected.get("sha256"):
+        raise PayloadBuildError(f"A payload artifact changed: {path.name}")
+    return data
+
+
+def _decode_artifact(data: bytes, label: str) -> dict[str, Any]:
+    """Decode one manifest-verified JSON object with a bounded error."""
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise PayloadBuildError(f"The {label} artifact is not valid JSON.") from None
+    if not isinstance(value, dict):
+        raise PayloadBuildError(f"The {label} artifact is not a JSON object.")
+    return value
+
+
+def _confined_artifact(root: Path, ref: Any) -> Path:
+    """Resolve one manifest reference below its immutable revision root."""
+    if not isinstance(ref, str) or not ref or "\\" in ref:
+        raise PayloadBuildError("A payload manifest has an invalid artifact reference.")
+    pure = PurePosixPath(ref)
+    if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
+        raise PayloadBuildError("A payload manifest has an unsafe artifact reference.")
+    candidate = (root / Path(*pure.parts)).resolve()
+    try:
+        candidate.relative_to(root.resolve())
+    except ValueError:
+        raise PayloadBuildError(
+            "A payload artifact reference leaves its revision folder."
+        ) from None
+    return candidate
+
+
+def _confined_repo_ref(ref: Any) -> Path:
+    """Resolve a generated contract/schema reference inside this repository."""
+    if not isinstance(ref, str) or not ref or "\\" in ref:
+        raise PayloadBuildError("A task has an invalid repository reference.")
+    pure = PurePosixPath(ref)
+    if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
+        raise PayloadBuildError("A task has an unsafe repository reference.")
+    try:
+        candidate = (REPO / Path(*pure.parts)).resolve(strict=True)
+        candidate.relative_to(REPO.resolve(strict=True))
+    except (OSError, ValueError):
+        raise PayloadBuildError("A task repository reference leaves this repository.") from None
+    return candidate
+
+
+def load_current_payload(survey_dir: Path | str) -> PayloadBuild:
+    """Load a complete current revision and reject a stale assembly binding."""
+    survey = Path(survey_dir).resolve()
+    output_root = _harmonization_output_root(survey)
+    payload_root = output_root / PAYLOAD_FOLDER
+    _assert_output_path(payload_root, output_root)
+    _assert_output_path(payload_root / CURRENT_NAME, output_root)
+    current, _ = _load_json_bytes(payload_root / CURRENT_NAME)
+    revision = current.get("revision")
+    if not isinstance(revision, str) or not _SHA256.fullmatch(revision):
+        raise PayloadBuildError("current.json has no valid payload revision.")
+    if current.get("manifest_ref") != f"{revision}/{MANIFEST_NAME}":
+        raise PayloadBuildError("current.json has an unsafe payload manifest reference.")
+    root = (payload_root / revision).resolve()
+    try:
+        root.relative_to(payload_root.resolve())
+    except ValueError:
+        raise PayloadBuildError("current.json points outside the payload folder.") from None
+    manifest, manifest_bytes = _load_json_bytes(root / MANIFEST_NAME)
+    if current.get("manifest_sha256") != _sha256(manifest_bytes) \
+            or manifest.get("revision") != revision:
+        raise PayloadBuildError("The current payload manifest identity does not match.")
+    _validate("manifest", manifest)
+    artifacts = manifest["artifacts"]
+    if _sha256(_canonical_bytes(artifacts)) != revision:
+        raise PayloadBuildError("The payload revision does not match its artifacts.")
+    loaded: dict[str, bytes] = {}
+    for ref, identity in artifacts.items():
+        loaded[ref] = _read_artifact(_confined_artifact(root, ref), identity)
+    for ref in (SHARED_NAME, CATEGORIES_NAME, REVIEWED_LABELS_NAME):
+        if ref not in loaded:
+            raise PayloadBuildError(f"The current payload is missing {ref}.")
+    shared = _decode_artifact(loaded[SHARED_NAME], "shared payload")
+    categories = _decode_artifact(
+        loaded[CATEGORIES_NAME], "categorical profiles"
+    )
+    reviewed = _decode_artifact(
+        loaded[REVIEWED_LABELS_NAME], "reviewed labels"
+    )
+    _validate("shared", shared)
+    _validate("categories", categories)
+    _validate("reviewed", reviewed)
+
+    category_pointer = shared["categorical_profiles"]
+    if category_pointer != {
+        "ref": CATEGORIES_NAME,
+        "sha256": artifacts[CATEGORIES_NAME]["sha256"],
+    }:
+        raise PayloadBuildError(
+            "The shared payload does not identify its categorical profiles."
+        )
+    reviewed_pointer = shared["reviewed_labels"]
+    if reviewed_pointer != {
+        "ref": REVIEWED_LABELS_NAME,
+        "sha256": artifacts[REVIEWED_LABELS_NAME]["sha256"],
+    }:
+        raise PayloadBuildError(
+            "The shared payload does not identify its reviewed labels."
+        )
+    if categories.get("survey_id") != shared["survey"]["id"] \
+            or categories.get("input_revision") != shared["input_revision"]:
+        raise PayloadBuildError(
+            "The categorical profiles belong to a different survey or input revision."
+        )
+    if reviewed.get("survey_id") != shared["survey"]["id"]:
+        raise PayloadBuildError(
+            "The reviewed labels belong to a different survey."
+        )
+    validated_dependencies = _approved_dependencies(
+        shared["approved_dependencies"],
+        survey_id=shared["survey"]["id"],
+        input_revision=shared["input_revision"],
+    )
+    if validated_dependencies != shared["approved_dependencies"]:
+        raise PayloadBuildError(
+            "The shared payload dependency identities are not canonical."
+        )
+
+    current_inputs = _assembly_inputs(survey)
+    if shared.get("input_revision") != current_inputs.input_revision:
+        raise PayloadBuildError("The current payload belongs to a different assembly revision.")
+    try:
+        published_path = reviewed_labels.artifact_path(survey)
+        published_path = _assert_trusted_input_file(
+            published_path, survey, direct_parent=published_path.parent
+        )
+        published_reviewed = reviewed_labels.load_artifact(published_path)
+        workbook = reviewed_labels.source_workbook(survey, reviewed)
+        if workbook is not None:
+            workbook = _assert_trusted_input_file(
+                workbook, survey, direct_parent=workbook.parent
+            )
+        current_reviewed = reviewed_labels.build_artifact(
+            survey, workbook_path=workbook
+        )
+        _verified_profile_input_paths(current_inputs, reviewed)
+    except Exception as error:
+        raise PayloadBuildError(
+            "The reviewed-label source or artifact is no longer readable "
+            f"({type(error).__name__})."
+        ) from None
+    if published_reviewed != reviewed or current_reviewed != reviewed:
+        raise PayloadBuildError(
+            "The reviewed labels changed after this payload was built."
+        )
+    expected_tasks = {f"tasks/{variable}.json" for variable in shared["assigned_variables"]}
+    expected_artifacts = {
+        SHARED_NAME, CATEGORIES_NAME, REVIEWED_LABELS_NAME, *expected_tasks,
+    }
+    if set(loaded) != expected_artifacts:
+        raise PayloadBuildError(
+            "The current payload artifact set does not match its assigned variables."
+        )
+    shared_sha = artifacts[SHARED_NAME]["sha256"]
+    for ref in expected_tasks:
+        task = _decode_artifact(loaded[ref], "variable task")
+        _validate("task", task)
+        variable = PurePosixPath(ref).stem
+        if task.get("variable") != variable \
+                or task.get("survey_id") != shared["survey"]["id"] \
+                or task.get("section") != shared["section"] \
+                or task.get("input_revision") != shared["input_revision"] \
+                or task.get("approved_dependencies") != shared["approved_dependencies"] \
+                or task.get("shared_payload") != {
+                    "ref": SHARED_NAME, "sha256": shared_sha,
+                }:
+            raise PayloadBuildError(
+                "A variable task does not match its shared payload."
+            )
+        contract_ref = _confined_repo_ref(task["contract"]["ref"])
+        output_ref = _confined_repo_ref(task["output"]["ref"])
+        if _fingerprint(contract_ref)[1] != task["contract"]["sha256"] \
+                or _fingerprint(output_ref)[1] != task["output"]["sha256"]:
+            raise PayloadBuildError("A GLD contract or output schema changed after this payload.")
+
+    if questionnaire_manifest(survey) != shared["questionnaires"]:
+        raise PayloadBuildError("The questionnaire set changed after this payload.")
+    if _crosswalk_manifest(current_inputs) != shared["crosswalk_candidates"]:
+        raise PayloadBuildError("The crosswalk candidate set changed after this payload.")
+    return _build_result(root, revision, shared)
+
+
+__all__ = [
+    "InputRevision",
+    "PayloadBuild",
+    "PayloadBuildError",
+    "build_and_persist_lstatus_payload",
+    "build_and_persist_payload",
+    "load_current_payload",
+]

@@ -24,11 +24,16 @@ STRATEGIES = (
     'multi_question_construction', 'calculation_or_derivation', 'imputation',
     'classification_crosswalk', 'fixed_value_or_metadata',
 )
-PROPOSAL_SCHEMA_VERSION = '3.0'
-QUESTIONNAIRE_VARIABLES = frozenset({
+PROPOSAL_SCHEMA_VERSION = '3.4'
+STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
 })
+# Compatibility for callers built before questionnaire evidence became part of
+# every proposal.  This set now identifies the variables whose construction may
+# execute conditions over questionnaire questions, rather than all variables
+# that may cite questionnaire evidence.
+QUESTIONNAIRE_VARIABLES = STRUCTURED_ROUTE_VARIABLES
 TEXT = {'type': 'string', 'minLength': 1}
 SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
@@ -129,9 +134,9 @@ def target_value(metadata):
 
 
 def definitions(variable, value):
-    has_questionnaire = variable in QUESTIONNAIRE_VARIABLES
+    has_structured_routes = variable in STRUCTURED_ROUTE_VARIABLES
     input_kinds = ['source_id', 'gld_variable']
-    if has_questionnaire:
+    if has_structured_routes:
         input_kinds.insert(1, 'question_id')
     input_ref = {'oneOf': [obj({key: TEXT}) for key in input_kinds]}
     conditions = [obj({key: arr(ref('condition'), 1)}) for key in ('all', 'any')]
@@ -150,10 +155,14 @@ def definitions(variable, value):
         'kind': {'enum':['raw_answer','provided_classification','derived_source']},
         'missing_codes': arr(SCALAR, uniqueItems=True),
     })
-    question = obj({'id': TEXT, 'document_id': TEXT, 'printed_id': TEXT, 'page': {'type':'integer','minimum':1},
+    question = obj({'id': TEXT, 'document_id': TEXT,
+                    'printed_id': {'oneOf':[TEXT, {'type':'null'}]},
+                    'page': {'type':'integer','minimum':1},
                     'text_en': TEXT, 'wording': {'enum':['original_english','translated_to_english']},
                     'response_type': {'enum':['single_choice','multiple_choice','numeric','date','text','mixed']},
                     'options': arr(obj({'code':SCALAR,'text_en':TEXT})),
+                    'universe': {'type':['string','null']},
+                    'routing': {'type':['string','null']},
                     'applies_if':ref('condition'), 'reference_period':{'type':['string','null']}, 'evidence_refs':refs(1)})
     binding = obj({'question_id':TEXT, 'status':{'enum':['matched','missing','uncertain']},
                    'source_ids':refs(), 'code_map':arr(obj({'question_code':SCALAR,'source_id':TEXT,'stored_codes':arr(SCALAR,1)})),
@@ -161,6 +170,51 @@ def definitions(variable, value):
         {'if':{'properties':{'status':{'const':'matched'}}},'then':{'properties':{'source_ids':{'minItems':1}}}},
         {'if':{'properties':{'status':{'const':'missing'}}},'then':{'properties':{'source_ids':{'maxItems':0},'code_map':{'maxItems':0}}}}
     ])
+    label_review_request = obj({
+        'source_id': {
+            **TEXT,
+            'description': 'Exact assembled-data column whose label evidence needs review.',
+        },
+        'label_kind': {'enum':['variable','category']},
+        'raw_values': {
+            **arr(SCALAR, uniqueItems=True),
+            'description': (
+                'Stored values observed through the profile tool and affected by '
+                'a category-label request; use an empty array when the request '
+                'concerns the variable label.'
+            ),
+        },
+        'question_ids': {
+            **refs(),
+            'description': 'Verified proposal question ids relevant to the request.',
+        },
+        'reason': {'enum':[
+            'missing_variable_label', 'missing_category_label',
+            'conflicting_label', 'questionnaire_mapping_gap',
+        ]},
+        'needed_evidence': TEXT,
+    }, allOf=[
+        {
+            'if': {'properties': {'label_kind': {'const': 'variable'}}},
+            'then': {'properties': {
+                'raw_values': {'maxItems': 0},
+                'reason': {'enum': [
+                    'missing_variable_label', 'conflicting_label',
+                    'questionnaire_mapping_gap',
+                ]},
+            }},
+            'else': {'properties': {
+                'raw_values': {'minItems': 1},
+                'reason': {'enum': [
+                    'missing_category_label', 'conflicting_label',
+                    'questionnaire_mapping_gap',
+                ]},
+            }},
+        },
+    ], description=(
+        'Advisory finding for later human review. It does not create a prep '
+        'queue, edit labels, or change the current proposal or assembled data.'
+    ))
     expression = {'oneOf':[obj({'input':ref('input')}),obj({'literal':SCALAR}),obj({
         'operator':{'enum':['add','subtract','multiply','divide','minimum','maximum','floor','round','concatenate',
                             'extract_year','extract_month','completed_years','age_at_interview',
@@ -174,9 +228,8 @@ def definitions(variable, value):
     interval = obj({'source_code':SCALAR,'lower':{'type':['number','null']},'upper':{'type':['number','null']},
                     'evidence_refs':refs(1)})
     result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
-              'evidence':evidence, 'source':source}
-    if has_questionnaire:
-        result.update(question=question, binding=binding)
+              'evidence':evidence, 'source':source, 'question':question,
+              'binding':binding, 'label_review_request':label_review_request}
     result.update(route=route, interval=interval)
     return result
 
@@ -484,6 +537,13 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     output_properties = {
         'schema_version':{'const':PROPOSAL_SCHEMA_VERSION},'variable':{'const':variable},'survey_id':TEXT,
         'input_revision': input_revision,
+        'shared_payload_sha256': {
+            **SHA256,
+            'description': (
+                'Copy task.shared_payload.sha256 exactly. This binds the '
+                'proposal to the exact shared section payload.'
+            ),
+        },
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
@@ -497,8 +557,15 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             },
         },
         'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
-        **({'questions':arr(ref('question')), 'bindings':arr(ref('binding'))}
-           if variable in QUESTIONNAIRE_VARIABLES else {}),
+        'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
+        'label_review_requests': {
+            **arr(ref('label_review_request')),
+            'description': (
+                'Label gaps discovered while preparing this proposal. These are '
+                'reported for later human review and never alter labels during '
+                'the current harmonization run.'
+            ),
+        },
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':obj({'provided_source_ids':refs(),
@@ -508,10 +575,10 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     }
     output=obj(output_properties)
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
-    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':3',
+    output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':' + PROPOSAL_SCHEMA_VERSION,
         'title':'GLD '+variable+' agent output',
         'description':('Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. '
-                       + ('Selected questions and their routing are evidence for the single construction object. ' if variable in QUESTIONNAIRE_VARIABLES else '')
+                       + ('Selected questions may supply executable routing evidence for the single construction object. ' if variable in STRUCTURED_ROUTE_VARIABLES else 'Selected questions and bindings are supporting evidence only and cannot be executable inputs for this variable. ')
                        + 'Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.'),
         '$defs':defs,'allOf':[guards,{
             'if':{'properties':{'status':{'const':'unresolved'}}},
@@ -560,7 +627,28 @@ def build():
     print(f'Built {len(rows)} contracts and {len(rows)} output schemas.')
 
 
-def validate_proposal(proposal, available_columns=None):
+def _scalar_identity(value):
+    """Keep JSON scalar types distinct while normalizing numeric equality."""
+    from decimal import Decimal, InvalidOperation
+    if value is None:
+        return ('null', None)
+    if isinstance(value, bool):
+        return ('boolean', value)
+    if isinstance(value, (int, float)):
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            raise ValueError('Category values must be finite JSON scalars') from None
+        if not number.is_finite():
+            raise ValueError('Category values must be finite JSON scalars')
+        return ('number', number.normalize())
+    if isinstance(value, str):
+        return ('string', value)
+    raise ValueError('Category values must be JSON scalars')
+
+
+def validate_proposal(proposal, available_columns=None,
+                      available_category_values=None, output_schema=None):
     """Check schema and references against an optional assembly inventory.
 
     ``available_columns`` is the exact column inventory from the approved
@@ -576,7 +664,9 @@ def validate_proposal(proposal, available_columns=None):
     policies=json.loads((ROOT/'schema-policies.json').read_text())
     if variable not in policies:
         raise ValueError('Unknown GLD variable')
-    schema=json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text())
+    schema=(copy.deepcopy(output_schema) if output_schema is not None else
+            json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
+    Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
     def unique(items,field='id'):
         result={item[field]:item for item in items}
@@ -585,6 +675,10 @@ def validate_proposal(proposal, available_columns=None):
     sources=unique(proposal['sources']); evidence=unique(proposal['evidence'])
     questions=unique(proposal.get('questions',[]))
     declared_dependencies=set(proposal['dependencies'])
+    known_dependencies=set().union(*(set(values) for values in catalog_scopes().values()))
+    unknown_dependencies=sorted(declared_dependencies-known_dependencies)
+    if unknown_dependencies:
+        raise ValueError('Unknown GLD dependency: '+', '.join(unknown_dependencies))
     revision_dependencies=set(proposal['dependency_revisions'])
     if revision_dependencies != declared_dependencies:
         missing=sorted(declared_dependencies-revision_dependencies)
@@ -607,15 +701,65 @@ def validate_proposal(proposal, available_columns=None):
                          if source['kind'] != 'derived_source' and sid not in columns)
         if missing:
             raise ValueError('Source is absent from the approved assembly: ' + ', '.join(missing))
+    category_values = None
+    if available_category_values is not None:
+        if not isinstance(available_category_values, dict):
+            raise ValueError('Category profiles must map column names to values')
+        category_values = {}
+        for source_id, values in available_category_values.items():
+            if not isinstance(source_id, str) or not source_id \
+                    or isinstance(values, (str, bytes)):
+                raise ValueError('Category profiles are malformed')
+            try:
+                category_values[source_id] = {
+                    _scalar_identity(value) for value in values
+                }
+            except TypeError:
+                raise ValueError('Category profiles are malformed') from None
     bindings=unique(proposal.get('bindings',[]),'question_id')
     for qid,binding in bindings.items():
         if qid not in questions:raise ValueError('Unknown bound question')
         if not set(binding['source_ids']) <= sources.keys():raise ValueError('Unknown binding source')
-        options=[o['code'] for o in questions[qid]['options']]
+        options={_scalar_identity(o['code']) for o in questions[qid]['options']}
         for link in binding['code_map']:
-            if link['source_id'] not in binding['source_ids'] or link['question_code'] not in options:
+            if (link['source_id'] not in binding['source_ids']
+                    or _scalar_identity(link['question_code']) not in options):
                 raise ValueError('Invalid response-code binding')
-    missing_bindings=set(); referenced_gld_variables=set()
+            if category_values is not None:
+                observed = category_values.get(link['source_id'])
+                if observed is None:
+                    raise ValueError(
+                        'Response-code binding lacks an enumerated categorical profile'
+                    )
+                if any(_scalar_identity(code) not in observed
+                       for code in link['stored_codes']):
+                    raise ValueError(
+                        'Response-code binding names an unobserved stored value'
+                    )
+    for request in proposal['label_review_requests']:
+        if available_columns is not None and request['source_id'] not in columns:
+            raise ValueError('Label review source is absent from the approved assembly: '
+                             + request['source_id'])
+        if not set(request['question_ids']) <= questions.keys():
+            raise ValueError('Label review request names an unknown question')
+        if category_values is not None and request['label_kind']=='category':
+            observed = category_values.get(request['source_id'])
+            if observed is None:
+                raise ValueError(
+                    'Category label review lacks an enumerated categorical profile'
+                )
+            if any(_scalar_identity(value) not in observed
+                   for value in request['raw_values']):
+                raise ValueError(
+                    'Category label review names an unobserved stored value'
+                )
+    missing_bindings=set()
+    referenced_gld_variables={
+        source_id for source_id, source in sources.items()
+        if source['kind']=='derived_source'
+    }
+    if variable in referenced_gld_variables:
+        raise ValueError('Variable depends on itself')
     def walk(node):
         if isinstance(node,list):
             for child in node:walk(child)

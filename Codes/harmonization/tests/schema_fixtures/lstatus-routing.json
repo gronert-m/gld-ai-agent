@@ -1,5 +1,5 @@
 {
-  "schema_version": "3.0",
+  "schema_version": "3.4",
   "variable": "lstatus",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
   "input_revision": {
@@ -63,6 +63,8 @@
           "text_en": "No"
         }
       ],
+      "universe": "All working-age respondents",
+      "routing": null,
       "applies_if": {
         "always": true
       },
@@ -89,6 +91,8 @@
           "text_en": "No"
         }
       ],
+      "universe": "Respondents who reported farm work",
+      "routing": "Asked after Q1 = Yes",
       "applies_if": {
         "always": true
       },
@@ -148,6 +152,7 @@
       "explanation": "Synthetic direct response binding."
     }
   ],
+  "label_review_requests": [],
   "construction": {
     "strategy": "multi_question_construction",
     "routes": [
@@ -215,5 +220,6 @@
       "issue": "Other employment and unemployment paths omitted from this example.",
       "needed_evidence": "Remaining questionnaire and inputs."
     }
-  ]
+  ],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 }

@@ -35,7 +35,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -171,24 +170,6 @@ def write_config(project_root: Path | str, stata_dir: Path | str, stub: str,
     return path
 
 
-def _stata_batch_log(project_root: Path, config: Path | None = None) -> Path | None:
-    """The log a Stata batch run of run_all.do actually wrote.
-
-    Stata names the batch log after a do-argument, and the platforms
-    disagree: macOS names it after the LAST argument (config.do ->
-    config.log, verified on a live staged run), Windows after the
-    do-file (run_all.log, seen in a laptop run). Both names are
-    checked; when both exist, the newer one is the one this run wrote.
-    An alias run supplies its temporary config name for the same rule.
-    """
-    config_log = (config or project_root / CONFIG_NAME).with_suffix(".log")
-    found = [p for p in (config_log,
-                         project_root / "run_all.log") if p.is_file()]
-    if not found:
-        return None
-    return max(found, key=lambda p: p.stat().st_mtime)
-
-
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -236,6 +217,14 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
                    or not valid_hash(item.get("sha256")) for item in inputs)
             or sorted(item["name"] for item in inputs) != sorted(files)):
         raise ValueError("the Python build receipt does not identify every input dataset")
+    name_mappings = receipt.get("name_mapping_sha256")
+    if (not isinstance(name_mappings, dict)
+            or set(name_mappings) != set(files)
+            or any(value is not None and not valid_hash(value)
+                   for value in name_mappings.values())):
+        raise ValueError(
+            "the Python build receipt does not identify every input name mapping"
+        )
 
     build_root = f"output/builds/{build_id}"
     workbook_key = f"output/{workbook.name}"
@@ -268,21 +257,20 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
           fresh_workbook: bool = False) -> dict:
     """Build both profiles for one survey. Returns what happened.
 
-    ``runner`` is injected so the tests drive the Stata path without
-    Stata.
-
     ``engine`` defaults to "python"; "auto" also selects Python on every
-    machine. The explicit "stata" engine remains for historical parity
-    tests. Prep never chooses it or retries failed Python builds with it.
+    machine. The old "stata" engine is rejected because it cannot produce
+    the verified receipt and embedded workbook identity required downstream.
+    Prep never chooses it or retries failed Python builds with it.
+    ``stata_exe`` and ``runner`` remain in the call signature for existing
+    callers, but are not used by the Python engine.
 
     ``durable_out_root`` is the canonical location when ``out_root`` is a
     temporary Windows drive alias for that same folder. Saved config.do
     and returned workbook/log/receipt paths retain the canonical locations;
-    output file access and the live Stata config continue through the alias.
+    output file access continues through the alias.
 
-    Python success requires a receipt for this call and matching hashes of
-    every output. Existing files or modification times cannot prove success.
-    The explicit legacy Stata path retains its workbook freshness check.
+    Success requires a receipt for this call and matching hashes of every
+    output. Existing files or modification times cannot prove success.
     ``fresh_workbook`` starts a new Python review workbook from the raw
     profiles. The previous workbook remains in place until publication passes
     every validation, including the check for edits made during the build.
@@ -297,11 +285,13 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
     if engine not in ("stata", "python"):
         result.update(reason=f"unknown engine {engine!r}")
         return result
-    if fresh_workbook and engine == "stata":
-        result.update(reason="fresh_workbook requires the Python profile engine")
-        return result
-    if engine == "stata" and not stata_exe:
-        result.update(status="no_stata", reason="Stata was not found")
+    if engine == "stata":
+        result.update(
+            engine="stata",
+            reason=("The Stata profile engine is disabled because it cannot "
+                    "publish a verified profile receipt and workbook marker. "
+                    "Use engine='python'."),
+        )
         return result
 
     stata_dir = raw_stata_dir(survey_root)
@@ -330,72 +320,28 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
     result["datasets"] = files
     result["engine"] = engine
 
-    before = workbook.stat().st_mtime if workbook.is_file() else None
-
-    if engine == "python":
-        import python_profiles
-        log = project_root / "logs" / f"{stub}_python_engine.log"
-        build_id = uuid.uuid4().hex
-        result["build_id"] = build_id
-        try:
-            display_options = ({"public_text": public_text}
-                               if durable_project_root != project_root else {})
-            reason = python_profiles.build_from_datasets(
-                project_root, stata_dir, stub, workbook, files, log,
-                build_id=build_id, fresh_workbook=fresh_workbook, **display_options)
-        except Exception as exc:  # noqa: BLE001 - reported, not raised
-            reason = f"{type(exc).__name__}: {exc}"
-        result["log"] = public_path(log) if log.is_file() else None
-        if reason:
-            result["reason"] = public_text(reason)
-            return result
-        try:
-            receipt = _validate_python_receipt(project_root, workbook, stub,
-                                                files, build_id,
-                                                fresh_workbook=fresh_workbook)
-        except (OSError, ValueError) as exc:
-            result["reason"] = public_text(f"Python profile build could not be verified: {exc}")
-            return result
-        result.update(status="built", receipt=public_path(receipt))
+    import python_profiles
+    log = project_root / "logs" / f"{stub}_python_engine.log"
+    build_id = uuid.uuid4().hex
+    result["build_id"] = build_id
+    try:
+        display_options = ({"public_text": public_text}
+                           if durable_project_root != project_root else {})
+        reason = python_profiles.build_from_datasets(
+            project_root, stata_dir, stub, workbook, files, log,
+            build_id=build_id, fresh_workbook=fresh_workbook, **display_options)
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        reason = f"{type(exc).__name__}: {exc}"
+    result["log"] = public_path(log) if log.is_file() else None
+    if reason:
+        result["reason"] = public_text(reason)
         return result
-    else:
-        runtime_config = None
-        try:
-            if durable_project_root != project_root:
-                # Close the handle before Stata opens it on Windows. A unique
-                # name keeps the durable config intact throughout the run.
-                with tempfile.NamedTemporaryFile(
-                    prefix="config-runtime-", suffix=".do", dir=project_root,
-                    delete=False,
-                ) as temporary:
-                    runtime_config = Path(temporary.name)
-                config = write_config(project_root, stata_dir, stub, workbook,
-                                      files, output_path=runtime_config)
-            completed = runner(
-                [stata_exe, "-b", "do",
-                 _stata_path(project_root / "do" / "run_all.do"),
-                 _stata_path(config)],
-                cwd=str(project_root), text=True, capture_output=True,
-            )
-            result["returncode"] = getattr(completed, "returncode", None)
-            log = _stata_batch_log(project_root, config)
-            result["log"] = public_path(log) if log else None
-        finally:
-            if runtime_config is not None:
-                runtime_config.unlink(missing_ok=True)
-
-    where = (f"{result['log']} and the step logs under "
-             f"{durable_project_root / 'logs'}" if result["log"]
-             else f"the logs under {durable_project_root / 'logs'}")
-    if not workbook.is_file():
-        result["reason"] = (result["reason"] or
-                            f"the profiler ran but wrote no workbook; "
-                            f"see {where}")
+    try:
+        receipt = _validate_python_receipt(project_root, workbook, stub,
+                                            files, build_id,
+                                            fresh_workbook=fresh_workbook)
+    except (OSError, ValueError) as exc:
+        result["reason"] = public_text(f"Python profile build could not be verified: {exc}")
         return result
-    if before is not None and workbook.stat().st_mtime == before:
-        result.update(status="stale",
-                      reason=("the workbook on disk was not rewritten; "
-                              f"see {where}"))
-        return result
-    result["status"] = "built"
+    result.update(status="built", receipt=public_path(receipt))
     return result

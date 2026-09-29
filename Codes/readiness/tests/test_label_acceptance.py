@@ -30,6 +30,8 @@ folder (prep.workbooks_in), where it searched the whole survey
 from __future__ import annotations
 
 import contextlib
+import csv
+import hashlib
 import io
 import json
 import sys
@@ -44,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "varprofile"))
 import openpyxl
 
 import run_harmonization_prep as prep
+import reviewed_labels as reviewed
 import ui
 import workbook_labels as wl
 
@@ -53,18 +56,101 @@ VALUES_HEAD = ["source_dataset", "variable", "variable_label", "raw_value",
 
 
 def build_workbook(path: Path, profile_rows, value_rows) -> Path:
+    profile_rows = [list(row) for row in profile_rows]
+    value_rows = [list(row) for row in value_rows]
+    path.parent.mkdir(parents=True, exist_ok=True)
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = wl.PROFILE_SHEET
     sheet.append(PROFILE_HEAD)
     for row in profile_rows:
-        sheet.append(list(row))
+        sheet.append(row)
     values = book.create_sheet(wl.VALUES_SHEET)
     values.append(VALUES_HEAD)
     for row in value_rows:
-        values.append(list(row))
+        values.append(row)
+    marker = book.create_sheet(reviewed.BUILD_MARKER_SHEET)
+    marker.append(["key", "value"])
+    marker.append(["schema_version", "1"])
+    marker.append(["build_id", "test-build"])
+    marker.sheet_state = "veryHidden"
     book.save(path)
     book.close()
+    if path.name.endswith("_harmonizer_workbook.xlsx"):
+        datasets = sorted({str(row[0]) for row in [*profile_rows, *value_rows]})
+        stub = path.name.removesuffix("_harmonizer_workbook.xlsx")
+        build_id = "test-build"
+        build_root = path.parent / "builds" / build_id
+        profile_csv = (
+            build_root / "csv" / f"{stub}_variable_profile_combined.csv"
+        )
+        profile_csv.parent.mkdir(parents=True, exist_ok=True)
+        with profile_csv.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=[
+                "source_dataset", "variable", "variable_label",
+            ], lineterminator="\n")
+            writer.writeheader()
+            for row in profile_rows:
+                writer.writerow({
+                    "source_dataset": row[0],
+                    "variable": row[1],
+                    "variable_label": row[2] or "",
+                })
+        category_csv = (
+            build_root / "categorical_csv"
+            / f"{stub}_categorical_breakdown_combined.csv"
+        )
+        category_csv.parent.mkdir(parents=True, exist_ok=True)
+        with category_csv.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=[
+                "source_dataset", "variable", "raw_value", "value_label",
+                "value_kind",
+            ], lineterminator="\n")
+            writer.writeheader()
+            for row in value_rows:
+                writer.writerow({
+                    "source_dataset": row[0],
+                    "variable": row[1],
+                    "raw_value": row[3],
+                    "value_label": row[4] or "",
+                    "value_kind": (
+                        "string" if isinstance(row[3], str) else "numeric"
+                    ),
+                })
+        candidate_csv = (
+            build_root / "candidate_csv"
+            / f"{stub}_gld_candidate_mapping.csv"
+        )
+        candidate_xlsx = (
+            build_root / "candidate_xlsx"
+            / f"{stub}_gld_candidate_mapping.xlsx"
+        )
+        for candidate in (candidate_csv, candidate_xlsx):
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_bytes(b"fixture")
+        project_root = path.parent.parent
+        artifact_paths = (
+            path, profile_csv, category_csv, candidate_csv, candidate_xlsx,
+        )
+        artifacts = {
+            item.relative_to(project_root).as_posix(): hashlib.sha256(
+                item.read_bytes()
+            ).hexdigest()
+            for item in artifact_paths
+        }
+        path.with_name(f"{stub}_build.json").write_text(json.dumps({
+            "schema_version": 2,
+            "state": "complete",
+            "build_id": build_id,
+            "workbook": path.name,
+            "workbook_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "inputs": [{
+                "name": name,
+                "sha256": hashlib.sha256(name.encode()).hexdigest(),
+            } for name in datasets],
+            "artifacts": artifacts,
+            "name_mapping_sha256": {name: None for name in datasets},
+        }), encoding="utf-8")
     return path
 
 
@@ -98,8 +184,10 @@ class AcceptanceCase(unittest.TestCase):
         self.metadata = self.survey / "Work" / "harmonization-prep"
         self.metadata.mkdir(parents=True)
         self.dofile = self.metadata / "labels" / "variable_labels.do"
+        self.reviewed = self.metadata / "labels" / reviewed.ARTIFACT_NAME
         self.book = build_workbook(
-            self.survey / "geo_harmonizer_workbook.xlsx",
+            self.metadata / "varprofile" / "output"
+            / "geo_harmonizer_workbook.xlsx",
             profile_rows=[
                 ["hh.dta", "age", None, "int"],
                 ["hh.dta", "sex", None, "byte"],
@@ -218,8 +306,9 @@ class TestChoosingNumbers(AcceptanceCase):
         # No category label is ever written, whatever the report holds.
         self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
         self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
-        # The raw mark records a fact and writes no label.
-        self.assertEqual(("Region name", wl.RAW),
+        # This legacy fixture has no provenance column, so the text is kept
+        # but cannot be promoted to a trusted raw label.
+        self.assertEqual(("Region name", wl.UNKNOWN),
                          profile[("hh.dta", "region")])
 
     def test_the_rest_is_one_decline_per_group_with_the_count(self) -> None:
@@ -260,6 +349,7 @@ class TestSkippingAndDeclining(AcceptanceCase):
         self.assertEqual(self.before, self.book.read_bytes())
         self.assertIn("nothing written", out)
         self.assertFalse(self.dofile.exists())
+        self.assertFalse(self.reviewed.exists())
 
     def test_enter_on_every_group_logs_one_decline_per_group(self) -> None:
         self.run_flow(["", ""])
@@ -275,6 +365,7 @@ class TestSkippingAndDeclining(AcceptanceCase):
         self.assertEqual(self.before, self.book.read_bytes())
         self.assertIn("nothing written", out)
         self.assertFalse(self.dofile.exists())
+        self.assertFalse(self.reviewed.exists())
         entries = self.consent_entries()
         self.assertEqual(["no", "no"], [e["answer"] for e in entries])
         counts = {e["dataset"]: e["labels"] for e in entries}
@@ -309,6 +400,23 @@ class TestWritingAll(AcceptanceCase):
         self.assertNotIn("Male", text)
         self.assertIn("variable_labels.do: 3 label(s) for 2 dataset(s)",
                       " ".join(out.split()))
+        artifact = reviewed.load_artifact(self.reviewed)
+        variables = {item["source_variable"]: item
+                     for item in artifact["variables"]}
+        self.assertEqual("model_proposal_sure",
+                         variables["age"]["variable_label"]["provenance"])
+        self.assertEqual("model_proposal_unsure",
+                         variables["job"]["variable_label"]["provenance"])
+        # This legacy fixture had no label_source column. Its existing region
+        # text is retained in the workbook but omitted from the artifact
+        # because its origin cannot be proven.
+        self.assertNotIn("region", variables)
+        # "Sex" only repeats the variable name, and the model's category
+        # guess never entered the workbook. Neither can masquerade as reviewed
+        # meaning in the artifact.
+        self.assertNotIn("sex", variables)
+        self.assertIn(reviewed.ARTIFACT_NAME, out)
+        self.assertIn("accepted workbook labels published", out)
 
 
 class TestNoKeyboard(AcceptanceCase):
@@ -321,6 +429,7 @@ class TestNoKeyboard(AcceptanceCase):
         self.assertEqual([], self.consent_entries())
         self.assertFalse((self.metadata / "prep_log.jsonl").exists())
         self.assertFalse(self.dofile.exists())
+        self.assertFalse(self.reviewed.exists())
 
     def test_eof_at_the_final_yes_writes_nothing_logs_nothing(self) -> None:
         # This is why the final gate is not ask_to: ask_to reads EOF as a
@@ -329,6 +438,7 @@ class TestNoKeyboard(AcceptanceCase):
         self.assertEqual(self.before, self.book.read_bytes())
         self.assertIn("no keyboard", out)
         self.assertEqual([], self.consent_entries())
+        self.assertFalse(self.reviewed.exists())
 
 
 class TestExplicitApply(AcceptanceCase):
@@ -354,7 +464,8 @@ class TestExplicitApply(AcceptanceCase):
         self.assertEqual(("Job of the person", wl.UNSURE), profile[("ind.dta", "job")])
         self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
         self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
-        self.assertEqual(("Region name", wl.RAW), profile[("hh.dta", "region")])
+        self.assertEqual(("Region name", wl.UNKNOWN),
+                         profile[("hh.dta", "region")])
         self.assertEqual(b"raw data must not be opened or changed", raw.read_bytes())
         self.assertIn("3 label(s) written", output)
         self.assertEqual("ok", rows[-1].args[0])
@@ -378,11 +489,85 @@ class TestExplicitApply(AcceptanceCase):
         self.assertIn("Nothing to write", output)
         self.assertEqual(1, len(self.consent_entries()))
 
+    def test_unmarked_existing_labels_are_not_exported_with_guessed_provenance(self):
+        build_workbook(
+            self.book,
+            profile_rows=[["hh.dta", "region", "Region name", "byte"]],
+            value_rows=[],
+        )
+        report_dir = self.metadata / "labels" / "region_only"
+        write_report(report_dir, "hh.dta", sure=[{
+            "variable": "region", "proposed_variable_label": "Region name",
+        }])
+
+        output, rows = self.apply_explicit(
+            label_gaps=[(Path("hh.dta"), report_dir)]
+        )
+
+        self.assertFalse(self.reviewed.exists())
+        self.assertEqual("ok", rows[-1].args[0])
+        self.assertIn("source markers unresolved", rows[-1].args[2])
+        self.assertIn("was not published", output)
+
+    def test_new_proposal_does_not_promote_an_unmarked_legacy_label(self):
+        build_workbook(
+            self.book,
+            profile_rows=[
+                ["hh.dta", "region", "Legacy text", "byte"],
+                ["hh.dta", "age", None, "byte"],
+            ],
+            value_rows=[],
+        )
+        report_dir = self.metadata / "labels" / "mixed_legacy"
+        write_report(report_dir, "hh.dta", sure=[{
+            "variable": "age",
+            "proposed_variable_label": "Age in completed years",
+        }])
+
+        self.apply_explicit(label_gaps=[(Path("hh.dta"), report_dir)])
+
+        document = json.loads(self.reviewed.read_text(encoding="utf-8"))
+        exported = {
+            item["source_variable"]: item for item in document["variables"]
+        }
+        self.assertEqual({"age"}, set(exported))
+        self.assertEqual("model_proposal_sure",
+                         exported["age"]["variable_label"]["provenance"])
+        profile, _ = self.read_cells()
+        self.assertEqual(("Legacy text", wl.UNKNOWN),
+                         profile[("hh.dta", "region")])
+
     def test_no_targets_is_an_explicit_zero_count(self):
         _, rows = self.apply_explicit(label_gaps=[])
         self.assertEqual("ok", rows[-1].args[0])
         self.assertIn("0 labels written", rows[-1].args[2])
         self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_no_targets_publish_a_complete_profile_snapshot(self):
+        book = openpyxl.load_workbook(self.book)
+        for sheet_name in (wl.PROFILE_SHEET, wl.VALUES_SHEET):
+            sheet = book[sheet_name]
+            source_at = sheet.max_column + 1
+            sheet.cell(1, source_at).value = wl.SOURCE_COLUMN
+            label_at = 3 if sheet_name == wl.PROFILE_SHEET else 5
+            for row in range(2, sheet.max_row + 1):
+                sheet.cell(row, source_at).value = (
+                    wl.RAW if sheet.cell(row, label_at).value else "missing"
+                )
+        book.save(self.book)
+        book.close()
+        before = self.book.read_bytes()
+
+        _, rows = self.apply_explicit(label_gaps=[])
+
+        self.assertEqual(before, self.book.read_bytes())
+        self.assertEqual("ok", rows[-1].args[0])
+        artifact = reviewed.load_artifact(self.reviewed)
+        variables = {
+            item["source_variable"]: item for item in artifact["variables"]
+        }
+        self.assertEqual("source_data",
+                         variables["region"]["variable_label"]["provenance"])
 
     def test_missing_and_ambiguous_workbooks_are_failures(self):
         # CHANGED (2026-09-19): prep looks in its own folder
@@ -459,6 +644,29 @@ class TestExplicitApply(AcceptanceCase):
         self.assertEqual("FAIL", rows[-1].args[0])
         self.assertEqual(self.before, self.book.read_bytes())
         self.assertFalse(self.dofile.exists())
+
+    def test_reviewed_artifact_failure_is_truthful_and_keeps_other_outputs(self):
+        with mock.patch.object(reviewed, "write_artifact",
+                               side_effect=OSError("artifact is locked")):
+            output, rows = self.apply_explicit()
+        profile, _ = self.read_cells()
+        self.assertEqual(("Age of the person", wl.SURE),
+                         profile[("hh.dta", "age")])
+        self.assertTrue(self.dofile.exists())
+        self.assertFalse(self.reviewed.exists())
+        self.assertIn("artifact is locked", output)
+        self.assertEqual("FAIL", rows[-1].args[0])
+        self.assertIn(f"{reviewed.ARTIFACT_NAME} could not be written",
+                      rows[-1].args[2])
+
+        # The accepted workbook is now complete, so there are no blank cells
+        # on a retry. That retry must still repair the derived artifact.
+        retry_output, retry_rows = self.apply_explicit()
+        self.assertTrue(self.reviewed.is_file())
+        self.assertEqual("ok", retry_rows[-1].args[0])
+        self.assertIn(f"{reviewed.ARTIFACT_NAME} published",
+                      retry_rows[-1].args[2])
+        self.assertIn("accepted workbook labels published", retry_output)
 
     def test_string_codes_keep_leading_zero_identity(self):
         # Prep writes no category label, so the identity rule is asserted
@@ -596,10 +804,11 @@ class TestApplyWithKeys(AcceptanceCase):
                          profile[("hh.dta", "age")])
         self.assertEqual((None, None), profile[("hh.dta", "sex")])
         self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
-        # The raw mark is made on every write, chosen subset or not.
-        self.assertEqual(("Region name", wl.RAW),
+        # A legacy label without provenance is retained but stays unverified.
+        self.assertEqual(("Region name", wl.UNKNOWN),
                          profile[("hh.dta", "region")])
-        self.assertEqual(1, written["marked_raw"])
+        self.assertEqual(0, written["marked_raw"])
+        self.assertEqual(1, written["marked_unknown"])
 
     def test_no_keys_is_the_old_full_write(self) -> None:
         written = wl.apply(self.book, self.proposals())

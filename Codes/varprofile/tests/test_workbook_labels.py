@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -300,7 +301,8 @@ class TestExactRecoveries(WorkbookCase):
         self.assertEqual("Male", rows[0][head.index("value_label")])
         self.assertEqual(wl.RECOVERED, rows[0][head.index(wl.SOURCE_COLUMN)])
         self.assertEqual("Female", rows[1][head.index("value_label")])
-        self.assertEqual(wl.RAW, rows[1][head.index(wl.SOURCE_COLUMN)])
+        self.assertEqual(wl.UNKNOWN,
+                         rows[1][head.index(wl.SOURCE_COLUMN)])
         second = wl.apply(self.book, loaded)
         self.assertFalse(second["written"])
         self.assertEqual(0, second["recovered_exact"])
@@ -479,7 +481,11 @@ class TestWriting(WorkbookCase):
         head, rows = self.rows_by_variable()
         self.assertEqual("Age of the person",
                          rows["age"][head.index("variable_label")])
-        self.assertEqual(wl.RAW, rows["age"][head.index(wl.SOURCE_COLUMN)])
+        # A legacy workbook without provenance cannot prove whether this was
+        # delivered by the survey or entered later. Preserve the text, but do
+        # not promote it to trusted source metadata.
+        self.assertEqual(wl.UNKNOWN,
+                         rows["age"][head.index(wl.SOURCE_COLUMN)])
 
     def test_an_empty_string_counts_as_blank(self) -> None:
         self.apply(sure=[{"variable": "region",
@@ -506,7 +512,8 @@ class TestWriting(WorkbookCase):
         by_code = {row[head.index("raw_value")]: row for row in body}
         self.assertEqual("Male", by_code[1][head.index("value_label")])
         self.assertEqual("Female", by_code[2][head.index("value_label")])
-        self.assertEqual(wl.RAW, by_code[2][head.index(wl.SOURCE_COLUMN)])
+        self.assertEqual(wl.UNKNOWN,
+                         by_code[2][head.index(wl.SOURCE_COLUMN)])
         self.assertEqual("Not stated", by_code[9][head.index("value_label")])
 
     def test_the_source_column_is_added_when_it_is_missing(self) -> None:
@@ -556,7 +563,8 @@ class TestWriting(WorkbookCase):
         head, rows = self.rows_by_variable()
         self.assertEqual("Typed by a person",
                          rows["sex"][head.index("variable_label")])
-        self.assertEqual(wl.RAW, rows["sex"][head.index(wl.SOURCE_COLUMN)])
+        self.assertEqual(wl.UNKNOWN,
+                         rows["sex"][head.index(wl.SOURCE_COLUMN)])
 
     def test_nothing_to_do_writes_no_file(self) -> None:
         self.book = build_workbook(
@@ -688,7 +696,7 @@ class TestALabelThatRepeatsTheName(WorkbookCase):
             {"variable": "age", "proposed_variable_label": "SOMETHING ELSE"}]))
         rows = self.rows()
         self.assertEqual(("URBAN", wl.RAW), rows["urban"])
-        self.assertEqual(("Q1.03", wl.RAW), rows["q1_03"])
+        self.assertEqual(("Q1.03", wl.UNKNOWN), rows["q1_03"])
         # The raw mark does not lock the cell: the text is no label.
         outcome = wl.apply(self.book, self.proposals(sure=[
             {"variable": "urban", "proposed_variable_label": "Urban or rural area"}]))
@@ -708,6 +716,208 @@ class TestALabelThatRepeatsTheName(WorkbookCase):
         wl.apply(self.book, self.proposals(sure=[
             {"variable": "hsize", "proposed_variable_label": "Household size"}]))
         self.assertEqual(("HSIZE", wl.REVIEWED), self.rows()["hsize"])
+
+    def test_accepted_labels_preserve_legacy_name_like_provenance(self):
+        legacy = build_workbook(
+            self.tmp / "legacy_harmonizer_workbook.xlsx",
+            profile_rows=[
+                ["hh.dta", "sex", "Sex", "byte", wl.SURE],
+                ["hh.dta", "urban", "Urban", "byte", wl.UNSURE],
+                ["hh.dta", "hhid", "HHID", "int", wl.RECOVERED],
+                ["hh.dta", "age", "Age", "byte", wl.REVIEWED],
+            ],
+            value_rows=[],
+            with_source=True,
+        )
+        self.assertEqual(
+            [
+                ("hh.dta", "sex", "Sex", wl.SURE),
+                ("hh.dta", "urban", "Urban", wl.UNSURE),
+                ("hh.dta", "hhid", "HHID", wl.RECOVERED),
+            ],
+            wl.accepted_labels(legacy),
+        )
+
+
+class TestQuestionnaireReviewDecisions(WorkbookCase):
+    def test_accept_edit_reject_and_defer_are_distinct(self):
+        proposals = self.proposals(
+            sure=[
+                {"variable": "sex",
+                 "proposed_variable_label": "Sex of respondent"},
+                {"variable": "sex", "proposed_value_labels": {
+                    "1": "Male", "9": "Refused",
+                }},
+            ],
+            unsure=[
+                {"variable": "region",
+                 "proposed_variable_label": "Region of residence"},
+            ],
+        )
+        outcome = wl.plan(self.book, proposals)
+        changes = {
+            tuple(change["key"]): change
+            for detail in outcome["sheets"].values()
+            for change in detail["changes"]
+            if change["label"] is not None
+        }
+        numeric_one = next(key for key in changes
+                           if len(key) == 3 and key[:2] == ("hh.dta", "sex")
+                           and changes[key].get("raw_value") == 1)
+        numeric_nine = next(key for key in changes
+                            if len(key) == 3 and key[:2] == ("hh.dta", "sex")
+                            and changes[key].get("raw_value") == 9)
+        written = wl.apply_review_decisions(self.book, proposals, [
+            {"key": ("hh.dta", "sex"), "action": "accept"},
+            {"key": ("hh.dta", "region"), "action": "edit",
+             "label": "Administrative region"},
+            {"key": numeric_one, "action": "accept"},
+            {"key": numeric_nine, "action": "reject"},
+        ])
+        self.assertEqual((2, 1, 1),
+                         (written["accepted"], written["edited"],
+                          written["rejected"]))
+
+        phead, prows = self.profile()
+        by_variable = {
+            (row[phead.index("source_dataset")], row[phead.index("variable")]): row
+            for row in prows
+        }
+        self.assertEqual("Sex of respondent",
+                         by_variable[("hh.dta", "sex")][phead.index("variable_label")])
+        self.assertEqual("approved",
+                         by_variable[("hh.dta", "sex")][phead.index("label_review_status")])
+        self.assertEqual("Administrative region",
+                         by_variable[("hh.dta", "region")][phead.index("variable_label")])
+        self.assertEqual(wl.REVIEWED,
+                         by_variable[("hh.dta", "region")][phead.index(wl.SOURCE_COLUMN)])
+
+        vhead, vrows = self.values()
+        by_value = {row[vhead.index("raw_value")]: row for row in vrows}
+        self.assertEqual("Male", by_value[1][vhead.index("value_label")])
+        self.assertEqual("rejected",
+                         by_value[9][vhead.index("label_review_status")])
+        self.assertIsNone(by_value[9][vhead.index("value_label")])
+
+    def test_a_stale_review_key_is_refused(self):
+        proposals = self.proposals(sure=[
+            {"variable": "sex", "proposed_variable_label": "Sex"},
+        ])
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            wl.apply_review_decisions(self.book, proposals, [{
+                "key": ("hh.dta", "missing"), "action": "accept",
+            }])
+
+    def test_invalid_edited_variable_labels_are_refused(self):
+        proposals = self.proposals(unsure=[
+            {"variable": "region", "proposed_variable_label": "Region"},
+        ])
+        for label, message in (("region", "describe the variable"),
+                               ("x" * 81, "exceeds 80")):
+            with self.subTest(label=label[:10]):
+                before = self.book.read_bytes()
+                with self.assertRaisesRegex(ValueError, message):
+                    wl.apply_review_decisions(self.book, proposals, [{
+                        "key": ("hh.dta", "region"),
+                        "action": "edit",
+                        "label": label,
+                    }])
+                self.assertEqual(before, self.book.read_bytes())
+
+    def test_an_edited_category_label_cannot_repeat_its_raw_code(self):
+        proposals = self.proposals(sure=[
+            {"variable": "sex", "proposed_value_labels": {"1": "Male"}},
+        ])
+        outcome = wl.plan(self.book, proposals)
+        key = next(
+            tuple(change["key"])
+            for change in outcome["sheets"][wl.VALUES_SHEET]["changes"]
+            if change.get("raw_value") == 1
+        )
+        before = self.book.read_bytes()
+        with self.assertRaisesRegex(ValueError, "must not repeat its raw code"):
+            wl.apply_review_decisions(self.book, proposals, [{
+                "key": key, "action": "edit", "label": "1.0",
+            }])
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_rejection_tombstones_block_later_proposals(self):
+        proposals = self.proposals(
+            sure=[
+                {"variable": "sex", "proposed_variable_label": "Sex"},
+                {"variable": "sex", "proposed_value_labels": {"1": "Male"}},
+            ],
+        )
+        offered = wl.plan(self.book, proposals)
+        category_key = next(
+            tuple(change["key"])
+            for change in offered["sheets"][wl.VALUES_SHEET]["changes"]
+            if change.get("raw_value") == 1
+        )
+        wl.apply_review_decisions(self.book, proposals, [
+            {"key": ("hh.dta", "sex"), "action": "reject"},
+            {"key": category_key, "action": "reject"},
+        ])
+
+        later = wl.plan(self.book, proposals)
+        later_keys = {
+            tuple(change["key"])
+            for detail in later["sheets"].values()
+            for change in detail["changes"]
+        }
+        self.assertNotIn(("hh.dta", "sex"), later_keys)
+        self.assertNotIn(category_key, later_keys)
+
+    def test_external_edit_before_replace_is_preserved_and_aborts_write(self):
+        proposals = self.proposals(unsure=[
+            {"variable": "region", "proposed_variable_label": "Region"},
+        ])
+        real_fingerprint = wl._file_fingerprint
+
+        def edit_then_fingerprint(path):
+            if Path(path) != self.book:
+                return real_fingerprint(path)
+            book = openpyxl.load_workbook(path)
+            sheet = book[wl.PROFILE_SHEET]
+            sheet.cell(1, sheet.max_column + 1).value = "external_edit"
+            sheet.cell(2, sheet.max_column).value = "keep me"
+            book.save(path)
+            book.close()
+            return real_fingerprint(path)
+
+        with mock.patch.object(wl, "_file_fingerprint",
+                               side_effect=edit_then_fingerprint):
+            with self.assertRaisesRegex(ValueError, "workbook changed"):
+                wl.apply_review_decisions(self.book, proposals, [{
+                    "key": ("hh.dta", "region"), "action": "accept",
+                }])
+
+        book = openpyxl.load_workbook(self.book, read_only=True)
+        try:
+            sheet = book[wl.PROFILE_SHEET]
+            self.assertEqual("external_edit", sheet.cell(1, sheet.max_column).value)
+            self.assertEqual("keep me", sheet.cell(2, sheet.max_column).value)
+            headers = {cell.value: cell.column for cell in sheet[1]}
+            region = next(row for row in range(2, sheet.max_row + 1)
+                          if sheet.cell(row, headers["variable"]).value == "region")
+            self.assertFalse(sheet.cell(region, headers["variable_label"]).value)
+        finally:
+            book.close()
+        self.assertFalse(self.book.with_name(self.book.name + ".part").exists())
+
+    def test_generated_dofile_explains_human_review_provenance(self):
+        import label_dofile
+
+        target = self.tmp / "variable_labels.do"
+        label_dofile.write(target, [{
+            "key": ("hh.dta", "region"),
+            "label": "Administrative region",
+            "mark": wl.REVIEWED,
+            "dataset_path": "Data/Stata/hh.dta",
+        }])
+        text = target.read_text(encoding="utf-8")
+        self.assertIn("reviewed after a person's label decision", text)
+        self.assertIn("// reviewed", text)
 
 
 if __name__ == "__main__":

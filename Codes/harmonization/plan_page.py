@@ -543,10 +543,11 @@ class PlanPage:
     form, with the assembled dataset section above the prompt)."""
 
     def __init__(self, screen: Screen, tasks: PlanTasks,
-                 survey_name: str) -> None:
+                 survey_name: str, *, proposal_only: bool = False) -> None:
         self.screen = screen
         self.tasks = tasks
         self.survey_name = survey_name
+        self.proposal_only = proposal_only
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
         self.facts: dict[str, Any] | None = None
@@ -554,8 +555,24 @@ class PlanPage:
     def show(self) -> None:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
-        self.fresh()
+        self.pilot() if self.proposal_only else self.fresh()
         self.assembled()
+
+    def pilot(self) -> None:
+        """Truthful scope and consent screen for the lstatus proposal pilot."""
+        s = self.screen
+        s.rule("what this pilot runs")
+        self.row(1, "use approved assembly", s.c("dim", "free"))
+        self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
+        self.row(3, "propose lstatus", self.detail(s.c("y", "billable"), [
+            "one model session", "one repair at most",
+            "stops after 3 consecutive no-progress responses",
+        ]))
+        s.dim("The model receives the assembled column metadata and summaries, "
+              "bounded categorical codes, and every listed questionnaire PDF.")
+        s.dim("Row identifiers and unlabeled free-text values are withheld.")
+        s.dim("The pilot stops immediately after saving one schema-valid proposal.")
+        s.dim("It does not execute code, check a result, or approve harmonization.")
 
     # -- the pieces of a row -------------------------------------------
 
@@ -691,4 +708,8 @@ class PlanPage:
 
     def prompt(self) -> str:
         """The owner's prompt. It is the same in every state."""
+        if self.proposal_only:
+            return ("Type yes to build the payload and start one billable "
+                    f"lstatus proposal session for {self.survey_name}; any "
+                    "other response spawns an agent. ")
         return PROMPT.format(name=self.survey_name)

@@ -38,9 +38,19 @@ class Dispatch:
         return f"ran {name}"
 
 
-def run(steps, *, observer=None, turns=1):
+class RaisingDispatch(Dispatch):
+    def __init__(self, error_type):
+        super().__init__()
+        self.error_type = error_type
+
+    def __call__(self, name, args):
+        self.calls.append((name, args))
+        raise self.error_type(gw.SENTINEL)
+
+
+def run(steps, *, observer=None, turns=1, dispatch=None):
     gateway = gw.CutOffGateway(steps)
-    dispatch = Dispatch()
+    dispatch = dispatch or Dispatch()
     runner = gw.runner_for(gateway, "system", TOOLS, dispatch,
                            observer=observer)
     for number in range(turns):
@@ -112,6 +122,37 @@ class RecordCase(unittest.TestCase):
         self.assertEqual(["unknown_tool"], records[0]["tool_calls"])
         self.assertNotIn(gw.SENTINEL, json.dumps(records))
 
+    def test_a_dispatch_exception_is_recorded_as_failed(self):
+        records = []
+        gateway, dispatch, _ = run(
+            [("calls", [("submit", {"value": gw.SENTINEL})]),
+             ("text", "ok")],
+            observer=records.append,
+            dispatch=RaisingDispatch(RuntimeError))
+        self.assertEqual(["failed"], records[0]["outcomes"])
+        self.assertEqual(
+            [f"tool submit failed: RuntimeError: {gw.SENTINEL}"],
+            gw.outputs_sent(gateway))
+        self.assertEqual(1, len(dispatch.calls))
+        self.assertNotIn(gw.SENTINEL, json.dumps(records))
+
+    def test_a_responses_dispatch_interrupt_is_recorded_once_and_raises(self):
+        records = []
+        gateway = gw.CutOffGateway([
+            ("calls", [("submit", {"value": gw.SENTINEL}),
+                       ("look", {"after": "interrupt"})])])
+        dispatch = RaisingDispatch(KeyboardInterrupt)
+        runner = gw.runner_for(gateway, "system", TOOLS, dispatch,
+                               observer=records.append)
+        with self.assertRaises(KeyboardInterrupt):
+            runner.run_turn("turn")
+        self.assertEqual(1, len(records))
+        self.assertEqual(["submit", "look"], records[0]["tool_calls"])
+        self.assertEqual(["interrupted", "skipped"],
+                         records[0]["outcomes"])
+        self.assertEqual(1, len(dispatch.calls))
+        self.assertNotIn(gw.SENTINEL, json.dumps(records))
+
     def test_a_failed_request_is_recorded_and_still_raises(self):
         records = []
         gateway = gw.CutOffGateway([])
@@ -173,6 +214,24 @@ class ByteIdenticalCase(unittest.TestCase):
                          "finished and was not executed; make it again",
                          rc.LEGACY_CUT_OFF_OUTPUT)
 
+    def test_an_observer_changes_no_request_after_a_dispatch_failure(self):
+        steps = [("calls", [("submit", {"a": 1})]), ("text", "ok")]
+        plain, _, _ = run(list(steps),
+                          dispatch=RaisingDispatch(RuntimeError))
+        records = []
+        watched, _, _ = run(list(steps), observer=records.append,
+                            dispatch=RaisingDispatch(RuntimeError))
+        self.assertEqual(plain.requests, watched.requests)
+        self.assertEqual(["failed"], records[0]["outcomes"])
+
+    def test_without_an_observer_a_responses_interrupt_still_raises(self):
+        gateway = gw.CutOffGateway([("calls", [("submit", {"a": 1})])])
+        dispatch = RaisingDispatch(KeyboardInterrupt)
+        runner = gw.runner_for(gateway, "system", TOOLS, dispatch)
+        with self.assertRaises(KeyboardInterrupt):
+            runner.run_turn("turn")
+        self.assertEqual(1, len(dispatch.calls))
+
 
 def chat_completion(calls=None, content=None, finish="stop"):
     message = SimpleNamespace(
@@ -191,16 +250,16 @@ class ChatTransportCase(unittest.TestCase):
     """The chat-completions transport: finish_reason "length" is a cut
     off, but only for a runner with an observer."""
 
-    def turn(self, observer):
+    def turn(self, observer, *, finish="length", dispatch=None):
         replies = [chat_completion([("submit", '{"a": 1}')],
-                                   finish="length"),
+                                   finish=finish),
                    chat_completion(content="ok")]
         client = SimpleNamespace(chat=SimpleNamespace(
             completions=SimpleNamespace(
                 create=lambda **_kw: replies.pop(0))))
         messages = [{"role": "system", "content": "s"},
                     {"role": "user", "content": "go"}]
-        dispatch = Dispatch()
+        dispatch = dispatch or Dispatch()
         rc.turn_openai(client, "m", messages, TOOLS, dispatch,
                        observer=observer)
         return messages, dispatch
@@ -219,6 +278,35 @@ class ChatTransportCase(unittest.TestCase):
         messages, dispatch = self.turn(None)
         self.assertEqual([("submit", {"a": 1})], dispatch.calls)
         self.assertEqual("ran submit", messages[3]["content"])
+
+    def test_a_chat_dispatch_exception_is_recorded_as_failed(self):
+        records = []
+        messages, dispatch = self.turn(
+            records.append, finish="stop",
+            dispatch=RaisingDispatch(RuntimeError))
+        self.assertEqual(["failed"], records[0]["outcomes"])
+        self.assertEqual(
+            f"tool submit failed: RuntimeError: {gw.SENTINEL}",
+            messages[3]["content"])
+        self.assertEqual(1, len(dispatch.calls))
+        self.assertNotIn(gw.SENTINEL, json.dumps(records))
+
+    def test_a_chat_dispatch_interrupt_is_recorded_once_and_raises(self):
+        records = []
+        dispatch = RaisingDispatch(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.turn(records.append, finish="stop", dispatch=dispatch)
+        self.assertEqual(1, len(records))
+        self.assertEqual(["submit"], records[0]["tool_calls"])
+        self.assertEqual(["interrupted"], records[0]["outcomes"])
+        self.assertEqual(1, len(dispatch.calls))
+        self.assertNotIn(gw.SENTINEL, json.dumps(records))
+
+    def test_without_an_observer_a_chat_interrupt_still_raises(self):
+        dispatch = RaisingDispatch(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.turn(None, finish="stop", dispatch=dispatch)
+        self.assertEqual(1, len(dispatch.calls))
 
 
 if __name__ == "__main__":

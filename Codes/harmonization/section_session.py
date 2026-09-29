@@ -1,0 +1,1373 @@
+"""Evidence-bounded model sessions for harmonization variables.
+
+Every variable session receives one shared payload and one variable task.  When
+the trusted payload names questionnaires, the session attaches those exact PDFs
+and exposes the same allowlisted search and exact-page tools.  A valid proposal
+is saved; execution, deterministic checks, and human approval are later stages.
+
+No questionnaire index is read or built here.  Questionnaire access is by a
+document id from the payload manifest, and page retrieval returns both the
+text layer (when one exists) and a native PDF containing exactly the requested
+pages.  Rejected proposal bodies stay inside ``ProposalDraftSession`` memory.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+READINESS = CODES / "readiness"
+for _folder in (HERE, READINESS):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import proposal_transport  # noqa: E402
+import readiness_chat  # noqa: E402
+from transport_control import ToolResult  # noqa: E402
+
+
+GENERIC_PROMPT = HERE / "prompts" / "variable-specialist.md"
+PROMPT = HERE / "prompts" / "lstatus-specialist.md"  # compatibility alias
+GENERIC_AGENT_NAME = "variable-specialist"
+AGENT_NAME = "lstatus-specialist"
+VARIABLE = "lstatus"
+MAX_SEARCH_RESULTS = 30
+MAX_PAGES_PER_READ = 12
+MAX_QUERY_CHARS = 500
+MAX_CONSECUTIVE_NO_PROGRESS = 3
+ACCEPTANCE_RECEIPT = "acceptance.json"
+SAVED_MESSAGE = (
+    "Proposal saved; it has not been executed, checked, or approved."
+)
+
+
+class SectionSessionError(RuntimeError):
+    """The specialist session could not produce a safe saved proposal."""
+
+
+class StateRecoveryBlocked(SectionSessionError):
+    """Provider state was lost while an invalid draft existed only in memory."""
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False)
+
+
+def _payload_artifact_sha256(value: Any, label: str) -> str:
+    """Hash the exact stable JSON form used by the payload publisher."""
+    try:
+        encoded = (json.dumps(
+            value, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, indent=2,
+        ) + "\n").encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        raise SectionSessionError(f"The {label} artifact is malformed") from None
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _link_like(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or bool(junction and junction())
+
+
+def _assert_confined_output(path: Path, root: Path) -> None:
+    """Refuse output paths that escape or traverse a symlink/junction."""
+    root = root.absolute()
+    path = path.absolute()
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        raise SectionSessionError("A session output is outside Work/harmonization") from None
+    if _link_like(root):
+        raise SectionSessionError("Work/harmonization cannot be a symlink or junction")
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.exists() and _link_like(current):
+            raise SectionSessionError(
+                "A session output path contains a symlink or junction"
+            )
+    if not _within(path.resolve(strict=False), root.resolve(strict=False)):
+        raise SectionSessionError("A session output resolves outside Work/harmonization")
+
+
+def _atomic_json(path: Path, value: Mapping[str, Any], *, root: Path) -> None:
+    _assert_confined_output(path, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _assert_confined_output(path, root)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(value, handle, ensure_ascii=False, sort_keys=True,
+                      indent=2, allow_nan=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        _assert_confined_output(path, root)
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _artifact_pointer(path: Path, root: Path) -> dict[str, str]:
+    resolved = path.resolve()
+    if not _within(resolved, root.resolve()):
+        raise SectionSessionError("A payload artifact is outside Work/harmonization")
+    return {"ref": resolved.relative_to(root.resolve()).as_posix(),
+            "sha256": _sha256(resolved)}
+
+
+def _safe_error_type(error: BaseException) -> str:
+    name = type(error).__name__
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name) \
+        else "SessionFailure"
+
+
+def _manifest_documents(shared_payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    holder = shared_payload.get("questionnaires")
+    documents = holder.get("documents") if isinstance(holder, Mapping) else None
+    if documents is None:
+        return []
+    if not isinstance(documents, list) or not all(isinstance(item, Mapping)
+                                                  for item in documents):
+        raise SectionSessionError("The questionnaire manifest is malformed")
+    return [dict(item) for item in documents]
+
+
+def resolve_questionnaire_paths(
+    survey_root: Path | str,
+    shared_payload: Mapping[str, Any],
+) -> dict[str, Path]:
+    """Resolve only manifest refs that remain inside ``survey_root``.
+
+    Tool calls receive a document id, never a path.  This resolver is the only
+    place a model-facing manifest ref becomes a local file path.
+    """
+    root = Path(survey_root).resolve()
+    result: dict[str, Path] = {}
+    for item in _manifest_documents(shared_payload):
+        document_id = item.get("id") or item.get("document_id")
+        ref = item.get("ref")
+        if not isinstance(document_id, str) or not document_id:
+            raise SectionSessionError("A questionnaire manifest entry has no id")
+        if document_id in result:
+            raise SectionSessionError("The questionnaire manifest repeats a document id")
+        if not isinstance(ref, str) or not ref or Path(ref).is_absolute():
+            raise SectionSessionError("A questionnaire manifest ref is not survey-relative")
+        target = (root / ref).resolve()
+        if not _within(target, root):
+            raise SectionSessionError("A questionnaire manifest ref leaves the survey folder")
+        result[document_id] = target
+    return result
+
+
+class QuestionnaireLibrary:
+    """Allowlisted questionnaire search and exact-page retrieval."""
+
+    def __init__(self, manifest: Sequence[Mapping[str, Any]],
+                 allowed_paths: Mapping[str, Path | str]) -> None:
+        self._entries: dict[str, dict[str, Any]] = {}
+        self._paths: dict[str, Path] = {}
+        self._bytes: dict[str, bytes] = {}
+        self._page_text_cache: dict[tuple[str, int], str | None] = {}
+        for raw in manifest:
+            entry = dict(raw)
+            document_id = entry.get("id") or entry.get("document_id")
+            if (not isinstance(document_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                                        document_id)
+                    or ".." in document_id):
+                raise SectionSessionError("A questionnaire manifest entry has no id")
+            if document_id in self._entries:
+                raise SectionSessionError("The questionnaire manifest repeats a document id")
+            if document_id not in allowed_paths:
+                raise SectionSessionError(
+                    f"No allowlisted file was supplied for questionnaire {document_id!r}"
+                )
+            path = Path(allowed_paths[document_id]).resolve()
+            if path.suffix.casefold() != ".pdf" or not path.is_file():
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} is not an available PDF"
+                )
+            try:
+                data = path.read_bytes()
+            except OSError as error:
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} could not be read "
+                    f"({type(error).__name__})"
+                ) from None
+            expected = entry.get("sha256")
+            if expected is not None and (
+                not isinstance(expected, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected)
+                or hashlib.sha256(data).hexdigest() != expected
+            ):
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} does not match its manifest digest"
+                )
+            expected_size = entry.get("size")
+            if expected_size is not None and (
+                isinstance(expected_size, bool)
+                or not isinstance(expected_size, int)
+                or expected_size != len(data)
+            ):
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} does not match its manifest size"
+                )
+            try:
+                pages = len(self._reader_from_bytes(data).pages)
+            except Exception as error:
+                raise SectionSessionError(
+                    f"Questionnaire PDF could not be read ({type(error).__name__})"
+                ) from None
+            expected_pages = entry.get("pages")
+            if expected_pages is not None and (
+                isinstance(expected_pages, bool)
+                or not isinstance(expected_pages, int)
+                or expected_pages != pages
+            ):
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} does not match its manifest page count"
+                )
+            self._entries[document_id] = entry
+            self._paths[document_id] = path
+            self._bytes[document_id] = data
+        if set(allowed_paths) != set(self._entries):
+            raise SectionSessionError(
+                "Questionnaire files must match the payload manifest exactly"
+            )
+
+    @property
+    def document_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._entries))
+
+    def _reader(self, document_id: str):
+        if document_id not in self._bytes:
+            raise SectionSessionError("Unknown questionnaire document id")
+        try:
+            return self._reader_from_bytes(self._bytes[document_id])
+        except SectionSessionError:
+            raise
+        except Exception as error:
+            raise SectionSessionError(
+                f"Questionnaire PDF could not be read ({type(error).__name__})"
+            ) from None
+
+    @staticmethod
+    def _reader_from_bytes(data: bytes):
+        from pypdf import PdfReader  # noqa: PLC0415
+
+        return PdfReader(io.BytesIO(data))
+
+    @staticmethod
+    def _attachment(filename: str, data: bytes) -> dict[str, str]:
+        encoded = base64.b64encode(data).decode("ascii")
+        return {
+            "type": "input_file",
+            "filename": filename,
+            "file_data": f"data:application/pdf;base64,{encoded}",
+        }
+
+    def full_attachments(self) -> list[dict[str, str]]:
+        """Return each allowlisted questionnaire as its exact PDF bytes."""
+        return [
+            self._attachment(f"{document_id}.pdf", self._bytes[document_id])
+            for document_id in self.document_ids
+        ]
+
+    def page_text(self, document_id: str, page: int) -> str | None:
+        """Machine-readable text for one manifest-bound page, cached locally."""
+        if document_id not in self._entries:
+            raise SectionSessionError("Unknown questionnaire document id")
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            raise SectionSessionError("A questionnaire page must be a positive integer")
+        key = (document_id, page)
+        if key in self._page_text_cache:
+            return self._page_text_cache[key]
+        reader = self._reader(document_id)
+        if page > len(reader.pages):
+            raise SectionSessionError(
+                f"Requested questionnaire page is outside 1-{len(reader.pages)}"
+            )
+        extracted = reader.pages[page - 1].extract_text() or None
+        self._page_text_cache[key] = extracted
+        return extracted
+
+    def search(self, query: str, document_ids: Sequence[str] | None = None,
+               max_results: int = 12) -> dict[str, Any]:
+        """Search PDF text layers on demand; no search runs automatically."""
+        if not isinstance(query, str) or not query.strip():
+            raise SectionSessionError("A questionnaire search needs text")
+        if len(query) > MAX_QUERY_CHARS:
+            raise SectionSessionError("The questionnaire search text is too long")
+        if not isinstance(max_results, int) or isinstance(max_results, bool) \
+                or not 1 <= max_results <= MAX_SEARCH_RESULTS:
+            raise SectionSessionError(
+                f"max_results must be between 1 and {MAX_SEARCH_RESULTS}"
+            )
+        selected = list(document_ids) if document_ids is not None \
+            else list(self.document_ids)
+        if not selected or any(item not in self._entries for item in selected):
+            raise SectionSessionError("A questionnaire search named an unknown document id")
+        terms = [term for term in re.split(r"\s+", query.casefold().strip()) if term]
+        results: list[dict[str, Any]] = []
+        scanned = 0
+        for document_id in selected:
+            reader = self._reader(document_id)
+            for number, page in enumerate(reader.pages, start=1):
+                scanned += 1
+                text = page.extract_text() or ""
+                normalized = " ".join(text.split())
+                folded = normalized.casefold()
+                if terms and all(term in folded for term in terms):
+                    first = min((folded.find(term) for term in terms
+                                 if folded.find(term) >= 0), default=0)
+                    start = max(first - 160, 0)
+                    end = min(first + len(query) + 320, len(normalized))
+                    results.append({
+                        "document_id": document_id,
+                        "page": number,
+                        "snippet": normalized[start:end],
+                    })
+                    if len(results) >= max_results:
+                        return {"query": query, "pages_scanned": scanned,
+                                "truncated": True, "results": results}
+        return {"query": query, "pages_scanned": scanned,
+                "truncated": False, "results": results}
+
+    def read_pages(self, document_id: str, pages: Sequence[int]) -> ToolResult:
+        """Return page text and attach a PDF of exactly ``pages`` in order."""
+        if document_id not in self._entries:
+            raise SectionSessionError("Unknown questionnaire document id")
+        if (not isinstance(pages, Sequence) or isinstance(pages, (str, bytes))
+                or not pages or len(pages) > MAX_PAGES_PER_READ
+                or any(not isinstance(page, int) or isinstance(page, bool)
+                       or page < 1 for page in pages)
+                or len(set(pages)) != len(pages)):
+            raise SectionSessionError(
+                f"pages must be 1-{MAX_PAGES_PER_READ} distinct positive page numbers"
+            )
+        reader = self._reader(document_id)
+        total = len(reader.pages)
+        if any(page > total for page in pages):
+            raise SectionSessionError(
+                f"Requested questionnaire page is outside 1-{total}"
+            )
+        from pypdf import PdfWriter  # noqa: PLC0415
+
+        writer = PdfWriter()
+        text_pages: list[dict[str, Any]] = []
+        for number in pages:
+            source_page = reader.pages[number - 1]
+            writer.add_page(source_page)
+            text_pages.append({"page": number,
+                               "text": source_page.extract_text() or None})
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        filename = f"{document_id}-pages-{'-'.join(map(str, pages))}.pdf"
+        payload = {
+            "document_id": document_id,
+            "pages": list(pages),
+            "total_pages": total,
+            "text_pages": text_pages,
+            "attachment": filename,
+        }
+        return ToolResult(_canonical_json(payload),
+                          [self._attachment(filename, buffer.getvalue())])
+
+
+class QuestionnaireToolProvider:
+    """Expose one manifest-bound questionnaire capability to any agent.
+
+    The provider owns the common tool definitions and dispatch boundary so a
+    specialist cannot accidentally receive a broader path-based interface.
+    Empty manifests deliberately produce no tools or attachments.
+    """
+
+    TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages"})
+
+    def __init__(
+        self,
+        shared_payload: Mapping[str, Any],
+        questionnaire_paths: Mapping[str, Path | str],
+    ) -> None:
+        self.manifest = _manifest_documents(shared_payload)
+        self.library = QuestionnaireLibrary(self.manifest, questionnaire_paths)
+
+    @property
+    def document_ids(self) -> tuple[str, ...]:
+        return self.library.document_ids
+
+    def tool_schemas(self) -> list[dict[str, Any]]:
+        return _questionnaire_tool_schemas(self.document_ids)
+
+    def full_attachments(self) -> list[dict[str, str]]:
+        return self.library.full_attachments()
+
+    def handles(self, name: str) -> bool:
+        return name in self.TOOL_NAMES and bool(self.document_ids)
+
+    def dispatch(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> str | ToolResult:
+        if name == "search_questionnaire" and self.document_ids:
+            return _canonical_json(self.library.search(
+                arguments.get("query"), arguments.get("document_ids"),
+                arguments.get("max_results", 12),
+            ))
+        if name == "read_questionnaire_pages" and self.document_ids:
+            return self.library.read_pages(
+                arguments.get("document_id"), arguments.get("pages")
+            )
+        raise SectionSessionError("Unknown questionnaire tool")
+
+
+class ColumnProfileStore:
+    """Read exact assembled-column profiles from the cached payload evidence."""
+
+    def __init__(self, columns: Sequence[Mapping[str, Any]],
+                 categorical_profiles: Any = None) -> None:
+        self._columns: dict[str, dict[str, Any]] = {}
+        for raw in columns:
+            row = dict(raw)
+            name = row.get("name") or row.get("variable")
+            if not isinstance(name, str) or not name or name in self._columns:
+                raise SectionSessionError("The assembled column inventory is malformed")
+            self._columns[name] = row
+        self._categories = self._group_categories(categorical_profiles)
+
+    @staticmethod
+    def _group_categories(value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if isinstance(value, Mapping):
+            # The payload builder's versioned artifact has one record per
+            # assembled column. Preserve the kind, distinct count and values
+            # together; all three help the specialist interpret codes.
+            if isinstance(value.get("columns"), list):
+                result: dict[str, Any] = {}
+                for row in value["columns"]:
+                    if not isinstance(row, Mapping):
+                        raise SectionSessionError(
+                            "The categorical profile cache is malformed"
+                        )
+                    name = row.get("name") or row.get("variable")
+                    if not isinstance(name, str) or not name or name in result:
+                        raise SectionSessionError(
+                            "The categorical profile cache is malformed"
+                        )
+                    result[name] = dict(row)
+                return result
+            for key in ("profiles", "categories", "rows"):
+                if isinstance(value.get(key), list):
+                    value = value[key]
+                    break
+            else:
+                return {str(key): list(rows) for key, rows in value.items()
+                        if isinstance(rows, list)}
+        if not isinstance(value, list):
+            raise SectionSessionError("The categorical profile cache is malformed")
+        result: dict[str, list[Any]] = {}
+        for row in value:
+            if not isinstance(row, Mapping):
+                raise SectionSessionError("The categorical profile cache is malformed")
+            name = row.get("name") or row.get("variable")
+            if isinstance(name, str) and name:
+                result.setdefault(name, []).append(dict(row))
+        return result
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(self._columns)
+
+    @property
+    def enumerated_category_values(self) -> dict[str, list[Any]]:
+        """Observed stored values from the revision-bound categorical cache."""
+        result: dict[str, list[Any]] = {}
+        for name, profile in self._categories.items():
+            if isinstance(profile, Mapping):
+                if profile.get("status") != "enumerated" \
+                        or not isinstance(profile.get("values"), list):
+                    continue
+                rows = profile["values"]
+            elif isinstance(profile, list):
+                rows = profile
+            else:
+                continue
+            values = []
+            valid = True
+            kind = profile.get("kind") if isinstance(profile, Mapping) else None
+            for row in rows:
+                if not isinstance(row, Mapping) or "raw_value" not in row:
+                    valid = False
+                    break
+                value = row["raw_value"]
+                if kind == "numeric" and isinstance(value, str):
+                    try:
+                        from decimal import Decimal, InvalidOperation
+                        number = Decimal(value)
+                        if not number.is_finite():
+                            raise InvalidOperation
+                        value = int(number) if number == number.to_integral() \
+                            else float(number)
+                    except (InvalidOperation, ValueError, OverflowError):
+                        valid = False
+                        break
+                values.append(value)
+            if valid:
+                result[name] = values
+        return result
+
+    def read(self, names: Sequence[str]) -> dict[str, Any]:
+        if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
+                or not names or len(names) > 50
+                or len(set(names)) != len(names)):
+            raise SectionSessionError("Request 1-50 distinct assembled column names")
+        unknown = [name for name in names if name not in self._columns]
+        if unknown:
+            raise SectionSessionError("A profile request named an unknown assembled column")
+        return {
+            "columns": [self._columns[name] for name in names],
+            "categories": {name: self._categories[name] for name in names
+                           if name in self._categories},
+        }
+
+
+class ValueFreeRequestLog:
+    """Append only request metadata already sanitized by readiness_chat."""
+
+    _FIELDS = (
+        "request_no", "status", "incomplete_reason", "input_tokens",
+        "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
+        "empty_reply", "elapsed_seconds", "error_type",
+    )
+
+    def __init__(self, path: Path | str, *, agent: str, variable: str,
+                 section: str, attempt_id: str,
+                 output_root: Path | str) -> None:
+        self.path = Path(path)
+        self.output_root = Path(output_root)
+        self.agent = agent
+        self.variable = variable
+        self.section = section
+        self.attempt_id = attempt_id
+        self.records = 0
+
+    def __call__(self, record: Mapping[str, Any]) -> None:
+        entry = {
+            "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+            "agent": self.agent,
+            "section": self.section,
+            "variable": self.variable,
+            "attempt_id": self.attempt_id,
+        }
+        entry.update({key: record.get(key) for key in self._FIELDS
+                      if key in record})
+        _assert_confined_output(self.path, self.output_root)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        _assert_confined_output(self.path, self.output_root)
+        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(_canonical_json(entry) + "\n")
+        self.records += 1
+
+
+def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
+    return {
+        "name": "read_column_profiles",
+        "description": (
+            "Read cached profiles for exact columns in the approved assembled dataset."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"columns": {"type": "array", "minItems": 1,
+                                           "maxItems": 50, "uniqueItems": True,
+                                           "items": {"type": "string",
+                                                     "enum": list(names)}}},
+            "required": ["columns"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _questionnaire_tool_schemas(document_ids: Sequence[str]) -> list[dict[str, Any]]:
+    ids = list(document_ids)
+    if not ids:
+        return []
+    return [
+        {
+            "name": "search_questionnaire",
+            "description": (
+                "Search the text layers of allowlisted questionnaire PDFs. "
+                "Use read_questionnaire_pages to inspect exact source pages."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "minLength": 1,
+                              "maxLength": MAX_QUERY_CHARS},
+                    "document_ids": {"type": "array", "minItems": 1,
+                                     "uniqueItems": True,
+                                     "items": {"type": "string", "enum": ids}},
+                    "max_results": {"type": "integer", "minimum": 1,
+                                    "maximum": MAX_SEARCH_RESULTS},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "read_questionnaire_pages",
+            "description": (
+                "Read and attach exact pages from one allowlisted questionnaire PDF."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "document_id": {"type": "string", "enum": ids},
+                    "pages": {"type": "array", "minItems": 1,
+                              "maxItems": MAX_PAGES_PER_READ,
+                              "uniqueItems": True,
+                              "items": {"type": "integer", "minimum": 1}},
+                },
+                "required": ["document_id", "pages"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    proposal_path: Path
+    proposal: dict[str, Any]
+    validation: dict[str, Any]
+    usage: dict[str, Any]
+    message: str = SAVED_MESSAGE
+
+
+class VariableAgentSession:
+    """Run and persist one schema-valid proposal for a payload task."""
+
+    def __init__(
+        self,
+        *,
+        shared_payload: Mapping[str, Any],
+        task_payload: Mapping[str, Any],
+        questionnaire_paths: Mapping[str, Path | str],
+        categorical_profiles: Any,
+        proposal_path: Path | str,
+        request_log_path: Path | str,
+        attempt_id: str,
+        runner_factory: Callable[..., Any] | None = None,
+        proposal_session_factory: Callable[..., Any] | None = None,
+        output_root: Path | str,
+        agent_name: str = GENERIC_AGENT_NAME,
+        system_prompt: str | None = None,
+        allowed_row_units: Iterable[str] | None = None,
+    ) -> None:
+        self.shared_payload = dict(shared_payload)
+        self.task_payload = dict(task_payload)
+        variable = self.task_payload.get("variable")
+        if not isinstance(variable, str) or not variable:
+            raise SectionSessionError("The variable task has no variable identity")
+        # ``tool_schema`` applies the active-schema allowlist before any model
+        # call.  Keep the runtime-owned identity for all later dispatch checks.
+        proposal_transport.tool_schema(variable)
+        if (not isinstance(agent_name, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                                    agent_name)):
+            raise SectionSessionError("The variable agent name is invalid")
+        self.variable = variable
+        self.agent_name = agent_name
+        expected_revision = self.task_payload.get("input_revision")
+        if expected_revision != self.shared_payload.get("input_revision"):
+            raise SectionSessionError("The variable task and shared payload revisions differ")
+        shared_pointer = self.task_payload.get("shared_payload")
+        shared_sha = (shared_pointer.get("sha256")
+                      if isinstance(shared_pointer, Mapping) else None)
+        actual_shared_sha = _payload_artifact_sha256(
+            self.shared_payload, "shared payload"
+        )
+        if (not isinstance(shared_pointer, Mapping)
+                or shared_pointer.get("ref") != "shared-section.json"
+                or not isinstance(shared_sha, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", shared_sha)
+                or shared_sha != actual_shared_sha):
+            raise SectionSessionError(
+                "The variable task does not identify this shared payload"
+            )
+        survey = self.shared_payload.get("survey")
+        survey_id = survey.get("id") if isinstance(survey, Mapping) else None
+        scope = self.shared_payload.get("scope")
+        row_unit = scope.get("row_unit") if isinstance(scope, Mapping) else None
+        assigned = self.shared_payload.get("assigned_variables")
+        shared_dependencies = self.shared_payload.get("approved_dependencies")
+        task_dependencies = self.task_payload.get("approved_dependencies")
+        if not isinstance(survey_id, str) or not survey_id:
+            raise SectionSessionError("The shared payload has no survey identity")
+        if row_unit not in {"person", "person_period", "household", "survey"}:
+            raise SectionSessionError("The variable task has an invalid row unit")
+        if allowed_row_units is not None and row_unit not in set(allowed_row_units):
+            raise SectionSessionError(
+                f"The {variable} task requires one of its supported row units"
+            )
+        if self.task_payload.get("survey_id") != survey_id \
+                or self.task_payload.get("section") != self.shared_payload.get("section") \
+                or not isinstance(assigned, list) or variable not in assigned:
+            raise SectionSessionError("The variable task does not match its shared payload")
+        if not isinstance(shared_dependencies, Mapping) \
+                or task_dependencies != shared_dependencies:
+            raise SectionSessionError(
+                "The variable task and shared payload dependencies differ"
+            )
+        dependency_revisions: dict[str, str] = {}
+        for name, identity in shared_dependencies.items():
+            if (not isinstance(name, str) or not name
+                    or not isinstance(identity, Mapping)
+                    or set(identity) != {
+                        "survey_id", "input_revision", "shared_payload_sha256",
+                        "result_revision",
+                    }
+                    or identity.get("survey_id") != survey_id
+                    or identity.get("input_revision") != expected_revision
+                    or not isinstance(identity.get("shared_payload_sha256"), str)
+                    or not re.fullmatch(
+                        r"[0-9a-f]{64}", identity["shared_payload_sha256"]
+                    )
+                    or not isinstance(identity.get("result_revision"), str)
+                    or not re.fullmatch(
+                        r"[0-9a-f]{64}", identity["result_revision"]
+                    )):
+                raise SectionSessionError(
+                    "The shared payload has an invalid dependency approval"
+                )
+            dependency_revisions[name] = identity["result_revision"]
+        columns = self.shared_payload.get("columns")
+        if not isinstance(columns, list):
+            raise SectionSessionError("The shared payload has no assembled column inventory")
+        categorical_pointer = self.shared_payload.get("categorical_profiles")
+        categorical_sha = (
+            categorical_pointer.get("sha256")
+            if isinstance(categorical_pointer, Mapping) else None
+        )
+        if (not isinstance(categorical_profiles, Mapping)
+                or not isinstance(categorical_pointer, Mapping)
+                or categorical_pointer.get("ref") != "categorical-profiles.json"
+                or not isinstance(categorical_sha, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", categorical_sha)
+                or _payload_artifact_sha256(
+                    categorical_profiles, "categorical profile cache"
+                ) != categorical_sha):
+            raise SectionSessionError(
+                "The categorical profile cache does not match the shared payload"
+            )
+        if categorical_profiles.get("survey_id") != survey_id:
+            raise SectionSessionError(
+                "The categorical profile cache belongs to a different survey"
+            )
+        if categorical_profiles.get("input_revision") != expected_revision:
+            raise SectionSessionError(
+                "The categorical profile cache belongs to a different input revision"
+            )
+        questionnaire_tools = QuestionnaireToolProvider(
+            self.shared_payload, questionnaire_paths
+        )
+        manifest = questionnaire_tools.manifest
+        self.questionnaire_tools = questionnaire_tools
+        # Compatibility for callers that already inspect or patch the library.
+        self.questionnaires = questionnaire_tools.library
+        self.profiles = ColumnProfileStore(columns, categorical_profiles)
+        self.proposal_path = Path(proposal_path)
+        self.acceptance_path = self.proposal_path.with_name(ACCEPTANCE_RECEIPT)
+        self.output_root = Path(output_root)
+        _assert_confined_output(self.proposal_path, self.output_root)
+        _assert_confined_output(self.acceptance_path, self.output_root)
+        _assert_confined_output(Path(request_log_path), self.output_root)
+        self.repair_attempts = 0
+        self.submission_attempted = False
+        self.consecutive_no_progress = 0
+        self._request_made_progress = False
+        self._request_stalled = False
+        self.no_valid_path_remaining = False
+        self.request_audit_failed = False
+        self.proposal_persisted = False
+        self.accepted_persisted = False
+        self._accepted_proposal: dict[str, Any] | None = None
+        self._accepted_validation: dict[str, Any] | None = None
+
+        output = self.task_payload.get("output")
+        proposal_schema = output.get("schema") if isinstance(output, Mapping) else None
+        if not isinstance(proposal_schema, Mapping):
+            raise SectionSessionError(
+                "The variable task has no exact output schema"
+            )
+
+        factory = proposal_session_factory or getattr(
+            proposal_transport, "ProposalDraftSession", None
+        )
+        if factory is None:
+            raise SectionSessionError("The proposal repair transport is unavailable")
+        self.draft = factory(
+            expected_variable=variable,
+            available_columns=list(self.profiles.names),
+            available_category_values=self.profiles.enumerated_category_values,
+            proposal_schema=proposal_schema,
+            expected_input_revision=expected_revision,
+            expected_shared_payload_sha256=shared_sha,
+            expected_survey_id=survey_id,
+            expected_row_unit=row_unit,
+            questionnaire_documents={
+                str(item["id"]): int(item["pages"]) for item in manifest
+            },
+            require_questionnaire_evidence=bool(
+                isinstance(self.task_payload.get("questionnaire_requirements"), Mapping)
+                and self.task_payload["questionnaire_requirements"].get("policy")
+                    == "required_if_available"
+                and self.task_payload["questionnaire_requirements"].get("available")
+                and manifest
+            ),
+            expected_dependency_revisions=dependency_revisions,
+        )
+
+        repair_schema = getattr(proposal_transport, "repair_tool_schema", None)
+        if repair_schema is None:
+            raise SectionSessionError("The proposal repair tool schema is unavailable")
+        self.tools = [
+            _read_profile_schema(self.profiles.names),
+            *self.questionnaire_tools.tool_schemas(),
+            proposal_transport.tool_schema(variable),
+            repair_schema([variable]),
+        ]
+        readiness_chat.assert_no_gated_tools(self.tools)
+        self.request_logger = ValueFreeRequestLog(
+            request_log_path, agent=agent_name,
+            section=str(self.shared_payload.get("section")), variable=variable,
+            attempt_id=attempt_id, output_root=self.output_root,
+        )
+        build = runner_factory or readiness_chat.build_runner
+        if system_prompt is None:
+            system_prompt = GENERIC_PROMPT.read_text(encoding="utf-8")
+        self.runner = build(
+            "company", system_prompt, self.tools,
+            self.dispatch, observer=self._observe_request,
+        )
+        configure_limits = getattr(self.runner, "configure_limits", None)
+        if callable(configure_limits):
+            try:
+                configure_limits(should_stop=self.should_stop)
+            except (TypeError, ValueError):
+                # Small test and embedding runners predate the public limit
+                # hook. Dispatch still enforces the same stop boundary.
+                if runner_factory is None:
+                    raise
+        attachments = self.questionnaire_tools.full_attachments()
+        if attachments:
+            self.runner.queue_documents(attachments)
+        self._initial_text = self._opening_text()
+
+    def _opening_text(self) -> str:
+        return _canonical_json({
+            "message_type": "harmonization_specialist_task",
+            "agent": self.agent_name,
+            "shared_payload": self.shared_payload,
+            "variable_task": self.task_payload,
+        })
+
+    def _repair_required(self, error: BaseException) -> bool:
+        kind = getattr(proposal_transport, "ProposalRepairRequired", ())
+        return isinstance(error, kind) if kind else False
+
+    @staticmethod
+    def _repair_reply(error: BaseException) -> str:
+        response = {
+            "status": "repair_required",
+            "base_revision": getattr(error, "base_revision", None),
+            # ProposalRepairRequired is deliberately constructed from local
+            # validator metadata only; it never carries the rejected value.
+            "detail": str(error),
+        }
+        locations = getattr(error, "locations", None)
+        if locations is not None:
+            response["locations"] = locations
+        return _canonical_json(response)
+
+    @staticmethod
+    def _repair_failed_reply(error: BaseException) -> str:
+        response = {
+            "status": "repair_failed",
+            "reason": (
+                "The one allowed proposal repair did not pass local validation; "
+                "this attempt cannot save a proposal."
+            ),
+            "detail": str(error),
+        }
+        locations = getattr(error, "locations", None)
+        if locations is not None:
+            response["locations"] = locations
+        return _canonical_json(response)
+
+    def _made_progress(self) -> None:
+        self._request_made_progress = True
+
+    def _made_no_progress(self) -> None:
+        self._request_stalled = True
+
+    def _refresh_valid_path(self) -> None:
+        if self.accepted_persisted:
+            self.no_valid_path_remaining = True
+            return
+        has_draft = bool(getattr(self.draft, "has_draft", False))
+        is_valid = bool(getattr(self.draft, "is_valid", False))
+        can_submit = not self.submission_attempted
+        can_repair = has_draft and not is_valid and self.repair_attempts < 1
+        self.no_valid_path_remaining = not (can_submit or can_repair)
+
+    def should_stop(self) -> bool:
+        """Stop model traffic at acceptance, exhaustion, or three stalls."""
+        return (
+            self.proposal_persisted
+            or self.no_valid_path_remaining
+            or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
+        )
+
+    def _observe_request(self, record: Mapping[str, Any]) -> None:
+        """Persist one audit row and update the consecutive-stall breaker."""
+        outcomes = record.get("outcomes")
+        stalled_outcome = (
+            isinstance(outcomes, Sequence)
+            and not isinstance(outcomes, (str, bytes))
+            and any(item in {"failed", "malformed", "cut_off"}
+                    for item in outcomes)
+        )
+        if (record.get("status") == "error"
+                or stalled_outcome
+                or (record.get("status") == "incomplete" and not outcomes)):
+            self._request_stalled = True
+        if self._request_made_progress:
+            self.consecutive_no_progress = 0
+        elif self._request_stalled:
+            self.consecutive_no_progress += 1
+        self._request_made_progress = False
+        self._request_stalled = False
+        try:
+            self.request_logger(record)
+        except Exception:
+            # The transport deliberately isolates observer failures. Record the
+            # local state here so its next request is still stopped and run()
+            # cannot report success without a complete request audit.
+            self.request_audit_failed = True
+            self.no_valid_path_remaining = True
+            raise
+        if self.accepted_persisted:
+            return
+
+    def _persist_accepted(
+        self,
+        proposal: Mapping[str, Any],
+        validation: Mapping[str, Any],
+    ) -> None:
+        """Cross the durable acceptance boundary inside the tool dispatch."""
+        if self.accepted_persisted:
+            return
+        accepted = dict(proposal)
+        checked = dict(validation)
+        _atomic_json(self.proposal_path, accepted, root=self.output_root)
+        # Stop model traffic as soon as the proposal rename succeeds. If the
+        # receipt write then fails, run() reports failure while preserving the
+        # proposal instead of falsely reporting a complete acceptance.
+        self.proposal_persisted = True
+        self._accepted_proposal = accepted
+        self._accepted_validation = checked
+        self.no_valid_path_remaining = True
+        _atomic_json(self.acceptance_path, {
+            "schema_version": "1.0",
+            "status": "accepted",
+            "variable": self.variable,
+            "proposal": {
+                "ref": self.proposal_path.name,
+                "sha256": _sha256(self.proposal_path),
+            },
+            "validation": checked,
+            "accepted_at_utc": datetime.now(timezone.utc).isoformat(),
+        }, root=self.output_root)
+        self.accepted_persisted = True
+
+    @staticmethod
+    def _stopped_reply() -> str:
+        return _canonical_json({
+            "status": "stopped",
+            "reason": (
+                "The session has reached its acceptance or no-progress "
+                "boundary; no further tool call was executed."
+            ),
+        })
+
+    def dispatch(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
+        if self.should_stop():
+            return self._stopped_reply()
+        if name == "read_column_profiles":
+            result = _canonical_json(self.profiles.read(arguments.get("columns")))
+            self._made_progress()
+            return result
+        if self.questionnaire_tools.handles(name):
+            result = self.questionnaire_tools.dispatch(name, arguments)
+            self._made_progress()
+            return result
+        if name == proposal_transport.TOOL_NAME:
+            if self.submission_attempted:
+                self._made_no_progress()
+                self._refresh_valid_path()
+                return _canonical_json({
+                    "status": "refused",
+                    "reason": (
+                        "This attempt already used its one complete proposal "
+                        "submission. Use the repair tool only when requested."
+                    ),
+                })
+            self.submission_attempted = True
+            try:
+                proposal, validation = self.draft.submit(arguments)
+            except Exception as error:
+                if self._repair_required(error):
+                    self._made_progress()
+                    self._refresh_valid_path()
+                    return self._repair_reply(error)
+                self._refresh_valid_path()
+                raise
+            try:
+                self._persist_accepted(proposal, validation)
+            except Exception:
+                self._refresh_valid_path()
+                raise
+            return _canonical_json({
+                "status": "accepted", "variable": self.variable,
+                "revision": getattr(self.draft, "revision", None),
+                "schema_valid": bool(validation.get("schema_valid")),
+            })
+        if name == getattr(proposal_transport, "REPAIR_TOOL_NAME",
+                           "repair_variable_proposal"):
+            if self.repair_attempts >= 1:
+                self._made_no_progress()
+                self._refresh_valid_path()
+                return _canonical_json({
+                    "status": "refused",
+                    "reason": "The one proposal repair attempt has already been used.",
+                })
+            if not self.submission_attempted or not bool(
+                    getattr(self.draft, "has_draft", False)):
+                self._made_no_progress()
+                self._refresh_valid_path()
+                return _canonical_json({
+                    "status": "refused",
+                    "reason": "There is no invalid submitted draft to repair.",
+                })
+            if bool(getattr(self.draft, "is_valid", False)):
+                self._made_no_progress()
+                self._refresh_valid_path()
+                return _canonical_json({
+                    "status": "refused",
+                    "reason": "The submitted proposal is already valid and cannot be changed.",
+                })
+            self.repair_attempts += 1
+            try:
+                proposal, validation = self.draft.repair(arguments)
+            except Exception as error:
+                if self._repair_required(error):
+                    self._made_no_progress()
+                    self._refresh_valid_path()
+                    return self._repair_failed_reply(error)
+                self._refresh_valid_path()
+                raise
+            try:
+                self._persist_accepted(proposal, validation)
+            except Exception:
+                self._refresh_valid_path()
+                raise
+            return _canonical_json({
+                "status": "accepted", "variable": self.variable,
+                "revision": getattr(self.draft, "revision", None),
+                "schema_valid": bool(validation.get("schema_valid")),
+            })
+        raise SectionSessionError("Unknown specialist tool")
+
+    def _rehydrate(self) -> str:
+        if bool(getattr(self.draft, "has_draft", False)) and not bool(
+                getattr(self.draft, "is_valid", False)):
+            raise StateRecoveryBlocked(
+                "The gateway lost this session while an invalid proposal draft "
+                "was held in memory; nothing was saved. Start the specialist again."
+            )
+        if bool(getattr(self.draft, "is_valid", False)):
+            # The accepted proposal lives locally.  A provider-side state loss
+            # must not invite another submission or spend tokens re-reading the
+            # payload and questionnaire after the local boundary was reached.
+            return (
+                f"A valid {self.variable} proposal is already accepted locally. Do not "
+                "call any tool again; end this turn now."
+            )
+        # The provider lost both the text and the native files. Queue the same
+        # manifest-bound documents for the fresh chain before returning the
+        # self-contained opening message.
+        attachments = self.questionnaire_tools.full_attachments()
+        if attachments:
+            self.runner.queue_documents(attachments)
+        return self._initial_text
+
+    def run(self) -> SessionResult:
+        """Run the model turn and return its already persisted acceptance."""
+        self.runner.run_turn(self._initial_text, retry_text=self._rehydrate)
+        usage = dict(self.runner.usage())
+        try:
+            requests = int(usage.get("requests", 0))
+        except (TypeError, ValueError):
+            requests = -1
+        if (self.request_audit_failed or requests < 1
+                or self.request_logger.records != requests):
+            raise SectionSessionError(
+                "The value-free request audit is incomplete."
+            )
+        if (not self.accepted_persisted
+                or self._accepted_proposal is None
+                or self._accepted_validation is None):
+            if self.proposal_persisted:
+                raise SectionSessionError(
+                    f"The {self.variable} proposal was saved, but its acceptance "
+                    "receipt could not be completed."
+                )
+            raise SectionSessionError(
+                f"The {self.variable} agent ended without a valid proposal; "
+                "nothing was saved."
+            )
+        return SessionResult(
+            proposal_path=self.proposal_path,
+            proposal=dict(self._accepted_proposal),
+            validation=dict(self._accepted_validation),
+            usage=usage,
+        )
+
+
+class LstatusSession(VariableAgentSession):
+    """Compatibility wrapper with the labor-status prompt and row-unit gate."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        task = kwargs.get("task_payload")
+        if not isinstance(task, Mapping) or task.get("variable") != VARIABLE:
+            raise SectionSessionError("The lstatus specialist received another variable")
+        super().__init__(
+            **kwargs,
+            agent_name=AGENT_NAME,
+            system_prompt=PROMPT.read_text(encoding="utf-8"),
+            allowed_row_units={"person", "person_period"},
+        )
+
+
+def _load_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SectionSessionError(
+            f"A persisted payload artifact could not be read ({type(error).__name__})"
+        ) from None
+
+
+def run_variable_agent(
+    survey_root: Path | str,
+    payload_build: Any,
+    *,
+    variable: str,
+    attempt_id: str | None = None,
+    runner_factory: Callable[..., Any] | None = None,
+) -> SessionResult:
+    """Run one variable agent from a ``payload_builder.PayloadBuild``.
+
+    The helper deliberately accepts the build object by protocol rather than
+    importing the builder.  This keeps payload construction and billable model
+    execution separate and easy to test.
+    """
+    # Validate against the active local schema catalog before using the name in
+    # paths, tools, or receipts.
+    proposal_transport.tool_schema(variable)
+    survey = Path(survey_root).resolve()
+    attempt = attempt_id or (
+        datetime.now(timezone.utc).strftime(
+            f"%Y%m%d-%H%M%S-%f-{variable}-"
+        )
+        + uuid.uuid4().hex[:8]
+    )
+    if (not isinstance(attempt, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt)
+            or ".." in attempt):
+        raise SectionSessionError("attempt_id must be one safe path segment")
+
+    expected_revision = str(getattr(payload_build, "revision", ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
+        raise SectionSessionError("The trusted payload revision is invalid")
+    shared_path = Path(payload_build.shared_path)
+    task_paths = payload_build.task_paths
+    if variable not in task_paths:
+        raise SectionSessionError(f"The payload build has no {variable} task")
+    shared = _load_json(shared_path)
+    task = _load_json(Path(task_paths[variable]))
+    categorical = _load_json(Path(payload_build.categorical_profiles_path))
+    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
+    try:
+        import plan_choices  # noqa: PLC0415
+
+        harmonization_root = Path(plan_choices.plan_file(survey)).parent.absolute()
+        relative_output_root = harmonization_root.relative_to(survey)
+    except (ImportError, ValueError):
+        raise SectionSessionError(
+            "The survey's Work/harmonization folder could not be resolved safely"
+        ) from None
+    component = survey
+    for part in relative_output_root.parts:
+        component = component / part
+        if component.exists() and _link_like(component):
+            raise SectionSessionError(
+                "Work/harmonization cannot use a symlink or junction"
+            )
+    if not _within(harmonization_root.resolve(strict=False), survey):
+        raise SectionSessionError(
+            "The survey's Work/harmonization folder leaves the survey"
+        )
+    if Path(payload_build.root).resolve().parent.parent \
+            != harmonization_root.resolve():
+        raise SectionSessionError(
+            "The trusted payload is outside this survey's Work/harmonization folder"
+        )
+    if Path(payload_build.root).name != expected_revision:
+        raise SectionSessionError(
+            "The trusted payload folder does not match its revision"
+        )
+    attempt_root = harmonization_root / "variables" / variable / "attempts" / attempt
+    log_path = harmonization_root / "request-log" / (
+        datetime.now(timezone.utc).date().isoformat() + ".jsonl"
+    )
+    _assert_confined_output(attempt_root, harmonization_root)
+    _assert_confined_output(log_path, harmonization_root)
+    attempt_root.parent.mkdir(parents=True, exist_ok=True)
+    _assert_confined_output(attempt_root, harmonization_root)
+    try:
+        attempt_root.mkdir(exist_ok=False)
+    except FileExistsError:
+        raise SectionSessionError(
+            f"This {variable} attempt id already exists; "
+            "no existing result was changed."
+        ) from None
+
+    agent_name = AGENT_NAME if variable == VARIABLE else GENERIC_AGENT_NAME
+    task_record = {
+        "schema_version": "1.0",
+        "attempt_id": attempt,
+        "agent": agent_name,
+        "variable": variable,
+        "payload_revision": str(payload_build.revision),
+        "shared_payload": _artifact_pointer(shared_path, harmonization_root),
+        "variable_task": _artifact_pointer(
+            Path(task_paths[variable]), harmonization_root
+        ),
+        "started_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    _atomic_json(attempt_root / "task.json", task_record,
+                 root=harmonization_root)
+    try:
+        session_class = LstatusSession if variable == VARIABLE else VariableAgentSession
+        model_session = session_class(
+            shared_payload=shared,
+            task_payload=task,
+            questionnaire_paths=questionnaire_paths,
+            categorical_profiles=categorical,
+            proposal_path=attempt_root / "proposal.json",
+            request_log_path=log_path,
+            attempt_id=attempt,
+            runner_factory=runner_factory,
+            output_root=harmonization_root,
+        )
+        return model_session.run()
+    except BaseException as error:
+        # This receipt is deliberately value-free. In particular it excludes
+        # the exception message, model text, tool arguments and invalid draft.
+        proposal_path = attempt_root / "proposal.json"
+        acceptance_path = attempt_root / ACCEPTANCE_RECEIPT
+        proposal_saved = proposal_path.is_file()
+        failure = {
+            "schema_version": "1.0",
+            "attempt_id": attempt,
+            "agent": agent_name,
+            "variable": variable,
+            "status": "interrupted" if isinstance(error, KeyboardInterrupt)
+            else "failed",
+            "error_type": _safe_error_type(error),
+            "proposal_saved": proposal_saved,
+            "failed_at_utc": datetime.now(timezone.utc).isoformat(),
+            "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
+        }
+        if proposal_saved:
+            failure["proposal"] = {
+                "ref": "proposal.json", "sha256": _sha256(proposal_path)
+            }
+        if acceptance_path.is_file():
+            failure["acceptance"] = {
+                "ref": ACCEPTANCE_RECEIPT, "sha256": _sha256(acceptance_path)
+            }
+        _atomic_json(attempt_root / "failure.json", failure,
+                     root=harmonization_root)
+        if proposal_saved:
+            try:
+                setattr(error, "proposal_path", proposal_path)
+                setattr(error, "proposal_saved", True)
+            except Exception:
+                pass
+        raise
+
+
+def run_lstatus_pilot(
+    survey_root: Path | str,
+    payload_build: Any,
+    *,
+    attempt_id: str | None = None,
+    runner_factory: Callable[..., Any] | None = None,
+) -> SessionResult:
+    """Run the lstatus specialist with its established public interface."""
+    return run_variable_agent(
+        survey_root,
+        payload_build,
+        variable=VARIABLE,
+        attempt_id=attempt_id,
+        runner_factory=runner_factory,
+    )

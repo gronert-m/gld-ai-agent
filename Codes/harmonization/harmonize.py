@@ -2,16 +2,20 @@
 
     python3 Codes/harmonization/harmonize.py <survey folder>
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
+    python3 Codes/harmonization/harmonize.py <survey folder> --lstatus-pilot
 
-Milestone 1 follows the owner's rulings of 2026-09-26. The command
+The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
 yes to start <survey>, any other responses spawns an agent. ".
 
 * Yes (in any case, with the spaces at its ends removed): the command
   saves the assembled dataset that the page shows as the confirmed
   dataset, in <Work>/harmonization/plan.json (plan_choices.py). Then it
-  exits 0 and prints nothing more. Every later harmonization step uses
-  only that dataset (plan_choices.confirmed_dataset). Without an
+  normally exits 0 and prints nothing more. With ``--lstatus-pilot``,
+  the same yes continues into one proposal-only labor-status model
+  session; there is no second consent question. Every later
+  harmonization step uses only that dataset
+  (plan_choices.confirmed_dataset). Without an
   assembled dataset on the page, the command prints NO_DATASET, saves
   nothing and exits 1.
 * An empty line: the prompt shows again. Nothing else happens.
@@ -35,10 +39,12 @@ before each line.
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
 
-The command itself makes no model call and no network call. It writes
-one file, plan.json, and only after a yes. The planning agent is the
-one part that may call the model, and only after a typed answer other
-than yes.
+Without ``--lstatus-pilot``, the entry command itself makes no model
+call and no network call. It writes one file, plan.json, and only after
+a yes. The planning agent may call the model after an answer other than
+yes. The pilot may call the model after yes and stops after saving a
+schema-valid proposal; it does not execute, check, or approve that
+proposal.
 """
 from __future__ import annotations
 
@@ -99,7 +105,11 @@ def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
     if dataset is None or not dataset.is_file():
         screen.line(NO_DATASET)
         return 1
-    plan_choices.save_dataset(page.tasks.survey, dataset)
+    try:
+        plan_choices.save_dataset(page.tasks.survey, dataset)
+    except plan_choices.DatasetError as error:
+        screen.line(str(error))
+        return 1
     return 0
 
 
@@ -135,7 +145,8 @@ def opening(page: plan_page.PlanPage, answer: str) -> str:
     form, then the typed text. The page prints no data value."""
     lines: list[str] = []
     plan_page.PlanPage(plan_page.Screen(say=lines.append), page.tasks,
-                       page.survey_name).show()
+                       page.survey_name,
+                       proposal_only=page.proposal_only).show()
     shown = "\n".join(lines).strip("\n")
     return (f"The person sees this plan page:\n{shown}\n\n"
             f"The person typed:\n{answer}")
@@ -189,13 +200,17 @@ def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
-        clock: Callable[[], str] | None = None) -> int:
+        clock: Callable[[], str] | None = None,
+        after_confirmation: Callable[[Path, plan_page.Screen], int]
+        | None = None) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
     one plain line (the tests); without it the page goes to ``stream``,
     styled on a terminal and plain otherwise. ``clock`` gives the clock
-    time of the plain form. The return value is the exit code.
+    time of the plain form. ``after_confirmation`` is an optional next
+    proposal-only stage called after the confirmed dataset is saved.
+    The return value is the exit code.
     """
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
                               clock=clock)
@@ -223,7 +238,10 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
             # The page reads the disk each time it shows: the planning
             # agent can change the assembly.
             tasks = plan_page.PlanTasks(survey, schema)
-            page = plan_page.PlanPage(screen, tasks, survey.name)
+            page = plan_page.PlanPage(
+                screen, tasks, survey.name,
+                proposal_only=after_confirmation is not None,
+            )
             page.show()
             screen.blank()
             answer = ask_until_answer(screen, page.prompt())
@@ -231,7 +249,10 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                 nothing_ran(screen, cut=True)
                 return 0
             if answer.casefold() == "yes":
-                return on_yes(screen, page)
+                status = on_yes(screen, page)
+                if status or after_confirmation is None:
+                    return status
+                return int(after_confirmation(survey, screen))
             open_agent(screen, page, answer)
     except KeyboardInterrupt:
         nothing_ran(screen, cut=screen.asking)
@@ -251,9 +272,31 @@ def main(argv: list[str] | None = None) -> None:
                         default=plan_page.DEFAULT_SCHEMA,
                         help="the GLD Schema folder with the VAR "
                              "pages (default: the repository's own)")
+    parser.add_argument(
+        "--lstatus-pilot", action="store_true",
+        help=("after the plan-page yes, build the trusted payload and ask "
+              "the lstatus specialist for a proposal only"),
+    )
     args = parser.parse_args(argv)
+
+    if args.lstatus_pilot \
+            and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
+        parser.error(
+            "--gld-schema cannot be combined with --lstatus-pilot; the pilot "
+            "uses the repository's pinned GLD contracts and output schemas"
+        )
+
+    after_confirmation = None
+    if args.lstatus_pilot:
+        def after_confirmation(survey: Path,
+                               screen: plan_page.Screen) -> int:
+            import lstatus_pilot  # noqa: PLC0415
+
+            return lstatus_pilot.run(survey, say=screen.line)
+
     sys.exit(run(args.survey_dir, plain=args.plain,
-                 gld_schema=args.gld_schema))
+                 gld_schema=args.gld_schema,
+                 after_confirmation=after_confirmation))
 
 
 if __name__ == "__main__":
