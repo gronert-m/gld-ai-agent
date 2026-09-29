@@ -1013,6 +1013,7 @@
       "verified_gld_variable_retained",
       "direct_copy",
       "recode_or_standardize",
+      "multi_question_construction",
       "calculation_or_derivation",
       "fixed_value_or_metadata"
     ],
@@ -1020,6 +1021,7 @@
       "verified_gld_variable_retained": "Retain an existing subnatidsurvey only after verifying that it expresses the lowest geography at which the survey design is representative.",
       "direct_copy": "Copy a documented source field that already expresses the lowest representative geographic level.",
       "recode_or_standardize": "Standardize documented representative-area codes and labels while preserving their meaning, width and hierarchy.",
+      "multi_question_construction": "Use documented routes to combine a geography string with literal urban/rural or other supported dimension labels when the sample design establishes representation at that intersection.",
       "calculation_or_derivation": "Combine supported geography dimensions, such as subnatid1 and urban, only when survey-design documentation establishes representation at their intersection.",
       "fixed_value_or_metadata": "Assign a survey-wide representation level only when the sample design documents one common level for every record."
     },
@@ -1485,7 +1487,7 @@
     "requirements": [
       {
         "id": "seven_distinctions",
-        "statement": "Attempt educat7 first, but construct it only if all seven distinctions are supported; otherwise leave it unavailable and attempt the broader educat5/educat4 outputs.",
+        "statement": "Attempt educat7 first, but construct it only if all seven distinctions are supported; otherwise leave educat7 unavailable. Because educat5 and educat4 are automatic template derivatives of educat7, they also remain unavailable and must not be mapped independently from raw sources.",
         "source_heading": "Construction notes"
       },
       {
@@ -1521,7 +1523,7 @@
     ],
     "cautions": [
       "No fabricated Other category or unsupported detailed split is allowed.",
-      "educat5 and educat4 are excluded from this schema-pair scope but remain documented downstream/fallback outputs."
+      "educat5 and educat4 are excluded from this schema-pair scope because they are automatic downstream derivatives; when educat7 is unavailable, they are unavailable too."
     ]
   },
   "educat_orig": {
@@ -1998,8 +2000,13 @@
       },
       {
         "id": "correction_evidence",
-        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an intern/trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. A documented apprentice is the explicit exception and must map to code 2.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "apprentice_nonpaid",
+        "statement": "Map every documented apprentice to non-paid employee, code 2. Do not apply that rule to interns or trainees unless the source identifies them as apprentices.",
+        "source_heading": "Official GLD Labor manual"
       },
       {
         "id": "other_not_missing",
@@ -2056,8 +2063,13 @@
       },
       {
         "id": "correction_evidence",
-        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an intern/trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. A documented apprentice is the explicit exception and must map to code 2.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "apprentice_nonpaid",
+        "statement": "Map every documented apprentice in the secondary job to non-paid employee, code 2. Do not apply that rule to interns or trainees unless the source identifies them as apprentices.",
+        "source_heading": "Official GLD Labor manual"
       },
       {
         "id": "other_not_missing",
@@ -3622,7 +3634,7 @@
       },
       {
         "id": "amount_definition",
-        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount; exclude bonuses or other components outside the target definition.",
+        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount. For paid employees retain regular cash wage and exclude tips, bonuses, in-kind compensation such as dwellings or clothes, and other compensation or payments.",
         "source_heading": "Construction notes"
       },
       {
@@ -3647,8 +3659,13 @@
       },
       {
         "id": "components_compatible",
-        "statement": "Align all included cash/in-kind components to one currency, scale and time unit before combining; exclude business profit or self-employment income unless the documented concept permits it.",
+        "statement": "Align every included amount to one currency, scale and time unit before combining. Do not include tips, bonuses, in-kind compensation or other compensation in wage_no_compen. For self-employed workers and business owners use net revenue after operating costs but before tax payments, or a documented salary drawn from the business.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "nonpaid_zero",
+        "statement": "Assign wage_no_compen = 0 to every non-paid employee with empstat = 2.",
+        "source_heading": "Official GLD Labor manual"
       },
       {
         "id": "unit_link",

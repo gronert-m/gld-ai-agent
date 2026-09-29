@@ -77,6 +77,9 @@ class ContractOutputAuditTests(unittest.TestCase):
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
+        self.assertEqual(document['audit_version'], '1.2')
+        self.assertIn('not compared with the official manuals',
+                      document['audit_scope']['not_checked'])
         official = document['official_baseline']
         self.assertEqual(official['commit'], '29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca')
         self.assertEqual(len(official['files']), 8)
@@ -84,6 +87,18 @@ class ContractOutputAuditTests(unittest.TestCase):
         adapter = document['runtime_adapter_baseline']
         self.assertEqual(adapter['commit'], '9211703240befdfa4da03b7566830b7c08a2f270')
         self.assertEqual(set(adapter['files']), {'implementation', 'documentation', 'tests'})
+
+        sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
+        corrected = {'educat7', 'empstat', 'empstat_2',
+                     'subnatidsurvey', 'wage_no_compen'}
+        self.assertEqual(set(sources['source_overrides']), corrected)
+        for variable in corrected:
+            contract = json.loads((catalog.ROOT / 'contract schema' /
+                                   f'contract_{variable}.json').read_text())
+            self.assertEqual(contract['x-gld']['source']['commit'],
+                             sources['source_overrides'][variable]['commit'])
+        age = json.loads((catalog.ROOT / 'contract schema' / 'contract_age.json').read_text())
+        self.assertEqual(age['x-gld']['source']['commit'], sources['source_commit'])
 
     def test_corrected_literal_contracts(self):
         self.assert_valid_values('age', [0, 4.5, 5, 120], [-0.1, 5.5, 120.1])
@@ -93,6 +108,108 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assert_valid_values('minlaborage', [0, 15, 20], [-1, 20.5, 21])
         self.assert_valid_values('subnatidsurvey', ['Province A', '1 - North urban'], ['', 1])
         self.assert_valid_values('njobs', [0, 1, 7], [-1, 1.5])
+
+    def test_high_risk_semantic_rules_are_pinned(self):
+        policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
+        requirements = {
+            variable: {item['id']: item['statement'] for item in policy['requirements']}
+            for variable, policy in policies.items()
+        }
+
+        education = requirements['educat7']['seven_distinctions']
+        self.assertIn('educat5 and educat4 are automatic template derivatives', education)
+        self.assertIn('remain unavailable', education)
+        self.assertNotIn('attempt the broader', education)
+
+        wage = requirements['wage_no_compen']
+        self.assertIn('exclude tips, bonuses, in-kind compensation', wage['amount_definition'])
+        self.assertIn('net revenue after operating costs but before tax payments',
+                      wage['components_compatible'])
+        self.assertIn('salary drawn from the business', wage['components_compatible'])
+        self.assertIn('empstat = 2', wage['nonpaid_zero'])
+        self.assertIn('period', wage['unit_link'])
+
+        for variable in ('empstat', 'empstat_2'):
+            apprentice = requirements[variable]['apprentice_nonpaid']
+            self.assertIn('apprentice', apprentice.lower())
+            self.assertIn('code 2', apprentice)
+            self.assertIn('interns or trainees', apprentice)
+
+        contracts = {
+            variable: json.loads((catalog.ROOT / 'contract schema' /
+                                  f'contract_{variable}.json').read_text())
+            for variable in ('educat7', 'wage_no_compen', 'empstat', 'empstat_2')
+        }
+        self.assertIn('automatic `educat5` and `educat4` derivatives missing',
+                      contracts['educat7']['x-gld']['guidance']['Construction notes'])
+        self.assertIn('net revenue after operating costs but before tax payments',
+                      contracts['wage_no_compen']['x-gld']['guidance']['Construction notes'])
+        for variable in ('empstat', 'empstat_2'):
+            self.assertIn('Map every apprentice to code 2',
+                          contracts[variable]['x-gld']['guidance']['Construction notes'])
+
+    def test_subnatidsurvey_supports_documented_province_urban_routes(self):
+        policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
+        self.assertIn('multi_question_construction',
+                      policies['subnatidsurvey']['allowed_strategies'])
+
+        proposal = audit.constructive_proposal('subnatidsurvey')
+        proposal['sources'] = [
+            {'id': 'province', 'kind': 'raw_answer', 'missing_codes': []},
+            {'id': 'urban', 'kind': 'raw_answer', 'missing_codes': []},
+        ]
+        proposal['construction'] = {
+            'strategy': 'multi_question_construction',
+            'routes': [
+                {
+                    'when': {'input': {'source_id': 'urban'}, 'operator': 'eq', 'value': 1},
+                    'assign': {
+                        'variable': 'subnatidsurvey',
+                        'expression': {
+                            'operator': 'concatenate',
+                            'arguments': [
+                                {'input': {'source_id': 'province'}},
+                                {'literal': ' urban'},
+                            ],
+                            'parameters': [],
+                        },
+                    },
+                    'evidence_refs': ['e1'],
+                    'explanation': 'The documented urban route adds the text label.',
+                },
+                {
+                    'when': {'input': {'source_id': 'urban'}, 'operator': 'eq', 'value': 0},
+                    'assign': {
+                        'variable': 'subnatidsurvey',
+                        'expression': {
+                            'operator': 'concatenate',
+                            'arguments': [
+                                {'input': {'source_id': 'province'}},
+                                {'literal': ' rural'},
+                            ],
+                            'parameters': [],
+                        },
+                    },
+                    'evidence_refs': ['e1'],
+                    'explanation': 'The documented rural route adds the text label.',
+                },
+            ],
+            'assignment_policy': 'first_conclusive_route',
+            'otherwise': 'unresolved_missing',
+            'unknown_conditions': 'preserve_unknown',
+            'evidence_refs': ['e1'],
+            'explanation': 'The sample design supports province by urban/rural.',
+        }
+        proposal['domain'].update(
+            representative_dimensions=['province', 'urban'],
+            component_source_ids=['province', 'urban'],
+            intersection={
+                'used': True, 'supported_by_design': True,
+                'dimensions': ['province', 'urban'], 'evidence_refs': ['e1'],
+            },
+        )
+        catalog.validate_proposal(
+            proposal, available_columns={'province', 'urban'})
 
     def test_deferred_dependency_and_false_automatic_exclusion_fix(self):
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())

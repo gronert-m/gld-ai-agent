@@ -1,6 +1,28 @@
 {
   "source_commit": "b01a19839ebaf2536302f80a61e8eca653316109",
   "source_branch": "feat/variable-domain-tools",
+  "source_overrides": {
+    "educat7": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "empstat": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "empstat_2": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "subnatidsurvey": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    },
+    "wage_no_compen": {
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "branch": "codex/variable-contract-output-schemas"
+    }
+  },
   "files": {
     "countrycode": "Environment Prepping/GLD Schema/SUR/VAR-countrycode.md",
     "survname": "Environment Prepping/GLD Schema/SUR/VAR-survname.md",

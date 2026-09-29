@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the reproducible GLD contract/output audit.
+"""Generate the reproducible structural GLD contract/output audit.
 
-The audit compares catalog scope and literal contracts with a pinned official GLD
-revision. It also validates one constructive proposal, one forbidden strategy,
-and one forbidden expression operator against every active output schema.
+The audit compares catalog scope, labels, literal domains, and template structure
+with a pinned official GLD revision. It also validates one constructive proposal,
+one forbidden strategy, and one forbidden expression operator against every
+active output schema. It does not audit semantic requirement prose against the
+manual; targeted regression tests cover selected high-risk semantic rules.
 """
 from __future__ import annotations
 
@@ -79,8 +81,8 @@ FINDINGS = {
     ),
     'subnatidsurvey': (
         'false_automatic_exclusion_fixed',
-        'The template is a blank placeholder; GEO 2024 uses subnatid1 and urban, but representativeness depends on survey design.',
-        'Restore an active schema requiring design evidence and explicit support for any geography intersection.',
+        'The template is a blank placeholder; GEO 2024 uses subnatid1 and urban, but the old strategy list could not express that documented route construction.',
+        'Restore an active schema requiring design evidence and permit explicit multi-question routes that concatenate geography with documented dimension labels.',
     ),
     't_hours_others': (
         'false_automatic_exclusion_fixed',
@@ -96,6 +98,26 @@ FINDINGS = {
         'false_automatic_exclusion_fixed',
         'The template is blank; GEO 2024 derives one or two jobs from lstatus and Second_Job, which is survey-specific rather than a closed formula.',
         'Restore an active integer-count schema requiring an exhaustive job definition, reference period, and double-count check.',
+    ),
+    'educat7': (
+        'official_contract_fix',
+        'The old contract promised independent educat5/educat4 fallbacks even though the template derives both only from educat7.',
+        'When educat7 cannot be constructed, leave educat7 and both automatic derivatives unavailable.',
+    ),
+    'wage_no_compen': (
+        'official_contract_fix',
+        'The old contract excluded self-employment income by default, allowed in-kind components, and omitted the non-paid-employee zero rule.',
+        'Apply the official employee exclusions, self-employment net-revenue or salary-drawn rule, empstat=2 zero rule, and amount-specific unit pairing.',
+    ),
+    'empstat': (
+        'official_contract_fix',
+        'The old contract did not state the official apprentice rule and could group apprentices with evidence-dependent interns or trainees.',
+        'Map documented apprentices to non-paid employee code 2 and assess other interns or trainees from their own evidence.',
+    ),
+    'empstat_2': (
+        'official_contract_fix',
+        'The old secondary-job contract omitted the official apprentice rule.',
+        'Map documented secondary-job apprentices to non-paid employee code 2 and keep non-apprentice interns or trainees evidence-dependent.',
     ),
     'hsize': (
         'approved_semantic_override',
@@ -397,8 +419,9 @@ def _guidance_metadata(variable, sources):
         if len(candidates) != 1:
             raise ValueError(f'Expected one guidance file for {variable}, found {len(candidates)}')
         path = str(candidates[0].relative_to(REPO))
+    commit, _branch = catalog.guidance_source(variable, sources)
     raw = subprocess.check_output(
-        ['git', 'show', f"{sources['source_commit']}:{path}"], cwd=REPO)
+        ['git', 'show', f"{commit}:{path}"], cwd=REPO)
     text = raw.decode('utf-8')
     match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
     if not match:
@@ -590,9 +613,9 @@ def build_document(alignment=None):
                                  else 'display_text_difference')
         value_label_status = _value_label_status(semantic_value_labels, extracted['template_value_labels'])
         kind, issue, resolution = FINDINGS.get(variable, (
-            'aligned_no_confirmed_incompatibility',
-            'No contract/output incompatibility was confirmed in this audit.',
-            'Retain the reviewed contract and output schema.',
+            'structural_alignment_no_confirmed_incompatibility',
+            'No structural label, literal-domain, scope, or template incompatibility was confirmed. Semantic requirement prose was not audited.',
+            'Retain the structurally reviewed contract and output schema; use targeted semantic tests and domain review for substantive rules.',
         ))
         if variable in TRUE_AUTOMATIC:
             kind = 'verified_closed_formula_derivative'
@@ -696,7 +719,15 @@ def build_document(alignment=None):
         },
     }
     return {
-        'audit_version': '1.1',
+        'audit_version': '1.2',
+        'audit_scope': {
+            'checked': [
+                'catalog scope', 'manual heading presence', 'template block presence',
+                'canonical and template labels', 'value-label code/text domains',
+                'schema construction and rejection probes', 'runtime capability declarations',
+            ],
+            'not_checked': 'General semantic requirement prose is not compared with the official manuals. Targeted regression tests cover selected high-risk rules.',
+        },
         'proposal_schema_version': catalog.PROPOSAL_SCHEMA_VERSION,
         'catalog_scopes': CATALOG_SCOPES,
         'official_baseline': baseline,
@@ -709,7 +740,10 @@ def build_document(alignment=None):
         'runtime_adapter_baseline': sources['runtime_adapter_audit_baseline'],
         'catalog_guidance_baseline': {
             'repository': 'gronert-m/gld-ai-agent',
-            'commit': sources['source_commit'], 'branch': sources['source_branch'],
+            'default': {
+                'commit': sources['source_commit'], 'branch': sources['source_branch'],
+            },
+            'variable_overrides': sources.get('source_overrides', {}),
         },
         'authority_order': [
             'approved user decisions and explicit catalog overrides',
@@ -737,9 +771,10 @@ def render_markdown(document):
     b = document['official_baseline']
     s = document['summary']
     lines = [
-        '# GLD variable contract/output audit', '',
+        '# GLD variable structural contract/output audit', '',
         f"Official baseline: `worldbank/gld` `origin/main` at `{b['commit']}`.",
         'The official source files and SHA-256 hashes are pinned in `schema-sources.json` and repeated in the JSON audit.', '',
+        'This audit checks scope, headings, template blocks, labels, literal domains, schema probes, and declared runtime support. It does **not** compare general semantic requirement prose with the manuals; targeted regression tests cover selected high-risk rules.', '',
         'Authority order: approved decisions and explicit overrides; pinned official manual/template; pinned dictionary; pinned enriched variable guidance; descriptive historical frequencies.', '',
         '## Scope result', '',
         f"- Initial inventory: **{s['initial_total']}** variables.",

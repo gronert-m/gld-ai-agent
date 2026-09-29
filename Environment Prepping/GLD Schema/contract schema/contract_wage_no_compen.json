@@ -137,10 +137,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-wage_no_compen.md",
-      "sha256": "30ee63aa74a6d5498bdb65353e16d84fd92a8706f0251e51e221ceb84a012e2b",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-wage_no_compen.md"
+      "sha256": "a675b301928f7fd1afb788ba06f70489ea3b87e1b5143efc3ae246e88f7629d0",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2/Environment%20Prepping/GLD%20Schema/LAB/VAR-wage_no_compen.md"
     },
     "canonical_label": "Last wage payment, primary job, excl. bonuses, etc. (7-day ref period)",
     "module": "MOD-LAB",
@@ -183,7 +183,7 @@
       },
       {
         "id": "amount_definition",
-        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount; exclude bonuses or other components outside the target definition.",
+        "statement": "Before construction identify the wage concept, eligible workers, currency, monetary scale, primary job and reference unit of the amount. For paid employees retain regular cash wage and exclude tips, bonuses, in-kind compensation such as dwellings or clothes, and other compensation or payments.",
         "source_heading": "Construction notes"
       },
       {
@@ -208,8 +208,13 @@
       },
       {
         "id": "components_compatible",
-        "statement": "Align all included cash/in-kind components to one currency, scale and time unit before combining; exclude business profit or self-employment income unless the documented concept permits it.",
+        "statement": "Align every included amount to one currency, scale and time unit before combining. Do not include tips, bonuses, in-kind compensation or other compensation in wage_no_compen. For self-employed workers and business owners use net revenue after operating costs but before tax payments, or a documented salary drawn from the business.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "nonpaid_zero",
+        "statement": "Assign wage_no_compen = 0 to every non-paid employee with empstat = 2.",
+        "source_heading": "Official GLD Labor manual"
       },
       {
         "id": "unit_link",
@@ -234,10 +239,10 @@
     ],
     "guidance": {
       "Definition": "`wage_no_compen` is the GLD variable for last wage payment,\nprimary job, excl. bonuses, etc.\n(7-day ref period).",
-      "Construction notes": "Use the questionnaire and the raw data to identify the wage concept, primary job, seven-day reference family, eligible workers, currency, monetary scale, and amount reference unit before construction.\n\nUse this order:\n\n1. Use a valid exact amount when the raw data retain it. Apply any documented currency or scale conversion before assignment.\n2. If the raw data retain brackets only, use the midpoint for each closed interval. For a bottom interval with no stated lower bound, use zero only when the category means a nonnegative amount below the upper bound. Otherwise, escalate the interval. For an open top interval, use its lower bound and do not invent an upper bound.\n3. If exact amounts and fallback brackets both exist, keep the exact amounts. Impute bracket-only cases from valid exact reporters in the same bracket and in approved donor cells. Set a documented minimum donor count. If a cell is sparse, collapse approved cell dimensions or use the bracket rule. Do not use previously imputed values as donors.\n4. Put every included cash or in-kind component in the same currency, scale, and reference unit before combining it. Include a component only when its concept and frequency match this wage definition.\n\nDo not add business profit, employer income, or self-employment income unless the target definition and the documented source concept permit it. Link `unitwage` to the final amount and its source reference unit. Apply the final universe with OR logic: blank the amount when `lstatus != 1` or when any other approved eligibility condition fails. The intended universe is the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n\nDo not copy or inherit the matching 12-month value.",
-      "Consistency checks": "- Apply the labour-module age universe before constructing this variable.\n- The population and missingness of this variable must follow the questionnaire universe and skip pattern.\n- Populated values must be numeric and must exclude source placeholder codes.\n- Confirm that observed values are monetary amounts in the documented currency and scale, not bracket or response-status codes.\n- Exact reporters must keep their valid exact amount after approved scale conversions.\n- Closed-interval values must match the stated midpoint rule. Open top intervals must use the stated lower bound.\n- Each donor-based value must use valid exact reporters from the approved donor cell. Report donor counts and fallback use.\n- `unitwage` must normally be missing when `wage_no_compen` is missing, and it must describe the period covered by the amount.\n- Populate `wage_no_compen` only in the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n- Check missingness and the wage distribution by employment status and by job holder status.",
-      "Escalation triggers": "- The currency, raw monetary scale, amount reference unit, wage concept, or eligible worker group is not clear.\n- Questionnaire wording and delivered raw variables disagree about exact amounts, brackets, or routing.\n- A bottom or open top interval cannot be converted without an unsupported bound.\n- Approved donor cells are sparse, have no exact reporters, or produce values outside their source bracket.\n- Cash, in-kind, or other components use reference units that cannot be aligned.\n- The source does not identify the primary job or the seven-day reference family.",
-      "Common mistakes": "- Using bracket codes as wage amounts or treating response-status codes as money.\n- Replacing valid exact amounts with bracket midpoints or donor means.\n- Inventing an upper bound for an open top bracket or a lower bound for an unclear bottom bracket.\n- Using imputed cases as donors or using donor cells with too few exact reporters.\n- Combining components before aligning currency, scale, and reference unit.\n- Treating business or self-employment income as wage without support from the target definition.\n- Using AND logic when either labour status or another eligibility condition should exclude a case.\n- Filling a primary-job or seven-day value from another job or reference family."
+      "Construction notes": "Use the last regular wage payment from the primary job in the survey's reported reference period. For paid employees, retain the regular cash wage and exclude tips, bonuses, in-kind compensation such as dwellings or clothes, and other compensation or payments. Those additional components belong in `wage_total`, not `wage_no_compen`.\n\nFor self-employed workers and owners of their own businesses, use net revenue after operating costs but before tax payments, or the documented salary drawn from the business. Do not exclude this source merely because it is business or self-employment income; confirm that it is the manual's net-revenue or salary-drawn concept.\n\nSet `wage_no_compen` to zero for non-paid employees (`empstat = 2`). For other eligible workers, preserve valid exact amounts after any documented currency or scale conversion. Keep unknown, refused, not-applicable, and nonresponse codes missing.\n\nRecord the reference period of the final `wage_no_compen` amount in `unitwage`. The unit must describe that amount, not general pay frequency, and any components combined into the amount must first be aligned to the same currency, scale, and reference period.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- For paid employees, the amount excludes tips, bonuses, in-kind compensation, and other compensation or payments.\n- For self-employed workers and business owners, use net revenue after operating costs but before taxes, or a documented salary drawn from the business.\n- Non-paid employees (`empstat = 2`) must have `wage_no_compen = 0`.\n- `unitwage` must record the period covered by the final amount and must remain missing when the amount is missing.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- A self-employment or business-income source does not reveal whether it is net of operating costs or represents salary drawn from the business.\n- Cash wages, self-employment income, or other candidate components use incompatible currency, scale, or reference periods that cannot be aligned from documentation.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Excluding valid net self-employment revenue or salary drawn from the business simply because it is not an employee wage.\n- Including tips, bonuses, in-kind compensation, dwellings, clothes, or other compensation in `wage_no_compen` rather than `wage_total`.\n- Leaving non-paid employees with missing wage instead of assigning the required zero.\n- Assigning `unitwage` from general pay frequency rather than the period covered by the final amount.\n- Applying an undocumented mapping when the source categories are ambiguous."
     },
     "cautions": [
       "Donor-cell dimensions and a donor statistic must be justified for the target survey; no occupation/industry/sex/urban combination is automatically approved.",

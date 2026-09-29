@@ -395,6 +395,53 @@
           "type": "object",
           "properties": {
             "strategy": {
+              "const": "multi_question_construction"
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/route"
+              },
+              "minItems": 1
+            },
+            "assignment_policy": {
+              "const": "first_conclusive_route"
+            },
+            "otherwise": {
+              "const": "unresolved_missing"
+            },
+            "unknown_conditions": {
+              "const": "preserve_unknown"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "routes",
+            "assignment_policy",
+            "otherwise",
+            "unknown_conditions",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
               "const": "calculation_or_derivation"
             },
             "expression": {
@@ -1265,6 +1312,7 @@
                 "verified_gld_variable_retained",
                 "direct_copy",
                 "recode_or_standardize",
+                "multi_question_construction",
                 "calculation_or_derivation",
                 "fixed_value_or_metadata"
               ]
@@ -1380,7 +1428,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_subnatidsurvey.json",
-    "source_sha256": "a71fc711a49d38757c810eb224ab9a383057d391e9e8bbaeb3eab96ac505749b",
+    "source_sha256": "3943f1612b46f33c8094bb210b90da413be02c1f0957a7b8de458c5c07fcc8ad",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

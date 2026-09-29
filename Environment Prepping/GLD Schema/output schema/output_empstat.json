@@ -1202,7 +1202,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_empstat.json",
-    "source_sha256": "d6e9b0bcb3564b06687eeacb998627230a17768ba8e159216ea3bfe874291d4d",
+    "source_sha256": "987011e01e0842162f6ddc83494fcec51d9a1dce88e10b7cf8424e70e364e5f9",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

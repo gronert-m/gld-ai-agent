@@ -107,10 +107,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-empstat_2.md",
-      "sha256": "28588a87089ecab880be8d16a2c34583652ba6da102e27bae11c9c1d719f5a5e",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat_2.md"
+      "sha256": "b9ece4aeda1056bd54770fa5263b001bd7234d0b2f245b80ccf23ed1e93bd480",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat_2.md"
     },
     "canonical_label": "Employment status, secondary job (7-day ref period)",
     "module": "MOD-LAB",
@@ -119,11 +119,11 @@
     "value_labels": [
       {
         "value": 1,
-        "label": "Paid employee"
+        "label": "Paid Employee"
       },
       {
         "value": 2,
-        "label": "Non-paid employee"
+        "label": "Non-Paid Employee"
       },
       {
         "value": 3,
@@ -187,8 +187,13 @@
       },
       {
         "id": "correction_evidence",
-        "statement": "Incorporation, paid/unpaid status, family relationship or trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence.",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an intern/trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. A documented apprentice is the explicit exception and must map to code 2.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "apprentice_nonpaid",
+        "statement": "Map every documented apprentice in the secondary job to non-paid employee, code 2. Do not apply that rule to interns or trainees unless the source identifies them as apprentices.",
+        "source_heading": "Official GLD Labor manual"
       },
       {
         "id": "other_not_missing",
@@ -202,11 +207,11 @@
       }
     ],
     "guidance": {
-      "Definition": "`empstat_2` records status in employment for the individual's secondary job under the seven-day reference-period framework. It is populated only for employed people who meet the survey's secondary-job trigger and receive a secondary-job status question.",
-      "Construction notes": "Require an explicit secondary-job or additional-job trigger and a status-in-employment question tied to that job during the seven-day reference period. `lstatus = 1` alone is not a secondary-job trigger. If the trigger or the secondary-job status source is absent, leave `empstat_2` missing.\n\nConfirm the source variable name, question ID, wording, routing, raw variable label, value labels, observed categories, category counts when supplied, and respondent universe. Preserve original-language labels and record an available English translation. Treat supplied counts as unweighted unless the documentation says otherwise. Use the category meanings supported by the questionnaire and labels. Do not infer a mapping from raw numeric codes. If labels and questionnaire wording conflict, use the meaning supported by the questionnaire or codebook, document the conflict, and check the affected cases.\n\nMap the source categories to these five codes:\n\n- 1 `Paid employee`: a source category that identifies a paid employee or another employee relationship that is consistent with the target definition. Map interns and trainees only when the questionnaire or source labels establish that relationship.\n- 2 `Non-paid employee`: a documented non-paid employee arrangement. This can include contributing family workers when the questionnaire or source labels treat them as part of that category.\n- 3 `Employer`: a self-employed person who employs at least one other worker, when the source evidence identifies hired employees.\n- 4 `Self-employed`: an own-account worker who does not employ other workers.\n- 5 `Other, workers not classifiable by status`: a genuine populated work arrangement that cannot be assigned to codes 1 through 4.\n\nApply a conditional correction only when the supporting variable covers the same secondary job and seven-day reference period. Use a job-specific count of hired employees to distinguish code 3 from code 4. Do not treat establishment size, household workers, partners, or people supervised as hired employees without source support. Use incorporation status only when the questionnaire or codebook explains how it changes status. Use payment and family-worker evidence according to the questionnaire and source status labels. A paid, unpaid, unknown-pay, or family-worker response does not establish code 1 or code 2 by itself.\n\nWhen the source category needs a correction but the supporting evidence is absent, keep the mapping best supported by the status question and flag the decision for review. Do not invent a correction. Do not copy status from the primary job or an annual job.\n\nKeep nonresponse, unknown, refused, not stated, out-of-universe, and not-applicable responses missing. Use code 5 only for a real work-status category. Review every observed source category so that excluded and missing categories are not silently omitted.",
-      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5.\n- Apply the labour-module age universe before constructing this variable.\n- A populated value requires `lstatus = 1`, a positive secondary-job trigger, and a secondary-job status response in the seven-day reference family.\n- The population and missingness must follow the secondary-job questionnaire universe and skip pattern.\n- Conditional evidence must refer to the same secondary job and seven-day reference period.\n- Each observed source category must have a documented mapping or a documented reason for remaining missing.",
-      "Escalation triggers": "- The survey records employment but provides no secondary-job trigger.\n- A trigger identifies a secondary job, but no secondary-job status question is available.\n- Raw labels, value labels, and questionnaire wording conflict.\n- The source does not distinguish the primary job from the secondary job or the seven-day family from the annual family.\n- An employer, self-employed, paid-employee, or family-worker correction depends on evidence that is absent or has a different job scope.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Treating `lstatus = 1` as proof that the person has a secondary job.\n- Filling `empstat_2` from primary-job or annual-job information.\n- Inferring category meanings from raw numeric codes.\n- Using incorporation, payment, family-worker, or worker-count evidence from another job or reference period.\n- Using code 5 for unknown, refused, or not-applicable responses."
+      "Definition": "`empstat_2` is the GLD variable for employment status,\nsecondary job (7-day ref period).",
+      "Construction notes": "Map the source survey's secondary-job status-in-employment categories to the five GLD codes. Require an explicit secondary-job trigger and evidence tied to that job; do not copy the primary-job status.\n\nMap every apprentice to code 2, \"Non-Paid Employee,\" as required by the GLD Labor manual. Do not merge apprentices into a broader intern or trainee rule. Interns and trainees who are not documented as apprentices remain evidence-dependent: classify them from the questionnaire's employment relationship and payment evidence rather than their title alone.\n\nUse code 5 only for a genuine populated work arrangement that cannot be classified as codes 1 through 4. Keep unknown, refused, not-applicable, and nonresponse values missing.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- Require an observed secondary job and status evidence tied to that job.\n- Every documented apprentice must map to code 2; interns and trainees who are not apprentices require separate employment-relationship evidence.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source combines apprentices with interns or trainees and provides no evidence that separates the required apprentice mapping.\n- A secondary job exists but its status cannot be distinguished from primary-job or annual-period status.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Mapping an apprentice to paid employee or other instead of code 2.\n- Treating every intern or trainee as an apprentice without documentary evidence.\n- Using code 5 for unknown, refused, not-applicable, or missing responses.\n- Applying an undocumented mapping when the source categories are ambiguous."
     },
     "cautions": [],
     "historical_observations": {

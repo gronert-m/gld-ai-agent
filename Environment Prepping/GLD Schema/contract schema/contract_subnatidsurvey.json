@@ -33,6 +33,7 @@
             "verified_gld_variable_retained",
             "direct_copy",
             "recode_or_standardize",
+            "multi_question_construction",
             "calculation_or_derivation",
             "fixed_value_or_metadata"
           ]
@@ -103,10 +104,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
       "path": "Environment Prepping/GLD Schema/GEO/VAR-subnatidsurvey.md",
-      "sha256": "a71fc711a49d38757c810eb224ab9a383057d391e9e8bbaeb3eab96ac505749b",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/GEO/VAR-subnatidsurvey.md"
+      "sha256": "3943f1612b46f33c8094bb210b90da413be02c1f0957a7b8de458c5c07fcc8ad",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2/Environment%20Prepping/GLD%20Schema/GEO/VAR-subnatidsurvey.md"
     },
     "canonical_label": "Lowest level of Subnational ID",
     "module": "MOD-GEO",
@@ -134,6 +135,7 @@
       "verified_gld_variable_retained": "Retain an existing subnatidsurvey only after verifying that it expresses the lowest geography at which the survey design is representative.",
       "direct_copy": "Copy a documented source field that already expresses the lowest representative geographic level.",
       "recode_or_standardize": "Standardize documented representative-area codes and labels while preserving their meaning, width and hierarchy.",
+      "multi_question_construction": "Use documented routes to combine a geography string with literal urban/rural or other supported dimension labels when the sample design establishes representation at that intersection.",
       "calculation_or_derivation": "Combine supported geography dimensions, such as subnatid1 and urban, only when survey-design documentation establishes representation at their intersection.",
       "fixed_value_or_metadata": "Assign a survey-wide representation level only when the sample design documents one common level for every record."
     },
@@ -165,11 +167,11 @@
       }
     ],
     "guidance": {
-      "Definition": "`subnatidsurvey` records each person's area at the lowest subnational level for which the survey design supports representative estimates.",
-      "Construction notes": "Establish the lowest representative level from an official survey report, sampling document, explicit design statement, or official estimate table. An official results or annex table that publishes survey estimates for named reporting domains is strong evidence for those domains. It can govern when broad methodology prose conflicts with the survey's explicit reporting practice. A sample-allocation table or counts of sampled units do not prove representativeness by themselves. The presence of `subnatid1`, `subnatid2`, `subnatid3`, or strata also does not prove it.\n\nWhen the survey is representative at the first administrative level, copy each record's `subnatid1` value. Use the same pattern for another supported subnational level. Do not store the literal text `\"subnatid1\"` or `\"subnatid2\"`. When representativeness uses urban or rural domains or a separate regional grouping, construct the documented domain as a string and retain its labels. If the survey is representative only nationally, leave `subnatidsurvey` blank and document that fact.\n\nUse the most conservative level that the design and official-results evidence support. Do not infer a finer level from sample size, sample-allocation tables, record counts, or available geography alone.",
-      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- Every populated value must correspond to the record's area or domain at the documented representative level.\n- If `subnatidsurvey` copies a `subnatid*` variable, the two values must match record by record.\n- The claimed level must agree with the survey design and with any published representativeness statement.\n- Official estimate tables used as evidence must publish estimates for the claimed reporting domains, not only sample counts.\n- When `hhid` is available, the value should be invariant within each household-wave.",
-      "Escalation triggers": "- No survey-design evidence states a subnational representative level.\n- Official sources disagree about the lowest representative level.\n- The documented reporting domain cannot be reproduced from available variables.",
-      "Common mistakes": "- Treating available or identifiable geography as proof of representativeness.\n- Treating a sample-allocation or observation-count table as an official estimate table.\n- Copying the finest available `subnatid*` variable without checking the survey design.\n- Storing a variable name as literal text instead of its record-level value.\n- Claiming representativeness from sample counts or large cells alone."
+      "Definition": "`subnatidsurvey` is the GLD variable for lowest level of subnational id.\n\nsubnatidsurvey is a string variable that refers to the lowest level of the administrative level at which the survey is representative. In most cases this will be equal to “subnatid1” or “subnatid2”. However, in some cases the lowest level is classified in terms of urban, rural or any other regional categorization cannot be mapped to subnatids. The variable would contain survey representation at lowest level irrespective of its mapping to subnatids.",
+      "Construction notes": "Use survey-design documentation to identify the lowest level at which estimates are representative. Do not infer representativeness merely because a geography or sampling field exists.\n\nWhen the design establishes representation at an intersection such as province by urban/rural, construct the string from documented components. For example, route the documented urban code to a literal `\" urban\"` suffix and the documented rural code to a literal `\" rural\"` suffix, then concatenate that suffix to the province string. This is a reviewed multi-question construction: the source codes and design basis must be explicit, and no generic decode or assumed urban/rural coding is allowed.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- A multi-dimension label must use documented response codes and must be supported by evidence that the survey is representative at their intersection.\n- The official province-by-urban/rural form is `subnatid1` followed by the text `urban` or `rural`, for example `\"1 - Province A urban\"`.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Geography components exist, but the sample design does not establish representation at their intersection.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Concatenating a numeric urban/rural code directly to the province name instead of routing it to the documented text label.\n- Assuming a universal numeric encoding for urban and rural.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
     },
     "cautions": [
       "GEO 2024 constructs subnatid1-by-urban labels, but that survey-specific implementation is evidence that the variable requires reviewed logic, not a universal formula."

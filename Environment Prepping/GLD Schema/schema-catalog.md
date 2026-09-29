@@ -18,16 +18,21 @@ that a model has produced these examples.
 - `schema-policies.json`: reviewed per-variable strategy permissions, semantic
   requirements and any explicit supplemental literal-value constraints.
 - `schema-sources.json`: exact guidance commit, paths and construction-table
-  provenance. The guidance is pinned to `feat/variable-domain-tools` commit
-  `b01a19839ebaf2536302f80a61e8eca653316109`, which contains the newer age,
-  wage and classification work. Some adjacent Markdown pages on the
-  `harmonization-2` branch are older. The contract links to the exact source
-  version and records its byte hash; it does not pretend the older page matches.
+  provenance. The default guidance remains pinned to
+  `feat/variable-domain-tools` commit
+  `b01a19839ebaf2536302f80a61e8eca653316109`. Five corrected pages use explicit
+  per-variable overrides pinned to `codex/variable-contract-output-schemas`
+  commit `3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2`. Each contract links to its exact
+  source version and records its byte hash; changing one page does not silently
+  replace unrelated guidance from another development line.
 - `construction-strategies.csv`: the historical 50-survey summary used to inform
   this catalog. It is not a strategy whitelist or verified availability audit.
-- `contract-output-audit.csv`, `.json` and `.md`: the reproducible 73-row scope,
-  contract, official-manual/template and runtime-compatibility audit. The CSV is
-  intended for machine analysis; the Markdown gives the readable findings.
+- `contract-output-audit.csv`, `.json` and `.md`: the reproducible 73-row
+  structural audit of scope, labels, literal domains, official headings/template
+  blocks, schema probes, and declared runtime compatibility. It does not compare
+  general semantic requirement prose with the manuals. Targeted regression tests
+  cover selected high-risk semantic rules. The CSV is intended for machine
+  analysis; the Markdown gives the readable findings.
 - `official-manual-template-extract.json`: exact headings, template tags,
   `label var` text, value-label code/text and formula evidence extracted from the
   pinned official GLD bytes. Audit generation stops on a missing or duplicate

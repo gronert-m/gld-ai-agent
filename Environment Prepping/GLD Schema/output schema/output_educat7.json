@@ -1505,7 +1505,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_educat7.json",
-    "source_sha256": "de9b2fc0b3e43e9ae7f2b510e8cf906d90968ccca1326d11c6c87c808fe9e09a",
+    "source_sha256": "7083c07dc2461116664ba88f7745db7efa535096a6b6c487e1dadaadf077fbd6",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

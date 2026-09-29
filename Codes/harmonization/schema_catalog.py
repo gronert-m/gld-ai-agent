@@ -76,10 +76,20 @@ def refs(minimum=0):
     return arr(TEXT, minimum, uniqueItems=True)
 
 
+def guidance_source(variable, sources):
+    """Return the pinned commit and branch for one guidance page."""
+    override = sources.get('source_overrides', {}).get(variable, {})
+    return (
+        override.get('commit', sources['source_commit']),
+        override.get('branch', sources['source_branch']),
+    )
+
+
 def load_guidance(variable, sources):
     import yaml
     path = sources['files'][variable]
-    raw = subprocess.check_output(['git', 'show', sources['source_commit'] + ':' + path], cwd=REPO)
+    commit, _branch = guidance_source(variable, sources)
+    raw = subprocess.check_output(['git', 'show', commit + ':' + path], cwd=REPO)
     text = raw.decode('utf-8')
     match = re.match(r'\A---\s*\n(.*?)\n---\s*\n', text, re.S)
     if not match:
@@ -92,9 +102,9 @@ def load_guidance(variable, sources):
         if heading in ('Definition', 'Construction notes', 'Consistency checks', 'Escalation triggers', 'Common mistakes'):
             # The legacy Stata template is not an instruction to execute Stata.
             sections[heading] = re.sub(r'Template implementation:\s*```stata.*?```', '', content, flags=re.S).strip()
-    provenance = {'repository': 'gronert-m/gld-ai-agent', 'commit': sources['source_commit'],
+    provenance = {'repository': 'gronert-m/gld-ai-agent', 'commit': commit,
                   'path': path, 'sha256': hashlib.sha256(raw).hexdigest(),
-                  'url': 'https://github.com/gronert-m/gld-ai-agent/blob/' + sources['source_commit'] + '/' + path.replace(' ', '%20')}
+                  'url': 'https://github.com/gronert-m/gld-ai-agent/blob/' + commit + '/' + path.replace(' ', '%20')}
     return metadata, sections, provenance
 
 
