@@ -205,6 +205,10 @@ def _verdict_summary(metadata_dir: Path, data: Any) -> None:  # noqa: ARG001
         "conversions outstanding": counts.get("conversions_needed", 0),
         "duplicate file groups": counts.get("duplicate_file_groups", 0),
         "formats not read": counts.get("formats_not_read", 0),
+        # One dataset stored in two ways in Data/Stata. prep would merge or
+        # append the copies, so a person chooses one first.
+        "possible alternate representation groups":
+            counts.get("possible_variant_groups", 0),
     }
     verdict = "data_not_ready" if not can_begin else (
         "data_needs_human" if any(findings.values()) else "data_ready")
@@ -287,6 +291,7 @@ _CONVERSION_STYLES = {
     "already_stata_available_content_match": "green",
     "already_stata_available_content_ambiguous": "yellow",
     "held_back_unverifiable": "yellow",
+    "held_back_possible_dataset_variant": "yellow",
     "unsupported_manual_conversion": "yellow",
     "not_converted_richer_format_used": "dim",
 }
@@ -304,6 +309,7 @@ def conversion_items(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
     order = {"convert_to_stata": 0, "convert_nesstar": 0,
              "already_stata_available_content_ambiguous": 1,
              "held_back_unverifiable": 1, "unsupported_manual_conversion": 1,
+             "held_back_possible_dataset_variant": 1,
              "not_converted_richer_format_used": 1}
     items: list[tuple[str, str, str]] = []
     for row in sorted(rows, key=lambda r: (order.get(r.get("action", ""), 2),
@@ -338,6 +344,12 @@ def conversion_items(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
         elif action == "unsupported_manual_conversion":
             sentence = f"{source} cannot be converted here."
             detail = (_after(note, "unsupported:") or note) + " Convert it by hand."
+        elif action == "held_back_possible_dataset_variant":
+            # A safety hold: the source may already be in Data/Stata,
+            # stored another way. The note names every candidate.
+            sentence = (f"{source} is held back: it may be an alternate "
+                        "representation of a .dta in Data/Stata.")
+            detail = _after(note, "Held back:") or note
         else:
             sentence = f"{source} is held back for a person."
             detail = _after(note, "held back:") or note
@@ -729,6 +741,8 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
         ("to convert", counts.get("conversions_needed", 0)),
         ("duplicate file groups", counts.get("duplicate_file_groups", 0)),
         ("formats not read", counts.get("formats_not_read", 0)),
+        ("possible alternate representation groups",
+         counts.get("possible_variant_groups", 0)),
     ]
     open_items = [f"{n} {label}" for label, n in findings if n]
     # The same phrase data-check prints in its own tally, from the same
@@ -997,7 +1011,27 @@ _DATA_COUNT_ITEMS = {
     "conversions_needed": "file(s) still need converting",
     "duplicate_file_groups": "duplicate file group(s) in the data folders",
     "formats_not_read": "format(s) no reader could open",
+    "possible_variant_groups": ("group(s) of possible alternate "
+                                "representations of one dataset in Data/Stata"),
 }
+
+
+def _variant_item(group: dict, number: int) -> str:
+    """One possible-variant group as a pending item, in data-check's words.
+
+    Imported rather than copied, the same rule as _compared_phrase. When
+    the module cannot load, the item still names the files.
+    """
+    try:
+        sys.path.insert(0, str(CODES / "datacheck"))
+        import data_check  # noqa: PLC0415
+
+        return data_check.variant_summary_sentence(group, number)
+    except Exception:  # noqa: BLE001 - the closing must still draw
+        files = ", ".join(str(entry.get("name", ""))
+                          for entry in group.get("files", []) or [])
+        return (f"Group {number} of possible alternate representations: "
+                f"{files}.")
 
 
 def data_pending_items(report: Any,
@@ -1025,6 +1059,9 @@ def data_pending_items(report: Any,
             n = counts.get(key, 0)
             if n:
                 items.append(f"{n} {words}")
+        for number, group in enumerate(
+                report.get("possible_variant_groups") or [], 1):
+            items.append(_variant_item(group, number))
         if not items and report.get("status") == "completed_with_findings":
             # The report's own status is the last word, the same rule
             # data_check_row follows: the closing must never read as
@@ -1360,11 +1397,18 @@ def main() -> None:
         nesstar_count = len(plan.get("to_convert_nesstar", [])
                             if isinstance(plan, dict) else [])
         stata_exe, no_stata = find_stata()
+        # A held-back source is not converted and is not done either: a
+        # person decides first. The status and the board say so.
+        held = len(plan.get("held_back") or []) if isinstance(plan, dict) else 0
+        held_words = f"nothing converted; {held} source file(s) held back for a person"
 
         # The status first, in one word, then the file-by-file reasons under
         # it. A reader wants to know whether there is work before they read
         # about any particular file.
-        if not needs_question:
+        if not needs_question and held:
+            ui.styled_pair("conversion status", held_words[:1].upper() + held_words[1:],
+                           "bold yellow")
+        elif not needs_question:
             ui.styled_pair("conversion status", "Nothing to convert", "bold green")
         else:
             ui.styled_pair("conversion status",
@@ -1375,7 +1419,8 @@ def main() -> None:
             print("   " + note)
 
         if not needs_question:
-            board_row("skip", "conversion", "nothing left to convert")
+            board_row("review" if held else "skip", "conversion",
+                      held_words if held else "nothing left to convert")
             # There used to be a courtesy question here, whether to carry
             # on, which changed nothing either way. The agent question a
             # few lines below now asks something real at the same moment,
@@ -1383,6 +1428,9 @@ def main() -> None:
             # people learn to stop reading them. Only the next step is
             # named, and only when the agent will really be offered.
             first, *rest = nothing_to_convert_lines(accepted["report"], code)
+            if held:
+                first = (f"no source file was converted; {held} held back for a "
+                         "person, as listed above.")
             ui.styled_pair("Nothing to convert", first, "")
             for line in rest:
                 ui.styled("   " + line, "yellow")

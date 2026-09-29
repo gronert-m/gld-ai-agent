@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: readiness holds possible alternate representations of one dataset (hash: pending)
+
+What changed: readiness now finds files that may be one dataset stored in
+different ways. An example is raw category codes in one file and text labels in
+another. The data check reports such `.dta` files in `Data/Stata` as a group of
+**possible alternate representations**. The group lists the files, the
+evidence, the measured differences and the next action, and never a data value.
+The conversion step holds back a source that may already be one of those files,
+and it names every candidate. A group puts the data check in REVIEW, so
+harmonization-prep does not start. The strict comparison of two copies is
+unchanged.
+
+Why: one survey delivered a July extract as Stata files with raw codes, with
+text labels and with value labels. The strict comparison correctly rejected
+each pair. Readiness then converted the raw source into one more `.dta`, and
+prep made one file the master and the other two using datasets.
+
+What you will see differently: the data-check screen and `data_check.md` show
+a block named "Possible alternate representations of the same dataset". The
+conversion step shows a held-back line. To resolve it, choose the
+authoritative current dataset. Move the other representations to
+`Data/Archive`, then rerun harmonization-readiness. No tool chooses, moves or
+deletes a file. A survey without such files gets the same reports as before.
+
 ## 2026-09-29: the harmonization command reaches labor-status review (hash: pending)
 
 What changed: `harmonization "folder"` now previews the current labor-status

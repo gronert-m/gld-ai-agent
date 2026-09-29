@@ -1056,6 +1056,293 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
 
 
 # --------------------------------------------------------------------------
+# Possible alternate representations
+# --------------------------------------------------------------------------
+#
+# compare_profiles answers "are these two copies the same data?" with the
+# six strict criteria. This section answers a weaker question: "can these
+# two files be one dataset stored in two ways?" One file can hold raw codes,
+# a second the text labels in place of the codes, and a third value labels.
+# The strict comparison rejects each pair, and correctly so. But
+# harmonization must not merge or append them.
+#
+# The answer is a hold for a person and never a claim that the files agree.
+# The result has no verdict and never uses the word agrees. Matching
+# dimensions alone are not enough, because two unrelated files can have the
+# same row and column counts. So the variable names must also correspond,
+# and most numeric columns must agree.
+
+# A pair is a possible alternate representation only when every one of
+# these holds, and the row and column counts are equal.
+VARIANT_MIN_NAME_SHARE = 0.95
+VARIANT_MIN_NUMERIC = 5
+VARIANT_MIN_NUMERIC_SHARE = 0.80
+
+# The UTF-8 byte order mark (EF BB BF) read as Latin-1 or cp1252. It shows
+# at the start of the first header of a file that a program decoded with
+# the wrong code page.
+_BOM_ARTIFACT = "\u00ef\u00bb\u00bf"
+_BOM_ARTIFACT_SHORT = "\u00ef"
+
+_NUMERIC_STATS = ("mean", "median", "vmin", "vmax")
+_STAT_WORDS = {"mean": "mean", "median": "median", "vmin": "min", "vmax": "max"}
+_LENGTH_STATS = ("len_p25", "len_p50", "len_p75")
+
+# One short phrase per kind of difference, in the order a reader needs
+# them. A phrase names a kind and never holds a data value. The conversion
+# hold and the data check use the same words.
+VARIANT_DIFFERENCE_WORDS = {
+    "codes_vs_labels": "category storage",
+    "numeric_vs_text": "numeric and text storage",
+    "unmatched_variable": "variable names",
+    "missing_count": "missing counts",
+    "numeric_summary": "numeric summaries",
+    "distinct_count": "distinct counts",
+    "text_length": "text lengths",
+}
+# What a line of the report adds to a short phrase, where the phrase alone
+# does not say enough.
+_VARIANT_LINE_DETAIL = {
+    "codes_vs_labels": " (codes in one file, text labels in the other)",
+    "numeric_vs_text": " (numbers in one file, text in the other)",
+    "unmatched_variable": " without a unique match",
+}
+
+
+def stata_header(path: Path) -> tuple[int | None, list[str]] | None:
+    """(the row count, the variable names) of a .dta, or None.
+
+    This reads the header only, so it costs almost nothing on a large file.
+    The data check uses it to shortlist pairs before it builds a full
+    profile. The reader is the pandas reader of _read_stata_frame, so the
+    names decode the same way as in a profile. None means the file cannot
+    be read. The row count is a private attribute of that reader, so it is
+    None when a pandas version does not have it. The caller then builds
+    the profile instead.
+    """
+    try:
+        with pd.io.stata.StataReader(str(path)) as reader:
+            names = [str(name) for name in reader.variable_labels()]
+            rows = getattr(reader, "_nobs", None)
+    except Exception:
+        return None
+    if not isinstance(rows, (int, np.integer)) or isinstance(rows, bool):
+        return None, names
+    return int(rows), names
+
+
+def _variant_key(name: str, first: bool) -> str:
+    """A variable name reduced by the safe normalization only.
+
+    The normalization removes surrounding whitespace, a leading U+FEFF and
+    case. On the first variable name it also removes the visible byte order
+    mark artifact. It removes no other character and does no fuzzy match.
+    """
+    text = str(name).strip().lstrip("\ufeff").strip()
+    if first and text.startswith(_BOM_ARTIFACT):
+        text = text[len(_BOM_ARTIFACT):].strip()
+    return text.casefold()
+
+
+def variant_name_pairs(names_a: list[str], names_b: list[str]) -> list[tuple[int, int]]:
+    """The one-to-one name correspondence, as (position in a, position in b).
+
+    A normalized name that two columns of one file share is unmatched in
+    both files, because a correspondence must be one to one.
+    """
+    keys_a = [_variant_key(name, i == 0) for i, name in enumerate(names_a)]
+    keys_b = [_variant_key(name, i == 0) for i, name in enumerate(names_b)]
+    # Some programs keep only the first character of the artifact. That
+    # "ï" is removed only when the rest of the name then matches exactly
+    # one name in the other file. The rest must match no other name in its
+    # own file.
+    for keys, other in ((keys_a, keys_b), (keys_b, keys_a)):
+        if keys and keys[0].startswith(_BOM_ARTIFACT_SHORT) and keys[0] not in other:
+            rest = keys[0][len(_BOM_ARTIFACT_SHORT):]
+            if rest and other.count(rest) == 1 and rest not in keys[1:]:
+                keys[0] = rest
+    count_a, count_b = Counter(keys_a), Counter(keys_b)
+    position_b = {key: j for j, key in enumerate(keys_b) if count_b[key] == 1}
+    return [(i, position_b[key]) for i, key in enumerate(keys_a)
+            if count_a[key] == 1 and key in position_b]
+
+
+def variant_names_correspond(names_a: list[str], names_b: list[str]) -> bool:
+    """Whether two name lists pass the name rule of compare_possible_variants.
+
+    The data check asks this of two file headers before it profiles either
+    file, so a pair with unrelated names is never read in full.
+    """
+    return (len(names_a) == len(names_b) > 0
+            and len(variant_name_pairs(names_a, names_b)) >= VARIANT_MIN_NAME_SHARE * len(names_a))
+
+
+def _variant_alignment(
+    a: DatasetProfile, b: DatasetProfile
+) -> tuple[list[tuple[ColumnProfile, ColumnProfile]], list[str], list[str]]:
+    """(one-to-one column pairs, unmatched names in a, unmatched names in b)."""
+    positions = variant_name_pairs([c.name for c in a.columns], [c.name for c in b.columns])
+    paired_a = {i for i, _ in positions}
+    paired_b = {j for _, j in positions}
+    pairs = [(a.columns[i], b.columns[j]) for i, j in positions]
+    unmatched_a = [c.name for i, c in enumerate(a.columns) if i not in paired_a]
+    unmatched_b = [c.name for j, c in enumerate(b.columns) if j not in paired_b]
+    return pairs, unmatched_a, unmatched_b
+
+
+def _column_differences(ca: ColumnProfile, cb: ColumnProfile) -> tuple[list[dict], bool, bool]:
+    """(differences, comparable numeric column, agrees) for one column pair.
+
+    Every difference names the variable and the kind of difference. A count
+    goes with it where a count exists. A mean, a median, a minimum, a
+    maximum or a text value never does.
+    """
+    label = ca.name if ca.name == cb.name else f"{ca.name}/{cb.name}"
+    found: list[dict] = []
+    if ca.kind != cb.kind and "empty" not in (ca.kind, cb.kind):
+        lengths_agree = all(numbers_agree(getattr(ca, s), getattr(cb, s)) for s in _LENGTH_STATS)
+        # A category code and its label have the same number of distinct
+        # values and different lengths. A number stored as text keeps its
+        # length, so it is the other kind.
+        labels = ca.n_distinct == cb.n_distinct and not lengths_agree
+        found.append({"kind": "codes_vs_labels" if labels else "numeric_vs_text",
+                      "variable": label, "a": ca.kind, "b": cb.kind})
+    if ca.n_missing != cb.n_missing:
+        found.append({"kind": "missing_count", "variable": label,
+                      "a": ca.n_missing, "b": cb.n_missing})
+    comparable = agrees = False
+    if ca.kind == cb.kind == "numeric":
+        stats = [s for s in _NUMERIC_STATS if not numbers_agree(getattr(ca, s), getattr(cb, s))]
+        if stats:
+            found.append({"kind": "numeric_summary", "variable": label,
+                          "statistics": [_STAT_WORDS[s] for s in stats]})
+        comparable = all(getattr(c, s) is not None for c in (ca, cb) for s in _NUMERIC_STATS)
+        agrees = comparable and not stats and ca.n_missing == cb.n_missing
+    if ca.kind == cb.kind == "text" and not all(
+            numbers_agree(getattr(ca, s), getattr(cb, s)) for s in _LENGTH_STATS):
+        found.append({"kind": "text_length", "variable": label})
+    if ca.n_distinct is not None and cb.n_distinct is not None and ca.n_distinct != cb.n_distinct:
+        found.append({"kind": "distinct_count", "variable": label,
+                      "a": ca.n_distinct, "b": cb.n_distinct})
+    return found, comparable, agrees
+
+
+def compare_possible_variants(a: DatasetProfile, b: DatasetProfile) -> dict[str, Any]:
+    """Whether two profiles can be two representations of one dataset.
+
+    Returns ``{"is_possible_variant", "evidence", "differences",
+    "measures"}``. The evidence and the differences hold names, counts and
+    kinds only, never a data value. "measures" holds the counts behind the
+    evidence, for a caller that writes its own sentence.
+
+    A pair is a possible variant only when all of these hold:
+
+      1. the row counts are equal
+      2. the column counts are equal
+      3. at least 95% of the columns have a unique correspondence after the
+         safe name normalization (see _variant_key)
+      4. at least five aligned numeric columns can be compared
+      5. at least 80% of those agree on the mean, the median, the minimum,
+         the maximum and the missing count, with the tolerances of
+         numbers_agree
+
+    This function does not change compare_profiles, and it is not a weaker
+    form of it. A pair that passes here is still not called equal.
+    """
+    evidence: list[str] = []
+    differences: list[dict] = []
+    measures = {"rows": a.n_rows, "columns": a.n_cols, "corresponding": 0,
+                "comparable_numeric": 0, "agreeing_numeric": 0}
+    result = {"is_possible_variant": False, "evidence": evidence,
+              "differences": differences, "measures": measures}
+    if not a.read_ok or not b.read_ok:
+        evidence.append("not compared: a file could not be read")
+        return result
+    if a.n_rows != b.n_rows:
+        evidence.append(f"row counts differ: {a.n_rows:,} and {b.n_rows:,}")
+        return result
+    evidence.append(f"same row count: {a.n_rows:,}")
+    if a.n_cols != b.n_cols or len(a.columns) != len(b.columns):
+        evidence.append(f"column counts differ: {a.n_cols:,} and {b.n_cols:,}")
+        return result
+    evidence.append(f"same column count: {a.n_cols:,}")
+    if not a.columns:
+        return result
+
+    pairs, unmatched_a, unmatched_b = _variant_alignment(a, b)
+    for side, names in (("a", unmatched_a), ("b", unmatched_b)):
+        differences.extend({"kind": "unmatched_variable", "variable": name, "side": side}
+                           for name in names)
+    comparable = agreeing = 0
+    for ca, cb in pairs:
+        found, is_comparable, agrees = _column_differences(ca, cb)
+        differences.extend(found)
+        comparable += is_comparable
+        agreeing += agrees
+    measures.update(corresponding=len(pairs), comparable_numeric=comparable,
+                    agreeing_numeric=agreeing)
+    evidence.append(f"{len(pairs):,} of {len(a.columns):,} variables correspond "
+                    "after safe name normalization")
+    evidence.append(f"{agreeing:,} of {comparable:,} comparable numeric variables agree "
+                    "on mean, median, min, max and missing count")
+    order = list(VARIANT_DIFFERENCE_WORDS)
+    differences.sort(key=lambda d: order.index(d["kind"]))
+    result["is_possible_variant"] = (
+        len(pairs) >= VARIANT_MIN_NAME_SHARE * len(a.columns)
+        and comparable >= VARIANT_MIN_NUMERIC
+        and agreeing >= VARIANT_MIN_NUMERIC_SHARE * comparable
+    )
+    return result
+
+
+def variant_difference_kinds(differences: list[dict]) -> list[str]:
+    """The kinds of difference in a result, as short phrases, in order."""
+    kinds = list(dict.fromkeys(str(d.get("kind", "")) for d in differences))
+    return [VARIANT_DIFFERENCE_WORDS[k] for k in VARIANT_DIFFERENCE_WORDS if k in kinds]
+
+
+def variant_difference_lines(differences: list[dict], names: tuple[str, str] = ("a", "b"),
+                             shown: int = 3) -> list[str]:
+    """One value-free line per kind of difference, for a report or a screen.
+
+    ``names`` are the two file names, in the order of the comparison. Each
+    line names at most ``shown`` variables and counts the rest. A count
+    appears where the difference is a count.
+    """
+    lines: list[str] = []
+    for kind, words in VARIANT_DIFFERENCE_WORDS.items():
+        items = [d for d in differences if d.get("kind") == kind]
+        if not items:
+            continue
+        parts = []
+        for item in items[:shown]:
+            name = str(item.get("variable", ""))
+            if kind in ("missing_count", "distinct_count"):
+                parts.append(f"{name} ({int(item['a']):,} in {names[0]}, "
+                             f"{int(item['b']):,} in {names[1]})")
+            elif kind == "numeric_summary":
+                parts.append(f"{name} ({', '.join(item.get('statistics', []))})")
+            elif kind == "unmatched_variable":
+                side = names[0] if item.get("side") == "a" else names[1]
+                parts.append(f"{name} (in {side})")
+            else:
+                parts.append(name)
+        more = len(items) - shown
+        tail = f", and {more} more" if more > 0 else ""
+        lines.append(f"{words}{_VARIANT_LINE_DETAIL.get(kind, '')}: {len(items)} "
+                     f"variable(s): {', '.join(parts)}{tail}")
+    return lines
+
+
+def and_join(items: list[str]) -> str:
+    """"a", "a and b", or "a, b and c"."""
+    items = [str(item) for item in items]
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 

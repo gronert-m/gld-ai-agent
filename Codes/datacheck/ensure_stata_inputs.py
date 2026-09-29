@@ -36,7 +36,7 @@ never predicts, and the per-file rule would convert every one of them again:
              names connects them to their sources; only 58,398 x 27 and
              72,825 x 10 do.
 
-So a source is only converted after two guards have failed to find its .dta:
+So a source is only converted after three guards have failed to find its .dta:
 
   1. NAME, forgivingly. Both sides are reduced by stem_key, which casefolds and
      drops everything that is not alphanumeric, so "survey data.sav" and
@@ -52,11 +52,22 @@ So a source is only converted after two guards have failed to find its .dta:
      already converted. This is what rescues LFS_Demograpics.sav, whose name is
      one letter from its conversion, and add_1.dta / add_2.dta, whose names are
      connected to their sources by nothing at all.
+  3. A POSSIBLE ALTERNATE REPRESENTATION, where the strict content guard
+     fails. One dataset can arrive with raw codes in one file and with text
+     labels or value labels in another. The strict comparison rejects that
+     pair, and converting the source would add a third copy. So a source
+     whose profile is a possible variant of an unmatched .dta (see
+     compare_possible_variants in dataset_profile.py) is HELD BACK, and the
+     note names every candidate .dta. This is a safety hold and not a claim
+     that the files are identical. A person chooses the authoritative file
+     and moves the others to Data/Archive.
 
 When neither guard can run, because the source cannot be opened for a shape
 comparison while unmatched .dta files are sitting in the folder, the source is
 HELD BACK rather than converted, and the run says so per file. Holding back a
-file loudly is recoverable. Writing a duplicate quietly is not.
+file loudly is recoverable. Writing a duplicate quietly is not. When the
+profiler (pandas) cannot load, the third guard cannot run either, and this
+same hold applies.
 
 ``--dry-run`` prints the whole plan and writes nothing at all, not the do-file,
 not the metadata outputs, not even a directory. That is the way to check this
@@ -141,12 +152,17 @@ ACTION_SUPERSEDED = "not_converted_richer_format_used"
 # asked about, run, and logged exactly like every other conversion.
 ACTION_CONVERT_NESSTAR = "convert_nesstar"
 ACTION_NESSTAR_ALREADY = "already_converted_from_nesstar"
+# The third guard: the source may be an alternate representation of a .dta
+# in Data/Stata, such as raw codes against text labels. It is a hold for a
+# person, never a match. See possible_variant and _content_pass.
+ACTION_POSSIBLE_VARIANT = "held_back_possible_dataset_variant"
 
 # A skip is a source we are confident is already converted. An ambiguous match
 # is not one of those, so it counts once, as held back.
 _SKIP_ACTIONS = {ACTION_NAME_MATCH, ACTION_CONTENT_MATCH,
                  ACTION_NESSTAR_ALREADY}
-_HELD_BACK_ACTIONS = {ACTION_HELD_BACK, ACTION_CONTENT_AMBIGUOUS}
+_HELD_BACK_ACTIONS = {ACTION_HELD_BACK, ACTION_CONTENT_AMBIGUOUS,
+                      ACTION_POSSIBLE_VARIANT}
 
 
 @dataclass
@@ -287,6 +303,64 @@ def profiles_agree(source_profiles: list[Any], dta_profiles: list[Any]) -> bool:
             except Exception:
                 continue
     return False
+
+
+def possible_variant(source_profiles: list[Any], dta_profiles: list[Any]) -> dict | None:
+    """The possible-variant result of a source against one .dta, or None.
+
+    The third guard. It runs only after the strict content guard found no
+    match. Any readable profile pair that passes compare_possible_variants
+    is enough. The import is lazy for the same reason as in profiles_agree:
+    this script must run where pandas is missing. Without it, no candidate
+    is found, and the held-back branch for an unreadable source applies.
+    """
+    try:
+        from dataset_profile import compare_possible_variants  # noqa: PLC0415
+    except Exception:
+        return None
+    for source in source_profiles:
+        for dta in dta_profiles:
+            try:
+                result = compare_possible_variants(dta, source)
+            except Exception:
+                continue
+            if result.get("is_possible_variant"):
+                return result
+    return None
+
+
+def possible_variant_note(candidates: list[tuple[Path, dict]]) -> str:
+    """The hold note: the candidates, the evidence, and what to do.
+
+    The note names files and counts and the kinds of difference. It never
+    holds a data value. A candidate exists only when dataset_profile loaded,
+    so the import here cannot fail.
+    """
+    from dataset_profile import and_join, variant_difference_kinds  # noqa: PLC0415
+
+    names = [dta.name for dta, _ in candidates]
+    if len(names) == 1:
+        parts = [f"Held back: this source may already be represented by {names[0]}."]
+    else:
+        parts = [f"Held back: this source may already be represented by any of "
+                 f"{len(names)} .dta files: {and_join(names)}."]
+    for dta, result in candidates:
+        measures = result.get("measures", {})
+        rows, columns = measures.get("rows", 0), measures.get("columns", 0)
+        corresponding = measures.get("corresponding", 0)
+        subject = "The files have" if len(names) == 1 else f"This source and {dta.name} have"
+        if corresponding == columns:
+            parts.append(f"{subject} the same {rows:,} rows and {columns:,} "
+                         "corresponding variables.")
+        else:
+            parts.append(f"{subject} the same {rows:,} rows, and {corresponding:,} of "
+                         f"{columns:,} variables correspond.")
+        kinds = variant_difference_kinds(result.get("differences", []))
+        if kinds:
+            parts.append(f"These measurements differ: {and_join(kinds)}.")
+    parts.append("Review the representations before conversion.")
+    parts.append("This is a safety hold, not a claim that the files are identical.")
+    return " ".join(parts)
 
 
 def read_shapes(
@@ -467,9 +541,10 @@ def _content_pass(
     unclaimed: list[Path],
     settle: Callable[[list[Path], str, Path | None, str], None],
 ) -> None:
-    """The second and last check for whether a source has already been converted.
-    It runs only on the sources whose names the first check could not match to a
-    .dta.
+    """The second and third checks for whether a source has already been
+    converted. They run only on the sources whose names the first check could
+    not match to a .dta. The third check, the possible-variant hold, runs only
+    when the strict content check found no match; see possible_variant.
 
     It compares each leftover source against the .dta files in Data/Stata that
     no source has matched yet, using data-check's own six criteria: row count,
@@ -541,6 +616,19 @@ def _content_pass(
                 f".dta files ({', '.join(d.name for d in matches)}), so which one is its "
                 f"conversion cannot be decided here. Not converted, to avoid a third copy.",
             )
+            continue
+
+        # The third guard. No .dta holds the same data under the six strict
+        # criteria, but one or more may hold the same dataset stored another
+        # way. Every candidate is named, and the source is held, because a
+        # conversion here writes one more copy of the same records.
+        candidates = []
+        for dta in unclaimed:
+            result = possible_variant(source_profiles, read_profiles(dta, cache, profiler) or [])
+            if result is not None:
+                candidates.append((dta, result))
+        if candidates:
+            settle(members, ACTION_POSSIBLE_VARIANT, None, possible_variant_note(candidates))
             continue
 
         unreadable = [dta for dta in unclaimed if not read_profiles(dta, cache, profiler)]
@@ -1262,6 +1350,7 @@ def print_plan(decisions: list[Decision], unsupported: list[Path]) -> None:
             ACTION_CONTENT_MATCH: "skip     ",
             ACTION_CONTENT_AMBIGUOUS: "hold back",
             ACTION_HELD_BACK: "hold back",
+            ACTION_POSSIBLE_VARIANT: "hold back",
             ACTION_SUPERSEDED: "supersede",
         }.get(d.action, d.action)
         print(f"  {verb}  {d.source.name}: {d.note}")

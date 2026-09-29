@@ -128,6 +128,26 @@ note ends with the rule that chose it, in plain words.
 Each rule is its own function, and each has its own tests. A change to the
 order is a change to `MASTER_RULES`.
 
+### Alternate representations of one dataset
+
+The classification and the master rule do not find alternate representations
+of one dataset, and they must not. A survey office can deliver one extract as
+raw codes, as text labels and as value labels. Each of those files holds the
+whole survey, so each is correctly `all-in-one`. The master rule then picks
+one, and the others become `U`. Nothing in the content of one file says that
+another file holds the same records.
+
+That question belongs to readiness. The data check reports a group of possible
+alternate representations, and harmonization-prep does not start until
+readiness is clean. The reviewer keeps one file and moves the others to
+`Data/Archive`. Prep then sees one all-in-one dataset, makes it the master and
+plans no merge or append. See "Possible alternate representations of one
+dataset" in `Codes/datacheck/README.md`.
+
+A duplicate test inside the classification would give it a second job. It
+would also change the meaning of `all-in-one` and of `X`. An alternate copy is
+relevant data stored twice. It is not data that GLD cannot use.
+
 ### The model call
 
 ONE call covers the whole survey. A per-dataset call cannot see that two

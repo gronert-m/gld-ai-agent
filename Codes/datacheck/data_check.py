@@ -42,6 +42,14 @@ inside Data/Original or Data/Stata is misplaced. It stays skipped and counted
 like any subfolder, and its line tells the person to move the files to
 Data/Archive. See skipped_pointer.
 
+ONE DATASET STORED IN TWO WAYS IS A FINDING. Two .dta files in Data/Stata
+under different names can hold one dataset, for example raw codes in one and
+text labels in the other. The strict comparison rejects such a pair, and
+harmonization-prep would merge or append the two. possible_variant_groups
+reports them as possible alternate representations, and the status stays
+completed_with_findings until a person moves the alternates to Data/Archive.
+No file is chosen, moved or changed.
+
 THIS VERSION IS REPORT ONLY. It converts nothing. It never writes into Data/,
 never creates or touches a .dta, and never modifies anything inside the raw _M
 folder. The only thing it writes is the report files in Work/ai_run/metadata/.
@@ -93,6 +101,10 @@ from dataset_profile import (  # noqa: E402
     profile_file,
     file_digest,
     compare_profiles,
+    compare_possible_variants,
+    stata_header,
+    variant_difference_lines,
+    variant_names_correspond,
 )
 
 # Reuse rather than redefine. If somebody adds a junk filename or a helper token
@@ -291,6 +303,10 @@ class StemRecord:
     # column rather than in notes, because the CSV has no notes section and a
     # duplicate has to reach a reader who only opens the CSV.
     duplicate_notes: list[str] = field(default_factory=list)
+    # One line per file of this name that may be an alternate representation
+    # of a .dta under another name. See possible_variant_groups. It goes in
+    # the reasons column for the same reason as duplicate_notes.
+    variant_notes: list[str] = field(default_factory=list)
 
     @property
     def dta_files(self) -> list[FileRef]:
@@ -698,6 +714,10 @@ class ProfileCache:
 
     def error(self, path: Path) -> str:
         return self._errors.get(path, "")
+
+    def cached(self, path: Path) -> list[DatasetProfile] | None:
+        """The profiles already built for a path, or None. Opens nothing."""
+        return self._profiles.get(path)
 
     def all_profiles(self) -> dict[Path, list[DatasetProfile]]:
         """Every file that was opened this run, for dataset_profiles.json.
@@ -1134,6 +1154,202 @@ def attach_duplicate_notes(records: dict[str, StemRecord], groups: list[dict[str
 
 
 # ---------------------------------------------------------------------------
+# Possible alternate representations of the same dataset
+# ---------------------------------------------------------------------------
+
+VARIANT_TITLE = "Possible alternate representations of the same dataset"
+VARIANT_NEXT_ACTION = (
+    "Choose the authoritative current dataset. Move alternate or superseded "
+    "representations to Data/Archive, then rerun harmonization-readiness."
+)
+
+
+def _dta_header(cache: ProfileCache, ref: FileRef) -> tuple[int, list[str]] | None:
+    """The row count and the variable names of one .dta, as cheaply as possible.
+
+    A profile already in the cache is used first, so no file is profiled
+    twice. Then the file header. A file whose header cannot be read is left
+    out, and the ordinary check reports it. The full profile is the last
+    resort, for a pandas version whose reader does not give the row count.
+    """
+    for profile in cache.cached(ref.path) or []:
+        if getattr(profile, "read_ok", False):
+            return profile.n_rows, [column.name for column in profile.columns]
+    header = stata_header(ref.path)
+    if header is None:
+        return None
+    if header[0] is not None:
+        return header[0], header[1]
+    profiles = readable_profiles(cache, ref)
+    if not profiles:
+        return None
+    return profiles[0].n_rows, [column.name for column in profiles[0].columns]
+
+
+def possible_variant_groups(records: dict[str, StemRecord], cache: ProfileCache,
+                            duplicates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """.dta files in Data/Stata that may be one dataset stored in two ways.
+
+    duplicate_groups catches identical bytes and misses a re-save or a file
+    with text labels in place of codes. Harmonization-prep would take such
+    files as separate datasets and merge or append them. This finds them,
+    in four steps, the cheap ones first:
+
+      1. Only the top-level .dta files of Data/Stata take part. Data/Archive
+         and every subfolder are outside the inventory already.
+      2. The row count and the column count shortlist the pairs. They come
+         from the cache or from the file header, so a .dta with a shape of
+         its own is never profiled here.
+      3. The normalized variable names of the two headers must correspond
+         (variant_names_correspond). A pair with unrelated names is never
+         profiled.
+      4. compare_possible_variants runs on the profiles of each pair that
+         is left. A profile already in the cache is not built again.
+
+    A pair of identical bytes stays in duplicate_groups and is not also
+    reported here. Two files of one name are compared by the ordinary row
+    already. Connected pairs form one group: when A pairs with B and B with
+    C, the group is A, B and C.
+
+    Each group lists its files, the evidence per pair, the measured
+    differences per pair and the next action. It holds names, counts and
+    kinds only, never a data value. It never names an authoritative file.
+    """
+    candidates = sorted(
+        (ref for record in records.values() for ref in record.files
+         if ref.ext == ".dta" and ref.folder == "Stata"),
+        key=lambda ref: ref.name,
+    )
+    if len(candidates) < 2:
+        return []
+    identical = {
+        frozenset((str(a["path"]), str(b["path"])))
+        for group in duplicates for a in group.get("files", [])
+        for b in group.get("files", []) if a["path"] != b["path"]
+    }
+    by_shape: dict[tuple[int, int], list[FileRef]] = {}
+    names: dict[Path, list[str]] = {}
+    for ref in candidates:
+        header = _dta_header(cache, ref)
+        if header is not None:
+            names[ref.path] = header[1]
+            by_shape.setdefault((header[0], len(header[1])), []).append(ref)
+
+    parent: dict[Path, Path] = {}
+
+    def root(path: Path) -> Path:
+        while parent.get(path, path) != path:
+            path = parent[path]
+        return path
+
+    found: list[tuple[FileRef, FileRef, dict[str, Any]]] = []
+    for shape in sorted(by_shape):
+        members = by_shape[shape]
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                if a.key == b.key or frozenset((str(a.path), str(b.path))) in identical:
+                    continue
+                if not variant_names_correspond(names[a.path], names[b.path]):
+                    continue
+                profiles_a = readable_profiles(cache, a)
+                profiles_b = readable_profiles(cache, b)
+                if not profiles_a or not profiles_b:
+                    continue
+                try:
+                    result = compare_possible_variants(profiles_a[0], profiles_b[0])
+                except Exception:
+                    continue
+                if result.get("is_possible_variant"):
+                    found.append((a, b, result))
+                    parent[root(b.path)] = root(a.path)
+
+    groups: dict[Path, dict[str, Any]] = {}
+    for a, b, result in found:
+        group = groups.setdefault(root(a.path), {
+            "files": [], "pairs": [], "evidence": [], "differences": [],
+            "next_action": VARIANT_NEXT_ACTION,
+        })
+        for ref in (a, b):
+            if all(entry["path"] != str(ref.path) for entry in group["files"]):
+                group["files"].append({"name": ref.name, "folder": ref.folder,
+                                       "path": str(ref.path)})
+        group["pairs"].append([a.name, b.name])
+        group["evidence"].extend(f"{a.name} and {b.name}: {item}" for item in result["evidence"])
+        group["differences"].extend({"files": [a.name, b.name], **item}
+                                    for item in result["differences"])
+    ordered = []
+    for group in groups.values():
+        group["files"].sort(key=lambda entry: entry["name"])
+        ordered.append(group)
+    return sorted(ordered, key=lambda group: [entry["name"] for entry in group["files"]])
+
+
+def attach_variant_notes(records: dict[str, StemRecord], groups: list[dict[str, Any]]) -> None:
+    """Put each possible-variant group on the row of every file it involves.
+
+    The same reason as attach_duplicate_notes: the CSV has no sections, so
+    the row note is what carries the finding to a reader of the CSV.
+    """
+    by_path = {f.path: rec for rec in records.values() for f in rec.files}
+    for group in groups:
+        names = [entry["name"] for entry in group["files"]]
+        for entry in group["files"]:
+            record = by_path.get(Path(entry["path"]))
+            if record is None:
+                continue
+            others = ", ".join(n for n in names if n != entry["name"])
+            record.variant_notes.append(
+                f"{entry['name']}: possible alternate representation of {others}. "
+                "A person chooses the authoritative file; see possible_variant_groups"
+            )
+
+
+def variant_group_lines(group: dict[str, Any], number: int) -> list[str]:
+    """The lines that describe one group, for the report and the screen.
+
+    The first line names the files. Then the evidence, the measured
+    differences per pair, and the next action. No line holds a data value.
+    """
+    files = [str(entry.get("name", "")) for entry in group.get("files", []) or []]
+    lines = [f"Group {number}: {', '.join(files)}"]
+    for pair in group.get("pairs", []) or []:
+        prefix = f"{pair[0]} and {pair[1]}: "
+        evidence = [str(item)[len(prefix):] for item in group.get("evidence", []) or []
+                    if str(item).startswith(prefix)]
+        if evidence:
+            lines.append(f"Evidence for {pair[0]} and {pair[1]}:")
+            lines.extend(f"  {item}" for item in evidence)
+        items = [d for d in group.get("differences", []) or [] if d.get("files") == pair]
+        if not items:
+            lines.append(f"Differences between {pair[0]} and {pair[1]}: none measured.")
+            continue
+        lines.append(f"Differences between {pair[0]} and {pair[1]}:")
+        lines.extend(f"  {line}" for line in variant_difference_lines(items, (pair[0], pair[1])))
+    lines.append(f"Next action: {group.get('next_action') or VARIANT_NEXT_ACTION}")
+    return lines
+
+
+def variant_summary_sentence(group: dict[str, Any], number: int) -> str:
+    """One group in a few short sentences, for the readiness summary.
+
+    The screen of the data check gives the full evidence and every measured
+    difference. This names the files, the rule they passed, the kinds of
+    difference and the next action.
+    """
+    from dataset_profile import and_join, variant_difference_kinds  # noqa: PLC0415
+
+    files = [str(entry.get("name", "")) for entry in group.get("files", []) or []]
+    kinds = variant_difference_kinds(group.get("differences", []) or [])
+    parts = [f"Group {number} of possible alternate representations: {and_join(files)}.",
+             "They have the same row and column counts, corresponding variable names "
+             "and mostly agreeing numeric summaries."]
+    if kinds:
+        parts.append(f"Measured differences: {and_join(kinds)}.")
+    parts.append(str(group.get("next_action") or VARIANT_NEXT_ACTION))
+    return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
 # The human conversion note
 #
 # ORIGINS ARE GONE FROM THIS FILE. assign_origins() used to label every .dta
@@ -1407,7 +1623,7 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
             # what is actually true: one file of THIS name.
             equivalence = (
                 "not compared, only one file of this name"
-                if record.duplicate_notes
+                if record.duplicate_notes or record.variant_notes
                 else "not compared, only one file"
             )
         elif agreeing:
@@ -1458,6 +1674,7 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
             reasons.append(f"{outcome.file.name}: {outcome.reason}")
 
     reasons.extend(record.duplicate_notes)
+    reasons.extend(record.variant_notes)
 
     # --- method ------------------------------------------------------------
     # Which evidence produced the answer, so a reader can tell an agreement from
@@ -1749,11 +1966,19 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
     # one row is not also reported as two files that happen to match.
     duplicates = duplicate_groups(records, cache)
     attach_duplicate_notes(records, duplicates)
+    # After the duplicates, so a pair of identical bytes stays a duplicate
+    # and is not also reported as a possible variant.
+    variants = possible_variant_groups(records, cache, duplicates)
+    attach_variant_notes(records, variants)
 
     opened = cache.opened()
     rows = [build_row(records[key], opened) for key in sorted(records)]
     counts = counts_of(records)
     counts["duplicate_file_groups"] = len(duplicates)
+    if variants:
+        # The count and the report field are absent when there is no group,
+        # so a survey without one gets the same report as before.
+        counts["possible_variant_groups"] = len(variants)
 
     # A disagreement is recorded and the run continues, so status describes what
     # was found rather than whether to stop.
@@ -1772,6 +1997,10 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         # One dataset delivered twice under two names is a finding: whoever
         # harmonizes next either processes it twice or silently picks one.
         or counts["duplicate_file_groups"]
+        # The same holds for one dataset stored in two ways. Until a person
+        # moves the alternates to Data/Archive, the status is not success,
+        # so the data log is not clean and harmonization-prep stops.
+        or counts.get("possible_variant_groups", 0)
     )
     status = "completed_with_findings" if has_findings else "success"
 
@@ -1798,6 +2027,8 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
             "conversion_log": conversion_log_entries(records),
         }
     )
+    if variants:
+        summary["possible_variant_groups"] = variants
     return summary
 
 
@@ -1957,6 +2188,13 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
         f"{counts.get('names_with_a_format_not_read', 0)} |",
         f"| Formats that could not be read | {counts.get('formats_not_read', 0)} |",
         f"| Files duplicated under another name | {counts.get('duplicate_file_groups', 0)} |",
+    ]
+    if counts.get("possible_variant_groups"):
+        # Only when there is a group, so a survey without one gets the
+        # same report as before.
+        lines.append(f"| Groups of possible alternate representations | "
+                     f"{counts['possible_variant_groups']} |")
+    lines += [
         "",
         "A disagreement is recorded and the run continues. Which of two disagreeing files is "
         "the correct one is a separate decision and this check does not make it.",
@@ -2022,6 +2260,25 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
             "",
         ]
     )
+
+    variant_groups = summary.get("possible_variant_groups", []) or []
+    if variant_groups:
+        lines.extend([
+            f"## {VARIANT_TITLE}",
+            "",
+            "These .dta files in Data/Stata have the same row and column counts, "
+            "corresponding variable names, and mostly the same numeric summaries. "
+            "They may be one dataset stored in different ways, such as codes against "
+            "text labels. This is not a claim that the files are identical. No file "
+            "was chosen, moved or changed.",
+            "",
+        ])
+        for number, group in enumerate(variant_groups, 1):
+            head, *rest = variant_group_lines(group, number)
+            lines.extend([f"### {head}", ""])
+            lines.extend(f"- {line}" if not line.startswith("  ") else f"  - {line.strip()}"
+                         for line in rest)
+            lines.append("")
 
     notes = [
         (name["filename"], note)
@@ -2344,6 +2601,11 @@ def issue_notes(summary: dict[str, Any]) -> dict[str, str]:
         names = list(dict.fromkeys(entry["name"] for entry in group.get("files", [])))
         for name in names:
             duplicates[name] = [n for n in names if n != name]
+    variants: dict[str, list[str]] = {}
+    for group in summary.get("possible_variant_groups", []) or []:
+        names = list(dict.fromkeys(entry["name"] for entry in group.get("files", [])))
+        for name in names:
+            variants[name] = [n for n in names if n != name]
 
     notes: dict[str, str] = {}
     for entry in summary.get("names", []) or []:
@@ -2381,6 +2643,13 @@ def issue_notes(summary: dict[str, Any]) -> dict[str, str]:
                 times = "twice" if len(others) == 1 else f"{len(others) + 1} times"
                 sentences.append(f"{name} holds the same bytes as {', '.join(others)}. "
                                  f"One dataset delivered {times}.")
+        for f in entry.get("files", []) or []:
+            name = f.get("name", "")
+            others = variants.get(name)
+            if others and f.get("folder") == "Stata":
+                sentences.append(f"{name} may be an alternate representation of "
+                                 f"{', '.join(others)}. See the possible alternate "
+                                 "representations below.")
         if sentences:
             notes[entry["filename"]] = " ".join(sentences)
     return notes
@@ -2447,6 +2716,8 @@ def counts_line(counts: dict[str, Any]) -> str:
     extras = [
         (counts.get("formats_not_read", 0), "formats not read"),
         (counts.get("duplicate_file_groups", 0), "duplicate file groups"),
+        (counts.get("possible_variant_groups", 0),
+         "possible alternate representation group(s)"),
     ]
     for value, label in extras:
         if value:
@@ -2511,6 +2782,26 @@ def history_lines(metadata_dir: Path, survey_dir: Path | None) -> list[str]:
     return lines
 
 
+def variant_report(groups: list[dict[str, Any]], ui=None) -> None:
+    """The possible-variant groups on the screen: files, evidence, measured
+    differences and the next action. Prints nothing when there is none."""
+    if not groups:
+        return
+    title = f"{VARIANT_TITLE} ({len(groups)} group{'' if len(groups) == 1 else 's'})"
+    lines = ["This is not a claim that the files are identical. No file was "
+             "chosen, moved or changed."]
+    for number, group in enumerate(groups, 1):
+        lines.extend(variant_group_lines(group, number))
+    if ui:
+        ui.styled(title, "bold yellow")
+        for line in lines:
+            ui.styled(f"  {line}", "yellow" if line.startswith("Next action") else "")
+    else:
+        print(title)
+        for line in lines:
+            print(f"  {line}")
+
+
 def terminal_report(summary: dict[str, Any], metadata_dir: Path,
                     survey_dir: Path | None = None) -> None:
     """Print the findings to the screen.
@@ -2568,6 +2859,8 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path,
                     print(f"  [{i}] {' '.join(note.split())}")
             else:
                 print("No issues.")
+
+    variant_report(summary.get("possible_variant_groups", []) or [], ui)
 
     for entry in summary.get("skipped_subdirectories", []) or []:
         print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)"
