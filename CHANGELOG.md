@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: the codes legend lists every code of a variable (hash: pending)
+
+What changed: the "codes used" legend under the LOGIC data table has one block
+per source variable in the conditions. The variable name is on its own line.
+Under it are all the codes of that variable in the saved profile, with the
+dataset label, at most 12. A variable whose codes the privacy gate withheld
+shows one line that says why.
+
+Why: the owner wants to see every code of a variable, and not only the codes
+that the conditions use.
+
+What you will see: a longer legend, with one blank line between variables.
+
 ## 2026-09-29: the labor-status review uses the card keys (hash: fa4e14a)
 
 What changed: the review card of labor status now ends with the keys of the

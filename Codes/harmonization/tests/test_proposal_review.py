@@ -580,10 +580,30 @@ class ProposalReviewTests(unittest.TestCase):
                       "      lstatus == 1", text)
         self.assertIn("   otherwise                  No route fits"
                       "                 lstatus == .", text)
-        # The legend of the codes that the data table uses. This fixture
-        # has no saved labels, so the questionnaire answer explains a code.
-        self.assertIn("\n" + " " * 11 + "codes used\n" + " " * 11
-                      + "q1          1 = Yes (questionnaire)\n", text)
+        # CHANGED (2026-09-29, card keys): the legend has one block per
+        # source variable: its name, then its codes two spaces in, and one
+        # blank line between two variables. This fixture has no saved
+        # profile, so the legend lists the codes that the conditions use,
+        # and the questionnaire answer explains a code.
+        pad = " " * 11
+        self.assertIn(f"\n{pad}codes used\n{pad}q1\n{pad}  1 = Yes (questionnaire)"
+                      f"\n{pad}\n{pad}q2\n{pad}  1 = Yes (questionnaire)\n", text)
+        profile = [
+            {"variable": "q1", "status": "enumerated", "withheld_reason": None,
+             "values": [{"raw_value": code, "effective_value_label":
+                         "Yes" if code == 1 else ""} for code in range(14, 0, -1)]},
+            {"variable": "q2", "status": "withheld",
+             "withheld_reason": "more_than_40_distinct_values", "values": []},
+        ]
+        with mock.patch.object(review, "_profile_columns", return_value=profile):
+            legend = review._codes_lines(screen, self.proposal,
+                                         [("q1", 1), ("q2", 1)], self.root)
+        self.assertEqual(["codes used", "q1", "  1 = Yes",
+                          "  2 = No (questionnaire)",
+                          *[f"  {code} = no label" for code in range(3, 13)],
+                          "  (2 more codes in the profile)", "",
+                          "q2", "  codes not listed (more than 40 distinct values)"],
+                         legend)
         self.assertIn("The dataset labels could not be read. The full map is in "
                       "proposal.json.", text)
         self.assertIn("Other employment and unemployment paths omitted", text)

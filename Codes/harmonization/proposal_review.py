@@ -1062,12 +1062,9 @@ def _code_key(value: Any) -> str:
     return _scalar_text(value)
 
 
-def _dataset_labels(root: Path) -> dict[str, dict[str, str]] | None:
-    """The effective value label ("" for none) of each profiled stored
-    code, by column, or None when the profile cannot be read.
-
-    The labels come from the categorical profile of the attempt's payload,
-    so they are the labels that the model saw. No data row is read."""
+def _profile_columns(root: Path) -> list[Mapping[str, Any]] | None:
+    """The columns of the categorical profile of the attempt's payload,
+    or None when the profile cannot be read. No data row is read."""
     held = _shared_payload(root)
     pointer = held[0].get("categorical_profiles") if held else None
     if not isinstance(pointer, Mapping) \
@@ -1077,10 +1074,21 @@ def _dataset_labels(root: Path) -> dict[str, dict[str, str]] | None:
         profiles = _read_json(held[1].parent / pointer["ref"])
     except ProposalReviewError:
         return None
+    return [column for column in profiles.get("columns") or []
+            if isinstance(column, Mapping)]
+
+
+def _dataset_labels(root: Path) -> dict[str, dict[str, str]] | None:
+    """The effective value label ("" for none) of each profiled stored
+    code, by column, or None when the profile cannot be read.
+
+    The labels come from the categorical profile of the attempt's payload,
+    so they are the labels that the model saw."""
+    columns = _profile_columns(root)
+    if columns is None:
+        return None
     labels: dict[str, dict[str, str]] = {}
-    for column in profiles.get("columns") or []:
-        if not isinstance(column, Mapping):
-            continue
+    for column in columns:
         codes = labels.setdefault(str(column.get("variable")), {})
         for value in column.get("values") or []:
             if isinstance(value, Mapping):
@@ -1248,9 +1256,12 @@ def _stata_text(condition: Any, codes: Mapping, columns: Mapping,
         pairs = [(name, item) for name in names(reference)]
         if question is not None and operator not in {"lt", "le", "gt", "ge"}:
             pairs = codes.get(question, {}).get(_code_key(item)) or pairs
-        if used is not None and operator not in {"lt", "le", "gt", "ge"} \
-                and "gld_variable" not in reference:
-            used += pairs
+        if used is not None and "gld_variable" not in reference:
+            if operator in {"lt", "le", "gt", "ge"}:
+                # A comparison still puts its variable in the legend.
+                used += [(name, _COMPARED) for name, _ in pairs]
+            else:
+                used += pairs
         tests += [f"{name} {symbol} {_code_key(code)}" for name, code in pairs]
     text = joiner.join(tests)
     return (f"({text})" if len(tests) > 1 else text), "atom"
@@ -1331,16 +1342,39 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                 else "No mapping fits")
     rows.append(("", ("otherwise", fallback, gld(None))))
     lines += _table(("data", "interpretation", "GLD map"), rows, widths)
-    return lines + ([""] + _codes_lines(proposal, used, root) if used else [])
+    return lines + ([""] + _codes_lines(screen, proposal, used, root)
+                    if used else [])
 
 
-def _codes_lines(proposal: Mapping[str, Any], used: Sequence[tuple[str, Any]],
-                 root: Path | None) -> list[str]:
-    """The legend of the stored codes that the data table uses, by source
-    variable in first-use order. The meaning is the dataset's own label,
-    then the questionnaire answer that the code map pairs with the code.
-    Labels and codes only, never a data value."""
-    labels = (_dataset_labels(root) if root is not None else None) or {}
+# The privacy gate's reasons for a column whose codes it withheld.
+_WITHHELD_WORDS = {
+    "row_identifier_values_not_enumerated": "a row identifier",
+    "more_than_40_distinct_values": "more than 40 distinct values",
+    "non_integer_numeric_values_not_enumerated": "values that are not whole numbers",
+    "free_text_values_not_enumerated": "free text",
+}
+LEGEND_CODE_LIMIT = 12
+
+
+# The legend marker for a variable that a condition compares with >, >=,
+# < or <=. The variable gets a block, but the comparison adds no code.
+_COMPARED = object()
+
+
+def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                 used: Sequence[tuple[str, Any]], root: Path | None) -> list[str]:
+    """The legend under the data table: one block per source variable that
+    the conditions use, in first-use order, including a variable that is
+    only compared with >, >=, < or <=.
+
+    CHANGED (2026-09-29, card keys): each block lists all the codes of the
+    variable in the saved categorical profile, at most LEGEND_CODE_LIMIT.
+    The meaning is the dataset's own label, then the questionnaire answer
+    that the code map pairs with the code. A variable that is not in the
+    profile lists the codes that the conditions use. Labels and codes only,
+    never a data value."""
+    profile = {str(column.get("variable")): column for column in
+               (_profile_columns(root) if root is not None else None) or []}
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
     answers: dict[tuple[str, str], str | None] = {}
@@ -1356,21 +1390,42 @@ def _codes_lines(proposal: Mapping[str, Any], used: Sequence[tuple[str, Any]],
                         _option_label(question, link.get("question_code")))
     groups: dict[str, dict[str, Any]] = {}
     for name, code in used:
-        groups.setdefault(name, {})[_code_key(code)] = code
-    width = min(max(12, *(len(name) + 2 for name in groups)), 20)
+        held = groups.setdefault(name, {})
+        if code is not _COMPARED:
+            held[_code_key(code)] = code
     lines = ["codes used"]
-    for name, held in groups.items():
+    for index, (name, held) in enumerate(groups.items()):
+        lines += ([""] if index else []) + [screen.c("c", _cut(name, 70))]
+        column = profile.get(name)
+        labels: dict[str, str] = {}
+        if column is not None and column.get("status") == "withheld":
+            reason = column.get("withheld_reason")
+            words = _WITHHELD_WORDS.get(reason) or _words(reason) or "withheld"
+            lines.append(f"  codes not listed ({words})")
+            continue
+        if column is not None:
+            values = [value for value in column.get("values") or []
+                      if isinstance(value, Mapping)]
+            held = {_code_key(value.get("raw_value")): value.get("raw_value")
+                    for value in values}
+            labels = {_code_key(value.get("raw_value")): _terminal_text(
+                value.get("effective_value_label")).strip() for value in values}
+        if not held:
+            lines.append("  values not listed (used in a comparison such as >= or <)")
+            continue
         order = sorted(held, key=lambda key: (
             (0, held[key], "") if isinstance(held[key], (int, float))
             and not isinstance(held[key], bool) else (1, 0, key)))
-        for index, key in enumerate(order):
-            label = labels.get(name, {}).get(key)
-            if not label:
-                answer = answers.get((name, key))
-                label = f"{answer} (questionnaire)" if answer else "no label"
-            room = 88 - 2 - CARD_LABEL - width - len(key) - 3
-            head = _cut(name, width - 2) if index == 0 else ""
-            lines.append(f"{head:<{width}}{key} = {_cut(label, room)}")
+        for key in order[:LEGEND_CODE_LIMIT]:
+            answer = answers.get((name, key))
+            label = labels.get(key) or (f"{answer} (questionnaire)" if answer
+                                        else "no label")
+            code = _cut(key, 20)
+            room = 88 - 2 - CARD_LABEL - 2 - len(code) - 3
+            lines.append(f"  {code} = {_cut(label, room)}")
+        if len(order) > LEGEND_CODE_LIMIT:
+            lines.append(f"  ({len(order) - LEGEND_CODE_LIMIT} more codes in "
+                         "the profile)")
     return lines
 
 
