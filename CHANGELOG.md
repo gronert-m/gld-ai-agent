@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: the labor-status review uses the card keys (hash: pending)
+## 2026-09-29: the labor-status review uses the card keys (hash: fa4e14a)
 
 What changed: the review card of labor status now ends with the keys of the
 card that the owner approved on 2026-09-21: `[a] approve`, `[s] spawn agent
