@@ -1,0 +1,36 @@
+1. Fetched harmonization-2 from origin: it is at 1f864c8.
+2. The checkout C:\Users\wb510859\GitHub\gld-ai-agent-h2 is already at 1f864c8.
+3. Writing the launchers with C:\Users\wb510859\GitHub\gld-ai-agent-h2\Codes\remote\setup_shortcuts.py.
+   wrote harmonization.bat, harmonization-prep.bat, harmonization-readiness.bat, survey-board.bat, wba.bat into C:\Users\wb510859\AppData\Local\Microsoft\WindowsApps
+   Open a NEW window (PowerShell or cmd); the commands are on the PATH.
+4. Showing the plan page of C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1 with the input closed.
+
+   14:37:55 GLD HARMONIZATION - THA_2003_LFS-Q1 - plan
+
+   -- what this run does ----------------------------------------------
+   14:37:55 1  use approved assembly       free
+   14:37:55 2  build trusted payload       free, one Python profile pass
+   14:37:55 3  propose lstatus             billable
+   14:37:55   One model session per attempt; up to one schema repair.
+   14:37:55   At most eight billable model requests per attempt.
+   14:37:55   Three consecutive no-progress responses stop the session.
+   14:37:55 4  calculate/check routing     free, local Python
+   14:37:55 5  show routing for review     free
+   14:37:55 The model receives the assembled column metadata and summaries, bounded categorical codes, and every listed questionnaire PDF.
+   14:37:55 Row-key values and unlabeled free-text values are withheld.
+   14:37:55 Column names and non-key numeric summaries are included.
+   14:37:55 The labor-age rule waits for reviewed age and minimum labor age.
+   14:37:55 The run stays within lstatus. Approval, skip, or a paused review ends it.
+   14:37:55 It does not start the other GLD variables or build the final do-file.
+
+   -- the assembled dataset -------------------------------------------
+   14:37:55 The harmonization uses this assembled dataset:
+   14:37:55 C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-prep\assembly\assembled.dta
+   14:37:55 213,993 rows, 62 columns, one row per person
+   14:37:55 master    lfs461.dta
+   14:37:55 merged    changwad_subnatid2_prev.dta, m:1 on cwd
+   14:37:55 Prep assembled it on 2026-09-25.
+
+   Type yes to build the payload, start one billable lstatus session when needed for the current attempt, and show its routing result for THA_2003_LFS-Q1; any other response spawns an agent.
+   14:37:55 Nothing ran.
+Done. Open a NEW window and type: harmonization "<folder>"
