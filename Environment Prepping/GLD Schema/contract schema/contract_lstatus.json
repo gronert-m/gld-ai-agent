@@ -1,0 +1,248 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:lstatus:1",
+  "title": "GLD lstatus proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "lstatus"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "lstatus"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-lstatus.md",
+      "sha256": "544852651fcc8a9887de44cb90d006aebe25652deac96e3fad45df76357e1409",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-lstatus.md"
+    },
+    "canonical_label": "Labor status (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Employed"
+      },
+      {
+        "value": 2,
+        "label": "Unemployed"
+      },
+      {
+        "value": 3,
+        "label": "Not-in-labor force"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-icls_v",
+        "condition": "Populate icls_v with the ICLS definition used whenever lstatus is populated."
+      }
+    ],
+    "related_variables": [
+      "age",
+      "minlaborage",
+      "icls_v"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "labor_status",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD lstatus only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision). Component reconstruction remains preferred when the required answers are retained.",
+      "direct_copy": "Copy a provided three-category status only as a justified fallback when its coding, period and universe align and retained components cannot reconstruct the route.",
+      "recode_or_standardize": "Map documented supplied status categories or provided component flags to 1/2/3 when underlying questionnaire components are unavailable; explain alignment and gaps.",
+      "multi_question_construction": "Combine ordered questionnaire routes for qualifying employment, then unemployment, then conclusively resolved outside-labour-force cases."
+    },
+    "semantic_requirements": [
+      {
+        "id": "classification_order",
+        "statement": "Test employment first, unemployment second, and outside-labour-force only after every applicable qualifying route is conclusively false.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unknown_not_residual",
+        "statement": "An unanswered or unavailable component is not a negative answer. Keep unresolved cases missing unless a documented provided-source fallback can classify them.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "route_unit",
+        "statement": "Represent the relevant questionnaire routes, their actual questions and response conditions, respondent applicability, skips and period, with an explicit assignment to lstatus = 1, 2 or 3. The agent discovers routes; the user need not define concept tags.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "employment_coverage",
+        "statement": "Inspect pay/profit, household-business, agriculture, fishing, livestock, unpaid-family, own-use versus market-oriented production and temporary-absence routes supported by the questionnaire.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "icls_boundary",
+        "statement": "Use the declared icls_v. ICLS-19 excludes own-use subsistence production and own-house construction from employment; do not impose this boundary on earlier standards.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "temporary_absence",
+        "statement": "Interpret temporary absence using printed route, reason, continued pay/profit, expected return, duration and job attachment; no universal absence-duration cutoff is authorized.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unemployment_evidence",
+        "statement": "Among confirmed non-employed respondents, establish active search and availability. If availability was not collected, document a survey-design and ICLS-supported search-only approach. Future starters require a start within three months and availability.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "route_attribution",
+        "statement": "Keep employment explanations mutually exclusive using questionnaire order; request block counts, overlap checks and reconciliation to the component-built employed total.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named lstatus or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "fallback_when_components_missing",
+        "statement": "When required components are unavailable, use the best supported provided classification and record exactly which components are missing; mark independent reconstruction or comparison unavailable instead of inventing one or blocking every fallback.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "comparison_when_possible",
+        "statement": "When both routes are available, cross-tabulate component construction against the independently mapped provided classification, including missing values, and investigate disagreement. The current VAR review threshold is more than 10 disagreements in any harmonized group.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "eligible_universe",
+        "statement": "Use age and minlaborage to apply questionnaire eligibility, canonical codes 1/2/3, and source missing-code handling.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`lstatus` is the GLD variable for labor status (7-day ref period).",
+      "Construction notes": "Prefer constructing `lstatus` from the questionnaire elements that define employment and unemployment, even when the source provides a direct labour-status variable. Both routes use raw survey variables rather than another canonical GLD variable, so `lstatus` is atomic; the component-first route is preferred because it makes the classification auditable.\n\nApply the following sequence within the eligible questionnaire universe:\n\n1. Identify employed people first. Build ordered, mutually exclusive evidence blocks that follow the questionnaire route. Each later block must exclude people already assigned by an earlier block. Inspect all retained routes for direct work for pay or profit, work in a household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production. Include each route only when its wording and skip pattern support employment under the applicable ICLS standard.\n2. Among people not classified as employed, assign code 2 when the source establishes active job search and availability to start work. When availability was not collected, active search may be used according to the survey design and documented ICLS implementation. A future starter qualifies when the job starts within three months and the person is available.\n3. Assign code 3 to the remaining eligible people after the employment and unemployment tests have been exhausted. Outside the labour force is commonly the residual category and should not be assigned before testing the other two states.\n\nCount the records in each employment evidence block and the records in the component-built employed total. The block counts must add to that total. Resolve every overlap and every record that the component logic marks as employed but no block explains.\n\nUse the ICLS resolution declared in `icls_v`. Under ICLS-19, employment is work for pay or profit; subsistence production and own-house construction are excluded. Earlier standards may classify qualifying own-use production differently. For temporary absence, inspect the questionnaire route, absence reason, continued pay or profit, expected return, duration, and other evidence of job attachment. Apply the questionnaire flow and documented standard. Do not impose one duration cutoff on every survey.\n\nTreat an official summary labour-status variable as a diagnostic first. Map it independently to the same three codes and cross-tabulate it against the component-built result, including missing values. Inspect off-diagonal cells with the raw work, absence, job-search, availability, and job-module variables. Use the official summary variable as a fallback only when the retained components cannot reconstruct the questionnaire route. Document the missing component and reason for each fallback, and retain the disagreement cross-tabulation. For each harmonized group, count records assigned differently by the two methods; escalate if any group has more than 10 disagreements.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3.\n- Apply the labour-module age universe before constructing this variable.\n- `icls_v` must be populated and identify the employment definition used whenever `lstatus` is populated.\n- Employment must be resolved before unemployment, and unemployment before assigning the outside-labour-force remainder.\n- Employment evidence blocks must follow questionnaire order and must be mutually exclusive.\n- Employment evidence block counts must add to the component-built employed total.\n- Review retained routes for household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production.\n- Document how route, reason, pay or profit, expected return, duration, and job attachment affect temporary-absence cases.\n- When an official summary labour-status variable exists, cross-tabulate it against the component-built result, including missing values, before using any fallback. Escalate if any harmonized group has more than 10 disagreements.\n- Employment and job variables apply to code 1; unemployment-duration variables apply to code 2; `nlfreason` and `potential_lf` apply to code 3.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire flow cannot establish the components needed to distinguish employed, unemployed, and outside the labour force.\n- Employment evidence blocks overlap, do not add to the employed total, or leave an employed record unexplained.\n- A retained household-business, agriculture, fishing, livestock, unpaid-family-work, own-use, or temporary-absence route cannot be classified from the available evidence.\n- An official summary status is needed as a fallback, but the component comparison or the reason for fallback cannot be documented.\n- The component-built result and an independently mapped direct labour-status variable disagree for more than 10 records in any harmonized group.\n- The applicable ICLS resolution cannot be determined.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Copying a direct labour-status variable without reconstructing and documenting the underlying employment and unemployment logic.\n- Letting employment evidence blocks overlap or failing to test that their counts add to the employed total.\n- Overlooking household business, agriculture, fishing, livestock, unpaid family work, or the distinction between own-use and market-oriented production.\n- Applying one temporary-absence duration cutoff to every survey instead of using the route and job-attachment evidence.\n- Using an official summary status as the starting point when retained components can reconstruct the questionnaire route.\n- Assigning outside the labour force before exhausting the employment and unemployment tests.\n- Treating availability as passive job search; availability and active search are distinct concepts.\n- Applying the ICLS-19 employment boundary to a survey using an earlier standard, or vice versa.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Provided-source fallback does not verify the producer algorithm.",
+      "A printed skip alone does not establish a GLD category.",
+      "The user-authorized fallback policy supersedes the older prose demand for a component comparison when components do not exist."
+    ],
+    "historical_observations": {
+      "gld_variable": "lstatus",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "8.0",
+      "recode_or_standardize_pct": "10.0",
+      "multi_question_construction_pct": "76.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "6.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

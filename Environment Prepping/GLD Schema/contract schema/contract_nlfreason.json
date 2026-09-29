@@ -1,0 +1,222 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:nlfreason:1",
+  "title": "GLD nlfreason proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "nlfreason"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "nlfreason"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-nlfreason.md",
+      "sha256": "321cff5fa5579f95ddb54d1bb71d5ceebbb8fe85eff43c4050a9be4e6c9d6545",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-nlfreason.md"
+    },
+    "canonical_label": "Reason not in the labor force (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Student"
+      },
+      {
+        "value": 2,
+        "label": "Housekeeper"
+      },
+      {
+        "value": 3,
+        "label": "Retired"
+      },
+      {
+        "value": 4,
+        "label": "Disabled"
+      },
+      {
+        "value": 5,
+        "label": "Other"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Construct nlfreason after lstatus and populate it only when lstatus = 3."
+      }
+    ],
+    "related_variables": [
+      "lstatus"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "non_labor_reason",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD nlfreason only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a supplied reason already using the GLD definitions and codes within the outside-labour-force universe.",
+      "recode_or_standardize": "Map a documented availability reason, or search reason when availability reason is unavailable, into the five canonical categories.",
+      "multi_question_construction": "Follow questionnaire branches to select applicable reasons and documented priority; do not synthesize a reason from incompatible branches."
+    },
+    "semantic_requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus and populate only lstatus = 3; do not use the reason to infer or revise labour status.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reason_precedence",
+        "statement": "Prefer why the person was not available; use why the person did not search when that is all the questionnaire asks, and document the limitation.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "reason_priority",
+        "statement": "Use questionnaire category order, routing or another documented priority if multiple reasons apply; do not invent a combined reason.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "partial_coverage",
+        "statement": "Retain legitimate missingness when only one outside-labour-force branch was asked a reason; explain coverage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named nlfreason or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`nlfreason` is the GLD variable for reason not in the labor force \n(7-day ref period).",
+      "Construction notes": "Construct `nlfreason` after the employment and unemployment decisions are complete. Populate it only for people with `lstatus = 3`.\n\nPrefer the source question that asks why the person was not available to work. This question usually identifies the binding reason for being outside the labour force. If the questionnaire asks only why the person did not look for work, use that question and document the limitation. Do not combine answers from separate branches to create a reason that the questionnaire did not report.\n\nIf more than one source reason applies, follow the questionnaire's own category order or routing unless the documentation gives another priority. State the priority in the harmonization note. Partial coverage is valid when the skip pattern asks a reason on only one branch of the outside-labour-force population.\n\nDo not use `nlfreason` to assign `lstatus = 3`. The reason variable depends on the completed `lstatus` decision, so using it as the status source creates a circular derivation.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5.\n- Apply the labour-module age universe before constructing this variable.\n- Every populated value must have `lstatus = 3`.\n- The source reason and any priority among multiple reasons must be documented.\n- Missing values that follow a documented questionnaire branch are not coding errors.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Availability-reason and search-reason variables give conflicting categories for the same person.\n- Several source reasons apply and neither the questionnaire nor its routing supports a priority.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Preferring a reason for not searching when a reason for not being available is observed and more informative.\n- Creating a synthetic reason from separate questionnaire branches.\n- Using `nlfreason` to assign or revise `lstatus`.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "nlfreason",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "64.0",
+      "multi_question_construction_pct": "28.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "6.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

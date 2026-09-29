@@ -63,6 +63,10 @@ COMMAND = REPO / "Codes" / "harmonization" / "harmonize.py"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ")
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
+PLAN_ONLY_PROMPT = (
+    "Type yes to confirm the assembled dataset and stop before labor status "
+    f"starts for {fx.SURVEY}; any other response spawns an agent. "
+)
 BOX = "GLD HARMONIZATION - GEO_2024_LFS - plan"
 # The two lines before the planning agent opens.
 AGENT_LINES = ("The planning agent is billable, and some of its answers "
@@ -308,7 +312,7 @@ class _Survey(unittest.TestCase):
                    *extra: str, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, str(COMMAND), str(survey),
-             "--gld-schema", str(self.schema), *extra],
+             "--gld-schema", str(self.schema), "--plan-only", *extra],
             input=stdin, capture_output=True, text=True, encoding="utf-8",
             env=self.env(**env), timeout=120)
 
@@ -375,7 +379,7 @@ class AnswerTests(_Survey):
                 # The page shows again, with the prompt at its end.
                 self.assertEqual(2, held.count(BOX))
                 self.assertEqual(BOX, held[first + 5])
-                self.assertEqual([PROMPT, "Nothing ran."], held[-2:])
+                self.assertEqual([PROMPT, harmonize.PLANNING_ONLY], held[-2:])
         self.assertEqual(before, folder_hash(survey))
 
     def test_the_agent_command_is_the_prep_agent_with_the_plan_stage(self):
@@ -507,6 +511,35 @@ class ConfirmTests(_Survey):
         self.assertEqual(Path(entry["path"]),
                          plan_choices.confirmed_dataset(survey))
 
+    def test_confirmation_token_retains_the_hashed_file_identity(self):
+        survey = self.prepped()
+        dataset = survey / DATASET
+        confirmation = plan_choices.save_dataset(
+            survey, dataset, retain_confirmation=True
+        )
+
+        self.assertIsInstance(confirmation, plan_choices.DatasetConfirmation)
+        self.assertEqual(dataset.resolve(), confirmation.path)
+        self.assertEqual(
+            plan_choices.dataset_stat_signature(dataset),
+            confirmation.stat_signature,
+        )
+        saved = json.loads((survey / PLAN_JSON).read_text(encoding="utf-8"))
+        self.assertEqual(saved["dataset"], confirmation.record())
+
+    def test_yes_refuses_a_symlinked_harmonization_output(self):
+        survey = self.prepped()
+        harmonization = fx.work_folder(survey) / "harmonization"
+        outside = self.root / "outside-harmonization"
+        outside.mkdir()
+        harmonization.symlink_to(outside, target_is_directory=True)
+
+        code, held = self.lines(survey, "yes")
+
+        self.assertEqual(1, code)
+        self.assertIn("symlink or junction", held[-1])
+        self.assertEqual([], list(outside.iterdir()))
+
     def test_yes_with_no_assembled_dataset_saves_nothing(self):
         def fresh():
             return fx.build_survey(self.root, "fresh")
@@ -628,6 +661,18 @@ class StopTests(_Survey):
         self.assertEqual("Nothing ran.", held[-1])
         self.assertFalse(any("stopped" in line for line in held))
 
+    def test_ctrl_c_after_yes_does_not_claim_nothing_ran(self):
+        survey = fx.build_survey(self.root, "prepped")
+        with mock.patch.object(
+            harmonize, "on_yes", side_effect=KeyboardInterrupt
+        ):
+            code, held = self.lines(survey, "yes")
+        self.assertEqual(130, code)
+        self.assertTrue(any(
+            harmonize.INTERRUPTED_AFTER_CONFIRMATION in line for line in held
+        ))
+        self.assertNotEqual("Nothing ran.", held[-1])
+
     def test_an_agent_that_ends_with_ctrl_c_gives_the_page_again(self):
         """The owner's ruling: when the planning agent ends, also by a
         Ctrl-C inside it, the page and the prompt show again."""
@@ -641,7 +686,24 @@ class StopTests(_Survey):
         code, lines = self.lines(survey, "hello", None)
         self.assertEqual(0, code)
         self.assertEqual(2, lines.count(BOX))
-        self.assertEqual([PROMPT, "Nothing ran."], lines[-2:])
+        self.assertEqual([PROMPT, harmonize.PLANNING_ONLY], lines[-2:])
+
+    def test_ctrl_c_at_prompt_after_planning_does_not_claim_nothing_ran(self):
+        survey = fx.build_survey(self.root, "prepped")
+        answers = iter(["change the plan"])
+
+        def ask(_shown: str) -> str:
+            try:
+                return next(answers)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        code, held = self.lines(survey, None, ask=ask)
+        self.assertEqual(130, code)
+        self.assertTrue(any(
+            harmonize.INTERRUPTED_AFTER_PLANNING in line for line in held
+        ))
+        self.assertNotEqual("Nothing ran.", held[-1])
 
     @unittest.skipUnless(os.name == "posix", "the test sends SIGINT")
     def test_a_ctrl_c_while_the_agent_runs_belongs_to_the_agent(self):
@@ -712,7 +774,7 @@ class CommandTests(_Survey):
         # CHANGED (2026-09-26, no encode): the output ended with the
         # prompt. On a pipe the prompt line now ends after the answer
         # (later-list item 4), so the shell prompt starts on a new line.
-        self.assertTrue(done.stdout.endswith(PROMPT + "\n"),
+        self.assertTrue(done.stdout.endswith(PLAN_ONLY_PROMPT + "\n"),
                         done.stdout[-200:])
         check_only_plan_json(self, before, survey)
 
@@ -732,7 +794,7 @@ class CommandTests(_Survey):
         done = self.subprocess(survey, "")
         self.assertEqual(0, done.returncode, done.stderr)
         # The prompt line ends, then "Nothing ran." has its own line.
-        self.assertRegex(done.stdout, re.escape(PROMPT)
+        self.assertRegex(done.stdout, re.escape(PLAN_ONLY_PROMPT)
                          + r"\n\d\d:\d\d:\d\d Nothing ran\.\n$")
         self.assertEqual(before, folder_hash(survey))
 
@@ -749,10 +811,10 @@ class CommandTests(_Survey):
         self.assertEqual(0, done.returncode, done.stderr)
         self.assertNotIn("Traceback", done.stdout + done.stderr)
         self.assertEqual(2, done.stdout.count(BOX))
-        self.assertTrue(done.stdout.rstrip().endswith("Nothing ran."))
+        self.assertTrue(done.stdout.rstrip().endswith(harmonize.PLANNING_ONLY))
         # The prompt line ends after the answer, and a blank line comes
         # before the two lines of prep, as on a terminal.
-        self.assertRegex(done.stdout, re.escape(PROMPT) + r"\n\n"
+        self.assertRegex(done.stdout, re.escape(PLAN_ONLY_PROMPT) + r"\n\n"
                          + r"\d\d:\d\d:\d\d " + re.escape(AGENT_LINES[0])
                          + r"\n\d\d:\d\d:\d\d " + re.escape(AGENT_LINES[1])
                          + r"\n")
@@ -823,7 +885,7 @@ class TerminalTests(_Survey):
         leader, follower = pty.openpty()
         child = subprocess.Popen(
             [sys.executable, str(COMMAND), str(survey),
-             "--gld-schema", str(self.schema), *extra],
+             "--gld-schema", str(self.schema), "--plan-only", *extra],
             stdin=follower, stdout=follower, stderr=follower,
             env=self.env(TERM="xterm-256color", **env),
             start_new_session=True)
@@ -876,7 +938,7 @@ class TerminalTests(_Survey):
         self.assertIn("\x1b[33mbillable\x1b[0m", text)
         self.assertIn("\x1b[36m╔", text)
         plain = ANSI.sub("", text).rstrip()
-        self.assertTrue(plain.endswith(PROMPT + "yes"), plain[-200:])
+        self.assertTrue(plain.endswith(PLAN_ONLY_PROMPT + "yes"), plain[-200:])
         # CHANGED (2026-09-26, planning agent): the folder hash did not
         # change. A yes now writes plan.json and no other file.
         check_only_plan_json(self, before, survey)

@@ -30,14 +30,18 @@ The steps, in order:
      <stub>_harmonizer_workbook.xlsx. Raw data are never overwritten.
   4. The label check counts the variables and the categories that carry a
      label and the ones that do not. It reads the datasets itself.
-  5. A billable model call proposes VARIABLE labels from the survey's own
-     documents. The yes of step 2 covers it. Category labels are never
-     proposed. For each variable that needs a label, the model gets the
-     name, the current label and up to 40 distinct observed values from
-     the data, with the document excerpts. The question says so.
-  6. The accepted labels go into blank workbook cells only, and into
-     Work/harmonization-prep/labels/variable_labels.do, after one typed
-     yes. The labels never run without the profile.
+  5. A billable model session proposes missing variable and category labels
+     from the survey's questionnaire PDFs. The yes of step 2 covers it. For
+     each unresolved source column, the model gets aggregate profile evidence
+     and the full questionnaires. A category proposal must bind an observed
+     typed code to the same printed code or a documented crosswalk.
+  6. A review queue shows the source variable, proposed label, question and
+     page. A person can accept, edit, reject or defer each item. Accepted and
+     edited labels go into blank workbook cells only and are published in
+     Work/harmonization-prep/labels/reviewed-labels.json; accepted variable
+     labels are also listed in labels/variable_labels.do. Rejected text and
+     deferred proposals do not become labels. The raw data are never opened
+     for writing.
   7. On no, THE LABEL GATE counts the variable labels of each dataset
      before the classification. A dataset is unlabelled when more than
      half of its variables have no real label (label_gate.py). An
@@ -114,6 +118,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import subprocess
@@ -201,14 +206,13 @@ def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
 
 # What a yes to the profile starts, said by the question and by the gate.
 PROFILE_WORK = ("builds the profile workbook, checks the labels and asks "
-                "the model to propose variable labels from the survey's "
-                "documents, which is billable.")
-# What the label proposals send. The owner keeps the observed values in
-# the packet (2026-09-19), so the consent must name them. The count is
-# propose_from_documents.VALUE_SAMPLE, and a test holds the two equal.
+                "the model to propose missing variable and category labels "
+                "from the survey questionnaires, which is billable.")
+# What the label proposals send, stated in the shared consent text.
 PROPOSALS_SEND = ("For each variable that needs a label, the model gets "
                   "the name, the current label and up to 40 distinct "
-                  "observed values from the data.")
+                  "observed values from the data. When questionnaires are "
+                  "available, their full PDFs are attached.")
 # The one question before the profile. One yes covers the profile, the
 # label check and the label proposals; the proposals ask nothing more.
 PROFILE_QUESTION = ("Run the variable and categories profile and the "
@@ -298,13 +302,15 @@ def run_label_gate(datasets: list[Path]) -> dict:
     itself will not import.
     """
     varprofile = str(CODES / "varprofile")
-    sys.path.insert(0, varprofile)
+    added = varprofile not in sys.path
+    if added:
+        sys.path.insert(0, varprofile)
     try:
         import label_gate  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001 - reported by the caller
         return {"error": f"{type(exc).__name__}: {exc}"}
     finally:
-        while varprofile in sys.path:
+        if added and varprofile in sys.path:
             sys.path.remove(varprofile)
     result = label_gate.check(datasets)
     result["lines"] = [label_gate.line(counts)
@@ -489,7 +495,9 @@ LABEL_WRITE_EXPLAINER = [
     "never overwritten, and every row gets a label_source column saying",
     "whether its label is raw or proposed.",
     "",
-    "The same yes writes the accepted labels into",
+    "The same yes publishes the accepted workbook labels in",
+    "Work/harmonization-prep/labels/reviewed-labels.json for harmonization,",
+    "and writes the accepted variable labels into",
     "Work/harmonization-prep/labels/variable_labels.do, one label variable",
     "line per label. The do-file opens and saves no dataset.",
     "",
@@ -499,14 +507,123 @@ LABEL_WRITE_EXPLAINER = [
 def _varprofile_import(name: str):
     """A module of Codes/varprofile, or None when it will not import."""
     varprofile = str(CODES / "varprofile")
-    sys.path.insert(0, varprofile)
+    added = varprofile not in sys.path
+    if added:
+        sys.path.insert(0, varprofile)
     try:
         return __import__(name)
     except Exception:  # noqa: BLE001 - reported by the caller
         return None
     finally:
-        while varprofile in sys.path:
+        if added and varprofile in sys.path:
             sys.path.remove(varprofile)
+
+
+def _questionnaire_label_modules():
+    """The optional survey-level label session and review modules."""
+    return (_varprofile_import("questionnaire_label_session"),
+            _varprofile_import("questionnaire_label_review"))
+
+
+def _questionnaire_pdfs_available(survey: Path) -> bool:
+    """Whether prep can use the questionnaire session rather than fallback."""
+    try:
+        import progress  # noqa: PLC0415
+
+        paths, _ = progress.questionnaire_documents(survey)
+        return bool(paths)
+    except Exception:  # noqa: BLE001 - the session remains unavailable
+        return False
+
+
+def _questionnaire_label_workbook(profile: dict | None, override,
+                                  prep_dir: Path,
+                                  output_roots: tuple[Path, Path] | None
+                                  ) -> Path | None:
+    """The workbook the current profile run authorizes for label review."""
+    if not profile or profile.get("status") != "built":
+        return None
+    candidate = Path(override) if override else \
+        Path(profile["workbook"]) if profile.get("workbook") else None
+    if candidate is None:
+        books = workbooks_in(prep_dir)
+        return books[0] if len(books) == 1 else None
+    candidate = Path(os.path.abspath(candidate))
+    if output_roots:
+        durable, short = output_roots
+        durable = Path(os.path.abspath(durable))
+        short = Path(os.path.abspath(short))
+        if candidate.is_relative_to(durable):
+            candidate = short / candidate.relative_to(durable)
+    return candidate if candidate.is_file() else None
+
+
+def _run_questionnaire_label_proposals(survey: Path, prep_dir: Path,
+                                       book: Path, *, runner_factory=None
+                                       ) -> dict:
+    """Run the shared proposal session and normalize its result for prep."""
+    session, _ = _questionnaire_label_modules()
+    if session is None:
+        return {"status": "unavailable"}
+    result = session.run_questionnaire_label_proposals(
+        survey, book, Path(prep_dir) / LABELS_FOLDER,
+        runner_factory=runner_factory)
+    return {
+        "status": "proposals_written",
+        "artifact": result.artifact,
+        "path": result.artifact_path,
+        "candidate_count": result.candidate_count,
+        "batch_count": result.batch_count,
+        "usage": result.usage,
+    }
+
+
+def _review_questionnaire_label_proposals(
+        survey: Path, prep_dir: Path, book: Path, artifact: dict, *,
+        apply_all: bool = False) -> dict:
+    """Run the shared review queue; accepted text alone reaches cells."""
+    session, review = _questionnaire_label_modules()
+    if session is None or review is None:
+        raise RuntimeError("the questionnaire-label review modules cannot load")
+
+    def validate_current() -> None:
+        session.validate_current_questionnaire_label_artifact(
+            survey, book, Path(prep_dir) / LABELS_FOLDER, artifact)
+
+    result = review.review_and_apply(
+        book, artifact=artifact, ask=ui.ask,
+        say=lambda line: print("   " + line),
+        is_yes=ui.is_yes, apply_all=apply_all,
+        validate_current=validate_current,
+        receipt_dir=Path(prep_dir) / LABELS_FOLDER)
+    if result.get("confirmed"):
+        receipt_path = result.get("review_receipt_path")
+        if not receipt_path or not Path(receipt_path).is_file():
+            raise RuntimeError(
+                "the questionnaire-label decisions were written without their "
+                "audit receipt"
+            )
+    return result
+
+
+def _questionnaire_unresolved_text(item: dict) -> str:
+    """A concise, human-readable identity and reason for an unresolved source."""
+    dataset = durable_text(item.get("source_dataset") or "(dataset unknown)")
+    variable = durable_text(item.get("source_variable") or "(variable unknown)")
+    reason = durable_text(item.get("reason") or "reason not recorded").replace("_", " ")
+    needed = durable_text(item.get("needed_evidence") or "").strip()
+    suffix = f"; needs: {needed}" if needed else ""
+    return f"{dataset} / {variable}: {reason}{suffix}"
+
+
+def _file_sha256(path: Path) -> str:
+    """Hash one stable file revision or fail if it changes while read."""
+    before = path.stat()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    after = path.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise OSError("file changed while it was read")
+    return digest
 
 
 def workbooks_in(prep_dir: Path) -> list[Path]:
@@ -528,23 +645,25 @@ def write_label_dofile(book: Path, reports: list[Path],
                        exact_reports: list[Path], prep_dir: Path) -> dict | None:
     """Write every label the workbook accepted into variable_labels.do.
 
-    The do-file holds each label the workbook carries as recovered
-    (exact), proposed (sure) or proposed (unsure): the labels written now
-    and the ones an earlier run wrote, so the do-file and the workbook
-    agree. Returns label_dofile.write's answer, or None when there is no
-    label to write.
+    The do-file holds each label the workbook carries as reviewed, recovered
+    (exact), proposed (sure) or proposed (unsure): the labels written now and
+    the ones an earlier run wrote, so the do-file and the workbook agree.
+    Returns label_dofile.write's answer, or None when there is no label. In
+    that case any older do-file is removed so an obsolete script cannot look
+    current beside an empty reviewed-label artifact.
     """
     label_dofile = _varprofile_import("label_dofile")
     workbook_labels = _varprofile_import("workbook_labels")
     accepted = workbook_labels.accepted_labels(book)
+    target = Path(prep_dir) / LABELS_FOLDER / label_dofile.DOFILE_NAME
     if not accepted:
+        target.unlink(missing_ok=True)
         return None
     known = label_dofile.load_proposals(reports,
                                         exact_paths=exact_reports)["datasets"]
     items = [{"key": (dataset, variable), "label": label, "mark": mark,
               "dataset_path": known.get(dataset, dataset)}
              for dataset, variable, label, mark in accepted]
-    target = Path(prep_dir) / LABELS_FOLDER / label_dofile.DOFILE_NAME
     return label_dofile.write(target, items)
 
 
@@ -560,17 +679,17 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     review artifact, and only a BLANK label cell in it is ever filled. A
     variable label that only repeats the variable name counts as blank
     (workbook_labels). The same typed yes writes the accepted labels into
-    the do-file
-    ``prep_dir``/labels/variable_labels.do.
+    the reviewed-label artifact and the do-file in ``prep_dir``/labels.
 
     ``prep_dir`` is the prep folder, as Python reads and writes it. The
     target workbook is ``override`` when given, or else the one workbook
     in the prep folder. The prep log there records every decision.
 
-    Only variable labels are written. A category label is counted, never
-    proposed and never filled in, because a proposed category label costs
-    a model call for a guess a person still has to check one code at a
-    time.
+    Variable labels and evidence-bound category labels can be written.  A
+    category label reaches this function only when the completeness checker
+    recovered it from an exact source. Questionnaire proposals use the
+    separate accept/edit/reject/defer review queue before this function runs;
+    the older broad-document proposer has no category-label output.
 
     One batch yes used to cover every proposal, which does not scale to
     hundreds of labels. So the offer is grouped: the proposals are shown
@@ -597,7 +716,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         return durable_text(text)
 
     step = "labels into the variable profile"
-    if not write_variables or not label_gaps:
+    if not write_variables:
         if apply_proposals:
             board_row("ok", step, "0 labels written; no eligible label proposals")
         return
@@ -647,8 +766,16 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                     if content.get("status") in {
                             "model_call_failed", "model_output_invalid"}:
                         raise ValueError(f"{report.name}: {content['status']}")
-        proposals = (workbook_labels.load_proposals(reports, exact_paths=exact_reports)
-                     if apply_proposals else workbook_labels.load_proposals(reports))
+        # Exact recoveries are current-run evidence and belong in the same
+        # review plan by hand as under --apply-proposed-labels.  The legacy
+        # model report contributes variable labels only.
+        current_exact_reports = [path for path in exact_reports if path.is_file()]
+        proposals = (
+            workbook_labels.load_proposals(
+                reports, exact_paths=current_exact_reports)
+            if current_exact_reports
+            else workbook_labels.load_proposals(reports)
+        )
     except Exception as exc:  # noqa: BLE001
         if view is not None:
             view.flag("The labels were not written. The label proposals "
@@ -657,9 +784,10 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
             print(f"   labels not written: proposals could not be read ({error_text(exc)})")
         board_row("FAIL", step, "0 labels written; proposal reports could not be read")
         return
-    # Category labels are never written. Emptying them here filters the
-    # plan, the chooser, and the write in one move.
-    proposals["values"] = {}
+    # Keep exact category recoveries.  The older broad-document report format
+    # has no value-label field, while questionnaire-derived values are
+    # validated and reviewed through questionnaire_label_review before this
+    # point.  Thus no unvalidated model category can enter this plan.
     for name in proposals.get("collided_datasets") or []:
         if view is not None:
             view.flag(f"{name}: two datasets in different folders have this "
@@ -674,11 +802,6 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     if apply_proposals and proposals.get("collided_datasets"):
         board_row("FAIL", step, "0 labels written; ambiguous dataset names in proposals")
         return
-    if not proposals["variables"]:
-        if apply_proposals:
-            board_row("ok", step, "0 labels written; no eligible label proposals")
-        return
-
     if override:
         books = [Path(override)]
         if output_roots:
@@ -740,14 +863,78 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         if workbook_labels.PROFILE_SHEET in outcome["missing"]:
             board_row("FAIL", step, "0 labels written; required workbook sheets are missing")
             return
+    reviewed_labels = _varprofile_import("reviewed_labels")
+    reviewed_name = (reviewed_labels.ARTIFACT_NAME if reviewed_labels
+                     else "reviewed-labels.json")
+
+    def publish_reviewed_labels():
+        """Publish the current workbook revision, including on a retry."""
+        if reviewed_labels is None:
+            raise RuntimeError("the reviewed-label module cannot load")
+        return reviewed_labels.write_artifact(
+            survey, workbook_path=book,
+            output_roots=output_roots or (),
+        )
+
     if not outcome["filled"]:
+        pending_markers = int(outcome.get("marked_raw") or 0) \
+            + int(outcome.get("marked_reviewed") or 0) \
+            + int(outcome.get("marked_unknown") or 0)
+        if pending_markers:
+            # An old/unmarked workbook cannot prove whether a populated cell
+            # came from the source or a person. Preserve the historical
+            # no-write behavior and do not publish guessed provenance.
+            if view is not None:
+                view.dim(f"{book.name}: no blank label cell matches a "
+                         "proposed label. The run writes nothing; "
+                         f"{pending_markers} label source marker(s) remain "
+                         "unresolved.")
+            else:
+                print(f"   {book.name}: no eligible blank label cells match "
+                      "the proposals. Nothing to write.")
+                print(f"   {pending_markers} label source marker(s) remain "
+                      f"unresolved, so {reviewed_name} was not published.")
+            board_row("ok", step, "0 labels written; no eligible blank cells "
+                      f"matched; {pending_markers} source markers unresolved")
+            return
+        try:
+            reviewed_path = publish_reviewed_labels()
+        except Exception as exc:  # noqa: BLE001 - the workbook stays intact
+            say(f"The run cannot write {reviewed_name}: "
+                f"{type(exc).__name__}: {error_text(exc)}")
+            board_row("FAIL", step, "0 labels written; "
+                      f"{reviewed_name} could not be written")
+            return
         if view is not None:
             view.dim(f"{book.name}: no blank label cell matches a proposed "
-                     "label. The run writes nothing.")
+                     "label. The workbook stays unchanged; its reviewed "
+                     "labels were republished.")
         else:
             print(f"   {book.name}: no eligible blank label cells match the "
                   "proposals. Nothing to write.")
-        board_row("ok", step, "0 labels written; no eligible blank cells matched")
+            print(f"   {error_text(reviewed_path)}: accepted workbook "
+                  "labels published for harmonization.")
+        try:
+            # The questionnaire review may already have written accepted
+            # variable labels before this legacy/exact proposal plan. Refresh
+            # the harmless do-file from the workbook even when this plan has
+            # no additional blank cell to fill.
+            done = write_label_dofile(book, reports, exact_reports, prep_dir)
+        except Exception as exc:  # noqa: BLE001 - artifact publication stands
+            say(f"The run cannot write {label_dofile.DOFILE_NAME}: "
+                f"{type(exc).__name__}: {error_text(exc)}")
+            board_row("FAIL", step, "0 labels written; "
+                      f"{reviewed_name} published; "
+                      f"{label_dofile.DOFILE_NAME} could not be written")
+            return
+        if done is not None and view is None:
+            print(f"   {error_text(done['path'])}: {done['labels']} label(s) "
+                  f"for {done['datasets']} dataset(s). No dataset was opened "
+                  "or saved.")
+        suffix = (f"; {done['labels']} in {label_dofile.DOFILE_NAME}"
+                  if done is not None else "")
+        board_row("ok", step, "0 labels written; no eligible blank cells "
+                  f"matched; {reviewed_name} published{suffix}")
         return
 
     consent_log = _prep_log(prep_dir, survey)
@@ -776,7 +963,9 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
             return
         if view is None:
             print(f"   {book.name}: {written['filled']} label(s) written, "
-                  f"{written['marked_raw']} row(s) marked as raw.")
+                  f"{written['marked_raw']} row(s) marked as raw, "
+                  f"{written.get('marked_unknown', 0)} legacy row(s) "
+                  "marked as unverified.")
         sure = sum(sheet.get("sure", 0) for sheet in written["sheets"].values())
         unsure = sum(sheet.get("unsure", 0) for sheet in written["sheets"].values())
         exact = sum(change.get("label") is not None
@@ -785,6 +974,22 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                     for change in sheet.get("changes", []))
         finding = (f"{written['filled']} labels written ({sure} sure, "
                    f"{unsure} unsure, {exact} exact); source markers retained")
+        reviewed_path = None
+        reviewed_error = None
+        try:
+            # The workbook is the review surface. Publish its accepted
+            # labels immediately after the workbook write so downstream
+            # harmonization reads the same revision the person just
+            # approved, without opening or changing a raw dataset.
+            reviewed_path = publish_reviewed_labels()
+        except Exception as exc:  # noqa: BLE001 - the workbook write stands
+            reviewed_error = exc
+            if view is not None:
+                view.flag(f"The run cannot write {reviewed_name}: "
+                          f"{type(exc).__name__}: {error_text(exc)}")
+            else:
+                print(f"   FAILED to write {reviewed_name}: "
+                      f"{type(exc).__name__}: {error_text(exc)}")
         try:
             done = write_label_dofile(book, reports, exact_reports, prep_dir)
         except Exception as exc:  # noqa: BLE001 - the workbook write stands
@@ -798,6 +1003,11 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
             board_row("FAIL", step, finding + f"; {label_dofile.DOFILE_NAME} "
                       "could not be written")
             return
+        if reviewed_path is not None:
+            if view is None:
+                print(f"   {error_text(reviewed_path)}: accepted workbook "
+                      "labels published for harmonization.")
+            finding += f"; {reviewed_name} published"
         if view is not None:
             view.labels_written(written["filled"],
                                 list(done["held_back"]) if done else [])
@@ -809,6 +1019,10 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                 for held in done["held_back"]:
                     print(f"   held back from the do-file: {held}")
             finding += f"; {done['labels']} in {label_dofile.DOFILE_NAME}"
+        if reviewed_error is not None:
+            board_row("FAIL", step, finding + f"; "
+                      f"{reviewed_name} could not be written")
+            return
         board_row("ok", step, finding)
         skipped = total - len(chosen_keys)
         if skipped and view is not None:
@@ -1835,6 +2049,27 @@ def _remove_current_outputs(prep_dir: Path, names) -> None:
         (Path(prep_dir) / name).unlink(missing_ok=True)
 
 
+def _retire_questionnaire_proposal_for_new_profile(
+        profile: dict | None, prep_dir: Path) -> bool:
+    """Retire a packet only after a replacement workbook was published."""
+    if not profile or profile.get("status") != "built":
+        return True
+    session, _ = _questionnaire_label_modules()
+    name = getattr(session, "ARTIFACT_NAME",
+                   "questionnaire-label-proposals.json")
+    path = Path(prep_dir) / LABELS_FOLDER / name
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        board_row(
+            "FAIL", "questionnaire label proposals",
+            "a new profile workbook was published, but the proposal bound to "
+            f"the older workbook could not be retired: {type(exc).__name__}",
+        )
+        return False
+    return True
+
+
 def _find_stata_dir(survey: Path) -> Path | None:
     """The Data/Stata folder that holds the survey's datasets."""
     from survey_paths import find_stata_dir
@@ -1853,11 +2088,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", dest="profile_live", action="store_true",
                         help="answer yes to the question before the profile: "
                              "build the variable and categories profile, "
-                             "check the labels and propose variable labels "
+                             "check the labels and propose missing variable "
+                             "and category labels "
                              "(billable). For each variable that needs a "
                              "label, the model gets the name, the current "
                              "label and up to 40 distinct observed values "
-                             "from the data. Passing this flag IS the "
+                             "from the data; full questionnaire PDFs are "
+                             "attached when available. Passing this flag IS the "
                              "consent")
     parser.add_argument("--no-profile", dest="profile_live",
                         action="store_false",
@@ -2109,7 +2346,9 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
     varcomplete = None
     varproposals = None
     varprofile_dir = str(CODES / "varprofile")
-    sys.path.insert(0, varprofile_dir)
+    added_varprofile = varprofile_dir not in sys.path
+    if added_varprofile:
+        sys.path.insert(0, varprofile_dir)
     try:
         import completeness as varcomplete  # noqa: PLC0415
     except Exception as exc:
@@ -2122,8 +2361,15 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
             say(f"   (label proposals unavailable: {type(exc).__name__}: {exc})",
                 f"The label proposals cannot run: {type(exc).__name__}: "
                 f"{exc}")
-    while varprofile_dir in sys.path:
+    if added_varprofile and varprofile_dir in sys.path:
         sys.path.remove(varprofile_dir)
+
+    questionnaire_session, questionnaire_review = _questionnaire_label_modules()
+    # Keep a pending packet until a current profile build is ready to replace
+    # it.  A failed profile refresh must not destroy review work from the last
+    # successful revision.
+    questionnaire_artifact_path = Path(prep_dir) / LABELS_FOLDER / getattr(
+        questionnaire_session, "ARTIFACT_NAME", "questionnaire-label-proposals.json")
 
     label_gaps: list[tuple[Path, Path]] = []
     current_label_sources: list[tuple[Path, Path]] = []
@@ -2132,6 +2378,7 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
     datasets: list[Path] = []
     label_view = None
     variable_gaps = 0
+    questionnaire_gap_variables = 0
     if varcomplete is None:
         board_row("FAIL", "variable completeness",
                   "not run: the module could not be imported")
@@ -2169,6 +2416,11 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                               if varproposals is not None else
                               sum(bool(record.get("needs_variable_label"))
                                   for record in summary.get("variables", [])))
+            questionnaire_gap_variables += sum(
+                bool(record.get("needs_variable_label")
+                     or record.get("needs_value_labels"))
+                for record in summary.get("variables", [])
+                if isinstance(record, dict))
             counts = summary["counts"]
             totals["variables"] += counts["variables"]
             totals["complete"] += counts["complete"]
@@ -2191,12 +2443,21 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                   format_elapsed(time.perf_counter() - completeness_started))
 
     # -- label proposals from the survey's own documents (billable) ---------
+    questionnaire_book = _questionnaire_label_workbook(
+        profile, getattr(args, "workbook", None), prep_dir, output_roots)
+    questionnaire_mode = bool(
+        questionnaire_book is not None
+        and questionnaire_session is not None
+        and questionnaire_review is not None
+        and _questionnaire_pdfs_available(survey)
+        and totals["failed"] == 0
+    )
     if varcomplete is None:
         labels_reason = "no label check ran"
     elif not datasets:
         labels_reason = "there is no .dta to check"
-    elif varproposals is None and label_gaps:
-        labels_reason = "the label proposal module could not be imported"
+    elif varproposals is None and not questionnaire_mode and label_gaps:
+        labels_reason = "no label proposal module could be imported"
     elif totals["failed"] >= len(datasets):
         labels_reason = "the label check failed on every dataset"
     elif totals["failed"]:
@@ -2209,7 +2470,8 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
     labels_action, labels_lines, labels_skip_reason = model_steps_plan(
         enabled=args.labels_live is not False, explicit=True,
         backend=backend, scope="labels", off_flag="--no-labels",
-        label_gap_count=len(label_gaps) if varproposals is not None else 0,
+        label_gap_count=(len(label_gaps)
+                         if varproposals is not None or questionnaire_mode else 0),
         doc_dir=None, documents=0, misfiled=0, labels_reason=labels_reason,
     )
     if view is None:
@@ -2219,19 +2481,92 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
         # The yellow box below asks, after the adapter tells the cap.
         fill_variables = labels_action == "run"
 
+    questionnaire_outcome = None
     if not label_gaps:
         board_row("skip", "label proposals", labels_reason or "every variable is resolved")
-    elif varproposals is None:
+    elif varproposals is None and not questionnaire_mode:
         if view is None:
-            print("   label proposals skipped: the module could not be imported")
+            print("   label proposals skipped: no proposal module could be imported")
         board_row("FAIL" if args.labels_live is True else "skip",
                   "label proposals", "module could not be imported")
     elif not fill_variables:
         board_row("FAIL" if args.labels_live is True and backend is None else "skip",
                   "label proposals", labels_skip_reason)
-    elif view is not None and not variable_gaps:
+    elif view is not None and not variable_gaps and not questionnaire_mode:
         # Every variable has a label, so the step has nothing to send.
         board_row("skip", "label proposals", "every variable has a label")
+    elif questionnaire_mode:
+        if view is None:
+            ui.step("questionnaire label proposals")
+        run_questionnaire = True
+        if view is not None and getattr(args, "profile_live", None) is not True:
+            approved, how = view.proposals_box(
+                questionnaire_gap_variables,
+                getattr(varproposals, "VALUE_SAMPLE", 40), None)
+            _record_answer(_prep_log(prep_dir, survey),
+                           prep_screen.PROPOSALS_QUESTION, approved, how)
+            if not approved:
+                view.declined(how, "The labels stay as they are.")
+                board_row("skip", "label proposals", "not confirmed")
+                run_questionnaire = False
+        proposals_started = time.perf_counter()
+        if run_questionnaire:
+            try:
+                # This current profile revision is about to create a new
+                # packet. Retire the older packet only at this replacement
+                # boundary, never merely because prep started.
+                _remove_current_outputs(
+                    questionnaire_artifact_path.parent,
+                    (questionnaire_artifact_path.name,),
+                )
+            except OSError as exc:
+                say(
+                    "   Previous questionnaire-label proposals could not be "
+                    f"removed: {error_text(exc)}",
+                    "The run cannot replace the earlier questionnaire-label "
+                    f"proposals: {error_text(exc)}",
+                )
+                board_row(
+                    "FAIL", "label proposals",
+                    "the previous questionnaire-label proposal could not be "
+                    "retired; no label writer ran",
+                )
+                return
+            try:
+                questionnaire_outcome = _run_questionnaire_label_proposals(
+                    survey, prep_dir, questionnaire_book)
+            except Exception as exc:  # noqa: BLE001 - a failed call saves nothing
+                say(f"   questionnaire label proposals FAILED: "
+                    f"{type(exc).__name__}: {error_text(exc)}",
+                    "The questionnaire label proposals failed: "
+                    f"{type(exc).__name__}: {error_text(exc)}")
+                board_row("FAIL", "label proposals",
+                          f"questionnaire pass failed: {type(exc).__name__}",
+                          format_elapsed(time.perf_counter() - proposals_started))
+            else:
+                artifact = questionnaire_outcome.get("artifact") or {}
+                proposals = artifact.get("proposals") or []
+                conflicts = artifact.get("conflicts") or []
+                unresolved_questions = artifact.get("unresolved") or []
+                variable_count = sum(
+                    item.get("proposed_variable_label") is not None
+                    for item in proposals)
+                category_count = sum(
+                    len(item.get("category_mappings") or []) for item in proposals)
+                mark = ("review" if variable_count or category_count or conflicts
+                        or unresolved_questions else "skip")
+                finding = (f"{variable_count} variable and {category_count} category "
+                           f"label proposal(s); {len(conflicts)} conflict(s); "
+                           f"{len(unresolved_questions)} unresolved source(s); "
+                           "questionnaire evidence retained")
+                board_row(mark, "label proposals", finding,
+                          format_elapsed(time.perf_counter() - proposals_started))
+                for unresolved in unresolved_questions:
+                    if not isinstance(unresolved, dict):
+                        continue
+                    detail = _questionnaire_unresolved_text(unresolved)
+                    say(f"   unresolved questionnaire label: {detail}",
+                        f"Unresolved questionnaire label: {detail}")
     else:
         if view is None:
             ui.step("label proposals")
@@ -2315,13 +2650,112 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                   else "no profile workbook was built")
         return
     apply_proposals = getattr(args, "apply_proposed_labels", False)
+    if questionnaire_outcome and questionnaire_outcome.get("artifact") is not None:
+        try:
+            reviewed = _review_questionnaire_label_proposals(
+                survey, prep_dir, questionnaire_book,
+                questionnaire_outcome["artifact"],
+                apply_all=apply_proposals)
+        except Exception as exc:  # noqa: BLE001 - proposed text remains separate
+            say(f"   questionnaire labels were not applied: "
+                f"{type(exc).__name__}: {error_text(exc)}",
+                "The questionnaire labels were not applied: "
+                f"{type(exc).__name__}: {error_text(exc)}")
+            board_row("FAIL", "questionnaire label review",
+                      f"review failed: {type(exc).__name__}")
+        else:
+            counts = reviewed.get("counts") or {}
+            accepted = int(counts.get("accept", 0)) + int(counts.get("edit", 0))
+            rejected = int(counts.get("reject", 0))
+            deferred = int(counts.get("defer", 0))
+            finding = (f"{accepted} accepted or edited; {rejected} rejected; "
+                       f"{deferred} deferred")
+            if reviewed.get("confirmed"):
+                retirement_error = None
+                try:
+                    # The workbook now holds a newer decision state than this
+                    # proposal packet. Remove it before publishing downstream
+                    # labels so nobody can mistake it for a current proposal.
+                    questionnaire_artifact_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    retirement_error = exc
+                    say("   The questionnaire review was saved, but the stale "
+                        "questionnaire-label proposal could not be retired: "
+                        f"{type(exc).__name__}: {error_text(exc)}",
+                        "The questionnaire review was saved, but its stale "
+                        "proposal file could not be retired: "
+                        f"{type(exc).__name__}: {error_text(exc)}")
+                reviewed_labels = _varprofile_import("reviewed_labels")
+                try:
+                    if reviewed_labels is None:
+                        raise RuntimeError("the reviewed-label module cannot load")
+                    reviewed_labels.write_artifact(
+                        survey, workbook_path=questionnaire_book,
+                        output_roots=output_roots or ())
+                except Exception as exc:  # noqa: BLE001 - workbook edit stands
+                    say("   The questionnaire review was saved in the workbook, "
+                        "but reviewed-labels.json could not be published: "
+                        f"{type(exc).__name__}: {error_text(exc)}",
+                        "The questionnaire review was saved, but its harmonization "
+                        f"artifact could not be published: {type(exc).__name__}: "
+                        f"{error_text(exc)}")
+                    board_row("FAIL", "questionnaire label review",
+                              finding + "; reviewed-labels.json was not published")
+                else:
+                    if retirement_error is not None:
+                        board_row("FAIL", "questionnaire label review",
+                                  finding + "; reviewed-labels.json published; "
+                                  "stale proposal file was not retired")
+                    else:
+                        board_row("ok", "questionnaire label review",
+                                  finding + "; reviewed-labels.json published; "
+                                  "proposal file retired")
+            else:
+                board_row("review", "questionnaire label review", finding)
     write_options = {"apply_proposals": True} if apply_proposals else {}
     if view is not None:
         write_options["view"] = view
-    write_labels_to_workbook(survey, current_label_sources if apply_proposals else label_gaps,
-                             getattr(args, "workbook", None), prep_dir,
-                             write_variables=True, output_roots=output_roots,
-                             **write_options)
+    # A deferred questionnaire review can be followed by exact/legacy label
+    # writes.  Those writes change the workbook revision too, so the earlier
+    # questionnaire proposal must be retired whenever this final publisher
+    # mutates its bound workbook.
+    proposal_was_current = bool(
+        questionnaire_book is not None
+        and questionnaire_book.is_file()
+        and questionnaire_artifact_path.is_file()
+    )
+    before_workbook = None
+    if proposal_was_current:
+        try:
+            before_workbook = _file_sha256(questionnaire_book)
+        except OSError:
+            before_workbook = "unverifiable"
+    try:
+        write_labels_to_workbook(survey, current_label_sources,
+                                 getattr(args, "workbook", None), prep_dir,
+                                 write_variables=True, output_roots=output_roots,
+                                 **write_options)
+    finally:
+        retire = False
+        if proposal_was_current:
+            try:
+                after_workbook = (_file_sha256(questionnaire_book)
+                                  if questionnaire_book.is_file() else None)
+            except OSError:
+                after_workbook = "unverifiable-after"
+            retire = before_workbook != after_workbook
+        if retire and questionnaire_artifact_path.exists():
+            try:
+                questionnaire_artifact_path.unlink()
+            except OSError as exc:
+                say("   The workbook changed, but its stale questionnaire-label "
+                    f"proposal could not be retired: {type(exc).__name__}: "
+                    f"{error_text(exc)}",
+                    "The workbook changed, but its stale questionnaire-label "
+                    f"proposal could not be retired: {type(exc).__name__}: "
+                    f"{error_text(exc)}")
+                board_row("FAIL", "questionnaire label proposals",
+                          "workbook changed; stale proposal file was not retired")
 
 
 def proposed_label_map(prep_dir: Path) -> dict[str, dict[str, str]]:
@@ -2451,7 +2885,10 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
 
     if getattr(args, "profiles_only", False):
         prep_dir.mkdir(parents=True, exist_ok=True)
-        build_the_profiles(survey, out_root, durable_out_root, **profile_options)
+        profile = build_the_profiles(
+            survey, out_root, durable_out_root, **profile_options
+        )
+        _retire_questionnaire_proposal_for_new_profile(profile, prep_dir)
         ui.step("summary")
         print_board()
         failed = any(mark == "FAIL" for mark, _, _, _ in _PREP_BOARD)
@@ -2600,8 +3037,9 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
         profile = build_the_profiles(survey, out_root, durable_out_root,
                                      **profile_options, view=view,
                                      datasets=len(datasets))
-        check_and_propose_labels(args, survey, prep_dir, backend, profile,
-                                 output_roots, view=view)
+        if _retire_questionnaire_proposal_for_new_profile(profile, prep_dir):
+            check_and_propose_labels(args, survey, prep_dir, backend, profile,
+                                     output_roots, view=view)
 
     # -- dataset classification (billable) ----------------------------------
     proposed = proposed_label_map(prep_dir) if profiled else None

@@ -1,0 +1,123 @@
+{
+  "schema_version": "3.4",
+  "variable": "age",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "input_revision": {
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 4096
+    }
+  },
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "dependency_revisions": {},
+  "sources": [
+    {
+      "id": "birth_date",
+      "kind": "raw_answer",
+      "missing_codes": []
+    },
+    {
+      "id": "interview_date",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "construction": {
+    "strategy": "calculation_or_derivation",
+    "expression": {
+      "operator": "age_at_interview",
+      "arguments": [
+        {
+          "input": {
+            "source_id": "birth_date"
+          }
+        },
+        {
+          "input": {
+            "source_id": "interview_date"
+          }
+        }
+      ],
+      "parameters": []
+    },
+    "input_units": [
+      {
+        "input": {
+          "source_id": "birth_date"
+        },
+        "unit_or_format": "YYYY-MM-DD"
+      },
+      {
+        "input": {
+          "source_id": "interview_date"
+        },
+        "unit_or_format": "YYYY-MM-DD"
+      }
+    ],
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Completed years at interview; synthetic sources."
+  },
+  "domain": {
+    "source_form": "age_from_dates",
+    "unit": "years",
+    "preferred_sources_unavailable": [
+      {
+        "source_form": "exact_age_years",
+        "reason": "Absent in fixture.",
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "date_evidence": {
+      "birth_inputs": [
+        {
+          "source_id": "birth_date"
+        }
+      ],
+      "interview_inputs": [
+        {
+          "source_id": "interview_date"
+        }
+      ],
+      "formats": "YYYY-MM-DD",
+      "interview_reference_date": "Recorded interview date",
+      "age_calculation_rule": "Subtract one when the birthday has not occurred by interview."
+    }
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": [],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "questions": [],
+  "bindings": [],
+  "label_review_requests": []
+}

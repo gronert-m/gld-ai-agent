@@ -1,0 +1,149 @@
+{
+  "schema_version": "3.4",
+  "variable": "industrycat_isic",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "input_revision": {
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 4096
+    }
+  },
+  "status": "proposed",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "dependency_revisions": {},
+  "sources": [
+    {
+      "id": "raw_value",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "reference": "synthetic:profile",
+      "page": null,
+      "quote": null
+    }
+  ],
+  "construction": {
+    "strategy": "recode_or_standardize",
+    "source_id": "raw_value",
+    "mapping": [
+      {
+        "source_codes": [
+          "A"
+        ],
+        "target": "A",
+        "evidence_refs": [
+          "e1"
+        ]
+      }
+    ],
+    "unmapped": "missing_and_flag",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Synthetic documented two-digit group."
+  },
+  "domain": {
+    "system": "ISIC",
+    "target_revision": "isic_4",
+    "revision_evidence_refs": [
+      "e1"
+    ],
+    "crosswalk": {
+      "availability": "not_needed",
+      "reference": null,
+      "reason": "Synthetic source already uses the target classification."
+    },
+    "inspection_request": {
+      "all_distinct_codes": true,
+      "digit_levels": [],
+      "reference_revisions": [
+        "isic_4"
+      ],
+      "count_distinct_and_record_matches": true,
+      "test_prefix_consistency": true,
+      "check_within_person_detail": true,
+      "preserve_leading_zeros": true,
+      "test_documented_candidate_formats": true
+    },
+    "representation": "section_letter",
+    "accepted_detail_digits": null,
+    "detail_policy": "most_detailed_supported_then_uniform_two_digit_fallback",
+    "source_selection": {
+      "policy": "most_detailed_supported",
+      "all_sources_reviewed": true,
+      "candidates": [
+        {
+          "id": "raw-section",
+          "source_id": "raw_value",
+          "role": "coding_candidate",
+          "transformation": "section_letter",
+          "representation": "section_letter",
+          "target_detail_digits": null,
+          "assessment": "supported",
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "The synthetic source contains only a documented ISIC section letter."
+        }
+      ],
+      "selected_candidate_id": "raw-section",
+      "higher_detail_reviews": [
+        {
+          "detail_digits": 2,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 2-digit source is available."
+        },
+        {
+          "detail_digits": 3,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 3-digit source is available."
+        },
+        {
+          "detail_digits": 4,
+          "status": "not_available",
+          "candidate_ids": [],
+          "evidence_refs": [
+            "e1"
+          ],
+          "explanation": "No 4-digit source is available."
+        }
+      ]
+    }
+  },
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": [],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "questions": [],
+  "bindings": [],
+  "label_review_requests": []
+}

@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:potential_lf:1",
+  "title": "GLD potential_lf proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "potential_lf"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "potential_lf"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        0,
+        1
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-potential_lf.md",
+      "sha256": "a41639b16fa97f0d1a6d9d2b2dc8f21fda74ff223a983cb633789d4ee16d767c",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-potential_lf.md"
+    },
+    "canonical_label": "Potential labour force (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "binary",
+    "value_labels": [
+      {
+        "value": 0,
+        "label": "No"
+      },
+      {
+        "value": 1,
+        "label": "Yes"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Construct potential_lf after lstatus and populate it only when lstatus = 3."
+      }
+    ],
+    "related_variables": [
+      "age",
+      "minlaborage",
+      "lstatus"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "potential_labor_force",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD potential_lf only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy a supplied binary only after demonstrating equivalence to the documented search/availability rule and lstatus = 3 universe.",
+      "recode_or_standardize": "Recode a provided source with documented semantics equivalent to the potential-labour-force definition.",
+      "multi_question_construction": "Combine separately evidenced search and availability using exclusive-or for eligible people outside the labour force."
+    },
+    "semantic_requirements": [
+      {
+        "id": "status_prerequisite",
+        "statement": "Construct after lstatus; populate only within the labour-age universe and lstatus = 3.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "exclusive_or",
+        "statement": "Assign 1 only for searched-and-unavailable or available-and-not-searching; assign 0 only when both components are established and the condition is false.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability_not_willingness",
+        "statement": "Prefer direct current availability; willingness alone is insufficient. A documented skip may establish unavailability and must be explained.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "component_unknown",
+        "statement": "Leave missing when either required component cannot be established; validate equivalent components when retaining a provided binary.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "no_circular_status",
+        "statement": "Do not use potential_lf to construct or revise lstatus.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named potential_lf or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`potential_lf` is the GLD variable for potential labour force\n(7-day ref period).\n\nA binary indicator taking a value only if the person is not in the labour force (missing if in LF or unemployed). Codes 1 if i) available but not searching or ii) searching but not immediately available to work. Codes 0 otherwise.",
+      "Construction notes": "Construct `potential_lf` after `lstatus`. Populate it only for people with `lstatus = 3` and within the labour-module age universe.\n\nUse separate source evidence for job search and current availability. Code 1 when exactly one of these conditions is true: the person searched for work but was not available, or the person was available but did not search. This is an exclusive-or rule. Code 0 only when both components are observed and neither condition is true. Leave the value missing when either component cannot be established.\n\nUse a direct availability question when the questionnaire asks both willingness to work and availability to start. A willingness question does not by itself prove current availability. A documented skip path may establish that a person was unavailable. Record that inference in the harmonization note.\n\nDo not use `potential_lf` to assign or revise `lstatus`. Its universe depends on `lstatus`, so using it as an input to `lstatus` creates a circular derivation.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Apply the labour-module age universe before constructing this variable.\n- Every populated value must have `lstatus = 3`.\n- Code 1 only when exactly one of job search and availability is true.\n- Code 0 only when both job-search and availability components are observed.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire does not identify job search and availability as separate concepts.\n- The skip pattern gives conflicting evidence about current availability.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Coding all people who searched or were available as 1 without checking that the other condition is false.\n- Treating willingness to work as current availability without support from the questionnaire.\n- Using `potential_lf` to construct `lstatus`.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "The historical table reports 100% coded coverage, but this is not verified target-survey availability."
+    ],
+    "historical_observations": {
+      "gld_variable": "potential_lf",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "26.0",
+      "multi_question_construction_pct": "74.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

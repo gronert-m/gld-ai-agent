@@ -1,0 +1,161 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:harmonization:variable-task-payload:1.4",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "survey_id",
+    "section",
+    "variable",
+    "input_revision",
+    "shared_payload",
+    "contract",
+    "output",
+    "approved_dependencies",
+    "questionnaire_requirements",
+    "submission_tool",
+    "instructions"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.4"},
+    "survey_id": {"type": "string", "minLength": 1},
+    "section": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "variable": {"type": "string", "minLength": 1},
+    "input_revision": {"$ref": "#/$defs/input_revision"},
+    "shared_payload": {"$ref": "#/$defs/artifact_ref"},
+    "contract": {
+      "type": "object",
+      "required": ["ref", "sha256", "knowledge"],
+      "properties": {
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "knowledge": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "required": ["ref", "sha256", "schema"],
+      "properties": {
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "schema": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "approved_dependencies": {"$ref": "#/$defs/dependencies"},
+    "questionnaire_requirements": {
+      "type": "object",
+      "required": ["policy", "available", "structured_routing", "captures"],
+      "properties": {
+        "policy": {
+          "enum": ["required_if_available", "required_on_ambiguity"]
+        },
+        "available": {"type": "boolean"},
+        "structured_routing": {"type": "boolean"},
+        "captures": {
+          "const": [
+            "question_wording",
+            "response_options",
+            "source_column_bindings",
+            "universe",
+            "routing",
+            "reference_period",
+            "document_page_evidence"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {"structured_routing": {"const": true}}
+          },
+          "then": {
+            "properties": {"policy": {"const": "required_if_available"}}
+          },
+          "else": {
+            "properties": {"policy": {"const": "required_on_ambiguity"}}
+          }
+        }
+      ]
+    },
+    "submission_tool": {"type": "object"},
+    "instructions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "file_ref": {
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {"not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/])"}},
+        {"not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+        {"not": {"pattern": "\\\\"}}
+      ]
+    },
+    "artifact_ref": {
+      "type": "object",
+      "required": ["ref", "sha256"],
+      "properties": {
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "additionalProperties": false
+    },
+    "input_revision": {
+      "type": "object",
+      "required": ["assembly_manifest", "assembled_dataset"],
+      "properties": {
+        "assembly_manifest": {
+          "type": "object",
+          "required": ["ref", "sha256"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          },
+          "additionalProperties": false
+        },
+        "assembled_dataset": {
+          "type": "object",
+          "required": ["ref", "sha256", "size"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "size": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {"type": "string", "minLength": 1},
+      "additionalProperties": {"$ref": "#/$defs/dependency_identity"}
+    },
+    "dependency_identity": {
+      "type": "object",
+      "required": [
+        "survey_id",
+        "input_revision",
+        "shared_payload_sha256",
+        "result_revision",
+        "approval_scope"
+      ],
+      "properties": {
+        "survey_id": {"type": "string", "minLength": 1},
+        "input_revision": {"$ref": "#/$defs/input_revision"},
+        "shared_payload_sha256": {"$ref": "#/$defs/sha256"},
+        "result_revision": {"$ref": "#/$defs/sha256"},
+        "approval_scope": {"const": "complete"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

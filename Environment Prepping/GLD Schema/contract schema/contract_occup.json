@@ -1,0 +1,276 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:occup:1",
+  "title": "GLD occup proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "occup"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "classification_crosswalk"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "occup"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        99
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-occup.md",
+      "sha256": "8dfe60a8148a69cc112e2a2080499cfd4a595585de32c87f8941ad61c4c14ceb",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-occup.md"
+    },
+    "canonical_label": "1 digit occupational classification, primary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Managers"
+      },
+      {
+        "value": 2,
+        "label": "Professionals"
+      },
+      {
+        "value": 3,
+        "label": "Technicians and associate professionals"
+      },
+      {
+        "value": 4,
+        "label": "Clerical support workers"
+      },
+      {
+        "value": 5,
+        "label": "Service and sales workers"
+      },
+      {
+        "value": 6,
+        "label": "Skilled agricultural, forestry and fishery workers"
+      },
+      {
+        "value": 7,
+        "label": "Craft and related trades workers"
+      },
+      {
+        "value": 8,
+        "label": "Plant and machine operators, and assemblers"
+      },
+      {
+        "value": 9,
+        "label": "Elementary occupations"
+      },
+      {
+        "value": 10,
+        "label": "Armed forces occupations"
+      },
+      {
+        "value": 99,
+        "label": "Other/unspecified"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage",
+      "isco_version",
+      "occup_orig",
+      "occup_isco"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "occupation_broad",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an existing aligned broad GLD classification only after verifying definitions and the detailed-source hierarchy.",
+      "recode_or_standardize": "Recode documented source or international sections/divisions/major groups using the canonical broad-category map.",
+      "calculation_or_derivation": "Derive the broad result from the validated detailed classification using its documented version-specific rule.",
+      "classification_crosswalk": "Apply a documented source-classification crosswalk when a direct international or broad mapping is required."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup only for lstatus = 1 within the labour age universe and the questionnaire route for the primary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "detail_first",
+        "statement": "If occup_isco is available, derive occup from it. If the original source supports the required international detail, construct occup_isco first rather than bypassing it.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "broad_fallback",
+        "statement": "Only use a direct mapping from occup_orig when international detail is unavailable; support the broad category mapping from documented source meaning.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "same_source",
+        "statement": "Use the same chosen source as occup_isco when populated; another broad source is only a check unless replacing unusable or contradicted detail is justified.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "crosswalk_source",
+        "statement": "Use the documented crosswalk for the declared classification version, with source references, mapping coverage and ambiguous cases recorded.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "source_missing",
+        "statement": "Keep unknown, refused, not-applicable and nonresponse values missing; a real negative or real zero requires source support.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named occup or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "occupation_major_group",
+        "statement": "From valid ISCO, leading digits 1-9 map to 1-9 and 0 maps to armed-forces code 10. With only a one-digit major group, populate this broad variable and leave detailed ISCO missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "other_category",
+        "statement": "Code 99 is only a genuine populated other/unspecified occupation category, never unknown, refused, unmappable or missing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`occup` is the GLD variable for 1 digit occupational classification,\nprimary job (7-day ref period).",
+      "Construction notes": "Follow this hierarchy when constructing `occup`:\n\n1. When `occup_isco` is available, derive `occup` from its ISCO major group: ISCO codes beginning with 1 through 9 map to the matching GLD codes, and ISCO codes beginning with 0 map to code 10 (armed forces occupations).\n2. When the original occupation information can be mapped to at least two-digit ISCO, construct `occup_isco` first and then derive `occup` from it. Do not derive `occup` directly by bypassing an available two-digit ISCO mapping.\n3. When the original classification cannot be mapped to at least two-digit ISCO, leave `occup_isco` missing. Map `occup_orig` directly to the ten GLD occupational categories as closely as the documented source classification permits.\n4. When `occup_orig` cannot be mapped defensibly to the ten GLD occupational categories, leave `occup` missing and raise a concern. Do not use code 99 as a substitute for unmappable, unknown, refused, or missing occupation information.\n\nWhen `occup_isco` is populated, derive `occup` from that same chosen and formatted source. Use a separate major-group or broad occupation variable only to check the result. Replace the detailed source only when it is unavailable, remains invalid after all supported formats, or conflicts with explicit source documentation. Document the reason and affected cases. If the only usable occupation source is already one digit, populate `occup` directly and leave `occup_isco` missing.\n\nUse code 99 only for a genuine populated source category explicitly representing other or unspecified occupation. Preserve the documented universe and do not infer values from unrelated variables.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99.\n- When `occup_isco` is populated, `occup` must agree with its ISCO major group.\n- When `occup_isco` is populated, `occup` must use the same chosen classification source.\n- When `occup_isco` is missing because the original classification is not mappable to at least two-digit ISCO, retain documentation of the direct mapping from `occup_orig` to `occup`.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The original occupation classification cannot be mapped to the ten GLD occupational categories.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Deriving `occup` directly from `occup_orig` when a two-digit ISCO mapping is available.\n- Deriving `occup` from a separate broad source that disagrees with a usable `occup_isco` source.\n- Creating `occup_isco` when the only usable source is already a one-digit major group.\n- Using code 99 for an occupation classification that cannot be mapped to the GLD categories.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ],
+    "historical_observations": {
+      "gld_variable": "occup",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "8.0",
+      "recode_or_standardize_pct": "88.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "2.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "2.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

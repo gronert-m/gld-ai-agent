@@ -1,0 +1,47 @@
+{
+  "schema_version": "3.4",
+  "variable": "age",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "input_revision": {
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "size": 4096
+    }
+  },
+  "status": "unresolved",
+  "scope": {
+    "row_unit": "person",
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null
+  },
+  "dependencies": [],
+  "dependency_revisions": {},
+  "sources": [],
+  "evidence": [],
+  "construction": null,
+  "domain": null,
+  "preserve_and_compare": {
+    "provided_source_ids": [],
+    "preserved_names": [],
+    "comparison": "not_needed",
+    "reason": "No provided comparator in this fixture."
+  },
+  "limitations": [
+    {
+      "affected_refs": [],
+      "issue": "No defensible source identified in this synthetic example.",
+      "needed_evidence": "Retained answers or a supported provided classification."
+    }
+  ],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "questions": [],
+  "bindings": [],
+  "label_review_requests": []
+}

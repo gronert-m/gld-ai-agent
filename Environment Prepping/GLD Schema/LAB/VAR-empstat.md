@@ -99,7 +99,7 @@ label values empstat lblempstat
 
 Use code 5 only for a genuine populated category that cannot be classified as codes 1 through 4. Do not use it for missing, unknown, refused, or not-applicable responses.
 
-Classify interns, trainees, and similar workers who perform work under the direction and control of an enterprise as code 1, regardless of whether their compensation is known. For `empstat`, code 1 identifies an employee relationship rather than confirmed payment.
+Map every apprentice to code 2, "Non-paid employee," as required by the GLD Labor manual. Do not merge apprentices into a broader intern or trainee rule. Interns and trainees who are not documented as apprentices remain evidence-dependent: classify them from the questionnaire's employment relationship and payment evidence rather than their title alone.
 
 Use code 2 only for contributing family workers and other non-paid workers within a household enterprise. Do not use code 5 solely because compensation is unknown. Reserve code 5 for genuinely structurally ambiguous work arrangements that cannot be classified as employee, contributing family worker, employer, or self-employed.
 
@@ -117,6 +117,7 @@ Their job scope and reference period must remain distinct even when they share t
 - `empstat` must be missing when `lstatus` is 2 (unemployed) or 3 (outside the labour force).
 - `empstat` must be missing below `minlaborage`.
 - A populated `empstat` requires `lstatus = 1`.
+- Every documented apprentice must map to code 2; interns and trainees who are not apprentices require separate employment-relationship evidence.
 - Primary-, secondary-, seven-day-, and annual-reference variables must not be substituted for one another.
 
 ## Escalation triggers
@@ -124,6 +125,7 @@ Their job scope and reference period must remain distinct even when they share t
 - `empstat` is populated for unemployed people or people outside the labour force.
 - A material share of employed individuals has missing `empstat`, and the questionnaire or skip pattern does not explain the gap.
 - The source categories combine paid employees, employers, or self-employed workers in a way that prevents the five-category mapping.
+- The source combines apprentices with interns or trainees and provides no evidence that separates the required apprentice mapping.
 - The survey has multiple jobs but does not identify which job should be treated as primary.
 - Seven-day and 12-month job-status responses cannot be distinguished in the source data.
 
@@ -133,6 +135,8 @@ Their job scope and reference period must remain distinct even when they share t
 - Treating unpaid family workers as missing instead of code 2.
 - Using code 5 as a generic missing-value category.
 - Classifying interns as code 5 merely because payment information is unavailable.
+- Mapping an apprentice to paid employee or other instead of code 2.
+- Treating every intern or trainee as an apprentice without documentary evidence.
 - Mapping an employer to self-employed without checking whether the person employs other workers.
 - Filling the primary-job variable using secondary-job information.
 
@@ -141,3 +145,4 @@ Their job scope and reference period must remain distinct even when they share t
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-28 | 0.1     | Added the official apprentice-to-non-paid-employee rule and separated it from evidence-dependent intern/trainee treatment | GLD Team |

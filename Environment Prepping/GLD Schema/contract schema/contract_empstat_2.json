@@ -1,0 +1,234 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:empstat_2:1",
+  "title": "GLD empstat_2 proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "empstat_2"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "empstat_2"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-empstat_2.md",
+      "sha256": "b9ece4aeda1056bd54770fa5263b001bd7234d0b2f245b80ccf23ed1e93bd480",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2/Environment%20Prepping/GLD%20Schema/LAB/VAR-empstat_2.md"
+    },
+    "canonical_label": "Employment status, secondary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "categorical_unordered",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Paid Employee"
+      },
+      {
+        "value": 2,
+        "label": "Non-Paid Employee"
+      },
+      {
+        "value": 3,
+        "label": "Employer"
+      },
+      {
+        "value": 4,
+        "label": "Self-employed"
+      },
+      {
+        "value": 5,
+        "label": "Other, workers not classifiable by status"
+      }
+    ],
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "employment",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD empstat_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Copy an aligned source status-in-employment variable with the same five-category meanings.",
+      "recode_or_standardize": "Map source employment arrangements to paid employee, non-paid employee, employer, self-employed or genuine other category.",
+      "multi_question_construction": "Use same-job supporting evidence for a documented hired-employee, incorporation, payment or family-worker correction."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate empstat_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "job_trigger",
+        "statement": "Require an explicit secondary-job trigger and a status question tied to that job; lstatus = 1 alone is insufficient.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "category_meaning",
+        "statement": "Map the questionnaire/codebook meaning of every observed category, not numeric similarity. Document conflicts and every excluded or missing category.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_scope",
+        "statement": "Corrections require evidence for the same job and seven-day period. Employer status needs hired employees, not establishment size, partners, household members or people supervised.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "correction_evidence",
+        "statement": "Incorporation, paid/unpaid status, family relationship, or an intern/trainee title alone is insufficient; preserve the best supported status mapping and flag absent correction evidence. A documented apprentice is the explicit exception and must map to code 2.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "apprentice_nonpaid",
+        "statement": "Map every documented apprentice in the secondary job to non-paid employee, code 2. Do not apply that rule to interns or trainees unless the source identifies them as apprentices.",
+        "source_heading": "Official GLD Labor manual"
+      },
+      {
+        "id": "other_not_missing",
+        "statement": "Code 5 is only a genuine populated unclassifiable work arrangement, never unknown, refused, not-applicable or missing.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_provided",
+        "statement": "If a supplied column named empstat_2 or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "source_heading": "User decision"
+      }
+    ],
+    "guidance": {
+      "Definition": "`empstat_2` is the GLD variable for employment status,\nsecondary job (7-day ref period).",
+      "Construction notes": "Map the source survey's secondary-job status-in-employment categories to the five GLD codes. Require an explicit secondary-job trigger and evidence tied to that job; do not copy the primary-job status.\n\nMap every apprentice to code 2, \"Non-Paid Employee,\" as required by the GLD Labor manual. Do not merge apprentices into a broader intern or trainee rule. Interns and trainees who are not documented as apprentices remain evidence-dependent: classify them from the questionnaire's employment relationship and payment evidence rather than their title alone.\n\nUse code 5 only for a genuine populated work arrangement that cannot be classified as codes 1 through 4. Keep unknown, refused, not-applicable, and nonresponse values missing.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
+      "Consistency checks": "- Every populated value must be one of: 1, 2, 3, 4, 5.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- Require an observed secondary job and status evidence tied to that job.\n- Every documented apprentice must map to code 2; interns and trainees who are not apprentices require separate employment-relationship evidence.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source combines apprentices with interns or trainees and provides no evidence that separates the required apprentice mapping.\n- A secondary job exists but its status cannot be distinguished from primary-job or annual-period status.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Mapping an apprentice to paid employee or other instead of code 2.\n- Treating every intern or trainee as an apprentice without documentary evidence.\n- Using code 5 for unknown, refused, not-applicable, or missing responses.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [],
+    "historical_observations": {
+      "gld_variable": "empstat_2",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "0.0",
+      "recode_or_standardize_pct": "44.0",
+      "multi_question_construction_pct": "30.0",
+      "calculation_or_derivation_pct": "0.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "26.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

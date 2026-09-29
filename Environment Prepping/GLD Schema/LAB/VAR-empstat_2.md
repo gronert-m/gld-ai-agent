@@ -74,7 +74,11 @@ secondary job (7-day ref period) for comparable use across GLD surveys while pre
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Map the source survey's secondary-job status-in-employment categories to the five GLD codes. Require an explicit secondary-job trigger and evidence tied to that job; do not copy the primary-job status.
+
+Map every apprentice to code 2, "Non-Paid Employee," as required by the GLD Labor manual. Do not merge apprentices into a broader intern or trainee rule. Interns and trainees who are not documented as apprentices remain evidence-dependent: classify them from the questionnaire's employment relationship and payment evidence rather than their title alone.
+
+Use code 5 only for a genuine populated work arrangement that cannot be classified as codes 1 through 4. Keep unknown, refused, not-applicable, and nonresponse values missing.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -91,11 +95,15 @@ label values empstat_2 lblempstat
 - Every populated value must be one of: 1, 2, 3, 4, 5.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
+- Require an observed secondary job and status evidence tied to that job.
+- Every documented apprentice must map to code 2; interns and trainees who are not apprentices require separate employment-relationship evidence.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The source combines apprentices with interns or trainees and provides no evidence that separates the required apprentice mapping.
+- A secondary job exists but its status cannot be distinguished from primary-job or annual-period status.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
@@ -103,6 +111,9 @@ label values empstat_2 lblempstat
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mapping an apprentice to paid employee or other instead of code 2.
+- Treating every intern or trainee as an apprentice without documentary evidence.
+- Using code 5 for unknown, refused, not-applicable, or missing responses.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -110,3 +121,4 @@ label values empstat_2 lblempstat
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-28 | 0.1     | Added the official apprentice-to-non-paid-employee rule and secondary-job safeguards | GLD Team |

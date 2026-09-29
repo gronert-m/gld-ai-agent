@@ -1,0 +1,168 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:int_year:1",
+  "title": "GLD int_year proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "int_year"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "int_year"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "integer"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-int_year.md",
+      "sha256": "d437bb227a97ad1c985f7772bce21ca2da186fef243abce915ee2a8b00ae6b4d",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-int_year.md"
+    },
+    "canonical_label": "Year of interview start",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_integer",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "interview_date",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing verified interview-start year.",
+      "direct_copy": "Copy a source field that records interview-start year.",
+      "recode_or_standardize": "Normalize documented year codes or storage representation.",
+      "calculation_or_derivation": "Extract year from a supported interview date; if household and individual dates differ, use the earliest applicable start.",
+      "fixed_value_or_metadata": "Assign a single year only when documented interviewing dates establish that value for the affected records."
+    },
+    "semantic_requirements": [
+      {
+        "id": "earliest_interview",
+        "statement": "Record the year of the earliest possible household or individual interview start within that household.",
+        "source_heading": "Definition"
+      },
+      {
+        "id": "date_evidence",
+        "statement": "Date extraction must identify source date format and meaning; survey reference period is not automatically interview timing.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`int_year` is the GLD variable for year of interview start.\n\nFor HH and Individual interviews in that HH earliest possible date",
+      "Construction notes": "Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
+    ],
+    "historical_observations": {
+      "gld_variable": "int_year",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "6.0",
+      "recode_or_standardize_pct": "6.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "30.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "56.0",
+      "unavailable_pct": "2.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

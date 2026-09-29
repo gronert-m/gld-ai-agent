@@ -17,6 +17,103 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: the harmonization command reaches labor-status review (hash: pending)
+
+What changed: `harmonization "folder"` now previews the current labor-status
+run and continues from the plan-page yes to one current `lstatus` attempt. That
+yes is consent for the run, rather than a separate yes before every artifact.
+One attempt has one model session, which may make at most eight billable model
+requests, may repair the proposal schema once, and stops sooner after three
+consecutive no-progress responses. Restricted local Python executes the validated proposal;
+the matching Stata block is saved for review and is not run. The terminal then
+shows the proposal, preliminary routing distribution and deterministic
+findings. `age` and `minlaborage` are not materialized yet, so the current
+approval is explicitly routing-only and the labor-age rule remains pending.
+
+The person can approve, skip, or type `agent: <instructions>`. Each `agent:`
+decision saves the human text and immediately continues with another billable
+attempt under the same run consent. Approve or skip ends the command;
+end-of-input at review pauses it with exit 2. An accepted same-payload attempt
+resumes without another model call, and a skipped attempt can later be
+superseded by approval or a retry. Attempt folders and the artifacts inside
+them are create-once. `--plan-only` instead previews the planned labor-status
+run, confirms the dataset on yes, and stops without building an `lstatus`
+payload or starting its specialist model session.
+
+Why: the proposal, executor, checker and review pieces existed separately, but
+the command stopped before a person could see and decide on a calculated
+result.
+
+What you will see differently: the ordinary command now reaches a colored
+labor-status routing review after one yes. The current front door carries its
+in-process dataset confirmation into payload construction, so the assembled
+file is fully hashed once in the run. At the initial prompt only, end-of-input
+or Ctrl-C says `Nothing ran.`. After a planning-agent conversation, the ending
+instead says that labor status did not start and completed planning work was
+kept. After yes, an interruption says that completed harmonization work was
+kept. No other GLD variable runs and no final harmonization do-file is built.
+
+## 2026-09-28: hold the deterministic result runtime for later integration (hash: pending)
+
+What changed: a separate, inactive layer can render a validated proposal into
+the pinned GLD template, receive results from a caller-owned executor, run
+deterministic checks, and prepare an approval identity after an explicit human
+decision. It uses the exact output schema embedded in the variable task and the
+same four-field approved-dependency identity as the payload workflow. Correct
+missing outputs from unresolved multi-question routes now reach review, while a
+wrong nonmissing output fails. Numeric classification recodes use Stata's text
+form, and questionnaire quote checks normalize harmless PDF extraction changes.
+
+Why: these components were mixed into the proposal-only stack before any product
+flow called them. Isolating them makes the code reviewable without claiming that
+execution, checking, approval, or survey-loop screens already exist.
+
+What you will see differently: nothing in the current prep or proposal pilot.
+All 65 output schemas remain marked `not_connected`. This layer stays held until
+an owning review flow supplies the controlled executor and exercises the full
+boundary end to end.
+
+## 2026-09-28: preserve accepted proposals and stop stalled model sessions (hash: pending)
+
+What changed: the labor-status pilot now saves a valid proposal as soon as the
+model submits it. A separate receipt records whether the rest of the session
+finished cleanly. A later network, audit-log, workbook, or keyboard-interrupt
+failure keeps the paid proposal on disk and reports the run as failed. A model
+that makes no progress stops after three consecutive requests, while a request
+that repairs or submits useful work resets that count. The proposal is bound to
+the confirmed dataset and the exact shared and variable payload files. The
+assembled dataset is fully hashed once per run.
+
+Why: the former session could lose an accepted proposal after a later failure,
+could spend up to 24 requests repeating one refused answer, and could reject a
+proposal because an unrelated code comment changed.
+
+What you will see differently: `proposal.json` remains available whenever the
+model produced a locally valid proposal. `acceptance.json` and the console state
+whether later checks completed. Repeated invalid answers stop within three
+requests, and edits to unrelated runtime files do not make a saved proposal
+stale.
+
+## 2026-09-28: ground missing-label review in the questionnaire (hash: pending)
+
+What changed: harmonization prep can build a separate reviewed-label artifact
+from the survey questionnaire, categorical profiles, and the exact workbook
+revision. A review table lets a person accept, edit, reject, or defer proposed
+variable and category labels. Accepted labels flow into the profile and later
+harmonization payload without changing the raw or assembled data. Every
+variable proposal may cite relevant questionnaire evidence and report a label
+gap for later review; only variables whose coding contract permits question
+routing can execute questionnaire conditions.
+
+Why: missing labels previously remained unexplained or risked being guessed
+from category order. Other variable agents also lacked the same evidence access
+as the labor-status specialist.
+
+What you will see differently: proposed labels identify the questionnaire page,
+question, printed response, and stored data code. Locally unverifiable or stale
+proposals remain deferred. The approved label file is separate from the
+statistical profile and is carried into the trusted payload.
+
 ## 2026-09-28: wba "folder" works in any window (hash: 7684ef2)
 
 What changed: the shortcut setup (`Codes/remote/setup_shortcuts.py`)
@@ -55,6 +152,136 @@ for the first message.
 What you will see differently: the screen is the same. The agent may
 call describe_tool before it uses a menu tool. A gated tool still shows
 its red box and waits for your typed yes.
+
+## 2026-09-27: bind executable dependencies to approved results (hash: pending)
+
+What changed: proposal schema version 3 adds `dependency_revisions`. Its keys
+must match proposal `dependencies` exactly, and each value is a lowercase
+64-character SHA-256 fingerprint for the approved upstream result. Proposal
+dependencies must also match the GLD outputs actually referenced in conditions or
+expressions. The broad relationship lists in contracts and policies are now named
+`related_variables` and explicitly marked as documentary. A new
+`catalog_scopes()` API returns sorted active, automatic and deferred variable sets
+and refuses overlap or a total other than 73. The generated audit now rejects
+missing, extra and malformed dependency revisions for every active output schema.
+
+Why: the old contract field mixed semantic consistency relationships with runnable
+prerequisites. Some relationships form cycles or point to annual variables outside
+this catalog, so treating that field as an execution graph could block valid work
+or create false scheduling loops. Proposals also lacked a way to say which reviewed
+version of an actual upstream output they used.
+
+What you will see differently: runtime code can read one validated catalog scope,
+while a proposal names only the upstream GLD results it really consumes. Changing
+an approved upstream result changes its fingerprint, allowing the runtime's
+approval-store comparison to refuse the stale dependent proposal. Relationship
+guidance remains available to agents and reviewers without controlling execution
+order.
+
+## 2026-09-27: audit every variable contract against official GLD sources (hash: pending)
+
+What changed: the catalog now has 65 active contract/output pairs, six true
+template-formula derivatives, and two deferred variables. It restores
+`subnatidsurvey`, `t_hours_others`, `t_hours_total` and `njobs` as active
+survey-specific decisions and gives each a structured review domain. It corrects
+the age, country code, survey, interview month and minimum labor age contracts;
+defers `isced_version` while `educat_isced` is deferred; and adds generated CSV,
+JSON and Markdown audit files. The audit reads the pinned official manual and
+template for all 73 variables, records exact template and value labels, and tests
+one valid non-unresolved proposal plus rejected unsupported cases for every active
+schema. Metadata override annotations now appear only on variables that need them.
+
+Why: four blank template placeholders were incorrectly called automatic, several
+literal domains did not enforce official rules, and the catalog had no reproducible
+proof that every manual heading, template block and active output schema had been
+checked. The hours sources also disagree about their reference period, and the
+runtime adapter cannot execute every operation that the schemas can describe.
+
+What you will see differently: the restored variables must state geographic design
+or job/reference-period decisions before review. Ages may be fractional below five
+and range through 120. Country codes use current ISO alpha-3 values plus `XKX`.
+The audit marks adapter gaps for review, keeps semantic labels separate from exact
+template display labels, and fails if official source bytes or generated results
+drift from their pinned versions.
+
+## 2026-09-27: preserve industry zero and choose detailed classifications first (hash: 8d3b67d)
+
+What changed: `industry_orig` and `industry_orig_2` now require an explicit
+decision for zero. Zero is preserved unless cited source documentation identifies
+it as missing, and an original-industry recode carries every other nonmissing source
+value through instead of letting it fall through to missing. ISIC and ISCO proposals
+now list their candidate sources and must select the most detailed supported one
+before using a broader fallback. Every skipped higher level needs a cited review.
+`educat_isced` is deferred, so the active catalog now contains 62 variables and
+eight questionnaire-bearing outputs.
+
+Why: the previous schema allowed zero to be silently declared or recoded as
+missing, and it could not reject a section letter or two-digit code when a usable
+more detailed classification had also been declared. `educat_isced` does not need
+to be constructed in the current workflow.
+
+What you will see differently: original industry zero remains visible unless its
+missing-code meaning is documented. Classification proposals show which detailed
+and broad sources were considered and why a fallback was selected. Rebuilding the
+catalog removes the deferred `educat_isced` contract and output schema while
+retaining its historical construction evidence.
+
+## 2026-09-27: every variable can cite an unexpected questionnaire fact (hash: 7af9ce3)
+
+What changed: all 63 outputs again allow a lightweight questionnaire evidence
+record with its document reference, page and quote. The full question list,
+response bindings and question-based routing remain confined to the nine
+variables named in the preceding change. A test records how a questionnaire
+fact outside the contract makes a proposal partial with a limitation.
+
+Why: a contract can miss a survey-specific exception. Preventing the other 54
+variables from citing that exception would hide useful evidence. Reintroducing
+full questionnaire routing everywhere would bring back the payload we removed.
+
+What you will see differently: an age or demographic proposal may cite one
+questionnaire passage without carrying a `questions` or `bindings` section. If
+the passage exposes a rule the contract cannot express, the proposal stops as
+partial or unresolved, records the limitation, and waits for a reviewed contract
+change rather than bypassing the contract.
+
+## 2026-09-27: questionnaire detail appears only where it changes coding (hash: 665ff90)
+
+What changed: the output schemas include questions, response bindings and
+question-based conditions only for labor status, the six priority education
+variables, wage and wage unit. The other 54 schemas reject those fields and no
+longer list questionnaire evidence as an allowed evidence type.
+
+Why: questionnaire wording and routing are essential for these nine variables.
+Repeating the same empty questionnaire structure across every other variable
+adds payload and suggests work that the agent does not need to perform.
+
+What you will see differently: `lstatus`, `ed_mod_age`, `school`, `literacy`,
+`educat7`, `educat_orig`, `educat_isced`, `wage_no_compen` and `unitwage` keep
+their questionnaire sections. Outputs such as age, sex, geography, identifiers,
+industry and occupation now start directly from their assembled sources and
+other permitted evidence.
+
+## 2026-09-27: variable proposals use assembled column names (hash: ff917e1)
+
+What changed: version 2 of every variable output schema now starts from the
+approved assembled dataset. A source names the exact assembled column and keeps
+only its role and missing codes. The old repeated dataset name, raw variable
+name and execution-variable alias are gone. Every proposal records the approved
+assembly manifest and assembled dataset with their sha256 values, and the
+dataset record also includes its size. The validator can check direct source
+names against the approved assembly's column inventory.
+
+Why: the old `src_*` names belonged to a frozen GEO trial that imported and
+assembled raw files inside its generated do-file. Once prep has approved and
+saved one assembled dataset, another hand-written rename layer adds ambiguity
+without adding evidence. Raw-file provenance already belongs in the assembly
+manifest.
+
+What you will see differently: proposals use names such as `Sex` or `q1`
+directly in `sources`, bindings and construction rules. A stale assembly hash,
+an old version-1 source record, or a source missing from the supplied assembly
+inventory is refused. The frozen GEO benchmark remains unchanged as its
+historical audit record.
 
 ## 2026-09-26: the plan page opens the planning agent and saves the dataset (hash: 1fb7571)
 
@@ -1731,10 +1958,11 @@ the master's names now.
    stay.
 2. **One question before the profile.** Prep asks once: "Run the variable
    and categories profile and the labels? This builds the profile workbook,
-   checks the labels and asks the model to propose variable labels from the
-   survey's documents, which is billable. For each variable that needs a
-   label, the model gets the name, the current label and up to 40 distinct
-   observed values from the data. (y/n)". One yes covers the profile, the
+   checks the labels and asks the model to propose missing variable and
+   category labels from the survey questionnaires, which is billable. For each
+   variable that needs a label, the model gets the name, the current label and
+   up to 40 distinct observed values from the data. When questionnaires are
+   available, their full PDFs are attached. (y/n)". One yes covers the profile, the
    label check and the label proposals; there is no second question for
    the proposals. The label proposals send up to 40 distinct observed
    values of each variable that needs a label, and every text that asks
@@ -1755,10 +1983,11 @@ the master's names now.
    The dataset classification cannot be done because the variables are unlabelled:
      hh.dta: 180 of 200 variables have no label
    The variable and categories profile is necessary. A yes builds the
-   profile workbook, checks the labels and asks the model to propose
-   variable labels from the survey's documents, which is billable. For each
-   variable that needs a label, the model gets the name, the current label
-   and up to 40 distinct observed values from the data. Confirm (y/n)
+   profile workbook, checks the labels and asks the model to propose missing
+   variable and category labels from the survey questionnaires, which is
+   billable. For each variable that needs a label, the model gets the name,
+   the current label and up to 40 distinct observed values from the data. When
+   questionnaires are available, their full PDFs are attached. Confirm (y/n)
    ```
 
    On yes prep runs the profile, then the labels, then the classification.

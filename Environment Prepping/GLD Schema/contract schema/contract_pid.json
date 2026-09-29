@@ -1,0 +1,193 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:pid:1",
+  "title": "GLD pid proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "pid"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "pid"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-pid.md",
+      "sha256": "cbf5e31a0108e15f3389f2a777922ea35222dbdff9c42e563975c48a2fc772dd",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-pid.md"
+    },
+    "canonical_label": "Personal ID",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [
+      "hhid",
+      "wave"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "identifier",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "source_heading": "Consistency checks",
+      "reason": "When pid is available, every record must have a nonmissing, nonblank string; no width or digit-only restriction is stated."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing verified complete GLD person identifier.",
+      "direct_copy": "Copy a complete source person identifier.",
+      "recode_or_standardize": "Normalize identifier storage or documented padding without changing identity.",
+      "calculation_or_derivation": "Construct from hhid plus a fixed-width member number, or use the narrowly documented release-specific running-number fallback."
+    },
+    "semantic_requirements": [
+      {
+        "id": "person_key",
+        "statement": "Prefer a complete source person identifier; otherwise combine hhid with the documented fixed-width member number and test progressively larger keys.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "runtime_uniqueness",
+        "statement": "Check pid uniqueness for a cross-section or pid plus wave for person-wave records.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "panel_identity",
+        "statement": "Prefer stable source person identity in panels; hhid-plus-member number is insufficient when people change households.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "running_fallback",
+        "statement": "If hhid is wholly unavailable and the source supplies only a repeating member number, a survey-wide running pid may be generated once on the finalized released order; declare it release-specific and unusable for household/source/longitudinal linkage.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "availability",
+        "statement": "An available pid must cover every record; if no defensible source or synthetic identifier exists, leave it entirely missing with a review warning.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`pid` is the GLD variable for personal id.",
+      "Construction notes": "Store `pid` as a string. Prefer a complete source person identifier that uniquely identifies individuals in the harmonized file. Preserve meaningful leading zeros.\n\n`hhid` is a preferred construction input when no complete source person identifier exists, but it is not a prerequisite for `pid`. When `hhid` is available, construct `pid` by concatenating `hhid` with a fixed-width household-member or line number. Document every component, its order, width, and padding. For example, `hhid = \"00702014\"` and member number 3 at width 2 produce `pid = \"0070201403\"`.\n\nTest candidate person keys from the smallest to the largest. Use duplicate-record diagnostics to show which shorter candidate fails and which complete key succeeds. Keep a runtime uniqueness check after construction, such as `isid pid` for a cross-section or `isid pid wave` for person-wave records.\n\nWhen `hhid` is wholly unavailable but the source contains only a within-household number that repeats across households, create `pid` as a survey-wide running number across all person records. Generate it once on the finalized person-record dataset using the documented released record order, store it as a string, and comment the construction clearly in the harmonization code. This synthetic identifier is specific to that harmonized release: it must not be used for household reconstruction, linkage to the source member number, longitudinal linkage, or comparison across differently sorted or filtered releases.\n\nDo not convert identifiers through floating-point values or scientific notation. Except for the documented running-number fallback above, do not generate `pid` from row order or unstable sequential grouping.\n\nIn panel data, prefer a stable source person identifier over `hhid` plus household-member number because people may change households. Preserve stable `pid` across waves and use (`pid`, `wave`) as the person-wave record key. If no stable panel-person identifier exists, do not claim longitudinal person linkage.\n\nIf no defensible source or synthetic person identifier can be constructed, leave `pid` entirely missing and document the limitation. This produces a review warning rather than invalidating supported aggregate analysis.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- If `pid` is available, every individual record must have a nonmissing, nonblank value; partial missingness is not allowed.\n- In cross-sectional data, `pid` must be unique across the harmonized file.\n- In panel data, `pid` must remain stable across waves and (`pid`, `wave`) must uniquely identify person-wave records.\n- The harmonization code must run the uniqueness check that matches the file structure after constructing `pid`.\n- A synthetic running `pid` must be documented as release-specific and must not be presented as a household or longitudinal identifier.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- `pid` is duplicated in a cross-section or (`pid`, `wave`) is duplicated in panel data.\n- The smallest complete key differs across modules or periods and cannot be reconciled.\n- A purported panel-person identifier changes across waves or cannot support defensible longitudinal linkage.\n- No defensible person identifier can be constructed; leave `pid` entirely missing, document the limitation, and continue with supported aggregate analysis.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Treating a repeating within-household number as survey-wide unique.\n- Concatenating `hhid` and a variable-width member number without documented padding.\n- Claiming uniqueness without a duplicate-record diagnostic or runtime `isid` check.\n- Using a synthetic running `pid` as evidence of household membership or longitudinal identity.\n- Regenerating a running `pid` after sorting, filtering, or changing the person-record dataset without documenting that identifiers changed.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "hhid is a preferred construction input, not a universal prerequisite.",
+      "wave is a uniqueness dependency only for period records; synthetic ids change if the finalized order changes."
+    ],
+    "historical_observations": {
+      "gld_variable": "pid",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "4.0",
+      "direct_copy_pct": "6.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "90.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

@@ -1,0 +1,202 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:occup_orig_2:1",
+  "title": "GLD occup_orig_2 proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "occup_orig_2"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "occup_orig_2"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/LAB/VAR-occup_orig_2.md",
+      "sha256": "fa3711019472b0a842c3f4813edd81c40b53d2d3720dcf380df2c442e13e686d",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-occup_orig_2.md"
+    },
+    "canonical_label": "Original occupational classification, secondary job (7-day ref period)",
+    "module": "MOD-LAB",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [
+      {
+        "variable_id": "VAR-minlaborage",
+        "condition": "Apply the labour-module age universe before constructing this variable."
+      },
+      {
+        "variable_id": "VAR-lstatus",
+        "condition": "Populate this job variable only in the employed universe defined by lstatus = 1."
+      }
+    ],
+    "related_variables": [
+      "lstatus",
+      "age",
+      "minlaborage"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "occupation_original",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing GLD occup_orig_2 only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
+      "direct_copy": "Preserve the most detailed original occupation source as a string without converting to harmonized categories.",
+      "recode_or_standardize": "Make documented storage/width repairs and exclude nonresponse while preserving the original classification semantics."
+    },
+    "semantic_requirements": [
+      {
+        "id": "job_universe",
+        "statement": "Populate occup_orig_2 only for lstatus = 1 within the labour age universe and the questionnaire route for the secondary job in the seven-day reference family; do not fill from another job or annual period.",
+        "source_heading": "Consistency checks"
+      },
+      {
+        "id": "original_code",
+        "statement": "Preserve the original source classification and labels; do not replace original codes with GLD or international codes.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "detailed_first",
+        "statement": "Inspect the most detailed secondary-job occupation variable before broad/derived variables; broad codes are checks, not automatically preferred sources.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "digit_census",
+        "statement": "Inspect the full nonmissing code set after excluding missing/nonresponse; record storage type, declared width, observed lengths, distinct codes, labels and case counts.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "leading_zeros",
+        "statement": "Restore leading zeros only to a width documented by questionnaire or codebook; store original codes as strings.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "classification_scope",
+        "statement": "Verify secondary-job system and format separately; do not inherit the main-job classification.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "source_hierarchy",
+        "statement": "Assess whether a defensible international mapping at the required minimum detail is possible; otherwise assess the documented broad GLD fallback without forcing extra detail.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`occup_orig_2` is the GLD variable for original occupational classification,\nsecondary job (7-day ref period).",
+      "Construction notes": "Preserve the original source occupation classification without recoding it into a GLD category. Record the source classification, coding scheme, and labels in the harmonization documentation.\n\nInspect the most detailed secondary-job occupation variable before any broad, major-group, or derived variable. Produce a digit census after excluding missing and nonresponse codes. Record the source storage type, declared width, observed string lengths, distinct codes, labels, and case counts. If a numeric source has lost leading zeros, restore only the width supported by the codebook or questionnaire before storing the original code as a string.\n\nUse broad secondary-job occupation variables and the main-job code shape only as checks. Do not assume that the secondary job uses the same classification or formatting as the main job. Document whether the systems match.\n\nUse `occup_orig_2` to assess the construction hierarchy: first determine whether it supports a defensible mapping to at least two-digit ISCO and therefore to `occup_isco_2`; when it does not, determine whether it can instead be mapped defensibly to the ten GLD categories in `occup_2`. Do not force an ISCO mapping from a classification that lacks sufficient detail.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- The digit census must cover the full observed nonmissing code set in the secondary-job, seven-day universe.\n- The classification system and code format must be checked separately from the main-job variables.\n- The original codes and labels must be sufficient to document the mapping route used for `occup_isco_2` or `occup_2`.\n- Apply the labour-module age universe before constructing this variable.\n- Populate this job variable only in the employed universe defined by lstatus = 1.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The declared code width and the observed numeric storage imply different leading-zero or trailing-zero treatments.\n- The secondary-job system or format cannot be distinguished from the main-job system.\n- The original classification lacks sufficient detail for both a two-digit ISCO mapping and a defensible mapping to the ten GLD occupational categories.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Selecting a broad or derived occupation variable before inspecting the most detailed secondary-job source.\n- Assuming that main-job formatting also applies to the secondary job without checking the source.\n- Replacing original occupation codes with harmonized codes in `occup_orig_2`.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "Original code preservation and documented format repair are not permission to construct classification meaning from unrelated attributes."
+    ],
+    "historical_observations": {
+      "gld_variable": "occup_orig_2",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "14.0",
+      "recode_or_standardize_pct": "6.0",
+      "multi_question_construction_pct": "16.0",
+      "calculation_or_derivation_pct": "16.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "4.0",
+      "unavailable_pct": "44.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

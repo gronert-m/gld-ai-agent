@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:weight_q:1",
+  "title": "GLD weight_q proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "weight_q"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "weight_q"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "number"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/SUR/VAR-weight_q.md",
+      "sha256": "19f4aec165d8b4b6fe96a5cfb3e048453b8e36352bc117d85b27861864601e0e",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/SUR/VAR-weight_q.md"
+    },
+    "canonical_label": "Survey weights for each quarter",
+    "module": "MOD-SUR",
+    "unit_of_analysis": "individual",
+    "data_type": "numeric_continuous",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [
+      "wave"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "weight",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
+      "direct_copy": "Copy a weight established to expand one survey quarter.",
+      "recode_or_standardize": "Only losslessly normalize storage and placeholders; preserve the delivered quarterly scale."
+    },
+    "semantic_requirements": [
+      {
+        "id": "quarterly_basis",
+        "statement": "Establish quarterly expansion, person/household unit and population universe from source documentation or weight behavior.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "preserve_scale",
+        "statement": "Keep the delivered quarterly scale; any annual construction belongs in weight, not weight_q.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "wave_consistency",
+        "statement": "The wave and missingness must match the quarterly weight basis and documented population universe.",
+        "source_heading": "Consistency checks"
+      }
+    ],
+    "guidance": {
+      "Definition": "`weight_q` is the sampling weight used to produce estimates for each survey quarter.",
+      "Construction notes": "Populate `weight_q` only when the source documentation or weight behavior establishes that the weight expands one survey quarter. Record whether it is a person or household weight and which population universe it covers.\n\nKeep the delivered quarterly scale. Do not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.",
+      "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- The quarter identified by `wave` must agree with the source weight's time basis.\n- Missingness must match the documented universe in every quarterly file or stacked quarter.\n- Quarterly weighted totals should be compared across quarters and with a matched population benchmark when available.",
+      "Escalation triggers": "- The source weight cannot be distinguished from an annual or monthly weight.\n- Quarterly files use different weight definitions or universes.",
+      "Common mistakes": "- Copying an annual or monthly weight into `weight_q` because quarterly records are present.\n- Rescaling the delivered quarterly weight inside `weight_q`.\n- Filling people outside the documented quarterly weight universe."
+    },
+    "cautions": [
+      "Observed arithmetic constructions in the table are not permission to annualize weight_q."
+    ],
+    "historical_observations": {
+      "gld_variable": "weight_q",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "0.0",
+      "direct_copy_pct": "16.0",
+      "recode_or_standardize_pct": "0.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "8.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "76.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

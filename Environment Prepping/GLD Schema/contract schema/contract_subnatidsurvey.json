@@ -1,0 +1,186 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:subnatidsurvey:1",
+  "title": "GLD subnatidsurvey proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "subnatidsurvey"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "multi_question_construction",
+            "calculation_or_derivation",
+            "fixed_value_or_metadata"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "subnatidsurvey"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2",
+      "path": "Environment Prepping/GLD Schema/GEO/VAR-subnatidsurvey.md",
+      "sha256": "3943f1612b46f33c8094bb210b90da413be02c1f0957a7b8de458c5c07fcc8ad",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/3e7c3da6d2e8f9a58bc14f48bad82fd532afbfc2/Environment%20Prepping/GLD%20Schema/GEO/VAR-subnatidsurvey.md"
+    },
+    "canonical_label": "Lowest level of Subnational ID",
+    "module": "MOD-GEO",
+    "unit_of_analysis": "individual",
+    "data_type": "string",
+    "value_labels": null,
+    "prerequisites": [],
+    "related_variables": [
+      "subnatid1",
+      "urban"
+    ],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "survey_representativeness",
+    "literal_constraint_basis": {
+      "schema": {
+        "type": "string",
+        "minLength": 1
+      },
+      "source_heading": "Official GLD Geography manual",
+      "reason": "A constructed representative-geography label must be nonempty; inapplicable or missing records remain missing rather than using an empty claimed value."
+    },
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing subnatidsurvey only after verifying that it expresses the lowest geography at which the survey design is representative.",
+      "direct_copy": "Copy a documented source field that already expresses the lowest representative geographic level.",
+      "recode_or_standardize": "Standardize documented representative-area codes and labels while preserving their meaning, width and hierarchy.",
+      "multi_question_construction": "Use documented routes to combine a geography string with literal urban/rural or other supported dimension labels when the sample design establishes representation at that intersection.",
+      "calculation_or_derivation": "Combine supported geography dimensions, such as subnatid1 and urban, only when survey-design documentation establishes representation at their intersection.",
+      "fixed_value_or_metadata": "Assign a survey-wide representation level only when the sample design documents one common level for every record."
+    },
+    "semantic_requirements": [
+      {
+        "id": "design_evidence",
+        "statement": "Identify the lowest statistically representative level from the survey sampling design or another authoritative survey document; observed geography columns alone do not establish representativeness.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "identification_vs_representation",
+        "statement": "Keep geographic identifiability separate from representativeness. A detailed subnatid may exist even when estimates are not representative at that level.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "intersection",
+        "statement": "Combine subnational and urban/rural labels only when the sample design supports estimates at that exact intersection; do not infer the intersection from their separate availability.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "format",
+        "statement": "Return a nonempty string preserving meaningful code width and labels for the documented representative geography.",
+        "source_heading": "Official GLD Geography manual"
+      },
+      {
+        "id": "survey_invariance",
+        "statement": "The chosen rule must be consistent with the survey-wide sample design while allowing the resulting label to vary by represented geography.",
+        "source_heading": "Official GLD Geography manual"
+      }
+    ],
+    "guidance": {
+      "Definition": "`subnatidsurvey` is the GLD variable for lowest level of subnational id.\n\nsubnatidsurvey is a string variable that refers to the lowest level of the administrative level at which the survey is representative. In most cases this will be equal to “subnatid1” or “subnatid2”. However, in some cases the lowest level is classified in terms of urban, rural or any other regional categorization cannot be mapped to subnatids. The variable would contain survey representation at lowest level irrespective of its mapping to subnatids.",
+      "Construction notes": "Use survey-design documentation to identify the lowest level at which estimates are representative. Do not infer representativeness merely because a geography or sampling field exists.\n\nWhen the design establishes representation at an intersection such as province by urban/rural, construct the string from documented components. For example, route the documented urban code to a literal `\" urban\"` suffix and the documented rural code to a literal `\" rural\"` suffix, then concatenate that suffix to the province string. This is a reviewed multi-question construction: the source codes and design basis must be explicit, and no generic decode or assumed urban/rural coding is allowed.",
+      "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- A multi-dimension label must use documented response codes and must be supported by evidence that the survey is representative at their intersection.\n- The official province-by-urban/rural form is `subnatid1` followed by the text `urban` or `rural`, for example `\"1 - Province A urban\"`.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
+      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- Geography components exist, but the sample design does not establish representation at their intersection.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Concatenating a numeric urban/rural code directly to the province name instead of routing it to the documented text label.\n- Assuming a universal numeric encoding for urban and rural.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+    },
+    "cautions": [
+      "GEO 2024 constructs subnatid1-by-urban labels, but that survey-specific implementation is evidence that the variable requires reviewed logic, not a universal formula."
+    ],
+    "historical_observations": {
+      "gld_variable": "subnatidsurvey",
+      "historical_summary": "not_in_63_variable_table",
+      "catalog_scope_basis": "restored_after_false_automatic_exclusion"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}

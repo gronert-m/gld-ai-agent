@@ -1,0 +1,176 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:contract:male:1",
+  "title": "GLD male proposal contract",
+  "type": "object",
+  "required": [
+    "variable",
+    "status",
+    "construction"
+  ],
+  "properties": {
+    "variable": {
+      "const": "male"
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "construction": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "strategy"
+      ],
+      "properties": {
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "mapping": {
+          "items": {
+            "properties": {
+              "target": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "routes": {
+          "items": {
+            "properties": {
+              "assign": {
+                "properties": {
+                  "variable": {
+                    "const": "male"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "enum": [
+        1,
+        0
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "x-gld": {
+    "schema_version": "1.0",
+    "source": {
+      "repository": "gronert-m/gld-ai-agent",
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "path": "Environment Prepping/GLD Schema/DEM/VAR-male.md",
+      "sha256": "5ac8ea7780507069058e2ca8beb517b7b84882ef7c1beee741b321f9753f0c61",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/DEM/VAR-male.md"
+    },
+    "canonical_label": "Sex of household member",
+    "module": "MOD-DEM",
+    "unit_of_analysis": "individual",
+    "data_type": "binary",
+    "value_labels": [
+      {
+        "value": 1,
+        "label": "Male"
+      },
+      {
+        "value": 0,
+        "label": "Female"
+      }
+    ],
+    "prerequisites": [],
+    "related_variables": [],
+    "related_variables_semantics": "Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.",
+    "source_binding_policy": null,
+    "family": "demographic",
+    "literal_constraint_basis": null,
+    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "allowed_strategies": {
+      "verified_gld_variable_retained": "Retain an existing verified 1-male/0-female GLD variable.",
+      "direct_copy": "Copy source sex only when its codes and universe already match.",
+      "recode_or_standardize": "Map documented male to 1 and female to 0; exclude unknown or unrepresented source categories."
+    },
+    "semantic_requirements": [
+      {
+        "id": "sex_mapping",
+        "statement": "Map the source male category to 1 and female to 0 without inferring sex from names, household relationships or other characteristics.",
+        "source_heading": "Construction notes"
+      },
+      {
+        "id": "unrepresented",
+        "statement": "Leave source categories outside the binary GLD representation missing and document their codes, labels and frequencies.",
+        "source_heading": "Construction notes"
+      }
+    ],
+    "guidance": {
+      "Definition": "`male` is a binary individual-level variable recording sex as reported in the\nsource survey. It takes the value 1 for male and 0 for female.",
+      "Construction notes": "Map the source survey's male category to 1 and female category to 0. Exclude\nnonresponse, unknown, refused, not-applicable, and placeholder codes from the\ntwo valid values. Do not infer or impute `male` from another variable.\n\nIf the source contains categories that cannot be represented by the GLD binary\nclassification, leave those observations missing and document their raw codes,\nlabels, and frequencies in the harmonization program.\n\n```stata\ngen male = .\nreplace male = 1 if <source sex variable identifies male>\nreplace male = 0 if <source sex variable identifies female>\nlabel define lblmale 1 \"Male\" 0 \"Female\"\nlabel values male lblmale\n```",
+      "Consistency checks": "- Every populated value must be either 0 or 1.\n- Placeholder and nonresponse codes must not survive as valid values.\n- The variable must not be constructed from household relationship or another proxy.",
+      "Escalation triggers": "- The questionnaire does not establish which raw codes represent male and female.\n- A populated source category cannot be represented by the binary GLD codes.\n- Source files use contradictory sex classifications that cannot be reconciled from the survey documentation.\n- The sex distribution is extreme or contains only one sex in a survey or file whose documented universe should cover the general population. For scoped samples, compare the distribution with the documented sample universe before escalating.",
+      "Common mistakes": "- Retaining codes such as 9, 98, or 99 as valid values.\n- Reversing the 1/0 mapping.\n- Inferring sex from a name, household relationship, or another proxy.\n- Assigning an unrepresented source category to male or female without a documented basis."
+    },
+    "cautions": [
+      "An extreme sex distribution must be assessed against the sample universe; a scoped sample is not automatically erroneous."
+    ],
+    "historical_observations": {
+      "gld_variable": "male",
+      "survey_count": "50",
+      "verified_gld_variable_retained_pct": "2.0",
+      "direct_copy_pct": "2.0",
+      "recode_or_standardize_pct": "78.0",
+      "multi_question_construction_pct": "0.0",
+      "calculation_or_derivation_pct": "18.0",
+      "imputation_pct": "0.0",
+      "classification_crosswalk_pct": "0.0",
+      "fixed_value_or_metadata_pct": "0.0",
+      "unavailable_pct": "0.0",
+      "preserve_and_compare_survey_count": "0",
+      "preserve_and_compare_pct": "0.0"
+    },
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+  }
+}
