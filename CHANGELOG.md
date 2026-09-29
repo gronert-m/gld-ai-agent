@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: the payload never opens a raw input file (hash: pending)
+## 2026-09-29: the payload never opens a raw input file (hash: 02fae05)
 
 What changed: the payload build reads only the confirmed assembled dataset.
 It no longer reopens the raw input files, such as a lookup file merged in the
