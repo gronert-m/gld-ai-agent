@@ -57,8 +57,24 @@ for _deferred in DEFERRED:
     REGISTRY[_deferred] = {'scope': 'deferred', 'group': 'deferred',
                            'checks': ('row_stability', 'deferred')}
 
-_UNKNOWN = object()
-_NOT_APPLICABLE = object()
+# Condition states shared with ``proposal_executor``. ``UNKNOWN`` is an input
+# that cannot be resolved. ``NOT_APPLICABLE`` is a question that a verified
+# skip says was not asked.
+UNKNOWN = object()
+NOT_APPLICABLE = object()
+_UNKNOWN = UNKNOWN
+_NOT_APPLICABLE = NOT_APPLICABLE
+
+# Route diagnostics. The executor and the checker count them with the same
+# walk, so the review screen and the checker report agree.
+ROUTE_STATE_COUNTS = (
+    'applicable_missing_rows',
+    'structural_skip_rows',
+    'unresolved_applicability_rows',
+    'unresolved_route_rows',
+    'no_true_route_rows',
+    'later_route_rows',
+)
 
 
 def registry() -> dict:
@@ -133,6 +149,127 @@ def numeric(value: Any) -> bool:
 
 def _has(value, options):
     return any(equal(value, option) for option in options)
+
+
+def absent_answer(condition) -> bool:
+    """Return the value of one test on a question that was not asked.
+
+    This rule applies only while a question's ``applies_if`` is evaluated.
+    A skipped question has no answer. A test for a listed answer or a range
+    is false. A test that the answer differs from a listed answer is true.
+    A test for a missing answer is true.
+    """
+    operator = condition.get('operator')
+    if operator in ('eq', 'ne') and 'value' in condition and condition['value'] is None:
+        return operator == 'eq'
+    return operator in ('ne', 'not_in')
+
+
+def route_question_ids(condition) -> tuple:
+    """Return the question ids that one route condition reads, in order."""
+    found = []
+
+    def visit(node):
+        if isinstance(node, list):
+            for child in node:
+                visit(child)
+        elif isinstance(node, Mapping):
+            for key in ('input', 'left', 'right'):
+                reference = node.get(key)
+                if isinstance(reference, Mapping) and isinstance(
+                        reference.get('question_id'), str):
+                    if reference['question_id'] not in found:
+                        found.append(reference['question_id'])
+            for key in ('all', 'any', 'not'):
+                if key in node:
+                    visit(node[key])
+
+    visit(condition)
+    return tuple(found)
+
+
+def question_state(evaluator, question, row) -> str:
+    """Classify one question for one row into one of five states.
+
+    The states are ``answered``, ``applicable_missing`` (asked but not
+    answered), ``structural_skip`` (a verified skip says it was not asked),
+    ``unresolved_applicability`` and ``unknown_answer`` (for example a stored
+    code outside the reviewed code map).
+    """
+    value = evaluator.input_value({'question_id': question['id']}, row)
+    if value is NOT_APPLICABLE:
+        return 'structural_skip'
+    if value is not UNKNOWN:
+        return 'applicable_missing' if missing(value) else 'answered'
+    # An unknown answer has two causes. Only this case evaluates the
+    # applies_if condition a second time.
+    applies = evaluator.condition(question.get('applies_if'), row,
+                                  applicability=True)
+    if applies is None:
+        return 'unresolved_applicability'
+    return 'unknown_answer' if applies is True else 'structural_skip'
+
+
+class RouteDiagnostics:
+    """Walk ordered routes for one row at a time and count the outcomes.
+
+    The walk stops at the first true route or at the first unknown route. A
+    route that is not applicable, because it tests a skipped question, does
+    not stop the walk. Only questions in the routes that the walk reached are
+    counted. A question in a later route is not applicable once an earlier
+    route is conclusive.
+    """
+
+    def __init__(self, routes, questions):
+        self.routes = [route for route in routes if isinstance(route, Mapping)]
+        self.questions = {
+            question['id']: question for question in questions
+            if isinstance(question, Mapping) and isinstance(question.get('id'), str)
+        }
+        self.route_questions = [
+            route_question_ids(route.get('when')) for route in self.routes]
+        self.counts = dict.fromkeys(ROUTE_STATE_COUNTS, 0)
+
+    def walk(self, evaluator, row):
+        """Return ``(route index or None, outcome)`` and add the row to the counts.
+
+        The outcome is ``assigned``, ``unknown`` or ``no_true_route``.
+        """
+        skipped_before = False
+        index, outcome = None, 'no_true_route'
+        for position, route in enumerate(self.routes):
+            state = evaluator.condition(route.get('when'), row)
+            if state is None:
+                index, outcome = position, 'unknown'
+                break
+            if state is True:
+                index, outcome = position, 'assigned'
+                break
+            if state is NOT_APPLICABLE:
+                skipped_before = True
+        if outcome == 'unknown':
+            self.counts['unresolved_route_rows'] += 1
+        elif outcome == 'no_true_route':
+            self.counts['no_true_route_rows'] += 1
+        elif skipped_before:
+            self.counts['later_route_rows'] += 1
+        reached = len(self.routes) if index is None else index + 1
+        seen = set()
+        states = set()
+        for question_ids in self.route_questions[:reached]:
+            for question_id in question_ids:
+                question = self.questions.get(question_id)
+                if question is None or question_id in seen:
+                    continue
+                seen.add(question_id)
+                states.add(question_state(evaluator, question, row))
+        for state, name in (('applicable_missing', 'applicable_missing_rows'),
+                            ('structural_skip', 'structural_skip_rows'),
+                            ('unresolved_applicability',
+                             'unresolved_applicability_rows')):
+            if state in states:
+                self.counts[name] += 1
+        return index, outcome
 
 
 _EVIDENCE_TEXT_TRANSLATION = str.maketrans({
@@ -214,6 +351,10 @@ class Run:
         self.scope = scope.get('applies_if') if isinstance(scope, Mapping) else None
         self.rule = REGISTRY[variable]
         self._question_stack = set()
+        self._memo_row = None
+        self._memo = {}
+        self.scope_states = None
+        self._route_trace = None
 
     def add(self, check, status, message, **metrics):
         self.findings.append({'check': check, 'status': status, 'message': message, 'metrics': metrics})
@@ -257,6 +398,19 @@ class Run:
             return self.after[name][row]
         if 'question_id' not in ref:
             return _UNKNOWN
+        qid = ref['question_id']
+        if self._question_stack:
+            return self._question_value(qid, row)
+        # A top-level value does not depend on the call path, so one row
+        # keeps it. The route walk and its diagnostics then read it once.
+        if self._memo_row != row:
+            self._memo_row, self._memo = row, {}
+        if qid not in self._memo:
+            self._memo[qid] = self._question_value(qid, row)
+        return self._memo[qid]
+
+    def _question_value(self, qid, row):
+        ref = {'question_id': qid}
         bindings = [b for b in self.proposal.get('bindings', [])
                     if b.get('question_id') == ref['question_id'] and b.get('status') == 'matched']
         if len(bindings) != 1:
@@ -267,7 +421,8 @@ class Run:
             return _UNKNOWN
         self._question_stack.add(qid)
         try:
-            applicable = self.condition(question.get('applies_if'), row)
+            applicable = self.condition(question.get('applies_if'), row,
+                                        applicability=True)
         finally:
             self._question_stack.remove(qid)
         if applicable is None:
@@ -307,15 +462,22 @@ class Run:
             return None
         return found[0] if len(found) == 1 else _UNKNOWN
 
-    def condition(self, condition, row):
-        """Evaluate conditions while keeping unknown and not-applicable apart."""
+    def condition(self, condition, row, applicability=False):
+        """Evaluate conditions while keeping unknown and not-applicable apart.
+
+        In a route, a test on a skipped question is not applicable. When
+        ``applicability`` is true, the condition is a question's
+        ``applies_if``. There, a skipped question has no answer, and
+        ``absent_answer`` gives the value of the test.
+        """
         if not isinstance(condition, dict):
             return None
         if condition.get('always') is True:
             return True
         for key in ('all', 'any'):
             if key in condition:
-                values = [self.condition(c, row) for c in condition[key]]
+                values = [self.condition(c, row, applicability)
+                          for c in condition[key]]
                 if key == 'all':
                     if False in values:
                         return False
@@ -330,7 +492,7 @@ class Run:
                         if any(value is _NOT_APPLICABLE for value in values)
                         else False)
         if 'not' in condition:
-            value = self.condition(condition['not'], row)
+            value = self.condition(condition['not'], row, applicability)
             if value is _NOT_APPLICABLE:
                 return _NOT_APPLICABLE
             return None if value is None else not value
@@ -339,7 +501,7 @@ class Run:
         if left is _UNKNOWN or right is _UNKNOWN:
             return None
         if left is _NOT_APPLICABLE or right is _NOT_APPLICABLE:
-            return _NOT_APPLICABLE
+            return absent_answer(condition) if applicability else _NOT_APPLICABLE
         op = condition.get('operator')
         # Literal null is an explicit missingness test. For every other equality
         # comparison, a missing operand is unknown: it cannot make a negative
@@ -365,6 +527,28 @@ class Run:
         if not numeric(left) or not numeric(right): return None
         return {'lt': left < right, 'le': left <= right,
                 'gt': left > right, 'ge': left >= right}.get(op)
+
+    def route_trace(self):
+        """Walk the ordered routes once for each in-scope row.
+
+        Return the ``RouteDiagnostics`` counts and one ``(route index,
+        outcome)`` pair per row. A row outside the scope has ``None``.
+        """
+        if self._route_trace is None:
+            construction = self.proposal.get('construction') or {}
+            routes = construction.get('routes', [])
+            questions = self.proposal.get('questions', [])
+            diagnostics = RouteDiagnostics(
+                routes if isinstance(routes, list) else [],
+                questions if isinstance(questions, list) else [])
+            outcomes = []
+            for row in range(self.n):
+                if self.scope_states is not None and self.scope_states[row] is not True:
+                    outcomes.append(None)
+                else:
+                    outcomes.append(diagnostics.walk(self, row))
+            self._route_trace = (diagnostics, outcomes)
+        return self._route_trace
 
 
 def _common(run):
@@ -524,6 +708,7 @@ def _common(run):
             'Measured output missingness; an entirely missing result requires review.', total_rows=run.n, missing_rows=nmissing)
     if not run.n: run.add('empty_result', 'blocked', 'An empty result cannot establish successful harmonization.')
     states = [run.condition(run.scope, i) for i in range(run.n)] if p else None
+    run.scope_states = states
     mask = ctx.get('universe_mask')
     if mask is not None:
         if len(mask) != run.n or any(v is not None and type(v) is not bool for v in mask):
@@ -544,7 +729,8 @@ def _common(run):
         bad = unknown = 0
         for i in range(run.n):
             answered = any(not missing(run.source_value(sid, i)) for b in bindings for sid in b.get('source_ids', []))
-            applies = run.condition(question.get('applies_if'), i)
+            applies = run.condition(question.get('applies_if'), i,
+                                    applicability=True)
             bad += answered and (applies is False or applies is _NOT_APPLICABLE)
             unknown += answered and applies is None
         run.count('question_universe', bad, 'Stored answers outside the declared question universe need correction or documented skip codes.', question_id=question['id'])
@@ -593,21 +779,20 @@ def _mapping(run, states):
         run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
         return
     errors = routing_incomplete = unresolved_routes = no_true_routes = unmapped = 0
+    trace = None
+    if strategy == 'multi_question_construction':
+        trace, outcomes = run.route_trace()
+        routes = trace.routes
     for row, actual in enumerate(run.values):
         if states is not None and states[row] is not True: continue
         if strategy == 'multi_question_construction':
-            chosen = None
-            route_unresolved = False
-            for route in construction.get('routes', []):
-                state = run.condition(route['when'], row)
-                if state is None:
-                    # With first-conclusive routing, a later true route cannot
-                    # supersede an earlier route whose truth is still unknown.
-                    route_unresolved = True
-                    break
-                if state is True:
-                    chosen = route['assign']
-                    break
+            # The shared walk stops at the first true or unknown route. With
+            # first-conclusive routing, a later true route cannot supersede an
+            # earlier route whose truth is still unknown. A route that only
+            # tests a skipped question does not stop the walk.
+            index, outcome = outcomes[row]
+            chosen = routes[index]['assign'] if outcome == 'assigned' else None
+            route_unresolved = outcome == 'unknown'
             if chosen is None or 'value' not in chosen:
                 # The proposal's explicit fallback is unresolved_missing.  A
                 # route walk that stops on unknown, or reaches no true route,
@@ -647,6 +832,10 @@ def _mapping(run, states):
                 value = _lossless_string(value)
         errors += not equal(value, actual)
     run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
+    if trace is not None:
+        run.add('route_states', 'pass',
+                'This counts the question states and the route outcomes for the in-scope rows.',
+                **trace.counts)
     if routing_incomplete:
         run.add(
             'routing_incomplete', 'review',

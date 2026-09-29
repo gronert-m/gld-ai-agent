@@ -30,7 +30,11 @@ restricted proposal object; all executable text comes from the local adapter.
 For the connected labor-status flow, the owning controller supplies a restricted
 local Python executor. It applies supported proposal operations to read-only
 column views from the confirmed assembly and allocates only the proposed output
-and explicit preservation aliases. It returns the result plus its fingerprint. The
+and explicit preservation aliases. It returns the result plus its fingerprint.
+The executor and the checker walk ordered routes with one shared class,
+`checker_layer.RouteDiagnostics`. They therefore give the same result for the
+same rows. A route that tests only a skipped question does not stop a later
+route. An asked question without an answer still stops the routes. The
 runtime itself does not choose a Stata binary or start a subprocess. The
 rendered Stata block is saved for review and later template assembly; this flow
 does not run it.

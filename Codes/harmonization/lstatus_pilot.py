@@ -53,8 +53,15 @@ FAILED_SKIPPED_MESSAGE = (
     "approved, and no other GLD variable ran."
 )
 LABEL_FALLBACK_MESSAGE = (
-    "Reviewed labels are unavailable. Continuing with the variable and value "
-    "labels stored in assembled.dta; no old or unverified reviewed labels were used."
+    "No reviewed labels: the run uses the labels stored in assembled.dta."
+)
+REVISION_MESSAGE = (
+    "The checker did not pass, or the proposal is partial. The agent revises "
+    "its proposal once (one more billable session)."
+)
+REVISION_FAILED_MESSAGE = (
+    "The agent revision gave no valid proposal. The first proposal is shown "
+    "for review."
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -263,6 +270,14 @@ def _document_pages(shared: Mapping[str, Any]) -> dict[str, int]:
                 or pages < 1 or document_id in result):
             raise LstatusPilotError("The questionnaire manifest is malformed.")
         result[document_id] = pages
+    # A listed file that is not a PDF counts as one page (its citation page).
+    files = holder.get("files") if isinstance(holder, Mapping) else None
+    for record in files or []:
+        document_id = record.get("id") if isinstance(record, Mapping) else None
+        if not isinstance(document_id, str) or not document_id \
+                or document_id in result:
+            raise LstatusPilotError("The questionnaire manifest is malformed.")
+        result[document_id] = 1
     return result
 
 
@@ -413,12 +428,12 @@ def _questionnaire_text(
             raise section_session.SectionSessionError(
                 "The questionnaire manifest is malformed"
             )
-        library = section_session.QuestionnaireLibrary(manifest, paths)
+        provider = section_session.QuestionnaireToolProvider(shared, paths)
         extracted: dict[tuple[str, int], str] = {}
         for document_id, selected in requested.items():
             for page in selected:
                 extracted[(document_id, page)] = \
-                    library.page_text(document_id, page) or ""
+                    provider.page_text(document_id, page) or ""
     except section_session.SectionSessionError as error:
         raise LstatusPilotError(str(error)) from None
     except Exception as error:
@@ -610,8 +625,12 @@ def _execute_then_review(
     review_attempt: Callable,
     persist_failed_attempt: Callable,
     review_failed_attempt: Callable,
+    revise: Callable[[Path], Path | None] | None = None,
 ) -> proposal_review.ReviewDecision:
     """Run the free local stages and open the matching human review.
+
+    ``revise`` may start the one automatic revision after the check. It
+    returns the revised attempt, or None when no revision ran.
 
     A proposal/runtime incompatibility needs a different proposal, so it gets a
     durable, value-free failure screen.  Infrastructure and persistence errors
@@ -626,6 +645,18 @@ def _execute_then_review(
             attempt, stage="execution", error=error
         )
         return review_failed_attempt(attempt, screen=screen)
+    if revise is not None:
+        # One revision per attempt: the revised attempt gets no revise step.
+        revised = revise(attempt)
+        if revised is not None:
+            return _execute_then_review(
+                survey, payload, revised,
+                screen=screen,
+                execute_and_persist=execute_and_persist,
+                review_attempt=review_attempt,
+                persist_failed_attempt=persist_failed_attempt,
+                review_failed_attempt=review_failed_attempt,
+            )
     return review_attempt(attempt, screen=screen)
 
 
@@ -662,7 +693,8 @@ def _show_completed(
     attempt: Path,
     state: proposal_review.ResumeState,
 ) -> int:
-    proposal_review.render_review(screen, attempt)
+    # CHANGED (2026-09-29, lstatus MVP): a finished review prints one line,
+    # not the card again. The card stays in the attempt's saved files.
     if state.decision == "approve":
         if state.decision_path is None:
             raise LstatusPilotError("The saved approval has no record path.")
@@ -686,6 +718,50 @@ def _show_completed(
     return 0
 
 
+def _revision_of(attempt: Path) -> Path | None:
+    """The prior attempt that this attempt revises, from its task.json."""
+    try:
+        task = _read_json(attempt / "task.json", "attempt task")
+    except LstatusPilotError:
+        return None
+    name = task.get("revision_of")
+    if not isinstance(name, str) \
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name) \
+            or ".." in name:
+        return None
+    prior = attempt.parent / name
+    return prior if prior.is_dir() and not _link_like(prior) else None
+
+
+def _revision_context(attempt: Path, build: Callable) -> dict[str, Any] | None:
+    """The context of the one automatic revision, or None.
+
+    An attempt that is itself a revision gets no revision. ``build`` returns
+    None when the checker passed and the proposal is not partial.
+    """
+    if _revision_of(attempt) is not None:
+        return None
+    try:
+        task = _read_json(attempt / "task.json", "attempt task")
+        if task.get("revision_of") is not None:
+            return None
+        return build(attempt)
+    except (LstatusPilotError, proposal_review.ProposalReviewError, OSError):
+        return None
+
+
+def _column_loader(payload: payload_builder.PayloadBuild) -> Callable[[], dict[str, Any]]:
+    """Read the confirmed assembly once, when the first cross-tab asks."""
+    held: dict[str, dict[str, Any]] = {}
+
+    def load() -> dict[str, Any]:
+        if "columns" not in held:
+            held["columns"] = _load_columns(payload)
+        return held["columns"]
+
+    return load
+
+
 def run(
     survey_dir: Path | str,
     *,
@@ -700,13 +776,68 @@ def run(
     persist_failed_attempt: Callable = proposal_review.persist_failed_attempt,
     review_failed_attempt: Callable = proposal_review.review_failed_attempt,
     load_review_feedback: Callable = section_session.load_review_feedback,
+    revision_context: Callable = proposal_review.revision_context,
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> int:
-    """Run or resume the one-variable labor-status vertical slice."""
+    """Run or resume the one-variable labor-status vertical slice.
+
+    CHANGED (2026-09-29, lstatus MVP): after the first check, one automatic
+    revision runs when the checker failed or the proposal is partial.
+    The default session gets cross_tabulate_columns.
+    """
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
     attempt: Path | None = None
+    default_session = run_session is section_session.run_lstatus_pilot
+
+    def session_options(feedback: str | None) -> dict[str, Any]:
+        options: dict[str, Any] = {}
+        if runner_factory is not None:
+            options["runner_factory"] = runner_factory
+        if feedback is not None:
+            options["review_feedback"] = feedback
+        if default_session:
+            options["column_loader"] = _column_loader(payload)
+        return options
+
+    def start_revision(prior: Path, context: Mapping[str, Any],
+                       feedback: str | None) -> Path | None:
+        screen.mark("flag", REVISION_MESSAGE, whole=True)
+        try:
+            result = run_session(survey, payload, **session_options(feedback),
+                                 revision_of=prior.name, prior_attempt=context)
+        except section_session.SectionSessionError:
+            section_session.restore_current_attempt(
+                survey, "lstatus", prior, payload.revision)
+            screen.mark("flag", REVISION_FAILED_MESSAGE, whole=True)
+            return None
+        revised = Path(result.proposal_path).parent
+        current = _current_attempt(survey, payload)
+        if current is None or current.resolve() != revised.resolve():
+            raise LstatusPilotError(
+                "The revised proposal does not match the current labor-status attempt."
+            )
+        screen.mark("done", "Revised labor-status proposal received", whole=True)
+        return revised
+
+    def execute_review(root: Path, feedback: str | None):
+        def revise(checked: Path) -> Path | None:
+            context = _revision_context(checked, revision_context)
+            if context is None:
+                return None
+            return start_revision(checked, context, feedback)
+
+        return _execute_then_review(
+            survey, payload, root,
+            screen=screen,
+            execute_and_persist=execute_and_persist,
+            review_attempt=review_attempt,
+            persist_failed_attempt=persist_failed_attempt,
+            review_failed_attempt=review_failed_attempt,
+            revise=revise,
+        )
+
     try:
         if confirmation is None:
             payload = build_payload(survey)
@@ -716,6 +847,7 @@ def run(
         feedback: str | None = None
         while True:
             attempt = _current_attempt(survey, payload)
+            prior_context: tuple[Path, dict[str, Any]] | None = None
             if attempt is not None:
                 state = inspect_attempt(attempt)
                 if state.next_action == "complete":
@@ -742,14 +874,7 @@ def run(
                         return code
                     attempt = None
                 elif state.next_action in {"acceptance", "execution", "result", "checker"}:
-                    decision = _execute_then_review(
-                        survey, payload, attempt,
-                        screen=screen,
-                        execute_and_persist=execute_and_persist,
-                        review_attempt=review_attempt,
-                        persist_failed_attempt=persist_failed_attempt,
-                        review_failed_attempt=review_failed_attempt,
-                    )
+                    decision = execute_review(attempt, feedback)
                     feedback, code = _decision_outcome(screen, decision)
                     if code is not None:
                         return code
@@ -760,15 +885,24 @@ def run(
                         variable="lstatus",
                         payload_revision=payload.revision,
                     )
+                    # A revision that stopped before its proposal starts again
+                    # from the same prior attempt.
+                    prior = _revision_of(attempt)
+                    if prior is not None:
+                        try:
+                            context = revision_context(prior)
+                        except proposal_review.ProposalReviewError:
+                            context = None
+                        if context is not None:
+                            prior_context = (prior, context)
                     attempt = None
                 else:
                     attempt = None
 
-            options: dict[str, Any] = {}
-            if runner_factory is not None:
-                options["runner_factory"] = runner_factory
-            if feedback is not None:
-                options["review_feedback"] = feedback
+            options = session_options(feedback)
+            if prior_context is not None:
+                options["revision_of"] = prior_context[0].name
+                options["prior_attempt"] = prior_context[1]
             result = run_session(survey, payload, **options)
             attempt = Path(result.proposal_path).parent
             current = _current_attempt(survey, payload)
@@ -777,14 +911,17 @@ def run(
                     "The saved proposal does not match the current labor-status attempt."
                 )
             screen.mark("done", "Labor-status proposal received", whole=True)
-            decision = _execute_then_review(
-                survey, payload, attempt,
-                screen=screen,
-                execute_and_persist=execute_and_persist,
-                review_attempt=review_attempt,
-                persist_failed_attempt=persist_failed_attempt,
-                review_failed_attempt=review_failed_attempt,
-            )
+            if prior_context is not None:
+                decision = _execute_then_review(
+                    survey, payload, attempt,
+                    screen=screen,
+                    execute_and_persist=execute_and_persist,
+                    review_attempt=review_attempt,
+                    persist_failed_attempt=persist_failed_attempt,
+                    review_failed_attempt=review_failed_attempt,
+                )
+            else:
+                decision = execute_review(attempt, feedback)
             feedback, code = _decision_outcome(screen, decision)
             if code is not None:
                 return code

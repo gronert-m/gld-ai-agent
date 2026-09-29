@@ -241,7 +241,10 @@ class TestTheTaskStates(WithSurvey):
         tasks = self.tasks()
         # The preparation, 2 calls and the fetch (the fixture saves the
         # benchmark rates) are done.
-        self.assertTrue(tasks.filed_by_doc_review)
+        # CHANGED (2026-09-29, lstatus MVP): the files in Doc/Questionnaires
+        # are the list. The doc-review table no longer decides it, so the
+        # flag is always False.
+        self.assertFalse(tasks.filed_by_doc_review)
         self.assertEqual(tasks.done(), 4)
         self.assertEqual(tasks.total(), 4)
         self.assertEqual(tasks.percent(), 100)

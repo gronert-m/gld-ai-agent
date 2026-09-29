@@ -20,6 +20,134 @@ def _is(value, *options):
     return any(equal(value, option) for option in options)
 
 
+# Review limits for a labor-status result. A finding over a limit is a review
+# item with counts. It never approves or rejects the result. The contract
+# escalates a supplied-status group with more than 10 disagreements. The three
+# percent limits are defaults that the owner can change.
+COVERAGE_MIN_PERCENT = 95.0
+AMBIGUOUS_MAX_PERCENT = 5.0
+ROUTE_BLOCKED_MAX_PERCENT = 5.0
+SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS = 10
+_STATUS_LABELS = ((1, 'Employed'), (2, 'Unemployed'), (3, 'Outside the labor force'))
+_UNALIGNED_GROUP = 'Supplied code without a reviewed alignment'
+
+
+def _percent(part, whole):
+    return round(100 * part / whole, 1) if whole else 0.0
+
+
+def _eligible_rows(run, age_columns):
+    """Return the in-scope rows at or above the approved labor age."""
+    states = run.scope_states
+    rows = []
+    for i in range(run.n):
+        if states[i] is not True:
+            continue
+        if age_columns is not None:
+            age, minimum = age_columns[0][i], age_columns[1][i]
+            if numeric(age) and numeric(minimum) and age < minimum:
+                continue
+        rows.append(i)
+    return rows
+
+
+def _supplied_group(run, source, mapping, row):
+    raw = run.source_value(source, row)
+    if missing(raw):
+        return None
+    if isinstance(mapping, list):
+        targets = [item.get('target') for item in mapping
+                   if isinstance(item, Mapping)
+                   and _is(raw, *item.get('source_codes', []))]
+        if len(targets) == 1:
+            return next((label for code, label in _STATUS_LABELS
+                         if equal(targets[0], code)), _UNALIGNED_GROUP)
+    return _UNALIGNED_GROUP
+
+
+def _lstatus_thresholds(run, age_columns):
+    """Add the four review limits for a full or partial labor-status result."""
+    if run.scope_states is None:
+        return
+    eligible = _eligible_rows(run, age_columns)
+    total = len(eligible)
+    classified = sum(not missing(run.values[i]) for i in eligible)
+    run.add('eligible_coverage',
+            'review' if not total or classified * 100 < COVERAGE_MIN_PERCENT * total
+            else 'pass',
+            'This counts the eligible rows that have a labor status. A low share needs review.',
+            eligible_rows=total, classified_rows=classified,
+            unclassified_rows=total - classified,
+            coverage_percent=_percent(classified, total),
+            minimum_percent=COVERAGE_MIN_PERCENT)
+
+    construction = run.proposal.get('construction') or {}
+    if construction.get('strategy') == 'multi_question_construction':
+        trace, outcomes = run.route_trace()
+        reached = [0] * len(trace.routes)
+        blocked = [0] * len(trace.routes)
+        unknown = no_route = 0
+        for i in eligible:
+            index, outcome = outcomes[i]
+            last = len(trace.routes) if index is None else index + 1
+            for position in range(last):
+                reached[position] += 1
+            if outcome == 'unknown':
+                unknown += 1
+                blocked[index] += 1
+            elif outcome == 'no_true_route':
+                no_route += 1
+        ambiguous = unknown + no_route
+        run.add('ambiguous_rows',
+                'review' if ambiguous * 100 > AMBIGUOUS_MAX_PERCENT * total else 'pass',
+                'This counts the eligible rows that no supported route classifies. '
+                'A high share needs review.',
+                ambiguous_rows=ambiguous, unresolved_condition_rows=unknown,
+                no_true_route_rows=no_route, eligible_rows=total,
+                ambiguous_percent=_percent(ambiguous, total),
+                maximum_percent=AMBIGUOUS_MAX_PERCENT)
+        routes = [{'route': position + 1, 'reached_rows': reached[position],
+                   'blocked_rows': blocked[position],
+                   'blocked_percent': _percent(blocked[position], reached[position])}
+                  for position in range(len(trace.routes))]
+        over = any(item['blocked_rows'] * 100 >
+                   ROUTE_BLOCKED_MAX_PERCENT * item['reached_rows'] for item in routes)
+        run.add('route_missingness', 'review' if over else 'pass',
+                'This counts the rows that each route could not decide, because '
+                'an applicable answer is unknown.',
+                routes=routes, maximum_percent=ROUTE_BLOCKED_MAX_PERCENT)
+
+    comparison = run.proposal.get('preserve_and_compare') or {}
+    provided = [source for source in comparison.get('provided_source_ids', [])
+                if isinstance(source, str) and source in run.before]
+    if not provided:
+        run.add('supplied_status_groups', 'pass',
+                'The proposal declares no supplied labor status for comparison.')
+        return
+    maps = run.context.get('comparison_maps')
+    maps = maps if isinstance(maps, Mapping) else {}
+    order = [label for _, label in _STATUS_LABELS] + [_UNALIGNED_GROUP]
+    for source in provided:
+        rows, unexplained = Counter(), Counter()
+        for i in eligible:
+            group = _supplied_group(run, source, maps.get(source), i)
+            if group is None:
+                continue
+            rows[group] += 1
+            unexplained[group] += missing(run.values[i])
+        groups = [{'supplied_group': label, 'rows': rows[label],
+                   'unexplained_rows': unexplained[label],
+                   'unexplained_percent': _percent(unexplained[label], rows[label])}
+                  for label in order if rows[label]]
+        over = any(item['unexplained_rows'] > SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS
+                   for item in groups)
+        run.add('supplied_status_groups', 'review' if over else 'pass',
+                'This counts the eligible rows in each supplied-status group that '
+                'the construction leaves missing.',
+                source=source, groups=groups,
+                maximum_unexplained_rows=SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS)
+
+
 def _employed(run):
     cols = run.columns('lstatus', check='employed_universe')
     if cols:
@@ -142,6 +270,7 @@ def _labor(run):
             or name not in run.approved_dependencies
             or name not in run.after)
     ]
+    age_columns = None
     if missing_age_inputs:
         # lstatus is the first connected variable in the pilot, so reviewed
         # age/minlaborage outputs may not exist yet.  The proposal's own scope
@@ -155,6 +284,7 @@ def _labor(run):
         )
     else:
         cols = [run.after['age'], run.after['minlaborage']]
+        age_columns = cols
         run.count('labor_age_universe', sum(not missing(v) and numeric(a) and numeric(m) and a < m
                                           for v, a, m in zip(run.values, *cols)),
                   'Labor status must respect the measured labor-module age universe.')
@@ -177,6 +307,7 @@ def _labor(run):
             run.add('labor_route_coverage', 'review', 'The supplied routes do not independently cover both employment and unemployment.')
     else:
         run.add('labor_route_coverage', 'review', 'Provided status needs documented definition, period and code alignment; no independent component reconstruction was supplied.')
+    _lstatus_thresholds(run, age_columns)
     run.add('labor_semantics', 'review', 'Routing calculations do not establish ICLS, own-use production, reference-period or job-search interpretation.')
 
 

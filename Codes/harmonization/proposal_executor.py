@@ -29,13 +29,23 @@ except ImportError:  # Direct script/test execution from Codes/harmonization.
     import schema_catalog
 
 
-_UNKNOWN = object()
-_NOT_APPLICABLE = object()
+# The checker owns the condition states and the route walk. Sharing them
+# keeps the executor and the checker on the same rule for the same rows.
+_UNKNOWN = checker_layer.UNKNOWN
+_NOT_APPLICABLE = checker_layer.NOT_APPLICABLE
 _LABELS = {
     1: "Employed",
     2: "Unemployed",
     3: "Outside the labor force",
 }
+# Question-state counts from the shared route walk. The walk also counts
+# the unresolved and no-true-route rows, which the display already holds.
+_ROUTE_STATE_DISPLAY = (
+    "applicable_missing_rows",
+    "structural_skip_rows",
+    "unresolved_applicability_rows",
+    "later_route_rows",
+)
 _SUPPORTED_STRATEGIES = {
     "verified_gld_variable_retained",
     "direct_copy",
@@ -190,6 +200,8 @@ class _Interpreter:
             item["question_id"]: item for item in proposal.get("bindings", [])
         }
         self.question_stack: set[str] = set()
+        self._memo_row: Optional[int] = None
+        self._memo: dict[str, Any] = {}
 
     def source_value(self, source_id: str, row: int) -> Any:
         source = self.sources.get(source_id)
@@ -212,6 +224,17 @@ class _Interpreter:
         if "question_id" not in reference:
             return _UNKNOWN
         question_id = reference["question_id"]
+        if self.question_stack:
+            return self._question_value(question_id, row)
+        # A top-level value does not depend on the call path, so one row
+        # keeps it. The route walk and its diagnostics then read it once.
+        if self._memo_row != row:
+            self._memo_row, self._memo = row, {}
+        if question_id not in self._memo:
+            self._memo[question_id] = self._question_value(question_id, row)
+        return self._memo[question_id]
+
+    def _question_value(self, question_id: str, row: int) -> Any:
         question = self.questions.get(question_id)
         binding = self.bindings.get(question_id)
         if question is None or binding is None or binding.get("status") != "matched":
@@ -220,7 +243,9 @@ class _Interpreter:
             return _UNKNOWN
         self.question_stack.add(question_id)
         try:
-            applicable = self.condition(question.get("applies_if"), row)
+            applicable = self.condition(
+                question.get("applies_if"), row, applicability=True
+            )
         finally:
             self.question_stack.remove(question_id)
         if applicable is None:
@@ -263,13 +288,19 @@ class _Interpreter:
             return None
         return found[0] if len(found) == 1 else _UNKNOWN
 
-    def condition(self, condition: Any, row: int) -> Any:
+    def condition(
+        self, condition: Any, row: int, applicability: bool = False
+    ) -> Any:
         """Evaluate a condition with distinct unknown and not-applicable states.
 
         ``_NOT_APPLICABLE`` is false for route selection, but it is preserved
         through negation.  That lets an alternate questionnaire form fall
         through to its own route without turning ``not(skipped question)``
         into positive evidence.
+
+        When ``applicability`` is true, the condition is a question's
+        ``applies_if``.  There, a skipped question has no answer, and
+        ``checker_layer.absent_answer`` gives the value of the test.
         """
         if not isinstance(condition, Mapping):
             return None
@@ -279,7 +310,10 @@ class _Interpreter:
             return None
         for key in ("all", "any"):
             if key in condition:
-                values = [self.condition(child, row) for child in condition[key]]
+                values = [
+                    self.condition(child, row, applicability)
+                    for child in condition[key]
+                ]
                 if key == "all":
                     if False in values:
                         return False
@@ -296,7 +330,7 @@ class _Interpreter:
                     else False
                 )
         if "not" in condition:
-            value = self.condition(condition["not"], row)
+            value = self.condition(condition["not"], row, applicability)
             if value is _NOT_APPLICABLE:
                 return _NOT_APPLICABLE
             return None if value is None else not value
@@ -312,6 +346,8 @@ class _Interpreter:
         if left is _UNKNOWN or right is _UNKNOWN:
             return None
         if left is _NOT_APPLICABLE or right is _NOT_APPLICABLE:
+            if applicability:
+                return checker_layer.absent_answer(condition)
             return _NOT_APPLICABLE
         operator = condition.get("operator")
         literal_null = "value" in condition and condition["value"] is None
@@ -357,6 +393,7 @@ def _build_display(
     unmapped_rows: int,
     labor_age_gate_status: str,
     labor_age_rows_set_missing: int,
+    route_states: Optional[Mapping[str, int]] = None,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -404,6 +441,10 @@ def _build_display(
         "unresolved_route_rows": unresolved_route_rows,
         "no_true_route_rows": no_true_route_rows,
         "unmapped_rows": unmapped_rows,
+        **{
+            name: int((route_states or {}).get(name, 0))
+            for name in _ROUTE_STATE_DISPLAY
+        },
         "labor_age_gate": {
             "status": labor_age_gate_status,
             "rows_set_missing": labor_age_rows_set_missing,
@@ -516,6 +557,9 @@ def execute_lstatus(
     values: list[Any] = [None] * row_count
     routes = construction.get("routes", []) if construction else []
     route_counts = [0] * len(routes)
+    route_walk = checker_layer.RouteDiagnostics(
+        routes, proposal_copy.get("questions", [])
+    )
     out_of_scope_rows = scope_unknown_rows = 0
     unresolved_route_rows = no_true_route_rows = unmapped_rows = 0
     scope = proposal_copy.get("scope", {}).get("applies_if", {"always": True})
@@ -566,15 +610,16 @@ def execute_lstatus(
                 unmapped_rows += 1
             continue
 
-        for index, route in enumerate(routes):
-            state = interpreter.condition(route["when"], row)
-            if state is None:
-                unresolved_route_rows += 1
-                break
-            if state is True:
-                values[row] = copy.deepcopy(route["assign"]["value"])
-                route_counts[index] += 1
-                break
+        # The shared walk stops at the first true or unknown route. A route
+        # that only tests a skipped question does not stop it.
+        index, outcome = route_walk.walk(interpreter, row)
+        if outcome == "assigned":
+            values[row] = copy.deepcopy(
+                route_walk.routes[index]["assign"]["value"]
+            )
+            route_counts[index] += 1
+        elif outcome == "unknown":
+            unresolved_route_rows += 1
         else:
             no_true_route_rows += 1
 
@@ -617,6 +662,7 @@ def execute_lstatus(
         unmapped_rows=unmapped_rows,
         labor_age_gate_status=labor_age_gate_status,
         labor_age_rows_set_missing=labor_age_rows_set_missing,
+        route_states=route_walk.counts,
     )
     return LstatusExecution(result=result, display=display)
 

@@ -530,8 +530,7 @@ def _questionnaire_pdfs_available(survey: Path) -> bool:
     try:
         import progress  # noqa: PLC0415
 
-        paths, _ = progress.questionnaire_documents(survey)
-        return bool(paths)
+        return bool(progress.questionnaire_pdfs(survey))
     except Exception:  # noqa: BLE001 - the session remains unavailable
         return False
 

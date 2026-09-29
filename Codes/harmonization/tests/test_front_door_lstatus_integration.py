@@ -225,11 +225,16 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
             )
 
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(1, len(runners))
-        self.assertEqual(1, runners[0].requests)
-        self.assertTrue(runners[0].accepted)
+        # CHANGED (2026-09-29, lstatus MVP): the scripted proposal is partial,
+        # so the agent revises it once. The second session is that revision,
+        # and the approved attempt names the first one. A result that only
+        # needs review gets no revision.
+        self.assertEqual(2, len(runners))
+        self.assertEqual([1, 1], [runner.requests for runner in runners])
+        self.assertTrue(all(runner.accepted for runner in runners))
         self.assertTrue(runners[0].documents)
         self.assertEqual(3, len(prompts))
+        self.assertIn(lstatus_pilot.REVISION_MESSAGE, "\n".join(lines))
 
         harmonization = fixture.work / "harmonization"
         current = json.loads(
@@ -237,6 +242,8 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
             .read_text(encoding="utf-8")
         )
         attempt = harmonization / current["attempt_ref"]
+        task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+        self.assertTrue((attempt.parent / task["revision_of"]).is_dir())
         self.assertEqual(
             {
                 "task.json", "proposal.json", "acceptance.json",
@@ -259,8 +266,12 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         self.assertIn("calculate/check routing", shown)
         self.assertIn(lstatus_pilot.LABEL_FALLBACK_MESSAGE, shown)
         self.assertIn("Labor-status proposal received", shown)
-        self.assertIn("question to data mapping", shown)
-        self.assertIn("preliminary result before the labor-age rule", shown)
+        # CHANGED (2026-09-29, lstatus MVP): the review is the card. The
+        # SOURCE block lists each questionnaire file the model received.
+        self.assertTrue(any(line.startswith("MAP") for line in lines))
+        self.assertTrue(any(line.strip().startswith("questionnaire  ")
+                            and line.strip().endswith(".pdf") for line in lines))
+        self.assertIn("approval applies to routing logic only", shown)
         self.assertIn(
             "Labor-status routing approved; the labor-age rule remains pending",
             shown,

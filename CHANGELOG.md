@@ -17,6 +17,72 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: labor status reads every filed questionnaire, and the review screen is short (hash: pending)
+
+What changed: four changes to the labor-status run.
+
+1. The run uses every file in Doc/Questionnaires as the survey's
+   questionnaires. It no longer reads the doc-review table, and it no longer
+   takes PDFs only. The model gets the PDFs as before. A sheet, a Word file or
+   a text file is listed to the model, and the model reads it with one new
+   tool. The prompts say that a person filed and accepted these files, so the
+   model must not judge again whether a file fits the survey period.
+2. The review screen follows the approved card of the earlier console: WHAT,
+   SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS, CHECKER and NOTES, then one key row.
+   Each fact prints once. The Stata block, the checker details, the evidence
+   ids, the label notes of the agent and the paths stay in the saved files.
+   Type code to see the Stata block. A finished review prints one line on a
+   new run. A resumed run prints one line instead of the step list of the
+   plan page.
+3. One model answer now lists every schema error with its place. The agent may
+   send a second repair when the first repair left fewer errors. A failed
+   attempt records a plain reason. When the checker fails or the proposal
+   is partial, the agent revises its proposal once. A result that only needs
+   review gets no revision. It gets its first
+   proposal, the counts and the checker findings, and no respondent value. The
+   stop after 3 answers with no progress and the limit of 8 requests stay.
+4. The agent can count the rows of 2 to 4 categorical columns together. The
+   tool refuses row keys, identifiers, free text and columns with more than 40
+   values. A table has at most 200 cells.
+
+Why: a run refused filed questionnaires that a person had accepted, because
+they named other quarters. The real first-quarter questionnaire was a sheet,
+and the run dropped it with no message. The old review screen printed about 176
+lines, with internal details and repeated facts.
+
+What you will see differently: a shorter review screen with one line for each
+questionnaire file that the model received. Every payload is built again once,
+because the questionnaire list changed. A saved questionnaire-label proposal
+must be made again once for the same reason. When the checker flags a result,
+the run makes one more billable model request before the review screen.
+
+## 2026-09-29: labor-status routes follow printed skips, and partial constructions reach review (hash: pending)
+
+What changed: the labor-status calculation now handles a **skipped question**
+correctly. A route that tests only a skipped question no longer stops a later
+route. An asked question without an answer still stops the routes, and the row
+stays missing. The Python calculation, the checker and the Stata block follow
+one rule. One shared test table proves that they agree row by row. A **partial
+construction** keeps its supported routes and goes to a person with counts. Both
+model prompts now say that a limitation alone does not justify an unresolved
+proposal.
+
+Why: a questionnaire often asks about job search only of people who did not
+work and were not temporarily absent. For a person routed past the absence
+question, the old rule also treated the search question as skipped. An
+unemployed person then became outside the labor force, and the checker failed
+the correct result. The Stata block also stopped with an error for a route with
+"or" and for a long chain of skips.
+
+What you will see differently: the review screen counts the rows with an asked
+question and no answer, and the rows where it is not clear if a question was
+asked. It also counts the rows that skipped a question, and the rows that a
+later route classified after a skip. A partial proposal shows "Partial
+construction" and the number of rows that stay missing. The checks list four
+review limits: eligible coverage, ambiguous rows, stopped rows at each route,
+and supplied-status groups left missing. The Stata block holds one
+`gld_asked<n>` temporary variable for each question with a printed skip.
+
 ## 2026-09-29: readiness holds possible alternate representations of one dataset (hash: 748c14d)
 
 What changed: readiness now finds files that may be one dataset stored in

@@ -16,8 +16,9 @@ import re
 from typing import Any, Iterable, Mapping
 
 try:
-    from . import schema_catalog
+    from . import checker_layer, schema_catalog
 except ImportError:
+    import checker_layer
     import schema_catalog
 
 
@@ -393,6 +394,10 @@ class _Compiler:
         self.lines: list[str] = []
         self.serial = 0
         self.question_stack: set[str] = set()
+        # One temporary variable holds each question's applies_if state. A
+        # separate counter keeps the names of the other temporaries stable.
+        self.asked_vars: dict[str, str] = {}
+        self.asked_serial = 0
 
     def source_kind(self, source: str) -> str:
         source = _name(source)
@@ -486,6 +491,29 @@ class _Compiler:
         self.lines.append(f"generate {kind} {name} = {value}")
         return name
 
+    def asked(self, qid: str) -> str:
+        """Return the Stata state of one question's applies_if condition.
+
+        The compiler computes the state once per question. Inline copies of a
+        chain of printed skips grow too long for one Stata expression.
+        """
+        if qid in self.asked_vars:
+            return self.asked_vars[qid]
+        self.question_stack.add(qid)
+        try:
+            state = self.condition(self.questions[qid]["applies_if"],
+                                   applicability=True)
+        finally:
+            self.question_stack.remove(qid)
+        if state not in {"1", "."}:
+            self.asked_serial += 1
+            local = f"gld_asked{self.asked_serial}"
+            self.lines.append(f"tempvar {local}")
+            self.lines.append(f"generate byte `{local}' = {state}")
+            state = f"`{local}'"
+        self.asked_vars[qid] = state
+        return state
+
     def known(self, source: str) -> str:
         source = _name(source)
         terms = [f"!missing({source})"]
@@ -527,14 +555,17 @@ class _Compiler:
                 f"cond({true}, 1, .)))"
             )
         true = " | ".join(f"({e} == 1)" for e in expressions)
-        unknown = " | ".join(f"missing({e})" for e in expressions)
+        # Stata refuses missing() inside missing(). A state code is numeric,
+        # so ">= ." is the same test.
+        unknown = " | ".join(f"(({e}) >= .)" for e in expressions)
         not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
         return (
             f"cond({true}, 1, cond({unknown}, ., "
             f"cond({not_applicable}, -1, 0)))"
         )
 
-    def test(self, value: dict, operator: str, wanted: Any) -> str:
+    def test(self, value: dict, operator: str, wanted: Any,
+             applicability: bool = False) -> str:
         if "question_id" in value:
             qid = value["question_id"]
             if qid in self.question_stack:
@@ -548,17 +579,20 @@ class _Compiler:
             if operator not in {"eq", "ne", "in", "not_in"}:
                 raise UnsupportedConstruction("Question test needs an explicit source expression: " + operator)
             source = binding["source_ids"][0]
-            self.question_stack.add(qid)
-            try:
-                asked = self.condition(question["applies_if"])
-            finally:
-                self.question_stack.remove(qid)
+            asked = self.asked(qid)
+            # In a route, a skipped question is not applicable (-1). In an
+            # applies_if condition, a skipped question has no answer, so the
+            # test takes the checker's absent-answer value.
+            skipped = (
+                "1" if checker_layer.absent_answer({"operator": operator, "value": wanted})
+                else "0"
+            ) if applicability else "-1"
             if wanted is None and operator in {"eq", "ne"}:
                 known = self.known(source)
                 positive = f"!({known})" if operator == "eq" else known
                 return (
                     f"cond(({asked}) == 1, {positive}, "
-                    f"cond(inlist(({asked}), 0, -1), -1, .))"
+                    f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
                 )
             codes = wanted if isinstance(wanted, list) else [wanted]
             matching = [link for link in binding["code_map"] if link["question_code"] in codes]
@@ -576,7 +610,7 @@ class _Compiler:
             positive = f"cond(({represented}) == 1, {positive}, .)"
             return (
                 f"cond(({asked}) == 1, {positive}, "
-                f"cond(inlist(({asked}), 0, -1), -1, .))"
+                f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
             )
         name = self.input(value)
         known = self.input_known(value)
@@ -597,19 +631,21 @@ class _Compiler:
             inner = f"({name} {sign} {_literal(wanted)})"
         return f"cond({known}, {inner}, .)"
 
-    def condition(self, node: dict) -> str:
+    def condition(self, node: dict, applicability: bool = False) -> str:
         if "always" in node:
             return "1"
         if "unresolved" in node:
             return "."
         for key in ("all", "any"):
             if key in node:
-                return self.combine([self.condition(c) for c in node[key]], key)
+                return self.combine(
+                    [self.condition(c, applicability) for c in node[key]], key)
         if "not" in node:
-            child = self.condition(node["not"])
-            return f"cond(({child}) == -1, -1, cond(missing({child}), ., !({child})))"
+            child = self.condition(node["not"], applicability)
+            return f"cond(({child}) == -1, -1, cond(({child}) >= ., ., !({child})))"
         if "input" in node:
-            return self.test(node["input"], node["operator"], node["value"])
+            return self.test(node["input"], node["operator"], node["value"],
+                             applicability)
         left, right = self.input(node["left"]), self.input(node["right"])
         if self.input_kind(node["left"]) != self.input_kind(node["right"]):
             raise UnsupportedConstruction("Compared inputs must have the same trusted type")

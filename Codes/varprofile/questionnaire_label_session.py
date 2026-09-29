@@ -141,7 +141,7 @@ def _questionnaire_page_texts(
                 references.add((document_id, page))
     result: dict[str, dict[int, str | None]] = {}
     for document_id, page in sorted(references):
-        result.setdefault(document_id, {})[page] = provider.library.page_text(
+        result.setdefault(document_id, {})[page] = provider.page_text(
             document_id, page
         )
     return result

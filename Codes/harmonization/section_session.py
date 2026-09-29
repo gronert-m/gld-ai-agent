@@ -48,6 +48,9 @@ MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
 MAX_CONSECUTIVE_NO_PROGRESS = 3
 MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
+# CHANGED (2026-09-29, lstatus MVP): up to two repairs. The second repair is
+# allowed only when the first repair left fewer errors than the submission.
+MAX_REPAIRS = 2
 ACCEPTANCE_RECEIPT = "acceptance.json"
 SAVED_MESSAGE = (
     "Proposal saved; it has not been executed, checked, or approved."
@@ -170,6 +173,33 @@ def _manifest_documents(shared_payload: Mapping[str, Any]) -> list[dict[str, Any
     return [dict(item) for item in documents]
 
 
+def _manifest_files(shared_payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The non-PDF questionnaire files of the manifest (its optional list)."""
+    holder = shared_payload.get("questionnaires")
+    files = holder.get("files") if isinstance(holder, Mapping) else None
+    if files is None:
+        return []
+    if not isinstance(files, list) or not all(isinstance(item, Mapping)
+                                              for item in files):
+        raise SectionSessionError("The questionnaire manifest is malformed")
+    return [dict(item) for item in files]
+
+
+def questionnaire_page_counts(
+    shared_payload: Mapping[str, Any],
+) -> dict[str, int]:
+    """The page count of every listed questionnaire, keyed by its id.
+
+    A non-PDF file has no pages. It counts as one page, so a proposal cites
+    it as page 1. The session and the later checks use this one map.
+    """
+    result = {str(item["id"]): int(item["pages"])
+              for item in _manifest_documents(shared_payload)}
+    for item in _manifest_files(shared_payload):
+        result[str(item["id"])] = 1
+    return result
+
+
 def resolve_questionnaire_paths(
     survey_root: Path | str,
     shared_payload: Mapping[str, Any],
@@ -177,11 +207,13 @@ def resolve_questionnaire_paths(
     """Resolve only manifest refs that remain inside ``survey_root``.
 
     Tool calls receive a document id, never a path.  This resolver is the only
-    place a model-facing manifest ref becomes a local file path.
+    place a model-facing manifest ref becomes a local file path. It resolves
+    the PDFs and the other listed files.
     """
     root = Path(survey_root).resolve()
     result: dict[str, Path] = {}
-    for item in _manifest_documents(shared_payload):
+    for item in [*_manifest_documents(shared_payload),
+                 *_manifest_files(shared_payload)]:
         document_id = item.get("id") or item.get("document_id")
         ref = item.get("ref")
         if not isinstance(document_id, str) or not document_id:
@@ -412,15 +444,23 @@ class QuestionnaireLibrary:
                           [self._attachment(filename, buffer.getvalue())])
 
 
+FILE_TOOL = "read_questionnaire_file"
+
+
 class QuestionnaireToolProvider:
     """Expose one manifest-bound questionnaire capability to any agent.
 
     The provider owns the common tool definitions and dispatch boundary so a
     specialist cannot accidentally receive a broader path-based interface.
     Empty manifests deliberately produce no tools or attachments.
+
+    The PDFs are attached and searchable. A listed file that is not a PDF
+    (a sheet, a Word file or a text file) is read whole through
+    ``read_questionnaire_file``, which reuses survey_tools.read_document.
     """
 
-    TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages"})
+    TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages",
+                            FILE_TOOL})
 
     def __init__(
         self,
@@ -428,24 +468,105 @@ class QuestionnaireToolProvider:
         questionnaire_paths: Mapping[str, Path | str],
     ) -> None:
         self.manifest = _manifest_documents(shared_payload)
-        self.library = QuestionnaireLibrary(self.manifest, questionnaire_paths)
+        self.file_manifest = _manifest_files(shared_payload)
+        file_ids = {str(item.get("id")) for item in self.file_manifest}
+        self.library = QuestionnaireLibrary(
+            self.manifest,
+            {key: value for key, value in questionnaire_paths.items()
+             if key not in file_ids},
+        )
+        self._files: dict[str, Path] = {}
+        self._file_text: dict[str, str] = {}
+        for entry in self.file_manifest:
+            document_id = entry.get("id")
+            if (not isinstance(document_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                                        document_id)
+                    or ".." in document_id
+                    or document_id in self._files
+                    or document_id in self.library.document_ids):
+                raise SectionSessionError(
+                    "A questionnaire file entry has no unique id"
+                )
+            if document_id not in questionnaire_paths:
+                raise SectionSessionError(
+                    f"No allowlisted file was supplied for questionnaire {document_id!r}"
+                )
+            path = Path(questionnaire_paths[document_id]).resolve()
+            try:
+                data = path.read_bytes()
+            except OSError as error:
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} could not be read "
+                    f"({type(error).__name__})"
+                ) from None
+            if (entry.get("sha256") != hashlib.sha256(data).hexdigest()
+                    or entry.get("size") != len(data)):
+                raise SectionSessionError(
+                    f"Questionnaire {document_id!r} does not match its manifest"
+                )
+            self._files[document_id] = path
 
     @property
     def document_ids(self) -> tuple[str, ...]:
         return self.library.document_ids
 
+    @property
+    def file_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._files))
+
     def tool_schemas(self) -> list[dict[str, Any]]:
-        return _questionnaire_tool_schemas(self.document_ids)
+        schemas = _questionnaire_tool_schemas(self.document_ids)
+        if self._files:
+            schemas.append(_file_tool_schema(self.file_ids))
+        return schemas
 
     def full_attachments(self) -> list[dict[str, str]]:
         return self.library.full_attachments()
 
     def handles(self, name: str) -> bool:
+        if name == FILE_TOOL:
+            return bool(self._files)
         return name in self.TOOL_NAMES and bool(self.document_ids)
+
+    def file_text(self, document_id: str) -> str:
+        """The text of one listed non-PDF file, read once and cached."""
+        if document_id not in self._files:
+            raise SectionSessionError("Unknown questionnaire file id")
+        if document_id not in self._file_text:
+            import survey_tools  # noqa: PLC0415
+
+            path = self._files[document_id]
+            self._file_text[document_id] = survey_tools.SurveyTools(
+                path.parent
+            ).read_document(path.name)
+        return self._file_text[document_id]
+
+    def page_text(self, document_id: str, page: int) -> str | None:
+        """Page text of a PDF, or the whole text of a file (its page 1)."""
+        if document_id in self._files:
+            if page != 1:
+                raise SectionSessionError(
+                    "A questionnaire file is cited as page 1"
+                )
+            return self.file_text(document_id)
+        return self.library.page_text(document_id, page)
 
     def dispatch(
         self, name: str, arguments: Mapping[str, Any]
     ) -> str | ToolResult:
+        if name == FILE_TOOL and self._files:
+            document_id = arguments.get("document_id")
+            text = self.file_text(document_id)
+            return _canonical_json({
+                "document_id": document_id,
+                "citation": (
+                    f"Cite this file as document_id {document_id!r}, page 1. "
+                    "When the text shows a sheet name, write the evidence "
+                    f"reference as {document_id}:<sheet name>."
+                ),
+                "text": text,
+            })
         if name == "search_questionnaire" and self.document_ids:
             return _canonical_json(self.library.search(
                 arguments.get("query"), arguments.get("document_ids"),
@@ -569,6 +690,146 @@ class ColumnProfileStore:
         }
 
 
+CROSSTAB_TOOL = "cross_tabulate_columns"
+MAX_CROSSTAB_CELLS = 200
+_WITHHELD_REASONS = {
+    "row_identifier_values_not_enumerated": "it identifies rows",
+    "more_than_40_distinct_values": "it has more than 40 distinct values",
+    "non_integer_numeric_values_not_enumerated":
+        "it holds numbers that are not category codes",
+    "free_text_values_not_enumerated": "it holds free text",
+}
+
+
+class CrossTabRefused(SectionSessionError):
+    """A cross-tab request names a column that the privacy gate withholds."""
+
+
+class CrossTabulator:
+    """Count the rows of each combination of 2 to 4 categorical columns.
+
+    A column is admitted only when the payload's privacy gate enumerated
+    its categories (status "enumerated"). Row keys, identifiers, free text
+    and columns with many values are refused with one plain reason. The
+    answer holds counts, percents and labels, never a row.
+    """
+
+    def __init__(self, profiles: ColumnProfileStore,
+                 loader: Callable[[], Mapping[str, Sequence[Any]]],
+                 row_keys: Sequence[str] = ()) -> None:
+        self.profiles = profiles
+        self.loader = loader
+        self.row_keys = {str(name) for name in row_keys}
+
+    def _category_rows(self, name: str) -> list[Mapping[str, Any]]:
+        if name in self.row_keys:
+            raise CrossTabRefused(f"{name} is refused: it is a row key.")
+        profile = self.profiles._categories.get(name)
+        if not isinstance(profile, Mapping):
+            raise CrossTabRefused(
+                f"{name} is refused: it is not a categorical column.")
+        if profile.get("status") != "enumerated":
+            reason = _WITHHELD_REASONS.get(
+                str(profile.get("withheld_reason")), "its values are withheld")
+            raise CrossTabRefused(f"{name} is refused: {reason}.")
+        rows = profile.get("values")
+        return [row for row in rows if isinstance(row, Mapping)] \
+            if isinstance(rows, list) else []
+
+    @staticmethod
+    def _code(value: Any) -> Any:
+        import checker_layer  # noqa: PLC0415
+
+        if checker_layer.missing(value) or (isinstance(value, str)
+                                            and not value.strip()):
+            return None
+        if isinstance(value, str):
+            return value
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        return int(number) if number.is_integer() else number
+
+    @staticmethod
+    def _number(value: Any) -> Any:
+        try:
+            return float(str(value).strip())
+        except (TypeError, ValueError):
+            return value
+
+    def table(self, names: Any) -> dict[str, Any]:
+        if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
+                or not 2 <= len(names) <= 4 or len(set(names)) != len(names)
+                or not all(isinstance(name, str) for name in names)):
+            raise CrossTabRefused("Name 2 to 4 different assembled columns.")
+        labels: list[dict[Any, str]] = []
+        cells = 1
+        for name in names:
+            rows = self._category_rows(name)
+            kind = self.profiles._categories[name].get("kind")
+            held: dict[Any, str] = {}
+            for row in rows:
+                # The cache keeps every code as text. A numeric column's
+                # data hold numbers, so its codes become numbers here.
+                raw = row.get("raw_value")
+                code = raw if kind == "string" else self._code(
+                    self._number(raw))
+                label = str(row.get("effective_value_label")
+                            or row.get("value_label") or "")
+                held[code] = label
+            labels.append(held)
+            cells *= len(held) + 1
+        if cells > MAX_CROSSTAB_CELLS:
+            raise CrossTabRefused(
+                f"The table could have {cells} cells. The limit is "
+                f"{MAX_CROSSTAB_CELLS}. Name fewer columns.")
+        columns = self.loader()
+        data = [columns[name] for name in names]
+        total = len(data[0]) if data else 0
+        counts: dict[tuple, int] = {}
+        for row in range(total):
+            key = tuple(self._code(column[row]) for column in data)
+            counts[key] = counts.get(key, 0) + 1
+        result = []
+        for key in sorted(counts, key=lambda item: [
+                (value is None, str(value)) for value in item]):
+            count = counts[key]
+            result.append({
+                "codes": list(key),
+                "labels": [
+                    "missing" if code is None else held.get(code, "")
+                    for code, held in zip(key, labels)
+                ],
+                "rows": count,
+                "percent": round(100.0 * count / total, 1) if total else 0.0,
+            })
+        return {"columns": list(names), "total_rows": total, "cells": result}
+
+
+def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
+    return {
+        "name": CROSSTAB_TOOL,
+        "description": (
+            "Count the rows of every combination of 2 to 4 categorical columns "
+            "of the approved assembled dataset. Missing values count as their "
+            "own category. The answer holds counts, percents and value labels. "
+            "Row keys, identifiers, free text and columns with more than 40 "
+            "values are refused."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"columns": {
+                "type": "array", "minItems": 2, "maxItems": 4,
+                "uniqueItems": True,
+                "items": {"type": "string", "enum": list(names)},
+            }},
+            "required": ["columns"],
+            "additionalProperties": False,
+        },
+    }
+
+
 class ValueFreeRequestLog:
     """Append only request metadata already sanitized by readiness_chat."""
 
@@ -672,6 +933,24 @@ def _questionnaire_tool_schemas(document_ids: Sequence[str]) -> list[dict[str, A
     ]
 
 
+def _file_tool_schema(file_ids: Sequence[str]) -> dict[str, Any]:
+    return {
+        "name": FILE_TOOL,
+        "description": (
+            "Read the text of one listed questionnaire file that is not a PDF, "
+            "such as a sheet, a Word file or a text file. Cite it as page 1."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string", "enum": list(file_ids)},
+            },
+            "required": ["document_id"],
+            "additionalProperties": False,
+        },
+    }
+
+
 @dataclass(frozen=True)
 class SessionResult:
     proposal_path: Path
@@ -701,8 +980,14 @@ class VariableAgentSession:
         system_prompt: str | None = None,
         allowed_row_units: Iterable[str] | None = None,
         review_feedback: str | None = None,
+        column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
+        prior_attempt: Mapping[str, Any] | None = None,
     ) -> None:
         self.shared_payload = dict(shared_payload)
+        # The earlier proposal with its counts and checker findings, for the
+        # one automatic revision. It holds no respondent value.
+        self.prior_attempt = (dict(prior_attempt)
+                              if prior_attempt is not None else None)
         self.task_payload = dict(task_payload)
         variable = self.task_payload.get("variable")
         if not isinstance(variable, str) or not variable:
@@ -829,6 +1114,10 @@ class VariableAgentSession:
         _assert_confined_output(self.acceptance_path, self.output_root)
         _assert_confined_output(Path(request_log_path), self.output_root)
         self.repair_attempts = 0
+        # The error count of the submission and of each failed repair.
+        self._error_counts: list[int] = []
+        # The last safe check message, for a plain failure reason.
+        self.last_check_message: str | None = None
         self.submission_attempted = False
         self.consecutive_no_progress = 0
         self.observed_requests = 0
@@ -863,15 +1152,15 @@ class VariableAgentSession:
             expected_shared_payload_sha256=shared_sha,
             expected_survey_id=survey_id,
             expected_row_unit=row_unit,
-            questionnaire_documents={
-                str(item["id"]): int(item["pages"]) for item in manifest
-            },
+            questionnaire_documents=questionnaire_page_counts(
+                self.shared_payload
+            ),
             require_questionnaire_evidence=bool(
                 isinstance(self.task_payload.get("questionnaire_requirements"), Mapping)
                 and self.task_payload["questionnaire_requirements"].get("policy")
                     == "required_if_available"
                 and self.task_payload["questionnaire_requirements"].get("available")
-                and manifest
+                and (manifest or questionnaire_tools.file_ids)
             ),
             expected_dependency_revisions=dependency_revisions,
         )
@@ -879,9 +1168,17 @@ class VariableAgentSession:
         repair_schema = getattr(proposal_transport, "repair_tool_schema", None)
         if repair_schema is None:
             raise SectionSessionError("The proposal repair tool schema is unavailable")
+        scope_keys = scope.get("row_key") if isinstance(scope, Mapping) else None
+        self.crosstab = (
+            CrossTabulator(self.profiles, column_loader,
+                           [str(name) for name in scope_keys or []])
+            if column_loader is not None else None
+        )
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
+            *([_crosstab_schema(self.profiles.names)]
+              if self.crosstab is not None else []),
             proposal_transport.tool_schema(variable),
             repair_schema([variable]),
         ]
@@ -926,6 +1223,8 @@ class VariableAgentSession:
         }
         if self.review_feedback is not None:
             opening["human_review_feedback"] = self.review_feedback
+        if self.prior_attempt is not None:
+            opening["prior_attempt"] = self.prior_attempt
         return _canonical_json(opening)
 
     def _repair_required(self, error: BaseException) -> bool:
@@ -946,12 +1245,26 @@ class VariableAgentSession:
             response["locations"] = locations
         return _canonical_json(response)
 
+    def _repair_allowed(self) -> bool:
+        """The first repair, or a second one after a repair that helped."""
+        if self.repair_attempts == 0:
+            return True
+        return (self.repair_attempts < MAX_REPAIRS
+                and len(self._error_counts) >= 2
+                and self._error_counts[-1] < self._error_counts[-2])
+
+    def _note_check_failure(self, error: BaseException) -> None:
+        count = getattr(error, "error_count", 1)
+        self._error_counts.append(count if isinstance(count, int) else 1)
+        message = " ".join(str(error).split())
+        self.last_check_message = message[:300] if message else None
+
     @staticmethod
     def _repair_failed_reply(error: BaseException) -> str:
         response = {
             "status": "repair_failed",
             "reason": (
-                "The one allowed proposal repair did not pass local validation; "
+                "The allowed proposal repairs did not pass local validation; "
                 "this attempt cannot save a proposal."
             ),
             "detail": str(error),
@@ -978,7 +1291,7 @@ class VariableAgentSession:
         selection counts as progress.  Sorting set-like arguments prevents a
         caller from evading the breaker by merely reordering columns or pages.
         """
-        if name == "read_column_profiles":
+        if name in {"read_column_profiles", CROSSTAB_TOOL}:
             columns = arguments.get("columns")
             return (name, *sorted(str(item) for item in columns))
         if name == "search_questionnaire":
@@ -993,6 +1306,8 @@ class VariableAgentSession:
                 tuple(sorted(str(item) for item in document_ids)),
                 int(max_results),
             )
+        if name == FILE_TOOL:
+            return (name, str(arguments.get("document_id", "")))
         if name == "read_questionnaire_pages":
             pages = arguments.get("pages")
             return (
@@ -1020,7 +1335,7 @@ class VariableAgentSession:
         has_draft = bool(getattr(self.draft, "has_draft", False))
         is_valid = bool(getattr(self.draft, "is_valid", False))
         can_submit = not self.submission_attempted
-        can_repair = has_draft and not is_valid and self.repair_attempts < 1
+        can_repair = has_draft and not is_valid and self._repair_allowed()
         self.no_valid_path_remaining = not (can_submit or can_repair)
 
     def should_stop(self) -> bool:
@@ -1112,6 +1427,15 @@ class VariableAgentSession:
             result = _canonical_json(self.profiles.read(arguments.get("columns")))
             self._record_evidence_read(name, arguments)
             return result
+        if name == CROSSTAB_TOOL and self.crosstab is not None:
+            try:
+                result = _canonical_json(self.crosstab.table(arguments.get("columns")))
+            except CrossTabRefused as refusal:
+                self._made_no_progress()
+                return _canonical_json({"status": "refused",
+                                        "reason": str(refusal)})
+            self._record_evidence_read(name, arguments)
+            return result
         if self.questionnaire_tools.handles(name):
             result = self.questionnaire_tools.dispatch(name, arguments)
             self._record_evidence_read(name, arguments)
@@ -1132,6 +1456,7 @@ class VariableAgentSession:
                 proposal, validation = self.draft.submit(arguments)
             except Exception as error:
                 if self._repair_required(error):
+                    self._note_check_failure(error)
                     self._made_progress()
                     self._refresh_valid_path()
                     return self._repair_reply(error)
@@ -1149,12 +1474,15 @@ class VariableAgentSession:
             })
         if name == getattr(proposal_transport, "REPAIR_TOOL_NAME",
                            "repair_variable_proposal"):
-            if self.repair_attempts >= 1:
+            if not self._repair_allowed():
                 self._made_no_progress()
                 self._refresh_valid_path()
                 return _canonical_json({
                     "status": "refused",
-                    "reason": "The one proposal repair attempt has already been used.",
+                    "reason": (
+                        "No proposal repair is left. A second repair is allowed "
+                        "only when the first one left fewer errors."
+                    ),
                 })
             if not self.submission_attempted or not bool(
                     getattr(self.draft, "has_draft", False)):
@@ -1176,6 +1504,12 @@ class VariableAgentSession:
                 proposal, validation = self.draft.repair(arguments)
             except Exception as error:
                 if self._repair_required(error):
+                    self._note_check_failure(error)
+                    if self._repair_allowed():
+                        # The repair left fewer errors, so one more is allowed.
+                        self._made_progress()
+                        self._refresh_valid_path()
+                        return self._repair_reply(error)
                     self._made_no_progress()
                     self._refresh_valid_path()
                     return self._repair_failed_reply(error)
@@ -1241,9 +1575,11 @@ class VariableAgentSession:
                     f"The {self.variable} proposal was saved, but its acceptance "
                     "receipt could not be completed."
                 )
+            reason = (f" The last local check said: {self.last_check_message}"
+                      if self.last_check_message else "")
             raise SectionSessionError(
                 f"The {self.variable} agent ended without a valid proposal; "
-                "nothing was saved."
+                "nothing was saved." + reason
             )
         return SessionResult(
             proposal_path=self.proposal_path,
@@ -1353,8 +1689,15 @@ def run_variable_agent(
     attempt_id: str | None = None,
     runner_factory: Callable[..., Any] | None = None,
     review_feedback: str | None = None,
+    column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
+    revision_of: str | None = None,
+    prior_attempt: Mapping[str, Any] | None = None,
 ) -> SessionResult:
     """Run one variable agent from a ``payload_builder.PayloadBuild``.
+
+    ``revision_of`` names the earlier attempt of the one automatic revision.
+    Its task.json keeps that attempt id, and ``prior_attempt`` holds the
+    earlier proposal with its counts and checker findings.
 
     The helper deliberately accepts the build object by protocol rather than
     importing the builder.  This keeps payload construction and billable model
@@ -1422,6 +1765,13 @@ def run_variable_agent(
             "The trusted payload folder does not match its revision"
         )
     attempt_root = harmonization_root / "variables" / variable / "attempts" / attempt
+    if revision_of is not None and (
+            not isinstance(revision_of, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", revision_of)
+            or ".." in revision_of
+            or not (attempt_root.parent / revision_of).is_dir()
+            or prior_attempt is None):
+        raise SectionSessionError("The revised attempt is missing or unsafe")
     log_path = harmonization_root / "request-log" / (
         datetime.now(timezone.utc).date().isoformat() + ".jsonl"
     )
@@ -1453,6 +1803,8 @@ def run_variable_agent(
     }
     if review_feedback is not None:
         task_record["human_review_feedback"] = review_feedback
+    if revision_of is not None:
+        task_record["revision_of"] = revision_of
     _atomic_json(attempt_root / "task.json", task_record,
                  root=harmonization_root)
     # Move the variable's current pointer before a billable request begins.
@@ -1491,6 +1843,8 @@ def run_variable_agent(
             runner_factory=runner_factory,
             output_root=harmonization_root,
             review_feedback=review_feedback,
+            column_loader=column_loader,
+            prior_attempt=prior_attempt,
         )
         return model_session.run()
     except BaseException as error:
@@ -1508,6 +1862,9 @@ def run_variable_agent(
             else "failed",
             "error_type": _safe_error_type(error),
             "proposal_saved": proposal_saved,
+            # A plain reason. A SectionSessionError holds runtime text only.
+            **({"reason": " ".join(str(error).split())[:500]}
+               if isinstance(error, SectionSessionError) else {}),
             "failed_at_utc": datetime.now(timezone.utc).isoformat(),
             "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
         }
@@ -1537,6 +1894,9 @@ def run_lstatus_pilot(
     attempt_id: str | None = None,
     runner_factory: Callable[..., Any] | None = None,
     review_feedback: str | None = None,
+    column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
+    revision_of: str | None = None,
+    prior_attempt: Mapping[str, Any] | None = None,
 ) -> SessionResult:
     """Run the lstatus specialist with its established public interface."""
     return run_variable_agent(
@@ -1546,4 +1906,46 @@ def run_lstatus_pilot(
         attempt_id=attempt_id,
         runner_factory=runner_factory,
         review_feedback=review_feedback,
+        column_loader=column_loader,
+        revision_of=revision_of,
+        prior_attempt=prior_attempt,
     )
+
+
+def restore_current_attempt(
+    survey_root: Path | str,
+    variable: str,
+    attempt_root: Path | str,
+    payload_revision: str,
+) -> None:
+    """Point the variable's current.json back at an earlier attempt.
+
+    The one automatic revision moves the pointer before its model request.
+    When the revision gives no valid proposal, the earlier checked attempt
+    is the one to review, so the pointer returns to it.
+    """
+    import plan_choices  # noqa: PLC0415
+
+    harmonization_root = Path(plan_choices.plan_file(
+        Path(survey_root).resolve())).parent.absolute()
+    root = Path(attempt_root).absolute()
+    task_path = root / "task.json"
+    current_path = root.parent.parent / "current.json"
+    _assert_confined_output(task_path, harmonization_root)
+    _assert_confined_output(current_path, harmonization_root)
+    if root.parent.parent.name != variable or not task_path.is_file():
+        raise SectionSessionError("The earlier attempt is missing or unsafe")
+    task = _load_json(task_path)
+    _atomic_json(current_path, {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": root.name,
+        "attempt_ref": root.relative_to(harmonization_root).as_posix(),
+        "payload_revision": str(payload_revision),
+        "task": {
+            "ref": task_path.relative_to(harmonization_root).as_posix(),
+            "sha256": _sha256(task_path),
+        },
+        "started_at_utc": task.get("started_at_utc")
+        if isinstance(task, Mapping) else None,
+    }, root=harmonization_root)

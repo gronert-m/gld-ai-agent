@@ -750,6 +750,17 @@ cannot be approved. If the command ends before a decision, a later run resumes
 the current same-payload attempt where possible instead of buying the accepted
 proposal again.
 
+**Skipped question.** A question that the questionnaire did not ask a person,
+because a printed skip sent the person past it. The proposal states the skip in
+the question's `applies_if` condition. A route that tests only a skipped
+question does not stop a later route. An asked question without an answer is
+not a skipped question. It stays unknown, and the row stays missing.
+
+**Partial construction.** A labor-status proposal with the status `partial`. It
+builds every route that the evidence supports and lists the rest as
+limitations. Only the rows that no supported route classifies stay missing. The
+review screen shows how many rows stay missing. A person must review the result.
+
 **Plan page.** The plan page is the screen of the entry command
 (`plan_page.py`). It has the words and the layout of commit c104cea,
 without the row that encoded the questionnaires. The current front door labels

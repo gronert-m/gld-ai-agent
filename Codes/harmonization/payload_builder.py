@@ -992,43 +992,67 @@ def _slug(text: str) -> str:
 
 
 def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
+    """The PDFs in ``documents`` and the other readable files in ``files``.
+
+    CHANGED (2026-09-29, lstatus MVP): every file in Doc/Questionnaires is
+    listed. A non-PDF file (a sheet, a Word file or a text file) goes in
+    ``files`` without a page count, and read_questionnaire_file reads it.
+    The ``files`` key is present only when such a file exists, so a
+    PDF-only manifest keeps its earlier shape.
+    """
     import progress  # noqa: PLC0415
     from pypdf import PdfReader  # noqa: PLC0415
 
-    paths, filed = progress.questionnaire_documents(survey)
+    paths, _ = progress.questionnaire_documents(survey)
     documents: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
     ids: set[str] = set()
     for path in sorted((Path(item) for item in paths), key=lambda item: str(item).casefold()):
         ref = _relative_ref(path, survey)
         before = _fingerprint(path)
-        try:
-            pages = len(PdfReader(str(path)).pages)
-        except Exception as error:
-            raise PayloadBuildError(
-                f"Questionnaire PDF cannot be read: {Path(ref).name} "
-                f"({type(error).__name__})."
-            ) from None
+        is_pdf = path.suffix.casefold() == ".pdf"
+        pages = 0
+        if is_pdf:
+            try:
+                pages = len(PdfReader(str(path)).pages)
+            except Exception as error:
+                raise PayloadBuildError(
+                    f"Questionnaire PDF cannot be read: {Path(ref).name} "
+                    f"({type(error).__name__})."
+                ) from None
         after = _fingerprint(path)
         if before != after:
             raise PayloadBuildError(
                 f"Questionnaire changed while the payload was built: {Path(ref).name}"
             )
-        if pages < 1:
+        if is_pdf and pages < 1:
             raise PayloadBuildError(f"Questionnaire has no pages: {Path(ref).name}")
-        identifier = f"questionnaire-{_slug(Path(ref).stem)}-{before[1][:12]}"
+        if not is_pdf and before[0] < 1:
+            # An empty file holds nothing to read.
+            continue
+        stem = Path(ref).stem if is_pdf else Path(ref).name
+        identifier = f"questionnaire-{_slug(stem)}-{before[1][:12]}"
         if identifier in ids:
             identifier += "-" + _sha256(ref.encode("utf-8"))[:8]
         ids.add(identifier)
-        documents.append({
+        record = {
             "id": identifier,
             "ref": ref,
             "sha256": before[1],
             "size": before[0],
-            "pages": pages,
-        })
+        }
+        if is_pdf:
+            record["pages"] = pages
+            documents.append(record)
+        else:
+            files.append(record)
     documents.sort(key=lambda item: item["ref"].casefold())
-    source = "docreview" if filed else ("questionnaire_folder" if documents else "none")
-    return {"source": source, "documents": documents}
+    files.sort(key=lambda item: item["ref"].casefold())
+    source = "questionnaire_folder" if documents or files else "none"
+    manifest: dict[str, Any] = {"source": source, "documents": documents}
+    if files:
+        manifest["files"] = files
+    return manifest
 
 
 def questionnaire_manifest(survey: Path | str) -> dict[str, Any]:
@@ -1276,11 +1300,19 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
                 "metadata leaves the source meaning, coding, universe, "
                 "reference period, or mapping ambiguous."
             )
+        # CHANGED (2026-09-29, lstatus MVP): the reference period is the
+        # recall period printed in the question. A person already accepted
+        # every listed questionnaire, so the task asks for no judgment of the
+        # file against the survey period.
+        instructions.append(
+            "A person already accepted every listed questionnaire for this "
+            "survey. Do not judge again whether it fits the survey period."
+        )
         instructions.append(
             "For each retained question, record verified wording, response "
-            "options, source-column bindings, universe, routing, reference "
-            "period, and document/page evidence; leave questions and bindings "
-            "empty when none are needed."
+            "options, source-column bindings, universe, routing, the recall "
+            "period printed in the question, and document/page evidence; leave "
+            "questions and bindings empty when none are needed."
         )
     else:
         instructions.append(
@@ -1656,7 +1688,8 @@ def build_and_persist_payload(
             contract=contract,
             output=output,
             dependencies=dependencies,
-            has_questionnaires=bool(questionnaires.get("documents")),
+            has_questionnaires=bool(questionnaires.get("documents")
+                                    or questionnaires.get("files")),
         )
         _validate("task", task)
         artifacts[f"tasks/{variable}.json"] = _json_bytes(task)

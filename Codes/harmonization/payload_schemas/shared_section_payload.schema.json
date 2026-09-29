@@ -96,6 +96,10 @@
         "documents": {
           "type": "array",
           "items": {"$ref": "#/$defs/document"}
+        },
+        "files": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/questionnaire_file"}
         }
       },
       "additionalProperties": false
@@ -238,6 +242,17 @@
         "sha256": {"$ref": "#/$defs/sha256"},
         "size": {"type": "integer", "minimum": 1},
         "pages": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "questionnaire_file": {
+      "type": "object",
+      "required": ["id", "ref", "sha256", "size"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 1}
       },
       "additionalProperties": false
     },

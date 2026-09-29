@@ -92,7 +92,15 @@ Supported constructions:
 
 Numeric missing values and declared source missing codes remain unknown in
 ordinary condition tests. AND/OR use three-valued logic. An earlier unknown route
-prevents a later route from supplying a default classification. Concatenation
+prevents a later route from supplying a default classification.
+A compiled condition has four states: 1 true, 0 false, `.` unknown and -1 not
+applicable. The adapter computes each question's `applies_if` state once, into
+a temporary variable named `gld_asked<n>`. Inside `applies_if`, a skipped
+earlier question has no answer. There, an `eq` or `in` test is 0, and an `ne`,
+`not_in` or literal-null `eq` test is 1. In a route, a skipped question stays -1.
+The adapter tests an unknown state with `>= .`, because Stata refuses
+`missing()` inside `missing()`. These rules match `checker_layer.absent_answer`.
+Concatenation
 needs `column_types` to identify string columns; arithmetic requires numeric
 inputs, and result types must match their targets. Source literals, recode codes,
 crosswalk codes and questionnaire stored-code maps are checked against the same

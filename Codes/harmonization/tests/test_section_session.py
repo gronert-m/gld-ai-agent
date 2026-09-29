@@ -1058,5 +1058,99 @@ class RunnerDocumentQueueCase(unittest.TestCase):
             custom.queue_documents([source])
 
 
+class QuestionnaireFilesAndCrossTabTests(unittest.TestCase):
+    """New (2026-09-29, lstatus MVP): fixes Q (questionnaire files) and X."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / "THA_2003_LFS"
+
+    def test_every_filed_questionnaire_file_is_listed_and_readable(self):
+        import openpyxl
+        import payload_builder
+
+        folder = self.root / "Doc" / "Questionnaires"
+        pdf = _text_pdf(folder / "LFS-Q2.pdf", ["Q1 Did you work last week?"])
+        book = openpyxl.Workbook()
+        book.active.title = "Household"
+        book.active["A1"] = "Q5 Did you look for work in the last 30 days?"
+        book.save(folder / "THA_2003_LFS-Q1_Q-Household.xlsx")
+        (folder / "empty.txt").write_text("", encoding="utf-8")
+
+        manifest = payload_builder.questionnaire_manifest(self.root)
+        self.assertEqual("questionnaire_folder", manifest["source"])
+        self.assertEqual(["Doc/Questionnaires/LFS-Q2.pdf"],
+                         [item["ref"] for item in manifest["documents"]])
+        self.assertEqual(["Doc/Questionnaires/THA_2003_LFS-Q1_Q-Household.xlsx"],
+                         [item["ref"] for item in manifest["files"]])
+        shared = {"questionnaires": manifest}
+        file_id = manifest["files"][0]["id"]
+        self.assertEqual(1, session.questionnaire_page_counts(shared)[file_id])
+
+        provider = session.QuestionnaireToolProvider(
+            shared, session.resolve_questionnaire_paths(self.root, shared))
+        tools = {tool["name"]: tool for tool in provider.tool_schemas()}
+        self.assertEqual("object", tools[session.FILE_TOOL]["input_schema"]["type"])
+        self.assertIn("search_questionnaire", tools)
+        self.assertEqual(1, len(provider.full_attachments()))
+        answer = json.loads(provider.dispatch(
+            session.FILE_TOOL, {"document_id": file_id}))
+        self.assertIn("Did you look for work", answer["text"])
+        self.assertIn("page 1", answer["citation"])
+        self.assertIn("Did you look for work", provider.page_text(file_id, 1))
+        self.assertEqual(pdf.stat().st_size, manifest["documents"][0]["size"])
+
+    def test_cross_tabulation_counts_labels_and_refusals(self):
+        profiles = session.ColumnProfileStore(
+            [{"variable": name} for name in
+             ("worked", "searched", "note", "person_id", "wide", "wide2")],
+            {"columns": [
+                {"variable": "worked", "status": "enumerated", "values": [
+                    {"raw_value": "1", "value_label": "Yes"},
+                    {"raw_value": "2", "value_label": "No"}]},
+                {"variable": "searched", "status": "enumerated", "values": [
+                    {"raw_value": "1", "value_label": "",
+                     "effective_value_label": "Looked"}]},
+                {"variable": "note", "status": "withheld",
+                 "withheld_reason": "free_text_values_not_enumerated",
+                 "values": []},
+                {"variable": "person_id", "status": "enumerated", "values": [
+                    {"raw_value": "7", "value_label": ""}]},
+                *({"variable": name, "status": "enumerated", "values": [
+                    {"raw_value": str(code), "value_label": ""}
+                    for code in range(20)]} for name in ("wide", "wide2")),
+            ]},
+        )
+        loads = []
+
+        def loader():
+            loads.append(1)
+            return {"worked": [1.0, 1.0, 2.0, float("nan")],
+                    "searched": [1.0, None, 1.0, 1.0]}
+
+        tab = session.CrossTabulator(profiles, loader, ["person_id"])
+        table = tab.table(["worked", "searched"])
+        self.assertEqual(4, table["total_rows"])
+        cells = {tuple(cell["codes"]): cell for cell in table["cells"]}
+        self.assertEqual(1, cells[(1, 1)]["rows"])
+        self.assertEqual(["Yes", "Looked"], cells[(1, 1)]["labels"])
+        self.assertEqual(["Yes", "missing"], cells[(1, None)]["labels"])
+        self.assertEqual(25.0, cells[(None, 1)]["percent"])
+        self.assertEqual("object", session._crosstab_schema(
+            profiles.names)["input_schema"]["type"])
+        for columns, reason in (
+            (["worked", "note"], "free text"),
+            (["worked", "person_id"], "row key"),
+            (["worked"], "2 to 4"),
+            (["wide", "wide", "worked"], "2 to 4"),
+            (["wide", "wide2"], "The limit is 200"),
+        ):
+            with self.subTest(columns=columns):
+                with self.assertRaisesRegex(session.CrossTabRefused, reason):
+                    tab.table(columns)
+        self.assertEqual(1, len(loads))
+
+
 if __name__ == "__main__":
     unittest.main()

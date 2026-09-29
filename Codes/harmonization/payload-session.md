@@ -107,8 +107,12 @@ were requested. An older `variable_labels.do` is also retired when there are no
 approved variable labels to emit. Neither this step nor payload publication
 edits raw or assembled data.
 
-The payload also lists the exact questionnaire PDFs and any crosswalk datasets
-that prep already classified as lookup material. Filenames alone do not make a
+The payload also lists the exact questionnaire files and any crosswalk datasets
+that prep already classified as lookup material. The questionnaire list is
+every file in Doc/Questionnaires: a person filed and accepted each one, so no
+stage judges again whether it fits the survey. The PDFs are in `documents`. A
+sheet, a Word file or a text file is in the optional `files` list, and a
+proposal cites it as page 1. Filenames alone do not make a
 file a crosswalk. Every variable task contains its contract knowledge, complete
 output schema, structured approved-dependency identities, questionnaire-use
 requirements, and the small submission-tool schema. All variable output
@@ -171,15 +175,34 @@ following:
 
 1. read cached profiles for named assembled columns;
 2. search questionnaire text;
-3. retrieve and attach exact questionnaire pages;
-4. submit one complete proposal for its assigned variable; and
-5. if local validation rejects that draft, make one restricted JSON Patch
-   repair.
+3. retrieve and attach exact questionnaire pages, or read a listed non-PDF
+   file whole with `read_questionnaire_file`;
+4. count the rows of 2 to 4 categorical columns with `cross_tabulate_columns`
+   (the labor-status run only; the privacy gate of the categorical profiles
+   decides which columns are admitted, and a table has at most 200 cells);
+5. submit one complete proposal for its assigned variable; and
+6. if local validation rejects that draft, make up to two restricted JSON Patch
+   repairs. One answer lists every schema error with its place. The second
+   repair is allowed only when the first one left fewer errors.
 
 If the payload has no questionnaire PDF, the session omits the questionnaire
 tools and attachments. The specialist must use a supported provided-source
 fallback or return a partial or unresolved proposal that records the evidence
 gap.
+
+After the local check, the labor-status run starts one revision when the
+checker failed or the proposal is partial. A result that only needs review gets no revision. The revision is a new attempt
+whose `task.json` names the earlier attempt in `revision_of`. Its first message
+holds the earlier proposal, the aggregate result, the route counts and the
+checker findings, and no respondent value. A revision gets no second revision.
+When it gives no valid proposal, the earlier attempt goes to review.
+
+Both specialist prompts say that a limitation does not by itself justify an
+unresolved proposal. The specialist first constructs every independently
+supported route and quantifies the unresolved remainder. A `partial` proposal
+compiles to its supported routes. Only the rows that no supported route
+classifies stay missing. The all-missing placeholder remains only for an
+`unresolved` proposal, whose construction is null.
 
 The runtime binds the proposal to the assigned variable, survey, assembled row
 unit, assembly revision, available columns, and questionnaire document/page
@@ -189,7 +212,8 @@ identity to the exact approved-result revision only after its survey, assembly,
 and shared-payload identities match. A second complete submission is refused. A repair is
 allowed only for the first invalid draft, only at the reported invalid JSON
 locations, with at most 128 operations and 64 KiB. A failed repair ends the
-attempt. Every attempt also has an absolute ceiling of eight billable model
+attempt, unless it left fewer errors and it was the first repair. A failed
+attempt records a plain reason in `failure.json`. Every attempt also has an absolute ceiling of eight billable model
 requests. Three consecutive no-progress responses stop it sooner:
 refused submissions, failed repair, malformed or cut-off tool calls, and
 transport failures count; a successful profile or questionnaire read and a
@@ -267,9 +291,12 @@ The console shows:
    missing-response policies;
 5. preservation/comparison status, label-review requests, limitations, and
    evidence;
-6. the generated template block, aggregate distribution, route counts, and
-   unresolved-row counts; and
+6. the generated template block, aggregate distribution, route counts,
+   unresolved-row counts and question-state counts; and
 7. the deterministic checker status and findings.
+
+A `partial` proposal also shows the rows that stay missing without a supported
+route.
 
 The official template also contains the labor-age rule. In the current front
 door, reviewed `age` and `minlaborage` dependency columns are not materialized.

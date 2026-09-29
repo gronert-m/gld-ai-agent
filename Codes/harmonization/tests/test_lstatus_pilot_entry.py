@@ -930,10 +930,11 @@ class LstatusPilotEntryTests(unittest.TestCase):
             page = "\n".join(shown)
             self.assertIn("calculate/check routing", page)
             self.assertIn("show routing for review", page)
-            self.assertIn("At most eight billable model requests", page)
+            # CHANGED (2026-09-29, lstatus MVP): the request limits are one
+            # line, and the payload policy lines left the page.
+            self.assertIn("at most 8 requests, up to two schema repairs", page)
             self.assertIn("labor-age rule waits", page)
             self.assertIn("Approval, skip, or a paused review ends it", page)
-            self.assertIn("does not start the other GLD variables", page)
 
     def test_no_flag_main_connects_labor_status_by_default(self):
         with mock.patch.object(harmonize, "run", return_value=0) as entry:

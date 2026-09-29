@@ -198,7 +198,9 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         rendered = "\n".join(lines)
-        self.assertIn("Route 1 assigned 2 rows to Employed.", rendered)
+        # CHANGED (2026-09-29, lstatus MVP): the card prints the route
+        # counts on one line.
+        self.assertIn("route rows: 1: 2", rendered)
         self.assertIn("Outside the declared scope", rendered)
         self.assertIn("3 rows", rendered)
         self.assertIn("Observed source code was not mapped", rendered)
@@ -209,6 +211,76 @@ class ProposalReviewTests(unittest.TestCase):
             review.ProposalReviewError, "aggregate execution diagnostics"
         ):
             review._read_result(self.root)
+
+    def test_route_state_counts_are_saved_shown_and_validated(self):
+        display = {
+            "route_counts": [{"index": 1, "assigned_value": 1, "count": 2}],
+            "out_of_scope_rows": 0,
+            "scope_unknown_rows": 0,
+            "unresolved_route_rows": 1,
+            "no_true_route_rows": 0,
+            "unmapped_rows": 0,
+            "applicable_missing_rows": 1,
+            "structural_skip_rows": 3,
+            "unresolved_applicability_rows": 1,
+            "later_route_rows": 2,
+        }
+        review.persist_checked_attempt(
+            self.root, self.checked("review"), execution_display=display
+        )
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        names = ("applicable_missing_rows", "structural_skip_rows",
+                 "unresolved_applicability_rows", "later_route_rows")
+        self.assertEqual({name: display[name] for name in names},
+                         {name: result["diagnostics"][name] for name in names})
+
+        screen, lines = self.screen()
+        review.render_review(screen, self.root)
+        rendered = "\n".join(lines)
+        self.assertIn("An asked question has no answer", rendered)
+        self.assertIn("Could not tell if a question was asked", rendered)
+        self.assertIn(
+            "3 rows skipped a question by the questionnaire routing.", rendered)
+        self.assertIn("2 rows got a status from a later route after a "
+                      "skipped question.", rendered)
+
+        for bad in (-1, True, "2"):
+            with self.subTest(bad=bad):
+                result["diagnostics"]["later_route_rows"] = bad
+                write_json(self.root / review.RESULT_RECORD, result)
+                with self.assertRaisesRegex(
+                    review.ProposalReviewError, "aggregate execution diagnostics"
+                ):
+                    review._read_result(self.root)
+
+    def test_partial_result_shows_its_remainder_and_needs_reviewed(self):
+        self.assertEqual("partial", self.proposal["status"])
+        display = {"unresolved_route_rows": 2, "no_true_route_rows": 1}
+        review.persist_checked_attempt(
+            self.root, self.checked("review"), execution_display=display
+        )
+        screen, lines = self.screen("approve", "no")
+        decision = review.review_attempt(self.root, screen=screen)
+        rendered = "\n".join(lines)
+        self.assertIn("Partial construction", rendered)
+        self.assertIn("3 rows stay missing without a supported route", rendered)
+        self.assertIn("never approved automatically", rendered)
+        self.assertEqual("none", decision.decision)
+        self.assertFalse((self.root / review.APPROVAL_RECORD).exists())
+
+    def test_a_proposed_result_has_no_partial_line(self):
+        self.proposal["status"] = "proposed"
+        write_json(self.root / "proposal.json", self.proposal)
+        acceptance = json.loads((self.root / "acceptance.json").read_text())
+        acceptance["proposal"] = pointer(self.root / "proposal.json")
+        write_json(self.root / "acceptance.json", acceptance)
+        review.persist_checked_attempt(
+            self.root, self.checked("review"),
+            execution_display={"unresolved_route_rows": 2},
+        )
+        screen, lines = self.screen()
+        review.render_review(screen, self.root)
+        self.assertNotIn("Partial construction", "\n".join(lines))
 
     def test_local_failure_receipt_is_immutable_and_value_free(self):
         secret = "SECRET respondent=42\n\x1b[31mprivate"
@@ -397,7 +469,9 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertTrue((self.root / "skip.json").is_file())
         self.assertTrue((self.root / "approval.json").is_file())
         self.assertEqual("complete", review.inspect_attempt(self.root).next_action)
-        self.assertTrue(any("agent proposal" in line for line in lines))
+        # CHANGED (2026-09-29, lstatus MVP): the card has no "agent
+        # proposal" rule. Its first block is WHAT.
+        self.assertTrue(any(line.startswith("WHAT") for line in lines))
 
     def test_pass_screen_prints_result_and_saves_approval(self):
         review.persist_checked_attempt(self.root, self.checked())
@@ -413,29 +487,27 @@ class ProposalReviewTests(unittest.TestCase):
                       text)
         self.assertIn("Employed", text)
         self.assertIn("2   40.0%", text)
+        # CHANGED (2026-09-29, lstatus MVP): the review is the card of the
+        # earlier console schema. Each block prints its facts once. The
+        # Stata block, the paths, the schema constants and the evidence ids
+        # stay in the saved files, and the key "code" prints the Stata block.
         self.assertIn("Q1", text)
-        self.assertIn("Proposal status: partial", text)
-        self.assertIn("q1: raw answer; missing codes: none declared", text)
-        self.assertIn("Did you work on your farm for at least one hour?", text)
-        self.assertIn("Used when: always", text)
-        self.assertIn("Q1 -> q1 (matched)", text)
-        self.assertIn("q1: stored 1 -> answer 1 (Yes)", text)
-        self.assertIn(
-            "Route 1: IF (answer to Q1 = 1 AND answer to Q2 = 1)", text
-        )
+        for block in ("WHAT", "SOURCE", "UNIVERSE", "LOGIC", "MAP",
+                      "NUMBERS", "CHECKER", "NOTES"):
+            self.assertTrue(any(line.startswith(block) for line in lines),
+                            block)
+        self.assertIn("proposal: partial", text)
+        self.assertIn('Q1 "Did you work on your farm fo...', text)
+        self.assertIn("q1              1         1 (Yes)", text)
+        self.assertIn("1  IF (answer to Q1 = 1 AND answer to Q2 = 1)", text)
         self.assertIn("THEN lstatus = 1 (Employed)", text)
-        self.assertIn("Who receives lstatus: always", text)
         self.assertIn("Other employment and unemployment paths omitted", text)
-        self.assertIn("Provided comparison columns: none", text)
-        self.assertIn("Employment is evaluated before unemployment: yes", text)
         self.assertIn("Own-use production:", text)
-        self.assertIn("label questions for later review", text)
-        self.assertIn("generated template block", text)
-        self.assertIn("preliminary result before the labor-age rule", text)
         self.assertIn("approval applies to routing logic only", text)
-        self.assertIn("gen byte lstatus = .", text)
-        self.assertIn("Proposal:", text)
-        self.assertIn("Saved:", text)
+        for internal in ("gen byte lstatus = .", "Proposal:", "Saved:",
+                         "Employment is evaluated before unemployment",
+                         "Missing responses:", "evidence"):
+            self.assertNotIn(internal, text)
         self.assertIn(
             "Labor-status routing approved; the labor-age rule remains pending",
             text,
@@ -469,7 +541,12 @@ class ProposalReviewTests(unittest.TestCase):
         approval = json.loads((self.root / "approval.json").read_text())
         self.assertTrue(approval["review_acknowledged"])
         self.assertTrue(any("Approval was not saved" in line for line in lines))
-        self.assertTrue(any("Affected rows: 1" in line for line in lines))
+        # CHANGED (2026-09-29, lstatus MVP): the checker metrics stay in
+        # checker.json. The card prints the finding and its message once.
+        self.assertTrue(any(
+            "routing incomplete: One route still needs a person" in line
+            for line in lines))
+        self.assertFalse(any("Affected rows" in line for line in lines))
         self.assertEqual(2, sum(line.startswith("Type approve") for line in lines))
 
     def test_fail_cannot_approve_and_can_request_a_new_agent_attempt(self):

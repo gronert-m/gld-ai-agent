@@ -529,6 +529,27 @@ class ProposalDraftSessionTests(unittest.TestCase):
         self.assertEqual(proposal["domain"]["unit"], "years")
         self.assertTrue(validation["schema_valid"])
 
+    def test_every_schema_error_is_reported_in_one_answer(self):
+        # New (2026-09-29, lstatus MVP): one answer names every schema error,
+        # so one repair fixes them all.
+        session = self.session()
+        invalid = age_exact()
+        domain = invalid.pop("domain")
+        invalid["limitations"] = "none"
+        with self.assertRaises(transport.ProposalRepairRequired) as caught:
+            session.submit(self.envelope(invalid))
+        self.assertGreaterEqual(caught.exception.error_count, 2)
+        self.assertIn("/domain", caught.exception.locations)
+        self.assertIn("/limitations", caught.exception.locations)
+        self.assertIn("places", str(caught.exception))
+        proposal, validation = session.repair(self.repair(
+            caught.exception.base_revision,
+            [{"op": "add", "path": "/domain", "value": domain},
+             {"op": "replace", "path": "/limitations", "value": []}],
+        ))
+        self.assertEqual(age_exact(), proposal)
+        self.assertTrue(validation["schema_valid"])
+
     def test_repair_cannot_change_an_unreported_part_of_the_proposal(self):
         session = self.session()
         invalid = age_exact()

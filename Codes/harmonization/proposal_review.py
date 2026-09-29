@@ -78,6 +78,14 @@ _DIAGNOSTIC_COUNTS = (
     "no_true_route_rows",
     "unmapped_rows",
 )
+# Question-state counts from the shared route walk. A result saved before
+# these counts existed does not have them, so they are optional on read.
+_ROUTE_STATE_COUNTS = (
+    "applicable_missing_rows",
+    "structural_skip_rows",
+    "unresolved_applicability_rows",
+    "later_route_rows",
+)
 _AGE_GATE_STATUSES = frozenset({"applied", "pending_dependencies"})
 
 _LABELS = {
@@ -386,11 +394,12 @@ def _read_result(root: Path) -> dict[str, Any] | None:
         "route_counts", "labor_age_gate", *_DIAGNOSTIC_COUNTS
     }
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) != expected_diagnostics:
+            or set(diagnostics) - set(_ROUTE_STATE_COUNTS) != expected_diagnostics:
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics"
         )
-    for name in _DIAGNOSTIC_COUNTS:
+    for name in (*_DIAGNOSTIC_COUNTS,
+                 *(item for item in _ROUTE_STATE_COUNTS if item in diagnostics)):
         count = diagnostics.get(name)
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise ProposalReviewError(
@@ -747,6 +756,12 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         value = display.get(name, 0)
         counts[name] = value if isinstance(value, int) and not isinstance(value, bool) \
             and value >= 0 else 0
+    for name in _ROUTE_STATE_COUNTS:
+        if name not in display:
+            continue
+        value = display[name]
+        counts[name] = value if isinstance(value, int) and not isinstance(value, bool) \
+            and value >= 0 else 0
     routes: list[dict[str, Any]] = []
     seen_routes: set[int] = set()
     for item in display.get("route_counts") or []:
@@ -938,248 +953,6 @@ def _question_option_text(question: Mapping[str, Any], code: Any) -> str:
     return _scalar_text(code)
 
 
-def _show_question_bindings(
-    screen: plan_page.Screen,
-    proposal: Mapping[str, Any],
-) -> None:
-    questions = {
-        item.get("id"): item for item in proposal.get("questions") or []
-        if isinstance(item, Mapping) and isinstance(item.get("id"), str)
-    }
-    bindings = [item for item in proposal.get("bindings") or []
-                if isinstance(item, Mapping)]
-    screen.rule("question to data mapping")
-    if not bindings:
-        screen.line("No questionnaire-to-column binding was proposed.")
-        return
-    for binding in bindings:
-        question_id = _terminal_text(binding.get("question_id") or "question")
-        status = _words(binding.get("status")) or "unknown"
-        sources = ", ".join(
-            _terminal_text(item) for item in binding.get("source_ids") or []
-        ) or "no data column"
-        screen.line(f"{question_id} -> {sources} ({status})")
-        question = questions.get(binding.get("question_id"), {})
-        for link in binding.get("code_map") or []:
-            if not isinstance(link, Mapping):
-                continue
-            stored = ", ".join(
-                _scalar_text(item) for item in link.get("stored_codes") or []
-            ) or "none"
-            answer = _question_option_text(question, link.get("question_code"))
-            source = _terminal_text(link.get("source_id") or "source")
-            screen.line(f"{source}: stored {stored} -> answer {answer}", 4)
-        explanation = _terminal_text(binding.get("explanation")).strip()
-        if explanation:
-            _wrapped(screen, explanation, indent=4)
-
-
-def _show_sources(screen: plan_page.Screen, proposal: Mapping[str, Any]) -> None:
-    """Explain what every proposal source is and how missing values are read."""
-    sources = [item for item in proposal.get("sources") or []
-               if isinstance(item, Mapping)]
-    screen.rule("data columns")
-    if not sources:
-        screen.line("No data columns were identified.")
-        return
-    for source in sources:
-        source_id = _terminal_text(source.get("id") or "unknown")
-        kind = _words(source.get("kind")) or "unknown kind"
-        missing_codes = source.get("missing_codes")
-        missing_text = ", ".join(
-            _scalar_text(item) for item in missing_codes or []
-        ) or "none declared"
-        screen.line(f"{source_id}: {kind}; missing codes: {missing_text}")
-
-
-def _show_construction(
-    screen: plan_page.Screen,
-    proposal: Mapping[str, Any],
-    construction: Mapping[str, Any],
-) -> None:
-    strategy = _STRATEGIES.get(str(construction.get("strategy")),
-                               _words(construction.get("strategy")) or "unresolved")
-    screen.rule("coding logic")
-    screen.line(f"Construction: {strategy}")
-    scope = proposal.get("scope")
-    if isinstance(scope, Mapping):
-        screen.line(f"Who receives lstatus: {_condition_text(scope.get('applies_if'))}")
-        period = _terminal_text(scope.get("reference_period")).strip()
-        if period:
-            screen.line(f"Reference period: {period}")
-    explanation = _terminal_text(construction.get("explanation")).strip()
-    if explanation:
-        _wrapped(screen, explanation)
-
-    strategy_id = construction.get("strategy")
-    if strategy_id in {"verified_gld_variable_retained", "direct_copy"}:
-        source = _terminal_text(construction.get("source_id") or "unknown")
-        conversion = _words(construction.get("conversion") or "identity")
-        screen.line(f"Copy {source} to lstatus ({conversion}).", 4)
-        if strategy_id == "verified_gld_variable_retained":
-            alignment = construction.get("alignment")
-            if isinstance(alignment, Mapping):
-                screen.line("Checks supporting reuse of the supplied GLD variable:", 4)
-                for field in (
-                    "definition", "universe", "reference_period", "codes_and_units"
-                ):
-                    finding = alignment.get(field)
-                    if isinstance(finding, Mapping):
-                        text = _terminal_text(finding.get("finding")).strip()
-                        if text:
-                            _wrapped(
-                                screen,
-                                f"{_words(field).capitalize()}: {text}",
-                                indent=6,
-                            )
-    elif strategy_id == "recode_or_standardize":
-        source = _terminal_text(construction.get("source_id") or "unknown")
-        for item in construction.get("mapping") or []:
-            if not isinstance(item, Mapping):
-                continue
-            codes = ", ".join(
-                _scalar_text(code) for code in item.get("source_codes") or []
-            )
-            screen.line(
-                f"{source} in [{codes}] -> lstatus = {_scalar_text(item.get('target'))}",
-                4,
-            )
-        screen.line("Unmapped nonmissing codes stay missing and are flagged.", 4)
-
-    routes = construction.get("routes")
-    if isinstance(routes, list):
-        for number, route in enumerate(routes, start=1):
-            if not isinstance(route, Mapping):
-                continue
-            assignment = route.get("assign")
-            assignment = assignment if isinstance(assignment, Mapping) else {}
-            value = assignment.get("value")
-            label = "Missing" if value is None else _LABELS.get(value, f"Value {value}")
-            target = _terminal_text(assignment.get("variable") or VARIABLE)
-            screen.line(f"Route {number}: IF {_condition_text(route.get('when'))}", 4)
-            screen.line(f"THEN {target} = {_scalar_text(value)} ({label})", 6)
-            route_explanation = _terminal_text(route.get("explanation")).strip()
-            if route_explanation:
-                _wrapped(screen, route_explanation, indent=6)
-        otherwise = _words(construction.get("otherwise"))
-        if otherwise:
-            screen.line(f"If no route is conclusive: {otherwise}.", 4)
-
-
-def _show_review_context(
-    screen: plan_page.Screen,
-    proposal: Mapping[str, Any],
-) -> None:
-    comparison = proposal.get("preserve_and_compare")
-    comparison = comparison if isinstance(comparison, Mapping) else {}
-    screen.rule("preserve and compare")
-    provided = ", ".join(
-        _terminal_text(item) for item in comparison.get("provided_source_ids") or []
-    ) or "none"
-    screen.line(f"Provided comparison columns: {provided}")
-    preserved = comparison.get("preserved_names") or []
-    if preserved:
-        for item in preserved:
-            if isinstance(item, Mapping):
-                screen.line(
-                    f"Keep {item.get('source_id')} as {item.get('name')}", 4
-                )
-    screen.line(f"Comparison: {_words(comparison.get('comparison')) or 'not stated'}")
-    if provided != "none":
-        screen.mark(
-            "flag",
-            "Provided status is preserved; comparison is not calculated yet",
-            whole=True,
-        )
-        _wrapped(
-            screen,
-            "A reviewed mapping from the supplied status codes to GLD codes "
-            "1/2/3 is required before agreement can be calculated.",
-        )
-    reason = _terminal_text(comparison.get("reason")).strip()
-    if reason:
-        _wrapped(screen, reason)
-
-    domain = proposal.get("domain")
-    screen.rule("labor-status interpretation")
-    if not isinstance(domain, Mapping):
-        screen.line("No complete labor-status interpretation was proposed.")
-    else:
-        screen.line(
-            "Employment is evaluated before unemployment: "
-            + ("yes" if domain.get("employment_before_unemployment") is True else "no")
-        )
-        screen.line(
-            f"ICLS basis: {_terminal_text(domain.get('icls_dependency') or 'not stated')}"
-        )
-        own_use = domain.get("own_use_production")
-        if isinstance(own_use, Mapping):
-            treatment = _terminal_text(own_use.get("treatment")).strip()
-            if treatment:
-                _wrapped(screen, f"Own-use production: {treatment}")
-        screen.line(
-            "Outside labor force: "
-            + (_words(domain.get("outside_lf_policy")) or "not stated")
-        )
-        screen.line(
-            "Missing responses: "
-            + (_words(domain.get("missing_response_policy")) or "not stated")
-        )
-
-    label_requests = [item for item in proposal.get("label_review_requests") or []
-                      if isinstance(item, Mapping)]
-    screen.rule("label questions for later review")
-    if not label_requests:
-        screen.line("None.")
-    for number, item in enumerate(label_requests, start=1):
-        source = _terminal_text(item.get("source_id") or "unknown column")
-        kind = _words(item.get("label_kind")) or "label"
-        reason = _words(item.get("reason")) or "review requested"
-        values = ", ".join(
-            _scalar_text(value) for value in item.get("raw_values") or []
-        )
-        heading = f"{number}. {source}: {kind}; {reason}"
-        if values:
-            heading += f"; values {values}"
-        _wrapped(screen, heading)
-        questions = ", ".join(
-            _terminal_text(value) for value in item.get("question_ids") or []
-        )
-        if questions:
-            _wrapped(screen, f"Related questions: {questions}", indent=4)
-        needed = _terminal_text(item.get("needed_evidence")).strip()
-        if needed:
-            _wrapped(screen, f"Needed evidence: {needed}", indent=4)
-
-    limitations = [item for item in proposal.get("limitations") or []
-                   if isinstance(item, Mapping)]
-    screen.rule("limitations")
-    if not limitations:
-        screen.line("None declared.")
-    for number, item in enumerate(limitations, start=1):
-        issue = _terminal_text(item.get("issue")).strip() or "Unspecified limitation"
-        _wrapped(screen, f"{number}. {issue}")
-        needed = _terminal_text(item.get("needed_evidence")).strip()
-        if needed:
-            _wrapped(screen, f"Needed evidence: {needed}", indent=4)
-
-    evidence = [item for item in proposal.get("evidence") or []
-                if isinstance(item, Mapping)]
-    screen.rule("evidence")
-    if not evidence:
-        screen.line("None cited.")
-    for item in evidence:
-        evidence_id = _terminal_text(item.get("id") or "evidence")
-        kind = _words(item.get("kind")) or "source"
-        reference = _terminal_text(item.get("reference") or "unknown reference")
-        page = item.get("page")
-        suffix = f", page {page}" if isinstance(page, int) else ""
-        screen.line(f"{evidence_id}: {kind} - {reference}{suffix}")
-        quote = _terminal_text(item.get("quote")).strip()
-        if quote:
-            _wrapped(screen, f'"{quote}"', indent=4)
-
-
 def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     proposal = _accepted_proposal(root)
     result = _read_result(root)
@@ -1191,188 +964,382 @@ def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[s
     return proposal, result, checker
 
 
+# ---------------------------------------------------------------------------
+# the review card
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-29, lstatus MVP): the review screen follows the approved
+# card of the earlier harmonization console (Environment Prepping/
+# harmonization_theme_mock.md): WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS,
+# CHECKER, NOTES, a rule and the key row. The Stata block, the
+# checker metrics, the evidence ids, the schema constants and the paths stay
+# in the saved files. The key "code" prints the saved Stata block.
+
+CARD_LABEL = 11
+MAP_ROW_LIMIT = 15
+_WHAT = "Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)"
+_KEY_ROW = ("approve  ·  agent: <note> starts a new billable attempt  ·  "
+            "skip for now  ·  code shows the Stata block")
+_PLAIN_KEY_ROW = _KEY_ROW.replace("  ·  ", ", ")
+_DIAGNOSTIC_FLAGS = (
+    ("out_of_scope_rows", "Outside the declared scope"),
+    ("scope_unknown_rows", "Scope could not be determined"),
+    ("unresolved_route_rows", "Stopped at an unresolved route"),
+    ("no_true_route_rows", "No route was true"),
+    ("unmapped_rows", "Observed source code was not mapped"),
+    ("applicable_missing_rows", "An asked question has no answer"),
+    ("unresolved_applicability_rows", "Could not tell if a question was asked"),
+)
+_DIAGNOSTIC_LINES = (
+    ("structural_skip_rows",
+     "rows skipped a question by the questionnaire routing."),
+    ("later_route_rows",
+     "rows got a status from a later route after a skipped question."),
+)
+
+
+def _cut(value: Any, width: int) -> str:
+    text = _terminal_text(value).strip()
+    return text if len(text) <= width else text[:max(width - 3, 1)] + "..."
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) \
+        and value > 0 else 0
+
+
+def _flagged(screen: plan_page.Screen, kind: str, text: str) -> str:
+    color = {"done": "g", "flag": "y", "fail": "r"}[kind]
+    return screen.c(color, screen.marks[kind]) + " " + text
+
+
+def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
+    """One card block: the label in the first column, then its lines."""
+    screen.blank()
+    for index, text in enumerate(lines or ["none"]):
+        head = label if index == 0 else ""
+        screen.line(screen.c("c", f"{head:<{CARD_LABEL}}") + text)
+
+
+def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
+    return textwrap.wrap(_terminal_text(text), width=width) or [""]
+
+
+def _questionnaire_names(root: Path) -> list[str]:
+    """The questionnaire files that the model received, by file name."""
+    try:
+        task = _read_json(_artifact_path(root, "task.json"))
+        pointer = task.get("shared_payload")
+        ref = pointer.get("ref") if isinstance(pointer, Mapping) else None
+        if not isinstance(ref, str) or Path(ref).is_absolute() or ".." in ref:
+            return []
+        shared = _read_json(root.parents[3] / ref)
+    except (ProposalReviewError, IndexError, OSError, ValueError):
+        return []
+    holder = shared.get("questionnaires")
+    holder = holder if isinstance(holder, Mapping) else {}
+    names: list[str] = []
+    for key in ("documents", "files"):
+        for item in holder.get(key) or []:
+            if isinstance(item, Mapping) and isinstance(item.get("ref"), str):
+                names.append(_terminal_text(Path(item["ref"]).name))
+    return names
+
+
+def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    sources = {item.get("id"): item for item in proposal.get("sources") or []
+               if isinstance(item, Mapping)}
+    lines = [f"{'column':<16}{'kind':<16}{'question':<36}page"]
+    shown: set[str] = set()
+    for binding in proposal.get("bindings") or []:
+        if not isinstance(binding, Mapping):
+            continue
+        question = questions.get(binding.get("question_id"), {})
+        label = _terminal_text(question.get("printed_id")
+                               or binding.get("question_id") or "question")
+        wording = _terminal_text(question.get("text_en")).strip()
+        cell = f'{label} "{wording}"' if wording else label
+        page = question.get("page")
+        page_text = str(page) if isinstance(page, int) else "-"
+        for source_id in binding.get("source_ids") or ["(none)"]:
+            kind = _words((sources.get(source_id) or {}).get("kind")) or "-"
+            lines.append(f"{_cut(source_id, 15):<16}{_cut(kind, 15):<16}"
+                         f"{_cut(cell, 35):<36}{page_text}")
+            shown.add(str(source_id))
+    for source_id, source in sources.items():
+        if str(source_id) in shown:
+            continue
+        kind = source.get("kind")
+        question = ("(not asked: NSO-derived)"
+                    if kind == "provided_classification" else "-")
+        lines.append(f"{_cut(source_id, 15):<16}{_cut(_words(kind), 15):<16}"
+                     f"{question:<36}-")
+    for source_id, source in sources.items():
+        codes = source.get("missing_codes") or []
+        if codes:
+            lines.append(f"{_terminal_text(source_id)} missing codes: "
+                         + ", ".join(_scalar_text(code) for code in codes))
+    for name in _questionnaire_names(root):
+        lines.append(f"questionnaire  {name}")
+    return lines
+
+
+def _universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                    age_gate: Mapping[str, Any]) -> list[str]:
+    scope = proposal.get("scope")
+    scope = scope if isinstance(scope, Mapping) else {}
+    text = _condition_text(scope.get("applies_if"))
+    period = _terminal_text(scope.get("reference_period")).strip()
+    lines = [text + (f"{screen.sep}recall period: {period}" if period else "")]
+    if age_gate.get("status") == "applied":
+        lines.append(_flagged(
+            screen, "done",
+            f"labor-age rule applied: {_count(age_gate.get('rows_set_missing')):,} "
+            "rows set to missing"))
+    else:
+        lines.append(_flagged(
+            screen, "flag",
+            "labor-age rule pending, so approval applies to routing logic only"))
+    return lines
+
+
+def _logic_lines(construction: Mapping[str, Any]) -> list[str]:
+    strategy = construction.get("strategy")
+    lines: list[str] = []
+    if strategy is None:
+        return ["no construction (the proposal is unresolved)"]
+    if strategy in {"verified_gld_variable_retained", "direct_copy"}:
+        source = _terminal_text(construction.get("source_id") or "unknown")
+        conversion = _words(construction.get("conversion") or "identity")
+        lines.append(f"copy {source} to lstatus ({conversion})")
+    elif strategy == "recode_or_standardize":
+        source = _terminal_text(construction.get("source_id") or "unknown")
+        for item in construction.get("mapping") or []:
+            if isinstance(item, Mapping):
+                codes = ", ".join(_scalar_text(code)
+                                  for code in item.get("source_codes") or [])
+                lines.append(f"{source} in [{codes}] -> lstatus = "
+                             f"{_scalar_text(item.get('target'))}")
+        lines.append("unmapped nonmissing codes stay missing")
+    for number, route in enumerate(construction.get("routes") or [], start=1):
+        if not isinstance(route, Mapping):
+            continue
+        assignment = route.get("assign")
+        assignment = assignment if isinstance(assignment, Mapping) else {}
+        value = assignment.get("value")
+        label = "Missing" if value is None else _LABELS.get(value, f"Value {value}")
+        target = _terminal_text(assignment.get("variable") or VARIABLE)
+        for index, piece in enumerate(
+                _fold(f"IF {_condition_text(route.get('when'))}", LINE_LIMIT - 20)):
+            lines.append((f"{number:<3}" if index == 0 else "   ") + piece)
+        lines.append(f"   THEN {target} = {_scalar_text(value)} ({label})")
+    otherwise = _words(construction.get("otherwise"))
+    if otherwise:
+        lines.append(f"otherwise: {otherwise}")
+    explanation = _terminal_text(construction.get("explanation")).strip()
+    if explanation:
+        lines += _fold(explanation)[:2]
+    return lines
+
+
+def _map_lines(proposal: Mapping[str, Any]) -> list[str]:
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    rows: list[str] = []
+    for binding in proposal.get("bindings") or []:
+        if not isinstance(binding, Mapping):
+            continue
+        question = questions.get(binding.get("question_id"), {})
+        for link in binding.get("code_map") or []:
+            if not isinstance(link, Mapping):
+                continue
+            stored = ", ".join(_scalar_text(item)
+                               for item in link.get("stored_codes") or []) or "none"
+            answer = _question_option_text(question, link.get("question_code"))
+            source = _terminal_text(link.get("source_id") or "source")
+            rows.append(f"{_cut(source, 15):<16}{_cut(stored, 9):<10}{answer}")
+    if not rows:
+        return []
+    shown = rows[:MAP_ROW_LIMIT]
+    if len(rows) > MAP_ROW_LIMIT:
+        shown.append(f"({len(rows) - MAP_ROW_LIMIT} more rows in proposal.json)")
+    return [f"{'column':<16}{'stored':<10}answer", *shown]
+
+
+def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                  result: Mapping[str, Any]) -> list[str]:
+    summary = result["summary"]
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+    lines = [f"{summary['total_rows']:,} rows checked"]
+    for item in summary["distribution"]:
+        lines.append(f"{str(item['label']):<26}{item['rows']:>10,}  "
+                     f"{item['percent']:>5.1f}%")
+    if summary["unexpected_rows"]:
+        lines.append(_flagged(screen, "fail",
+                              f"Unexpected labor-status values: "
+                              f"{summary['unexpected_rows']:,} rows"))
+    routes = [item for item in diagnostics.get("route_counts") or []
+              if isinstance(item, Mapping)]
+    if routes:
+        lines.append("route rows: " + screen.sep.join(
+            f"{item.get('route')}: {_count(item.get('rows')):,}" for item in routes))
+    for name, label in _DIAGNOSTIC_FLAGS:
+        count = _count(diagnostics.get(name))
+        if count:
+            lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+    for name, text in _DIAGNOSTIC_LINES:
+        count = _count(diagnostics.get(name))
+        if count:
+            lines.append(f"{count:,} {text}")
+    if proposal.get("status") == "partial":
+        remainder = (_count(diagnostics.get("unresolved_route_rows"))
+                     + _count(diagnostics.get("no_true_route_rows")))
+        lines.append(_flagged(
+            screen, "flag",
+            f"Partial construction: {remainder:,} rows stay missing without "
+            "a supported route"))
+        lines.append("A person must review a partial result. It is never "
+                     "approved automatically.")
+    return lines
+
+
+def _checker_lines(screen: plan_page.Screen,
+                   checker: Mapping[str, Any]) -> list[str]:
+    report = checker["report"]
+    grouped: dict[tuple[str, str, str], int] = {}
+    for finding in report.get("findings") or []:
+        if not isinstance(finding, Mapping) or finding.get("status") == "pass":
+            continue
+        key = (str(finding.get("status")),
+               _words(finding.get("check")) or "check",
+               _terminal_text(finding.get("message")
+                              or finding.get("explanation")).strip())
+        grouped[key] = grouped.get(key, 0) + 1
+    lines: list[str] = []
+    for (status, name, message), count in grouped.items():
+        kind = "flag" if status == "review" else "fail"
+        times = f" ({count} findings)" if count > 1 else ""
+        text = f"{name}{times}" + (f": {message}" if message else "")
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, kind, pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    counts = report.get("summary") if isinstance(report.get("summary"), Mapping) else {}
+    totals = [f"{counts[status]} {label}" for status, label in (
+        ("pass", "passed"), ("review", "need review"),
+        ("blocked", "blocked"), ("fail", "failed"))
+        if _count(counts.get(status))]
+    if totals:
+        lines.append(screen.sep.join(totals))
+    return lines
+
+
+def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for item in proposal.get("limitations") or []:
+        if isinstance(item, Mapping):
+            issue = _terminal_text(item.get("issue")).strip()
+            if issue:
+                lines += _fold("limit: " + issue)[:2]
+    comparison = proposal.get("preserve_and_compare")
+    comparison = comparison if isinstance(comparison, Mapping) else {}
+    kept = [f"{_terminal_text(item.get('source_id'))} as "
+            f"{_terminal_text(item.get('name'))}"
+            for item in comparison.get("preserved_names") or []
+            if isinstance(item, Mapping)]
+    if kept:
+        lines += _fold("compare: keeps " + ", ".join(kept)
+                       + "; the agreement is not calculated yet")
+    domain = proposal.get("domain")
+    own_use = domain.get("own_use_production") if isinstance(domain, Mapping) else None
+    if isinstance(own_use, Mapping):
+        treatment = _terminal_text(own_use.get("treatment")).strip()
+        if treatment:
+            lines += _fold("Own-use production: " + treatment)[:2]
+    return lines
+
+
 def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
-    """Print the accepted lstatus proposal, aggregate result, and checker status."""
+    """Print the review card of one checked lstatus result."""
     root = _attempt_root(attempt_root)
     proposal, result, checker = _display_records(root)
     survey = _terminal_text(proposal.get("survey_id") or "survey")
     screen.box(f"GLD HARMONIZATION · {survey} · labor status")
-
-    screen.rule("agent proposal")
-    status = _words(proposal.get("status")) or "unknown"
-    screen.line(f"Proposal status: {status}")
-    questions = [item for item in proposal.get("questions", [])
-                 if isinstance(item, Mapping)
-                 and (item.get("printed_id") or item.get("id"))]
-    screen.dim(f"Proposal: {plan_page.durable(str(root / 'proposal.json'))}")
-    _show_sources(screen, proposal)
-    if questions:
-        screen.line("Questionnaire items:")
-        for question in questions:
-            question_id = _terminal_text(
-                question.get("printed_id") or question.get("id")
-            )
-            wording = _terminal_text(question.get("text_en")).strip()
-            page = question.get("page")
-            location = f" (page {page})" if isinstance(page, int) else ""
-            screen.line(question_id + location, 4)
-            if wording:
-                _wrapped(screen, wording, indent=6)
-            options = question.get("options")
-            if isinstance(options, list) and options:
-                texts = [
-                    _question_option_text(question, item.get("code"))
-                    for item in options if isinstance(item, Mapping)
-                ]
-                _wrapped(screen, "Answers: " + "; ".join(texts), indent=6)
-            universe = _terminal_text(question.get("universe")).strip()
-            if universe:
-                _wrapped(screen, f"Asked of: {universe}", indent=6)
-            routing = _terminal_text(question.get("routing")).strip()
-            if routing:
-                _wrapped(screen, f"Printed routing: {routing}", indent=6)
-            applies_if = question.get("applies_if")
-            if isinstance(applies_if, Mapping):
-                _wrapped(
-                    screen,
-                    f"Used when: {_condition_text(applies_if)}",
-                    indent=6,
-                )
-            reference_period = _terminal_text(question.get("reference_period")).strip()
-            if reference_period:
-                _wrapped(screen, f"Reference period: {reference_period}", indent=6)
-    else:
-        screen.line("Questionnaire items: none cited")
-    _show_question_bindings(screen, proposal)
-    construction = proposal.get("construction")
-    construction = construction if isinstance(construction, Mapping) else {}
-    _show_construction(screen, proposal, construction)
-    _show_review_context(screen, proposal)
-
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     age_gate = diagnostics.get("labor_age_gate")
     age_gate = age_gate if isinstance(age_gate, Mapping) else {}
-    age_gate_pending = age_gate.get("status") == "pending_dependencies"
+    construction = proposal.get("construction")
+    construction = construction if isinstance(construction, Mapping) else {}
 
-    screen.rule("generated template block")
-    rendered_path = _artifact_path(root, RENDERED_BLOCK)
-    screen.dim(f"Saved: {plan_page.durable(str(rendered_path))}")
-    if age_gate_pending:
-        screen.mark(
-            "flag",
-            "The final template's age rule is shown below but is not in these counts",
-            whole=True,
-        )
-        _wrapped(
-            screen,
-            "Approved age and minimum labor age are not available yet. This "
-            "review therefore covers the labor-status routing logic and its "
-            "preliminary result. The age rule must be applied and checked again "
-            "before the final dataset is produced.",
-        )
-    try:
-        rendered = rendered_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
-        raise ProposalReviewError("The rendered labor-status block is unreadable") from error
-    for line in rendered.rstrip("\n").splitlines():
-        screen.line(_terminal_text(line), 2)
-
-    screen.rule(
-        "preliminary result before the labor-age rule"
-        if age_gate_pending else "result after the labor-age rule"
-    )
-    summary = result["summary"]
-    for item in summary["distribution"]:
-        label = str(item["label"])
-        screen.line(f"{label:<28}{item['rows']:>10,}  {item['percent']:>5.1f}%")
-    if summary["unexpected_rows"]:
-        screen.mark("fail", "Unexpected labor-status values",
-                    f"{summary['unexpected_rows']:,} rows")
-    screen.dim(f"{summary['total_rows']:,} rows checked in total.")
-    if isinstance(diagnostics, Mapping):
-        for item in diagnostics.get("route_counts") or []:
-            if isinstance(item, Mapping):
-                screen.line(
-                    f"Route {item.get('route')} assigned "
-                    f"{int(item.get('rows', 0)):,} rows to {item.get('label')}."
-                )
-        for name, label in (
-            ("out_of_scope_rows", "Outside the declared scope"),
-            ("scope_unknown_rows", "Scope could not be determined"),
-            ("unresolved_route_rows", "Stopped at an unresolved route"),
-            ("no_true_route_rows", "No route was true"),
-            ("unmapped_rows", "Observed source code was not mapped"),
-        ):
-            count = diagnostics.get(name, 0)
-            if isinstance(count, int) and not isinstance(count, bool) and count:
-                screen.mark("flag", label, f"{count:,} rows")
-        if age_gate.get("status") == "applied":
-            screen.mark(
-                "done",
-                "Labor-age rule applied",
-                f"{int(age_gate.get('rows_set_missing', 0)):,} rows set to missing",
-            )
-        elif age_gate_pending:
-            screen.mark(
-                "flag",
-                "Labor-age rule pending",
-                "approval applies to routing logic only",
-            )
-
-    screen.rule("checks")
-    report = checker["report"]
-    counts = report.get("summary") if isinstance(report.get("summary"), Mapping) else {}
-    for status, label, mark in (
-        ("pass", "passed", "done"),
-        ("review", "need review", "flag"),
-        ("blocked", "blocked", "fail"),
-        ("fail", "failed", "fail"),
-    ):
-        count = counts.get(status, 0)
-        if isinstance(count, int) and not isinstance(count, bool) and count:
-            screen.mark(mark, f"{count} {label}")
-    findings = report.get("findings")
-    if isinstance(findings, list):
-        for finding in findings:
-            if not isinstance(finding, Mapping) or finding.get("status") == "pass":
-                continue
-            status = str(finding.get("status"))
-            mark = "flag" if status == "review" else "fail"
-            name = _words(finding.get("check")) or "check"
-            detail = _terminal_text(finding.get("message")
-                                    or finding.get("explanation")).strip()
-            screen.mark(mark, name)
-            if detail:
-                _wrapped(screen, detail, indent=4)
-            metrics = finding.get("metrics")
-            if isinstance(metrics, Mapping):
-                for key in sorted(metrics):
-                    value = metrics[key]
-                    try:
-                        rendered_metric = json.dumps(
-                            value,
-                            ensure_ascii=False,
-                            sort_keys=True,
-                            allow_nan=False,
-                        )
-                    except (TypeError, ValueError):
-                        rendered_metric = str(value)
-                    rendered_metric = _terminal_text(rendered_metric)
-                    if len(rendered_metric) > 500:
-                        rendered_metric = rendered_metric[:497] + "..."
-                    _wrapped(
-                        screen,
-                        f"{_words(key).capitalize()}: {rendered_metric}",
-                        indent=4,
-                    )
-    status = str(checker["status"])
-    if status == "pass":
+    status = _words(proposal.get("status")) or "unknown"
+    _block(screen, "WHAT", [_WHAT, f"proposal: {status}"])
+    _block(screen, "SOURCE", _source_lines(proposal, root))
+    _block(screen, "UNIVERSE", _universe_lines(screen, proposal, age_gate))
+    _block(screen, "LOGIC", _logic_lines(construction))
+    mapped = _map_lines(proposal)
+    if mapped:
+        _block(screen, "MAP", mapped)
+    _block(screen, "NUMBERS", _number_lines(screen, proposal, result))
+    _block(screen, "CHECKER", _checker_lines(screen, checker))
+    notes = _note_lines(proposal)
+    if notes:
+        _block(screen, "NOTES", notes)
+    screen.rule("")
+    screen.line(_KEY_ROW if screen.styled else _PLAIN_KEY_ROW)
+    verdict = str(checker["status"])
+    if verdict == "pass":
         screen.mark("done", "Ready for your decision", whole=True)
-    elif status == "review":
+    elif verdict == "review":
         screen.mark("flag", "Review the findings before approving", whole=True)
     else:
         screen.mark("fail", "Approval is unavailable for this result", whole=True)
+
+
+def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
+    """The context of the one automatic revision, or None.
+
+    A revision runs only when the checker failed or the proposal is
+    partial. A result that only needs review gets no revision, because a
+    routing-only lstatus always needs review for the pending labor-age rule,
+    and a revision is one more billable session. The context holds the
+    earlier proposal, the aggregate result, the route counts and the checker
+    findings. It holds no respondent value.
+    """
+    root = _attempt_root(attempt_root)
+    proposal, result, checker = _display_records(root)
+    if checker["status"] != "fail" and proposal.get("status") != "partial":
+        return None
+    findings = [
+        {
+            "check": finding.get("check"),
+            "status": finding.get("status"),
+            "message": finding.get("message") or finding.get("explanation"),
+            "metrics": finding.get("metrics"),
+        }
+        for finding in checker["report"].get("findings") or []
+        if isinstance(finding, Mapping) and finding.get("status") != "pass"
+    ]
+    return {
+        "proposal": proposal,
+        "result_summary": result["summary"],
+        "diagnostics": result["diagnostics"],
+        "checker_status": checker["status"],
+        "checker_findings": findings,
+    }
+
+
+def _show_code(screen: plan_page.Screen, root: Path) -> None:
+    """Print the saved Stata block (the key "code")."""
+    try:
+        rendered = _artifact_path(root, RENDERED_BLOCK).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ProposalReviewError(
+            "The rendered labor-status block is unreadable") from error
+    for line in rendered.rstrip("\n").splitlines():
+        screen.dim(_terminal_text(line))
 
 
 def _decision_pointers(root: Path) -> dict[str, Any]:
@@ -1693,11 +1660,10 @@ def review_attempt(
     while True:
         screen.blank()
         if status in {"pass", "review"}:
-            prompt = ("Type approve, agent: <instructions> (starts a new billable "
-                      "model attempt), or skip for now: ")
+            prompt = "Type approve, agent: <note>, skip, or code: "
         else:
-            prompt = ("Approval is unavailable. Type agent: <instructions> "
-                      "(starts a new billable model attempt), or skip for now: ")
+            prompt = ("Approval is unavailable. Type agent: <note>, skip, "
+                      "or code: ")
         answer = screen.ask(prompt)
         if answer is None:
             screen.end_prompt_line()
@@ -1705,6 +1671,9 @@ def review_attempt(
             return ReviewDecision("none", None)
         answer = answer.strip()
         folded = answer.casefold()
+        if folded == "code":
+            _show_code(screen, root)
+            continue
         if folded == "approve":
             if status in {"blocked", "fail"}:
                 screen.mark("fail", f"A {status} result cannot be approved.", whole=True)
@@ -1753,7 +1722,7 @@ def review_attempt(
             screen.mark("flag", "Agent revision requested", whole=True)
             return ReviewDecision("retry", path, instructions)
         if status in {"pass", "review"}:
-            choices = "Choose approve, agent: <instructions>, or skip for now."
+            choices = "Choose approve, agent: <note>, skip, or code."
         else:
-            choices = "Choose agent: <instructions> or skip for now."
+            choices = "Choose agent: <note>, skip, or code."
         screen.mark("flag", choices, whole=True)

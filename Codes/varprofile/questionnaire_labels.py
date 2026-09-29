@@ -105,7 +105,10 @@ def _validated_manifest(manifest: Mapping[str, Any]) -> tuple[dict, dict[str, in
     if not isinstance(manifest, Mapping):
         raise QuestionnaireLabelsError("questionnaire manifest is malformed")
     candidate = deepcopy(dict(manifest))
-    if set(candidate) != {"source", "documents"}:
+    # CHANGED (2026-09-29, lstatus MVP): an optional "files" list holds the
+    # non-PDF questionnaire files. Each one counts as one page for a citation.
+    if set(candidate) not in ({"source", "documents"},
+                              {"source", "documents", "files"}):
         raise QuestionnaireLabelsError("questionnaire manifest is malformed")
     if candidate["source"] not in {"docreview", "questionnaire_folder", "none"}:
         raise QuestionnaireLabelsError("questionnaire manifest has an invalid source")
@@ -138,12 +141,41 @@ def _validated_manifest(manifest: Mapping[str, Any]) -> tuple[dict, dict[str, in
         page_counts[identifier] = item["pages"]
         refs.add(ref)
         normalized.append(item)
-    if candidate["source"] == "none" and normalized:
+    files = candidate.get("files", [])
+    if not isinstance(files, list) or ("files" in candidate and not files):
+        raise QuestionnaireLabelsError("questionnaire manifest is malformed")
+    normalized_files = []
+    for document in files:
+        if not isinstance(document, Mapping) or set(document) != {
+            "id", "ref", "sha256", "size"
+        }:
+            raise QuestionnaireLabelsError("questionnaire manifest has a malformed file")
+        item = deepcopy(dict(document))
+        identifier = item["id"]
+        if not isinstance(identifier, str) or not identifier or identifier in page_counts:
+            raise QuestionnaireLabelsError("questionnaire manifest has duplicate document ids")
+        ref = _safe_ref(item["ref"])
+        if ref in refs:
+            raise QuestionnaireLabelsError("questionnaire manifest has duplicate document refs")
+        if not isinstance(item["sha256"], str) or not _SHA256.fullmatch(item["sha256"]):
+            raise QuestionnaireLabelsError("questionnaire manifest has an invalid fingerprint")
+        if isinstance(item["size"], bool) or not isinstance(item["size"], int) \
+                or item["size"] < 1:
+            raise QuestionnaireLabelsError("questionnaire manifest has an invalid size")
+        page_counts[identifier] = 1
+        refs.add(ref)
+        normalized_files.append(item)
+    listed = normalized or normalized_files
+    if candidate["source"] == "none" and listed:
         raise QuestionnaireLabelsError("questionnaire manifest source disagrees with documents")
-    if candidate["source"] != "none" and not normalized:
+    if candidate["source"] != "none" and not listed:
         raise QuestionnaireLabelsError("questionnaire manifest source disagrees with documents")
     normalized.sort(key=lambda item: (item["ref"].casefold(), item["id"]))
-    return {"source": candidate["source"], "documents": normalized}, page_counts
+    result = {"source": candidate["source"], "documents": normalized}
+    if normalized_files:
+        normalized_files.sort(key=lambda item: (item["ref"].casefold(), item["id"]))
+        result["files"] = normalized_files
+    return result, page_counts
 
 
 def _profile_context(

@@ -89,6 +89,32 @@ Questionnaire answers are bound through the
 proposal's stored-code maps. Circular or unresolved questionnaire routing remains
 unknown rather than recursing indefinitely.
 
+### Skipped questions in routes
+
+A question in a route has one of four states for a row. It is answered, asked
+but not answered, skipped by its verified `applies_if` condition, or of unknown
+applicability. A route that tests only a skipped question is not applicable. It
+does not stop the walk, so a later route can classify the row. An asked
+question without an answer stays unknown, and so does a question of unknown
+applicability. Such a question stops the walk and never becomes a negative
+answer. The walk does not evaluate a question in a route after the deciding
+route.
+
+Inside an `applies_if` condition, a skipped earlier question has no answer. A
+test for a listed answer or a range is false there. A `ne`, `not_in` or
+literal-null `eq` test is true. For example, "search is asked if the person did
+not work and was not absent" then holds for a person routed past the absence
+question. In a route condition, the skipped question stays not applicable. A
+route of the form `not(skipped question)` therefore never classifies a row.
+
+The executor and the checker walk the routes with one shared class,
+`checker_layer.RouteDiagnostics`. The `route_states` finding holds six counts
+for the in-scope rows: `applicable_missing_rows`, `structural_skip_rows`,
+`unresolved_applicability_rows`, `unresolved_route_rows`, `no_true_route_rows`
+and `later_route_rows`. The last count is the rows that a later route classified
+after an earlier route was not applicable. The executor saves the same counts in
+`result.json`, and the review screen shows them.
+
 Every proposal dependency needs an approval record containing exactly
 `survey_id`, `input_revision`, `shared_payload_sha256`, `result_revision`, and
 `approval_scope`. The scope must be `complete`; a `routing_only` identity is a
@@ -114,7 +140,7 @@ not assume equivalent definitions, overwrite a source or silently reconcile them
 | Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed |
 | Marital status | Review against a supplied age threshold; no invented legal marriage age |
 | Education | Country-specific attainment ages, completion versus attendance and documented participation universe |
-| Labor status | Labor age, employment precedence, overlapping/unknown routes, outside-LF universe, incomplete components and ICLS/own-use semantic review |
+| Labor status | Labor age, employment precedence, overlapping/unknown routes, outside-LF universe, incomplete components, the four review limits below and ICLS/own-use semantic review |
 | Employment arrangement | Employed universe and separate documented second-job membership |
 | Employed binary | Contract/underemployment domains and applicable job universe |
 | Intervals | Lower/upper ordering, nonnegative bounds and documented open ends |
@@ -126,6 +152,28 @@ not assume equivalent definitions, overwrite a source or silently reconcile them
 | Geography | Documented code lookup; `subnatidsurvey` claims exactly compared with trusted sampling-design context |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
 | Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review |
+
+### Labor-status review limits
+
+Each limit adds one finding with counts. A finding over its limit is a review
+item. It never approves or rejects a result.
+
+| Finding | Counts | Review when |
+| --- | --- | --- |
+| `eligible_coverage` | Eligible, classified and unclassified rows | Coverage is below 95 percent |
+| `ambiguous_rows` | Eligible rows stopped by an unknown condition or with no true route | The share is above 5 percent |
+| `route_missingness` | For each route, the rows that reach it and the rows it stops | One route stops more than 5 percent of the rows that reach it |
+| `supplied_status_groups` | For each supplied-status group, the rows and the rows left missing | One group has more than 10 rows left missing |
+
+Eligible rows are the in-scope rows. When approved `age` and `minlaborage`
+columns exist, rows below the labor age are not eligible. The ambiguous-row and
+route limits apply only to ordered routes. The check groups a supplied status
+through its reviewed `comparison_maps` entry. Codes without a reviewed
+alignment form one group. The limit of 10 comes from the lstatus contract. The three percent
+limits are defaults that the owner can change.
+
+A `partial` proposal always adds a `limitations` review finding. A partial
+result therefore goes to a person, also when every limit passes.
 
 ## Context for additional checks
 

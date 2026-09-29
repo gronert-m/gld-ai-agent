@@ -385,8 +385,19 @@ def _content_digest(path: Path) -> bytes:
         return b"unreadable:" + str(path).encode("utf-8", "replace")
 
 
-def _pdfs_under(survey: Path, *tail: str) -> list[Path]:
-    """The PDFs under the tail folder of every root, copies once.
+# The questionnaire files that a model can read: PDFs, which are attached,
+# and the formats that survey_tools.read_document reads. The naming
+# convention files questionnaires, data layouts, skip logic and codebooks
+# in Doc/Questionnaires.
+QUESTIONNAIRE_EXTENSIONS = frozenset({
+    ".pdf", ".xls", ".xlsx", ".xlsm", ".docx", ".txt", ".csv"})
+
+
+def _pdfs_under(survey: Path, *tail: str,
+                extensions: frozenset[str] = frozenset({".pdf"})) -> list[Path]:
+    """The files under the tail folder of every root, copies once.
+
+    The default takes PDFs only. ``extensions`` names other suffixes.
 
     The GLD convention copies the Doc folder into the derived folder,
     so the same document sits under two roots. A file whose name and
@@ -404,7 +415,7 @@ def _pdfs_under(survey: Path, *tail: str) -> list[Path]:
         try:
             batch = sorted(p for p in folder.iterdir()
                            if p.is_file() and not p.name.startswith(".")
-                           and p.suffix.lower() == ".pdf")
+                           and p.suffix.lower() in extensions)
         except OSError:
             continue
         for path in batch:
@@ -417,23 +428,29 @@ def _pdfs_under(survey: Path, *tail: str) -> list[Path]:
 
 
 def questionnaire_documents(survey: Path | str) -> tuple[list[Path], bool]:
-    """The questionnaire documents and whether doc-review filed them.
+    """Every questionnaire file under Doc/Questionnaires, and False.
 
-    The doc-review filed list wins when it names any file. Without it
-    the PDFs under Doc/Questionnaires stand in. The rule is the one of
-    the removed harmonize.py (_questionnaire_documents).
+    A file gets into Doc/Questionnaires only after a person accepts it:
+    doc-review files it after a typed yes (a waiver included), or a
+    person puts it there. The folder is therefore the survey's list of
+    questionnaires, and no later stage judges again whether a file fits
+    the survey. The review table of the last doc-review run is not the
+    list, because each run writes only its own rows. The list holds the
+    PDFs and the other readable files (QUESTIONNAIRE_EXTENSIONS). The
+    second value is always False. It stays so that the callers keep
+    their shape.
+
+    CHANGED (2026-09-29, lstatus MVP): the review-table branch is gone,
+    and the list is no longer PDFs only.
     """
-    survey = Path(survey)
-    _on_path("questionnaire_index")
-    try:
-        import question_index  # noqa: PLC0415
+    return _pdfs_under(Path(survey), "Doc", "Questionnaires",
+                       extensions=QUESTIONNAIRE_EXTENSIONS), False
 
-        filed = question_index.questionnaire_candidates(survey)
-    except Exception:  # noqa: BLE001 - no filed list is readable
-        filed = None
-    if filed:
-        return list(filed), True
-    return _pdfs_under(survey, "Doc", "Questionnaires"), False
+
+def questionnaire_pdfs(survey: Path | str) -> list[Path]:
+    """The PDFs of questionnaire_documents. Only these can be indexed."""
+    paths, _ = questionnaire_documents(survey)
+    return [path for path in paths if path.suffix.lower() == ".pdf"]
 
 
 class Tasks:
@@ -474,6 +491,9 @@ class Tasks:
 
         documents, filed = questionnaire_documents(self.survey)
         self.filed_by_doc_review = bool(filed)
+        # The question index reads PDFs only, so only a PDF is a task.
+        documents = [path for path in documents
+                     if path.suffix.lower() == ".pdf"]
         try:
             indexes = question_index.load_indexes(self.survey)
             files = question_index.index_files(self.survey)

@@ -563,9 +563,29 @@ class PlanPage:
         self.pilot() if self.proposal_only else self.fresh()
         self.assembled()
 
+    def resuming(self) -> bool:
+        """Whether a saved labor-status attempt exists for this survey."""
+        try:
+            import plan_choices  # noqa: PLC0415
+
+            folder = Path(plan_choices.plan_file(self.tasks.survey)).parent
+        except Exception:  # noqa: BLE001 - no Work folder means a first run
+            return False
+        return (folder / "variables" / "lstatus" / "current.json").is_file()
+
     def pilot(self) -> None:
-        """Truthful scope and consent screen for the first lstatus run."""
+        """Truthful scope and consent screen for the first lstatus run.
+
+        CHANGED (2026-09-29, lstatus MVP): the request limits and the payload
+        policy are one line. A resumed run prints one line instead of the
+        step list.
+        """
         s = self.screen
+        if not self.confirmation_only and self.resuming():
+            s.rule("labor status")
+            s.line("A saved labor-status attempt exists. yes resumes it. A "
+                   "model request starts only when the attempt needs one.")
+            return
         s.rule("planned labor-status run" if self.confirmation_only
                else "what this run does")
         if self.confirmation_only:
@@ -574,18 +594,12 @@ class PlanPage:
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, "propose lstatus", s.c("y", "billable"))
-        s.dim("One model session per attempt; up to one schema repair.", 4)
-        s.dim("At most eight billable model requests per attempt.", 4)
-        s.dim("Three consecutive no-progress responses stop the session.", 4)
+        s.dim("One model session, at most 8 requests, up to two schema repairs, "
+              "and one revision when the checker does not pass.", 4)
         self.row(4, "calculate/check routing", s.c("dim", "free, local Python"))
         self.row(5, "show routing for review", s.c("dim", "free"))
-        s.dim("The model receives the assembled column metadata and summaries, "
-              "bounded categorical codes, and every listed questionnaire PDF.")
-        s.dim("Row-key values and unlabeled free-text values are withheld.")
-        s.dim("Column names and non-key numeric summaries are included.")
         s.dim("The labor-age rule waits for reviewed age and minimum labor age.")
         s.dim("The run stays within lstatus. Approval, skip, or a paused review ends it.")
-        s.dim("It does not start the other GLD variables or build the final do-file.")
 
     # -- the pieces of a row -------------------------------------------
 
@@ -702,11 +716,18 @@ class PlanPage:
         if state != "assembled":
             s.line({"none": NO_ASSEMBLY, "not_assembled": NOT_ASSEMBLED,
                     "missing": DATASET_MISSING}[state])
+        elif self.proposal_only and not self.confirmation_only \
+                and self.resuming():
+            # A resumed run shows the shape of the dataset only.
+            self.shape(facts)
+            return
         else:
             s.line(ASSEMBLED_LEAD)
             # The path stays whole on its own line, with the separators
-            # of this machine.
-            s.dim(durable(str(facts["path"])))
+            # of this machine. The labor-status page leaves it in the
+            # saved plan.json.
+            if not self.proposal_only:
+                s.dim(durable(str(facts["path"])))
             self.shape(facts)
             for word, name, detail in facts["steps"]:
                 for text in self.fit(f"{word:<10}{name}", detail):

@@ -283,6 +283,12 @@ _LOCATED_EXTENSIONS = {
     ".yaml", ".yml", ".do", ".ado", ".dct", ".sps", ".sas",
     ".doc", ".ppt",
 }
+# The sheet formats. doc_readers reads them with a location (the sheet and
+# the cell) on every piece of text. A questionnaire under Doc is often a
+# sheet, and the harmonization session reads it through read_document.
+# The set stays apart from _LOCATED_EXTENSIONS, which a docreview test
+# keeps in step with readability.READER_EXTENSIONS.
+_SHEET_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}
 # The statuses that still give text to show. partial shows what parsed.
 _SHOWN_STATUSES = ("machine_readable", "partial")
 # Room for the brackets and the closing notes of a render, in characters.
@@ -913,7 +919,8 @@ class SurveyTools:
 
         .txt, .csv, .tsv, .md, .log and .json show their raw text. The
         other formats in readability.READER_EXTENSIONS, such as a DDI .xml
-        codebook, a .pptx or a .sps file, are read by doc_readers. Every
+        codebook, a .pptx or a .sps file, and the sheets (.xlsx, .xlsm and
+        .xls) are read by doc_readers. Every
         piece of text starts with its location, such as an XML path or a
         slide number. A file that does not read gives its status and the
         reason. A .doc or a .ppt gives the reason and points to
@@ -968,13 +975,13 @@ class SurveyTools:
                 body = raw.decode("utf-8", errors="replace")
                 if truncated_read:
                     body += "\n[file continues beyond the read cap]"
-            elif ext in _LOCATED_EXTENSIONS:
+            elif ext in _LOCATED_EXTENSIONS or ext in _SHEET_EXTENSIONS:
                 readable, body = _located_document(target, path)
                 if not readable:
                     return body
             else:
                 return (f"no reader for {ext!r}. This tool opens .pdf, .docx, "
-                        f"{', '.join(sorted(_RAW_TEXT_EXTENSIONS | _LOCATED_EXTENSIONS))}.")
+                        f"{', '.join(sorted(_RAW_TEXT_EXTENSIONS | _LOCATED_EXTENSIONS | _SHEET_EXTENSIONS))}.")
         except Exception as exc:
             return f"could not read {path!r}: {type(exc).__name__}: {exc}"
         if not body.strip():

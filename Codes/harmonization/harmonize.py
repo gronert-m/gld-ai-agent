@@ -13,8 +13,10 @@ yes to start <survey>, any other responses spawns an agent. ".
   <Work>/harmonization/plan.json. The same yes then builds or resumes the
   labor-status payload, opens one model session for the current attempt when
   needed, calculates and checks the routing result locally, and shows it for
-  review. Evidence requests can repeat inside that session; one schema repair
-  is allowed, and three consecutive no-progress responses stop it. Approval or
+  review. Evidence requests can repeat inside that session; up to two schema
+  repairs are allowed (the second only when the first left fewer errors), and
+  three consecutive no-progress responses stop it. When the checker does not
+  pass or the proposal is partial, the agent revises its proposal once. Approval or
   skip ends the command, end-of-input pauses review, and ``agent:`` starts a new
   attempt. ``--plan-only`` previews this scope, confirms the dataset on yes,
   and stops before building a payload or starting a model. Without an assembled dataset on the page, the command
@@ -48,7 +50,7 @@ on the laptop calls this file with the full Python path.
 
 The default command may open one model session for the current attempt after yes.
 That session can make multiple evidence-tool requests, stops after three
-consecutive no-progress responses, and permits one schema repair. A saved proposal is
+consecutive no-progress responses, and permits up to two schema repairs. A saved proposal is
 executed only by the restricted local Python interpreter; model-authored code
 is never run. The result and checker findings are printed before the person
 approves, asks the agent to start another attempt, or skips. ``--plan-only`` makes no model or

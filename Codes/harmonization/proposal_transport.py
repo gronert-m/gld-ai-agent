@@ -44,10 +44,14 @@ class ProposalRepairRequired(ProposalTransportError):
         *,
         base_revision: int,
         locations: Iterable[str] = (),
+        error_count: int = 1,
     ) -> None:
         super().__init__(message)
         self.base_revision = base_revision
         self.locations = tuple(locations)
+        # The number of local errors in this answer. A second repair is
+        # allowed only when a repair leaves fewer errors than before.
+        self.error_count = max(int(error_count), 1)
 
 
 class _SafeProposalTransportError(ProposalTransportError):
@@ -58,12 +62,14 @@ class _CandidateValidationError(_SafeProposalTransportError):
     """A correctly bound candidate failed authoritative local validation."""
 
     def __init__(self, message: str, *, locations: Iterable[str] = (),
-                 repair_locations: Iterable[str] | None = None) -> None:
+                 repair_locations: Iterable[str] | None = None,
+                 error_count: int = 1) -> None:
         super().__init__(message)
         self.locations = tuple(locations)
         self.repair_locations = tuple(
             self.locations if repair_locations is None else repair_locations
         )
+        self.error_count = max(int(error_count), 1)
 
 
 def tool_schema(variable: str) -> dict[str, Any]:
@@ -361,12 +367,14 @@ class ProposalDraftSession:
         """Replace the current draft with a full, correctly bound submission."""
         safe_message: str | None = None
         safe_locations: tuple[str, ...] = ()
+        error_count = 1
         needs_repair = False
         try:
             return _submit_draft(self, arguments)
         except _CandidateValidationError as error:
             safe_message = str(error)
             safe_locations = error.locations
+            error_count = error.error_count
             self._repair_locations = error.repair_locations
             needs_repair = True
         except _SafeProposalTransportError as error:
@@ -383,6 +391,7 @@ class ProposalDraftSession:
                 safe_message,
                 base_revision=self._revision,
                 locations=safe_locations,
+                error_count=error_count,
             )
         raise ProposalTransportError(safe_message)
 
@@ -392,12 +401,14 @@ class ProposalDraftSession:
         """Apply a restricted patch, then validate the complete patched draft."""
         safe_message: str | None = None
         safe_locations: tuple[str, ...] = ()
+        error_count = 1
         needs_repair = False
         try:
             return _repair_draft(self, arguments)
         except _CandidateValidationError as error:
             safe_message = str(error)
             safe_locations = error.locations
+            error_count = error.error_count
             self._repair_locations = error.repair_locations
             needs_repair = True
         except _SafeProposalTransportError as error:
@@ -414,6 +425,7 @@ class ProposalDraftSession:
                 safe_message,
                 base_revision=self._revision,
                 locations=safe_locations,
+                error_count=error_count,
             )
         raise ProposalTransportError(safe_message)
 
@@ -739,6 +751,26 @@ def _check_encoded_size(value: Any, label: str, max_bytes: int) -> None:
         )
 
 
+MAX_REPORTED_LOCATIONS = 40
+
+
+def _schema_errors(
+    proposal: Mapping[str, Any], proposal_schema: Mapping[str, Any]
+) -> list[Any]:
+    """Every schema error of one proposal, in path order."""
+    from jsonschema import Draft7Validator
+
+    try:
+        validator = Draft7Validator(dict(proposal_schema))
+        errors = list(validator.iter_errors(proposal))
+    except Exception:
+        # A broken schema is reported by the authoritative check below.
+        return []
+    return sorted(errors, key=lambda error: [
+        str(part) for part in error.absolute_path
+    ])
+
+
 def _validate_candidate(
     proposal: Mapping[str, Any], *, available_columns: Any,
     proposal_schema: Mapping[str, Any],
@@ -746,6 +778,30 @@ def _validate_candidate(
     available_category_values: Mapping[str, Any] | None = None,
     require_questionnaire_evidence: bool = False,
 ) -> dict[str, Any]:
+    # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
+    # error with its location, so that one repair can fix them all.
+    schema_errors = _schema_errors(proposal, proposal_schema)
+    if len(schema_errors) > 1:
+        variable = proposal.get("variable")
+        locations: list[str] = []
+        repair_locations: list[str] = []
+        for error in schema_errors:
+            for location in _safe_proposal_locations(error, variable):
+                if location not in locations:
+                    locations.append(location)
+            for location in _private_repair_locations(error, variable):
+                if location not in repair_locations:
+                    repair_locations.append(location)
+        locations = locations[:MAX_REPORTED_LOCATIONS]
+        repair_locations = repair_locations[:MAX_REPORTED_LOCATIONS]
+        raise _CandidateValidationError(
+            f"The submitted proposal failed its local schema check in "
+            f"{len(schema_errors)} places (ValidationError at proposal:"
+            + ",".join(locations) + ")",
+            locations=locations,
+            repair_locations=repair_locations,
+            error_count=len(schema_errors),
+        )
     try:
         result = schema_catalog.validate_proposal(
             proposal, available_columns=available_columns,
