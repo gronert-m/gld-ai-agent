@@ -237,12 +237,16 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         rendered = "\n".join(lines)
-        self.assertIn("An asked question has no answer", rendered)
-        self.assertIn("Could not tell if a question was asked", rendered)
-        self.assertIn(
-            "3 rows skipped a question by the questionnaire routing.", rendered)
-        self.assertIn("2 rows got a status from a later route after a "
-                      "skipped question.", rendered)
+        # CHANGED (2026-09-29, card keys): the owner's wording of the route
+        # counts, in people for a person row unit.
+        self.assertIn("1 person has a blank answer to a question they should "
+                      "have been asked", rendered)
+        self.assertIn("1 person lacks the answers needed to know if they were "
+                      "asked a question", rendered)
+        self.assertIn("3 people skipped a question, as the questionnaire says "
+                      "they should", rendered)
+        self.assertIn("2 people got their status from a later route after a "
+                      "skipped question", rendered)
 
         for bad in (-1, True, "2"):
             with self.subTest(bad=bad):
@@ -262,8 +266,10 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen("approve", "no")
         decision = review.review_attempt(self.root, screen=screen)
         rendered = "\n".join(lines)
-        self.assertIn("Partial construction", rendered)
-        self.assertIn("3 rows stay missing without a supported route", rendered)
+        # CHANGED (2026-09-29, card keys): the owner's wording of the
+        # partial line.
+        self.assertIn("Partial result: 3 people have no labor status, because "
+                      "no route supports them", rendered)
         self.assertIn("never approved automatically", rendered)
         self.assertEqual("none", decision.decision)
         self.assertFalse((self.root / review.APPROVAL_RECORD).exists())
@@ -280,7 +286,61 @@ class ProposalReviewTests(unittest.TestCase):
         )
         screen, lines = self.screen()
         review.render_review(screen, self.root)
-        self.assertNotIn("Partial construction", "\n".join(lines))
+        # CHANGED (2026-09-29, card keys): the partial line is new wording.
+        self.assertNotIn("Partial result", "\n".join(lines))
+
+    def test_map_shows_only_the_codes_that_need_attention(self):
+        """Added (2026-09-29, card keys): a clear label difference and a
+        stored code with no questionnaire option; agreeing labels stay out."""
+        screen, _ = self.screen()
+        self.proposal["sources"][0]["missing_codes"] = [99]
+        labels = {"q1": {"1": "yes.", "2": "Own account", "99": ""},
+                  "q2": {"1": "Yes", "2": "No"}}
+        with mock.patch.object(review, "_dataset_labels", return_value=labels):
+            rows = review._map_lines(screen, self.proposal, self.root)
+        self.assertEqual([
+            "source variable (question)   stored              answer",
+            'q1 (Q1)                      2 "Own account"     2 (No)   flag labels '
+            "differ",
+            "q1 (Q1)                      99  no label        no questionnaire "
+            "option: treated as",
+            " " * 49 + "missing (declared by the agent)",
+        ], rows)
+        with mock.patch.object(review, "_dataset_labels",
+                               return_value={"q1": {"1": "Yes", "2": "no"}}):
+            self.assertEqual(
+                ["Every stored label agrees with the questionnaire."],
+                review._map_lines(screen, self.proposal, self.root))
+
+    def test_long_cells_wrap_and_the_gld_map_stays_on_the_first_line(self):
+        """Added (2026-09-29, card keys): the owner's table layout."""
+        lines = review._table_lines((
+            "(seeking == 1 | seeking == 2 | seeking == 3) & available == 1",
+            "Seeking work in the last 30 days and available to start within "
+            "two weeks", "lstatus == 2"), review._DATA_WIDTHS, "2")
+        self.assertEqual([
+            "2  (seeking == 1 | seeking    Seeking work in the last 30   "
+            "lstatus == 2",
+            "     == 2 | seeking == 3) &     days and available to",
+            "     available == 1             start within two weeks",
+        ], lines)
+        # The card adds 13 columns before a table line: 88 in all.
+        self.assertTrue(all(len(line) <= 75 for line in lines))
+
+    def test_three_equal_route_counts_get_one_universe_flag(self):
+        display = {"no_true_route_rows": 4, "applicable_missing_rows": 4,
+                   "unresolved_applicability_rows": 4}
+        review.persist_checked_attempt(
+            self.root, self.checked("review"), execution_display=display
+        )
+        screen, lines = self.screen()
+        review.render_review(screen, self.root)
+        rendered = " ".join(line.strip() for line in lines)
+        self.assertIn("4 people got no labor status: their answers fit none "
+                      "of the routes", rendered)
+        self.assertIn("These are probably the same 4 people", rendered)
+        self.assertIn("Check that UNIVERSE states who was asked", rendered)
+        self.assertTrue(all(len(line) <= 99 for line in lines))
 
     def test_local_failure_receipt_is_immutable_and_value_free(self):
         secret = "SECRET respondent=42\n\x1b[31mprivate"
@@ -336,8 +396,10 @@ class ProposalReviewTests(unittest.TestCase):
             review.ProposalReviewError, "cannot be approved"
         ):
             review.save_approval(self.root)
+        # CHANGED (2026-09-29, card keys): [s] asks for the note, and an
+        # empty note returns to the keys.
         screen, lines = self.screen(
-            "approve", "agent:", "agent: revise the cited routing"
+            "approve", "s", "", "s", "revise the cited routing"
         )
         decision = review.review_failed_attempt(self.root, screen=screen)
         self.assertEqual("retry", decision.decision)
@@ -360,7 +422,8 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn("Exception type: LookupError", output)
         self.assertIn("Reason code: local_check_failed", output)
         self.assertIn("Stage: check", output)
-        self.assertIn("new billable model attempt", output)
+        self.assertIn("[s] spawn agent (billable)   [k] skip", output)
+        self.assertNotIn("[a]", output)
         self.assertIn("cannot be approved", output)
         self.assertNotIn(secret, output)
         state = review.inspect_attempt(self.root)
@@ -498,9 +561,31 @@ class ProposalReviewTests(unittest.TestCase):
                             block)
         self.assertIn("proposal: partial", text)
         self.assertIn('Q1 "Did you work on your farm fo...', text)
-        self.assertIn("q1              1         1 (Yes)", text)
-        self.assertIn("1  IF (answer to Q1 = 1 AND answer to Q2 = 1)", text)
-        self.assertIn("THEN lstatus = 1 (Employed)", text)
+        # CHANGED (2026-09-29, card keys): LOGIC has two tables of the same
+        # routes: the questionnaire chain with its conclusion, and the
+        # Stata-like data condition with the agent's interpretation and the
+        # GLD map. MAP shows only the codes that need attention; this
+        # fixture has no saved labels.
+        # The route number matches in the two tables, and one blank line
+        # separates two rows.
+        self.assertIn("LOGIC         questionnaire" + " " * 32 + "conclusion", text)
+        self.assertIn('1  Q1 "Did you work on your farm for at..." =   '
+                      "employed (1)\n" + " " * 16 + 'Yes  ->  Q2 "Was production',
+                      text)
+        self.assertIn("\n" + " " * 11 + "\n" + " " * 14 + "otherwise" + " " * 36
+                      + "no labor status", text)
+        self.assertIn("   data" + " " * 23 + "interpretation" + " " * 16
+                      + "GLD map", text)
+        self.assertIn("1  q1 == 1 & q2 == 1          One synthetic employment"
+                      "      lstatus == 1", text)
+        self.assertIn("   otherwise                  No route fits"
+                      "                 lstatus == .", text)
+        # The legend of the codes that the data table uses. This fixture
+        # has no saved labels, so the questionnaire answer explains a code.
+        self.assertIn("\n" + " " * 11 + "codes used\n" + " " * 11
+                      + "q1          1 = Yes (questionnaire)\n", text)
+        self.assertIn("The dataset labels could not be read. The full map is in "
+                      "proposal.json.", text)
         self.assertIn("Other employment and unemployment paths omitted", text)
         self.assertIn("Own-use production:", text)
         self.assertIn("approval applies to routing logic only", text)
@@ -547,12 +632,16 @@ class ProposalReviewTests(unittest.TestCase):
             "routing incomplete: One route still needs a person" in line
             for line in lines))
         self.assertFalse(any("Affected rows" in line for line in lines))
-        self.assertEqual(2, sum(line.startswith("Type approve") for line in lines))
+        # CHANGED (2026-09-29, card keys): the key prompt is "lstatus > ".
+        self.assertEqual(2, sum(line.startswith("lstatus > approve")
+                                for line in lines))
 
     def test_fail_cannot_approve_and_can_request_a_new_agent_attempt(self):
         review.persist_checked_attempt(self.root, self.checked("fail"))
-        screen, lines = self.screen("approve", "agent:",
-                                    "agent: inspect the unemployment route")
+        # CHANGED (2026-09-29, card keys): the keys of the 2026-09-21 card.
+        # An empty line, an unknown text, [c] and an empty note ask again.
+        screen, lines = self.screen("approve", "", "x", "c", "s", "", "s",
+                                    "inspect the unemployment route")
         decision = review.review_attempt(self.root, screen=screen)
         self.assertEqual("retry", decision.decision)
         self.assertEqual("inspect the unemployment route", decision.instructions)
@@ -560,7 +649,13 @@ class ProposalReviewTests(unittest.TestCase):
         retry = json.loads((self.root / "retry.json").read_text())
         self.assertEqual(decision.instructions, retry["instructions"])
         self.assertTrue(any("cannot be approved" in line for line in lines))
-        self.assertTrue(any("Add instructions" in line for line in lines))
+        self.assertIn("[s] spawn agent (billable)   [k] skip   [c] show the "
+                      "harmonization code", lines)
+        self.assertFalse(any("[a]" in line for line in lines))
+        self.assertIn("gen byte lstatus = .", lines)
+        self.assertEqual(6, sum(line.startswith("lstatus > ") for line in lines))
+        self.assertIn("What should the agent change? inspect the unemployment "
+                      "route", lines)
 
     def test_blocked_result_can_be_skipped_but_never_approved(self):
         review.persist_checked_attempt(self.root, self.checked("blocked"))

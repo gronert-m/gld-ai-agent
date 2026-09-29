@@ -33,6 +33,7 @@ for _folder in (HERE, READINESS):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
 import readiness_chat  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
@@ -139,12 +140,9 @@ def _atomic_json(path: Path, value: Mapping[str, Any], *, root: Path) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         _assert_confined_output(path, root)
-        os.replace(temporary, path)
+        file_retry.replace(temporary, path)
     except Exception:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+        file_retry.remove(temporary)
         raise
 
 
@@ -982,7 +980,11 @@ class VariableAgentSession:
         review_feedback: str | None = None,
         column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
         prior_attempt: Mapping[str, Any] | None = None,
+        status: Callable[..., None] | None = None,
     ) -> None:
+        # The live line of the caller: ``status(action=...)`` names the
+        # current tool call, ``status(tokens=...)`` counts one model reply.
+        self.status = status
         self.shared_payload = dict(shared_payload)
         # The earlier proposal with its counts and checker findings, for the
         # one automatic revision. It holds no respondent value.
@@ -1103,6 +1105,11 @@ class VariableAgentSession:
             self.shared_payload, questionnaire_paths
         )
         manifest = questionnaire_tools.manifest
+        self._document_names = {
+            str(item.get("id")): Path(item["ref"]).name
+            for item in [*manifest, *questionnaire_tools.file_manifest]
+            if isinstance(item.get("ref"), str)
+        }
         self.questionnaire_tools = questionnaire_tools
         # Compatibility for callers that already inspect or patch the library.
         self.questionnaires = questionnaire_tools.library
@@ -1258,6 +1265,41 @@ class VariableAgentSession:
         self._error_counts.append(count if isinstance(count, int) else 1)
         message = " ".join(str(error).split())
         self.last_check_message = message[:300] if message else None
+        errors = self._error_counts[-1]
+        self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
+
+    def _tell(self, **fields: Any) -> None:
+        """Report to the live line. A failed report never stops the session."""
+        if self.status is None:
+            return
+        try:
+            self.status(**fields)
+        except Exception:  # noqa: BLE001 - the live line is only a display
+            pass
+
+    def _action_words(self, name: str, arguments: Mapping[str, Any]) -> str:
+        """The tool call in plain words: names and page numbers only."""
+        if name == "search_questionnaire":
+            return "searching the questionnaire"
+        if name == "read_column_profiles":
+            return "reading column profiles"
+        if name == CROSSTAB_TOOL:
+            asked = arguments.get("columns")
+            names = [str(item) for item in asked if str(item) in self.profiles.names] \
+                if isinstance(asked, list) else []
+            return "cross-tabulating " + (" × ".join(names) or "columns")
+        if name in {"read_questionnaire_pages", FILE_TOOL}:
+            document = self._document_names.get(
+                str(arguments.get("document_id")), "a questionnaire")
+            pages = arguments.get("pages")
+            pages = [page for page in pages if isinstance(page, int)
+                     and not isinstance(page, bool)] if isinstance(pages, list) else []
+            if name == FILE_TOOL or not pages:
+                return f"reading {document}"
+            import progress  # noqa: PLC0415
+
+            return f"reading pages {progress.page_ranges(pages)} of {document}"
+        return "checking the proposal"
 
     @staticmethod
     def _repair_failed_reply(error: BaseException) -> str:
@@ -1350,6 +1392,9 @@ class VariableAgentSession:
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Persist one audit row and update the consecutive-stall breaker."""
         self.observed_requests += 1
+        self._tell(tokens=sum(value for value in (
+            record.get("input_tokens"), record.get("output_tokens"))
+            if isinstance(value, int) and not isinstance(value, bool)))
         outcomes = record.get("outcomes")
         stalled_outcome = (
             isinstance(outcomes, Sequence)
@@ -1423,6 +1468,7 @@ class VariableAgentSession:
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
         if self.should_stop():
             return self._stopped_reply()
+        self._tell(action=self._action_words(name, arguments))
         if name == "read_column_profiles":
             result = _canonical_json(self.profiles.read(arguments.get("columns")))
             self._record_evidence_read(name, arguments)
@@ -1692,6 +1738,7 @@ def run_variable_agent(
     column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
     revision_of: str | None = None,
     prior_attempt: Mapping[str, Any] | None = None,
+    status: Callable[..., None] | None = None,
 ) -> SessionResult:
     """Run one variable agent from a ``payload_builder.PayloadBuild``.
 
@@ -1845,6 +1892,7 @@ def run_variable_agent(
             review_feedback=review_feedback,
             column_loader=column_loader,
             prior_attempt=prior_attempt,
+            status=status,
         )
         return model_session.run()
     except BaseException as error:
@@ -1897,6 +1945,7 @@ def run_lstatus_pilot(
     column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
     revision_of: str | None = None,
     prior_attempt: Mapping[str, Any] | None = None,
+    status: Callable[..., None] | None = None,
 ) -> SessionResult:
     """Run the lstatus specialist with its established public interface."""
     return run_variable_agent(
@@ -1909,6 +1958,7 @@ def run_lstatus_pilot(
         column_loader=column_loader,
         revision_of=revision_of,
         prior_attempt=prior_attempt,
+        status=status,
     )
 
 

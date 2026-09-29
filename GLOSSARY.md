@@ -506,7 +506,7 @@ says where its label came from.
 describes. Most prep and workspace-assistant actions use one yes per action.
 The current `harmonization` front door instead uses one **harmonization run
 consent**: its yes may create the payload, create or resume the current attempt,
-and start its model session. Later `approve`, `skip`, and `agent:` choices are
+and start its model session. Later `a` (approve), `k` (skip) and `s` (spawn agent) keys are
 review decisions, not a new yes for each file. Silence or an empty line at the
 initial question does not consent.
 
@@ -706,7 +706,8 @@ billable model requests, at most one schema repair, and an earlier stop after
 three consecutive no-progress responses. Restricted local Python executes the
 validated proposal; the Stata block is saved for review and is not run. The
 console shows the proposal, preliminary routing result and findings. The person
-chooses `approve`, `agent: <instructions>`, or `skip`. Each `agent:` starts a
+presses `a` (approve), `s` (spawn agent), `k` (skip) or `c` (show the
+harmonization code). `s` asks what the agent should change. Each `s` starts a
 new billable session and the command continues; approve or skip ends it.
 End-of-input at review pauses the attempt and exits 2. The command does not run
 another GLD variable or build the final do-file. `--plan-only` previews the
@@ -726,8 +727,9 @@ version does not exist.
 **Harmonization run consent.** The one plan-page yes that authorizes the
 current labor-status run. It covers its create-once payload and attempt writes
 and its first billable model session. The result screen then asks for review
-decisions. `agent: <instructions>` is an explicit decision to buy another
-attempt and continue under the same run consent; it does not ask a second yes.
+decisions. `s` (spawn agent) with a note is an explicit decision to buy
+another attempt and continue under the same run consent; it does not ask a
+second yes.
 
 **Labor-status review.** The first connected result review of the entry
 command. It shows the model's selected sources, questionnaire items,
@@ -741,7 +743,7 @@ later fully age-gated approval would use the top-level scope
 `complete_lstatus_result` and nested scope `complete`. A result marked `review`
 also requires `reviewed`.
 
-`agent: <instructions>` records the human text verbatim and starts a new
+`s` (spawn agent) records the typed note verbatim and starts a new
 billable model attempt. The text may contain arbitrary content, so do not type
 respondent-level values there. `skip` records that the result remains unapproved
 for now. Attempt directories and their named artifacts are create-once, but a

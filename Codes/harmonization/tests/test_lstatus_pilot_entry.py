@@ -886,6 +886,63 @@ class LstatusPilotEntryTests(unittest.TestCase):
         self.assertEqual(lstatus_pilot.FAILED_MESSAGE, lines[-1])
         self.assertNotIn("finished", " ".join(lines).casefold())
 
+    def test_a_held_file_is_tried_again_then_named_in_the_error(self):
+        """Added (2026-09-29): OneDrive or an antivirus can hold a file on
+        Windows for a moment. The replace tries again, then names the file."""
+        import file_retry  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "current.json"
+            real = file_retry.os.replace
+            calls = []
+
+            def held_twice(source, destination):
+                calls.append(destination)
+                if len(calls) <= 2:
+                    raise PermissionError(13, "held")
+                return real(source, destination)
+
+            with mock.patch.object(file_retry, "sleep"), mock.patch.object(
+                    file_retry.os, "replace", side_effect=held_twice):
+                lstatus_pilot.section_session._atomic_json(
+                    target, {"attempt": 1}, root=root)
+            self.assertEqual(3, len(calls))
+            self.assertEqual({"attempt": 1}, json.loads(target.read_text()))
+            with mock.patch.object(file_retry, "sleep"), mock.patch.object(
+                    file_retry.os, "replace",
+                    side_effect=PermissionError(13, "held")):
+                with self.assertRaises(file_retry.FileHeldError) as caught:
+                    lstatus_pilot.section_session._atomic_json(
+                        target, {"attempt": 2}, root=root)
+            message = lstatus_pilot._safe_error(caught.exception)
+            self.assertIn("would not let the run replace current.json.", message)
+            self.assertIn("Run the same command again.", message)
+            self.assertEqual(["current.json"], [p.name for p in root.iterdir()])
+
+    def test_the_plain_live_line_prints_one_line_per_change(self):
+        """Added (2026-09-29): the plain form of the one-line live status."""
+        import io  # noqa: PLC0415
+
+        stream = io.StringIO()
+        screen = lstatus_pilot.plan_page.Screen(
+            stream=stream, plain=True, clock=lambda: "12:00:00")
+        live = lstatus_pilot._LiveLine(screen)
+        live.step("model", "waiting for the model")
+        live.tell(tokens=120)
+        live.tell(action="searching the questionnaire")
+        live.tell(action="searching the questionnaire")
+        live.step("checking", "running checks")
+        live.done()
+        self.assertEqual([
+            "12:00:00 labor status, model, waiting for the model, 0:00",
+            "12:00:00 labor status, model, searching the questionnaire, 0:00, "
+            "120 tokens",
+            "12:00:00 labor status, checking, running checks, 0:00, 120 tokens",
+            "12:00:00 ok    labor status, proposal checked, 1 request, 0:00, "
+            "120 tokens",
+        ], stream.getvalue().splitlines())
+
     def test_interrupt_is_exit_130(self):
         def interrupt(_survey):
             raise KeyboardInterrupt

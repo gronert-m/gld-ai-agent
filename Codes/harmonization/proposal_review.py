@@ -33,9 +33,10 @@ import textwrap
 from typing import Any, Mapping, Sequence
 
 try:
-    from . import checker_layer, plan_page, proposal_runtime
+    from . import checker_layer, file_retry, plan_page, proposal_runtime
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
+    import file_retry
     import plan_page
     import proposal_runtime
 
@@ -288,7 +289,7 @@ def _write_immutable(path: Path, content: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         try:
-            os.link(temporary, path)
+            file_retry.link(temporary, path)
         except FileExistsError:
             if path.read_bytes() != content:
                 raise ProposalReviewError(
@@ -306,10 +307,7 @@ def _write_immutable(path: Path, content: bytes) -> None:
             finally:
                 os.close(directory)
     finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        file_retry.remove(temporary)
 
 
 def _write_json_immutable(path: Path, value: Mapping[str, Any]) -> None:
@@ -944,13 +942,19 @@ def _condition_text(condition: Any) -> str:
     return f"{left} {operator} {right}"
 
 
-def _question_option_text(question: Mapping[str, Any], code: Any) -> str:
+def _option_label(question: Mapping[str, Any], code: Any) -> str | None:
+    """The questionnaire label of one answer code, or None."""
     for option in question.get("options") or []:
         if isinstance(option, Mapping) and option.get("code") == code:
             label = _terminal_text(option.get("text_en")).strip()
             if label:
-                return f"{_scalar_text(code)} ({label})"
-    return _scalar_text(code)
+                return label
+    return None
+
+
+def _question_option_text(question: Mapping[str, Any], code: Any) -> str:
+    label = _option_label(question, code)
+    return f"{_scalar_text(code)} ({label})" if label else _scalar_text(code)
 
 
 def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -977,25 +981,37 @@ def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[s
 
 CARD_LABEL = 11
 MAP_ROW_LIMIT = 15
+# The column widths of the two LOGIC tables, each with its gap of 2, after
+# the route number column of 3. A table line stays within 88 columns, so the
+# short last column stays on the first line of its row in a narrower window.
+# The questionnaire chain is 43 wide, because the longest conclusion,
+# "outside the labor force (3)", has 27.
+_DATA_WIDTHS = (27, 30, 12)
+_CHAIN_WIDTHS = (45, 27)
 _WHAT = "Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)"
-_KEY_ROW = ("approve  ·  agent: <note> starts a new billable attempt  ·  "
-            "skip for now  ·  code shows the Stata block")
-_PLAIN_KEY_ROW = _KEY_ROW.replace("  ·  ", ", ")
+# CHANGED (2026-09-29, card keys): the key row of the card approved on
+# 2026-09-21. [s] asks one line for the note of the new attempt.
+_NOTE_PROMPT = "What should the agent change? "
 _DIAGNOSTIC_FLAGS = (
     ("out_of_scope_rows", "Outside the declared scope"),
     ("scope_unknown_rows", "Scope could not be determined"),
-    ("unresolved_route_rows", "Stopped at an unresolved route"),
-    ("no_true_route_rows", "No route was true"),
     ("unmapped_rows", "Observed source code was not mapped"),
-    ("applicable_missing_rows", "An asked question has no answer"),
-    ("unresolved_applicability_rows", "Could not tell if a question was asked"),
 )
-_DIAGNOSTIC_LINES = (
-    ("structural_skip_rows",
-     "rows skipped a question by the questionnaire routing."),
-    ("later_route_rows",
-     "rows got a status from a later route after a skipped question."),
-)
+
+
+def _key_row(screen: plan_page.Screen, *, approvable: bool,
+             code: bool = True) -> str:
+    """The keys that apply: [a] only when the result can be approved."""
+    keys = [("a", "approve")] if approvable else []
+    keys += [("s", "spawn agent " + screen.c("y", "(billable)")), ("k", "skip")]
+    if code:
+        keys.append(("c", "show the harmonization code"))
+    return "   ".join(screen.c("b", f"[{key}]") + " " + words
+                      for key, words in keys)
+
+
+def _key_prompt(screen: plan_page.Screen) -> str:
+    return f"{VARIABLE} {screen.marks.get('live') or '>'} "
 
 
 def _cut(value: Any, width: int) -> str:
@@ -1025,17 +1041,77 @@ def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
     return textwrap.wrap(_terminal_text(text), width=width) or [""]
 
 
-def _questionnaire_names(root: Path) -> list[str]:
-    """The questionnaire files that the model received, by file name."""
+def _shared_payload(root: Path) -> tuple[dict[str, Any], Path] | None:
+    """The shared payload of the attempt and its path, or None."""
     try:
         task = _read_json(_artifact_path(root, "task.json"))
         pointer = task.get("shared_payload")
         ref = pointer.get("ref") if isinstance(pointer, Mapping) else None
         if not isinstance(ref, str) or Path(ref).is_absolute() or ".." in ref:
-            return []
-        shared = _read_json(root.parents[3] / ref)
+            return None
+        path = root.parents[3] / ref
+        return _read_json(path), path
     except (ProposalReviewError, IndexError, OSError, ValueError):
+        return None
+
+
+def _code_key(value: Any) -> str:
+    """One text per stored code: 1 and 1.0 are the same numeric code."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return _scalar_text(value)
+
+
+def _dataset_labels(root: Path) -> dict[str, dict[str, str]] | None:
+    """The effective value label ("" for none) of each profiled stored
+    code, by column, or None when the profile cannot be read.
+
+    The labels come from the categorical profile of the attempt's payload,
+    so they are the labels that the model saw. No data row is read."""
+    held = _shared_payload(root)
+    pointer = held[0].get("categorical_profiles") if held else None
+    if not isinstance(pointer, Mapping) \
+            or pointer.get("ref") != "categorical-profiles.json":
+        return None
+    try:
+        profiles = _read_json(held[1].parent / pointer["ref"])
+    except ProposalReviewError:
+        return None
+    labels: dict[str, dict[str, str]] = {}
+    for column in profiles.get("columns") or []:
+        if not isinstance(column, Mapping):
+            continue
+        codes = labels.setdefault(str(column.get("variable")), {})
+        for value in column.get("values") or []:
+            if isinstance(value, Mapping):
+                codes[_code_key(value.get("raw_value"))] = _terminal_text(
+                    value.get("effective_value_label")).strip()
+    return labels
+
+
+def _label_key(text: str) -> str:
+    """A label without case, punctuation or a leading code number."""
+    words = re.sub(r"[\W_]+", " ", text.casefold()).split()
+    while words[1:] and words[0].isdigit():
+        words = words[1:]
+    return " ".join(words)
+
+
+def _labels_differ(stored: str | None, answer: str | None) -> bool:
+    """A hint only: both labels exist and neither holds the other."""
+    if not stored or not answer:
+        return False
+    first, second = _label_key(stored), _label_key(answer)
+    return bool(first and second) and first not in second \
+        and second not in first
+
+
+def _questionnaire_names(root: Path) -> list[str]:
+    """The questionnaire files that the model received, by file name."""
+    held = _shared_payload(root)
+    if held is None:
         return []
+    shared = held[0]
     holder = shared.get("questionnaires")
     holder = holder if isinstance(holder, Mapping) else {}
     names: list[str] = []
@@ -1051,7 +1127,7 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
                  if isinstance(item, Mapping)}
     sources = {item.get("id"): item for item in proposal.get("sources") or []
                if isinstance(item, Mapping)}
-    lines = [f"{'column':<16}{'kind':<16}{'question':<36}page"]
+    lines = [f"{'source variable':<16}{'kind':<16}{'question':<36}page"]
     shown: set[str] = set()
     for binding in proposal.get("bindings") or []:
         if not isinstance(binding, Mapping):
@@ -1105,67 +1181,426 @@ def _universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
-def _logic_lines(construction: Mapping[str, Any]) -> list[str]:
+def _stata_codes(proposal: Mapping[str, Any]) -> tuple[dict, dict]:
+    """From the proposal's bindings: for each question, the (column, stored
+    code) pairs of each question code, and the columns of each question."""
+    codes: dict[Any, dict[str, list[tuple[str, Any]]]] = {}
+    columns: dict[Any, list[str]] = {}
+    for binding in proposal.get("bindings") or []:
+        if not isinstance(binding, Mapping):
+            continue
+        question = binding.get("question_id")
+        columns[question] = [_terminal_text(name)
+                             for name in binding.get("source_ids") or []]
+        held = codes.setdefault(question, {})
+        for link in binding.get("code_map") or []:
+            if isinstance(link, Mapping):
+                held.setdefault(_code_key(link.get("question_code")), []).extend(
+                    (_terminal_text(link.get("source_id")), code)
+                    for code in link.get("stored_codes") or [])
+    return codes, columns
+
+
+def _stata_text(condition: Any, codes: Mapping, columns: Mapping,
+                used: list | None = None) -> tuple[str, str]:
+    """The condition in Stata-like syntax over the source variables and
+    their stored codes, and its kind: "atom", "and" or "or". ``used`` gets
+    each (source variable, stored code) that a comparison uses."""
+    if not isinstance(condition, Mapping) or condition.get("unresolved") is True:
+        return "unresolved", "atom"
+    if condition.get("always") is True:
+        return "always", "atom"
+    if "not" in condition:
+        return f"!({_stata_text(condition['not'], codes, columns, used)[0]})", "atom"
+    for key, joiner, other in (("all", " & ", "or"), ("any", " | ", "and")):
+        children = condition.get(key)
+        if isinstance(children, list):
+            parts = [_stata_text(child, codes, columns, used) for child in children]
+            return (joiner.join(f"({text})" if kind == other else text
+                                for text, kind in parts),
+                    "and" if key == "all" else "or")
+
+    def names(reference: Any) -> list[str]:
+        reference = reference if isinstance(reference, Mapping) else {}
+        if "question_id" in reference:
+            return columns.get(reference["question_id"]) \
+                or [_terminal_text(reference["question_id"])]
+        name = reference.get("source_id", reference.get("gld_variable"))
+        return [_terminal_text(name)] if isinstance(name, str) else ["?"]
+
+    operator = str(condition.get("operator"))
+    symbol = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">",
+              "ge": ">=", "in": "==", "not_in": "!=", "contains_any": "==",
+              "contains_all": "=="}.get(operator, "?")
+    joiner = " & " if operator in {"ne", "not_in", "contains_all"} else " | "
+    reference = condition.get("input", condition.get("left"))
+    if "right" in condition:
+        return (f"{names(reference)[0]} {symbol} "
+                f"{names(condition.get('right'))[0]}"), "atom"
+    value = condition.get("value")
+    tests: list[str] = []
+    question = reference.get("question_id") if isinstance(reference, Mapping) else None
+    for item in value if isinstance(value, list) else [value]:
+        if item is None:
+            tests += [("!" if symbol == "!=" else "") + f"missing({name})"
+                      for name in names(reference)]
+            continue
+        pairs = [(name, item) for name in names(reference)]
+        if question is not None and operator not in {"lt", "le", "gt", "ge"}:
+            pairs = codes.get(question, {}).get(_code_key(item)) or pairs
+        if used is not None and operator not in {"lt", "le", "gt", "ge"} \
+                and "gld_variable" not in reference:
+            used += pairs
+        tests += [f"{name} {symbol} {_code_key(code)}" for name, code in pairs]
+    text = joiner.join(tests)
+    return (f"({text})" if len(tests) > 1 else text), "atom"
+
+
+def _table(header: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]],
+           widths: Sequence[int]) -> list[str]:
+    """A LOGIC table: the heading, then the numbered rows with one blank
+    line between two rows."""
+    lines = _table_lines(header, widths)
+    for index, (number, cells) in enumerate(rows):
+        lines += ([""] if index else []) + _table_lines(cells, widths, number)
+    return lines
+
+
+def _table_lines(cells: Sequence[str], widths: Sequence[int],
+                 number: str = "") -> list[str]:
+    """One table row in fixed columns after a route number column of 3.
+    Each cell but the last wraps inside its column, and its next lines
+    indent by two spaces. The last cell is short: it never wraps and stays
+    on the first line."""
+    held = [textwrap.wrap(_terminal_text(cell), width - 2, subsequent_indent="  ",
+                          break_on_hyphens=False) or [""]
+            for cell, width in zip(cells[:-1], widths)]
+    held.append([_terminal_text(cells[-1])])
+    lines = []
+    for index in range(max(len(cell) for cell in held)):
+        parts = [cell[index] if index < len(cell) else "" for cell in held]
+        lines.append((f"{number:<3}" if not index else "   ")
+                     + "".join(f"{part:<{width}}" for part, width
+                               in zip(parts, widths)).rstrip())
+    return lines
+
+
+def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
+                 proposal: Mapping[str, Any], root: Path | None = None) -> list[str]:
+    """Two tables of the same routes in the same order: the questionnaire
+    chain with its conclusion, then the data condition with the agent's
+    interpretation and the GLD map.
+
+    CHANGED (2026-09-29, card keys): the data table writes the condition in
+    Stata-like syntax over the source variables and their stored codes."""
     strategy = construction.get("strategy")
-    lines: list[str] = []
     if strategy is None:
         return ["no construction (the proposal is unresolved)"]
     if strategy in {"verified_gld_variable_retained", "direct_copy"}:
         source = _terminal_text(construction.get("source_id") or "unknown")
         conversion = _words(construction.get("conversion") or "identity")
-        lines.append(f"copy {source} to lstatus ({conversion})")
-    elif strategy == "recode_or_standardize":
-        source = _terminal_text(construction.get("source_id") or "unknown")
-        for item in construction.get("mapping") or []:
-            if isinstance(item, Mapping):
-                codes = ", ".join(_scalar_text(code)
-                                  for code in item.get("source_codes") or [])
-                lines.append(f"{source} in [{codes}] -> lstatus = "
-                             f"{_scalar_text(item.get('target'))}")
-        lines.append("unmapped nonmissing codes stay missing")
+        return [f"copy {source} to lstatus ({conversion})"]
+    codes, columns = _stata_codes(proposal)
+    widths = _DATA_WIDTHS
+    lines = (_question_lines(screen, construction, proposal) + [""]
+             if construction.get("routes") else [])
+    rows: list[tuple[str, Sequence[str]]] = []
+    used: list[tuple[str, Any]] = []
+
+    def gld(value: Any) -> str:
+        return f"{VARIABLE} == {'.' if value is None else _scalar_text(value)}"
+
+    for number, item in enumerate(construction.get("mapping") or [], start=1):
+        if isinstance(item, Mapping):
+            test = {"input": {"source_id": construction.get("source_id")},
+                    "operator": "in", "value": list(item.get("source_codes") or [])}
+            rows.append((str(number), (_stata_text(test, codes, columns, used)[0],
+                                       _LABELS.get(item.get("target"), ""),
+                                       gld(item.get("target")))))
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
         assignment = route.get("assign")
         assignment = assignment if isinstance(assignment, Mapping) else {}
-        value = assignment.get("value")
-        label = "Missing" if value is None else _LABELS.get(value, f"Value {value}")
-        target = _terminal_text(assignment.get("variable") or VARIABLE)
-        for index, piece in enumerate(
-                _fold(f"IF {_condition_text(route.get('when'))}", LINE_LIMIT - 20)):
-            lines.append((f"{number:<3}" if index == 0 else "   ") + piece)
-        lines.append(f"   THEN {target} = {_scalar_text(value)} ({label})")
-    otherwise = _words(construction.get("otherwise"))
-    if otherwise:
-        lines.append(f"otherwise: {otherwise}")
-    explanation = _terminal_text(construction.get("explanation")).strip()
-    if explanation:
-        lines += _fold(explanation)[:2]
-    return lines
+        meaning = textwrap.wrap(_terminal_text(route.get("explanation")),
+                                widths[1] - 2, max_lines=3, placeholder=" ...")
+        rows.append((str(number), (
+            _stata_text(route.get("when"), codes, columns, used)[0],
+            " ".join(meaning), gld(assignment.get("value")))))
+    fallback = ("No route fits" if construction.get("routes")
+                else "No mapping fits")
+    rows.append(("", ("otherwise", fallback, gld(None))))
+    lines += _table(("data", "interpretation", "GLD map"), rows, widths)
+    return lines + ([""] + _codes_lines(proposal, used, root) if used else [])
 
 
-def _map_lines(proposal: Mapping[str, Any]) -> list[str]:
+def _codes_lines(proposal: Mapping[str, Any], used: Sequence[tuple[str, Any]],
+                 root: Path | None) -> list[str]:
+    """The legend of the stored codes that the data table uses, by source
+    variable in first-use order. The meaning is the dataset's own label,
+    then the questionnaire answer that the code map pairs with the code.
+    Labels and codes only, never a data value."""
+    labels = (_dataset_labels(root) if root is not None else None) or {}
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
-    rows: list[str] = []
+    answers: dict[tuple[str, str], str | None] = {}
     for binding in proposal.get("bindings") or []:
         if not isinstance(binding, Mapping):
             continue
         question = questions.get(binding.get("question_id"), {})
         for link in binding.get("code_map") or []:
+            if isinstance(link, Mapping):
+                for code in link.get("stored_codes") or []:
+                    answers.setdefault(
+                        (_terminal_text(link.get("source_id")), _code_key(code)),
+                        _option_label(question, link.get("question_code")))
+    groups: dict[str, dict[str, Any]] = {}
+    for name, code in used:
+        groups.setdefault(name, {})[_code_key(code)] = code
+    width = min(max(12, *(len(name) + 2 for name in groups)), 20)
+    lines = ["codes used"]
+    for name, held in groups.items():
+        order = sorted(held, key=lambda key: (
+            (0, held[key], "") if isinstance(held[key], (int, float))
+            and not isinstance(held[key], bool) else (1, 0, key)))
+        for index, key in enumerate(order):
+            label = labels.get(name, {}).get(key)
+            if not label:
+                answer = answers.get((name, key))
+                label = f"{answer} (questionnaire)" if answer else "no label"
+            room = 88 - 2 - CARD_LABEL - width - len(key) - 3
+            head = _cut(name, width - 2) if index == 0 else ""
+            lines.append(f"{head:<{width}}{key} = {_cut(label, room)}")
+    return lines
+
+
+_FLIPPED = {"eq": "ne", "ne": "eq", "in": "not_in", "not_in": "in",
+            "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
+
+
+def _answer_step(condition: Any, questions: Mapping) -> tuple[Any, str] | None:
+    """One comparison in questionnaire terms: the question id (or the GLD
+    variable) and the answer words ("= Yes or No"), or None."""
+    if not isinstance(condition, Mapping):
+        return None
+    operator = str(condition.get("operator"))
+    if "not" in condition:
+        inner = condition["not"]
+        if not isinstance(inner, Mapping) or inner.get("operator") not in _FLIPPED:
+            return None
+        return _answer_step({**inner, "operator": _FLIPPED[inner["operator"]]},
+                            questions)
+    reference = condition.get("input")
+    reference = reference if isinstance(reference, Mapping) else {}
+    value = condition.get("value")
+    variable = reference.get("gld_variable")
+    if isinstance(variable, str) and "right" not in condition:
+        amount = _scalar_text(value)
+        words = {"ge": f"of {amount} or more", "le": f"of {amount} or less",
+                 "gt": f"over {amount}", "lt": f"under {amount}",
+                 "eq": f"= {amount}", "ne": f"is not {amount}"}.get(operator)
+        return None if words is None else (variable, words)
+    question = questions.get(reference.get("question_id"))
+    if question is None or "right" in condition \
+            or operator not in {"eq", "ne", "in", "not_in"}:
+        return None
+    if value is None:
+        return question.get("id"), "is blank" if operator == "eq" else "is answered"
+    answers = " or ".join(_option_label(question, item) or _scalar_text(item)
+                          for item in (value if isinstance(value, list) else [value]))
+    return question.get("id"), ("= " if operator in {"eq", "in"} else "is not ") + answers
+
+
+def _when_steps(condition: Any, questions: Mapping) -> list[list] | None:
+    """The condition as chain steps. A step is a list of (question id,
+    answer words) joined by "and" or "or": [joiner, pieces]. None when a
+    part cannot be written in questionnaire terms."""
+    if isinstance(condition, Mapping) and condition.get("always") is True:
+        return []
+    if isinstance(condition, Mapping) and isinstance(condition.get("all"), list):
+        steps: list[list] = []
+        for child in condition["all"]:
+            held = _when_steps(child, questions)
+            if held is None:
+                return None
+            steps += held
+        return steps
+    if isinstance(condition, Mapping) and isinstance(condition.get("any"), list):
+        pieces = [_answer_step(child, questions) for child in condition["any"]]
+        return None if None in pieces else [["or", pieces]]
+    piece = _answer_step(condition, questions)
+    return None if piece is None else [["and", [piece]]]
+
+
+def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
+                    proposal: Mapping[str, Any]) -> list[str]:
+    """The questionnaire table: for each route, the chain of questions and
+    answers that leads to its conclusion, in questionnaire order.
+
+    The chain is the route's condition plus the rule of each question that
+    it uses, followed back to a question with no rule. Only question
+    numbers, question text and answer labels; never a source variable, a
+    stored code or a data value."""
+    listed = [item for item in proposal.get("questions") or []
+              if isinstance(item, Mapping)]
+    questions = {item.get("id"): item for item in listed}
+    place = {item.get("id"): (item.get("page") if isinstance(item.get("page"), int)
+                              else 10 ** 6, index)
+             for index, item in enumerate(listed)}
+    arrow = "  →  " if screen.glyph_set == "unicode" else "  ->  "
+    widths = _CHAIN_WIDTHS
+    rows: list[tuple[str, Sequence[str]]] = []
+    unstated = f"{screen.marks['flag']} not stated"
+    seen: set[Any] = set()
+
+    def name(key: Any) -> str:
+        question = questions.get(key)
+        if question is None:
+            return _terminal_text(key)
+        number = _terminal_text(question.get("printed_id") or key).strip()
+        wording = _terminal_text(question.get("text_en")).strip()
+        if key in seen or not wording:
+            return number
+        seen.add(key)
+        return f'{number} "{textwrap.shorten(wording, 40, placeholder="...")}"'
+
+    def chain(condition: Any) -> str | None:
+        steps = _when_steps(condition, questions)
+        if steps is None:
+            return None
+        asked: set[Any] = set()
+        index = 0
+        while index < len(steps):
+            for key, _ in steps[index][1]:
+                if key in questions and key not in asked:
+                    asked.add(key)
+                    rule = questions[key].get("applies_if")
+                    held = [] if rule is None else _when_steps(rule, questions)
+                    if held is None:
+                        return None
+                    steps += held
+            index += 1
+        unique: list[list] = []
+        for step in steps:
+            if step not in unique:
+                unique.append(step)
+        unique.sort(key=lambda step: min(place.get(key, (-1, -1))
+                                         for key, _ in step[1]))
+        texts = []
+        for joiner, pieces in unique:
+            keys = {key for key, _ in pieces}
+            if len(keys) == 1:
+                answers = [words for _, words in pieces]
+                tail = [words[2:] if words.startswith("= ")
+                        and answers[0].startswith("= ") else words
+                        for words in answers[1:]]
+                texts.append(f"{name(pieces[0][0])} "
+                             + f" {joiner} ".join([answers[0], *tail]))
+            else:
+                texts.append(f" {joiner} ".join(f"{name(key)} {words}"
+                                                for key, words in pieces))
+        return arrow.join(texts) or "everyone in the universe"
+
+    def conclusion(value: Any) -> str:
+        if value is None:
+            return "no labor status"
+        words = _LABELS.get(value) if isinstance(value, int) \
+            and not isinstance(value, bool) else None
+        return f"{words.lower()} ({value})" if words else f"value {_scalar_text(value)}"
+
+    for number, route in enumerate(construction.get("routes") or [], start=1):
+        if not isinstance(route, Mapping):
+            continue
+        assignment = route.get("assign")
+        assignment = assignment if isinstance(assignment, Mapping) else {}
+        text = chain(route.get("when"))
+        rows.append((str(number), (unstated if text is None else text,
+                                   conclusion(assignment.get("value")))))
+    rows.append(("", ("otherwise", "no labor status")))
+    # A rule that cannot be written in questionnaire terms gets the yellow
+    # flag. The color codes do not change the width of the line.
+    return [line.replace(unstated, _flagged(screen, "flag", "not stated"), 1)
+            for line in _table(("questionnaire", "conclusion"), rows, widths)]
+
+
+def _map_row(screen: plan_page.Screen, name: str, key: str, label: str | None,
+             answer: str, *, differ: bool = False) -> list[str]:
+    """One MAP row; the answer wraps inside its column."""
+    code = _cut(key, 9)
+    stored = (f'{code} "{_cut(label, 16 - len(code))}"' if label
+              else f"{code}  no label")
+    room = LINE_LIMIT - 2 - CARD_LABEL - 49
+    pieces = textwrap.wrap(_terminal_text(answer), room) or [""]
+    if differ:
+        flag = _flagged(screen, "flag", "labels differ")
+        if len(pieces[-1]) + 21 <= room:
+            pieces[-1] += "   " + flag
+        else:
+            pieces.append(flag)
+    return [f"{name:<29}{stored:<20}{pieces[0]}",
+            *(" " * 49 + piece for piece in pieces[1:])]
+
+
+def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+               root: Path) -> list[str]:
+    """Only the stored codes that need attention. The full map stays in
+    proposal.json.
+
+    CHANGED (2026-09-29, card keys): a row shows a stored code whose
+    dataset label clearly differs from the questionnaire option ("labels
+    differ", a hint that blocks nothing), or an observed stored code with no
+    questionnaire option. The labels come from the attempt's categorical
+    profile; no data row is read."""
+    bindings = [item for item in proposal.get("bindings") or []
+                if isinstance(item, Mapping) and item.get("code_map")]
+    if not bindings:
+        return []
+    labels = _dataset_labels(root)
+    if labels is None:
+        return ["The dataset labels could not be read. The full map is in "
+                "proposal.json."]
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    sources = {item.get("id"): item for item in proposal.get("sources") or []
+               if isinstance(item, Mapping)}
+    rows: list[list[str]] = []
+    for binding in bindings:
+        question = questions.get(binding.get("question_id"), {})
+        number = _terminal_text(question.get("printed_id")
+                                or binding.get("question_id") or "").strip()
+
+        def name(column: Any) -> str:
+            return _cut(column, 17) + (f" ({_cut(number, 8)})" if number else "")
+
+        mapped: dict[str, set[str]] = {}
+        for link in binding["code_map"]:
             if not isinstance(link, Mapping):
                 continue
-            stored = ", ".join(_scalar_text(item)
-                               for item in link.get("stored_codes") or []) or "none"
-            answer = _question_option_text(question, link.get("question_code"))
-            source = _terminal_text(link.get("source_id") or "source")
-            rows.append(f"{_cut(source, 15):<16}{_cut(stored, 9):<10}{answer}")
+            column = str(link.get("source_id"))
+            code = link.get("question_code")
+            for stored_code in link.get("stored_codes") or []:
+                key = _code_key(stored_code)
+                mapped.setdefault(column, set()).add(key)
+                label = labels.get(column, {}).get(key)
+                if _labels_differ(label, _option_label(question, code)):
+                    rows.append(_map_row(screen, name(column), key, label,
+                                         _question_option_text(question, code),
+                                         differ=True))
+        for column, keys in mapped.items():
+            declared = {_code_key(code) for code in
+                        (sources.get(column) or {}).get("missing_codes") or []}
+            for key, label in labels.get(column, {}).items():
+                if key not in keys:
+                    rows.append(_map_row(
+                        screen, name(column), key, label,
+                        "no questionnaire option: treated as missing"
+                        + (" (declared by the agent)" if key in declared else "")))
     if not rows:
-        return []
-    shown = rows[:MAP_ROW_LIMIT]
+        return ["Every stored label agrees with the questionnaire."]
+    shown = [line for row in rows[:MAP_ROW_LIMIT] for line in row]
     if len(rows) > MAP_ROW_LIMIT:
-        shown.append(f"({len(rows) - MAP_ROW_LIMIT} more rows in proposal.json)")
-    return [f"{'column':<16}{'stored':<10}answer", *shown]
+        shown.append(f"({len(rows) - MAP_ROW_LIMIT} more rows not shown)")
+    return [f"{'source variable (question)':<29}{'stored':<20}answer", *shown]
 
 
 def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -1190,17 +1625,67 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
-    for name, text in _DIAGNOSTIC_LINES:
-        count = _count(diagnostics.get(name))
-        if count:
-            lines.append(f"{count:,} {text}")
+    return lines + _route_lines(screen, proposal, diagnostics)
+
+
+def _people(count: int, proposal: Mapping[str, Any]) -> str:
+    """"12 people" when the payload row unit is person, else "12 rows"."""
+    scope = proposal.get("scope")
+    if isinstance(scope, Mapping) and scope.get("row_unit") == "person":
+        return f"{count:,} {'person' if count == 1 else 'people'}"
+    return f"{count:,} {'row' if count == 1 else 'rows'}"
+
+
+def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                 diagnostics: Mapping[str, Any]) -> list[str]:
+    """The route counts in the owner's words (2026-09-29).
+
+    CHANGED (2026-09-29, card keys): the lines say what happened to the
+    people. They replace the labels "No route was true", "An asked question
+    has no answer", "Could not tell if a question was asked" and "Stopped at
+    an unresolved route"."""
+    lines: list[str] = []
+
+    def flag(text: str) -> None:
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines.extend("  " + piece for piece in pieces[1:])
+
+    def who(count: int, one: str, many: str) -> str:
+        return f"{_people(count, proposal)} {one if count == 1 else many}"
+
+    no_route = _count(diagnostics.get("no_true_route_rows"))
+    blank = _count(diagnostics.get("applicable_missing_rows"))
+    unknown = _count(diagnostics.get("unresolved_applicability_rows"))
+    undecided = _count(diagnostics.get("unresolved_route_rows"))
+    skipped = _count(diagnostics.get("structural_skip_rows"))
+    later = _count(diagnostics.get("later_route_rows"))
+    if no_route:
+        flag(who(no_route, "got", "got") + " no labor status: their answers "
+             "fit none of the routes")
+    if blank:
+        flag(who(blank, "has", "have") + " a blank answer to a question they "
+             "should have been asked")
+    if unknown:
+        flag(who(unknown, "lacks", "lack") + " the answers needed to know if "
+             "they were asked a question")
+    if no_route and no_route == blank == unknown:
+        flag(f"These are probably the same {_people(no_route, proposal)}, for "
+             "example people the labor questions were never asked of. Check "
+             "that UNIVERSE states who was asked (for example an age filter).")
+    if undecided:
+        flag(who(undecided, "got", "got") + " no labor status: a route could "
+             "not be decided, because an answer is blank")
+    if skipped:
+        lines += _fold(who(skipped, "skipped", "skipped")
+                       + " a question, as the questionnaire says they should")
+    if later:
+        lines += _fold(who(later, "got", "got") + " their status from a later "
+                       "route after a skipped question")
     if proposal.get("status") == "partial":
-        remainder = (_count(diagnostics.get("unresolved_route_rows"))
-                     + _count(diagnostics.get("no_true_route_rows")))
-        lines.append(_flagged(
-            screen, "flag",
-            f"Partial construction: {remainder:,} rows stay missing without "
-            "a supported route"))
+        remainder = undecided + no_route
+        flag("Partial result: " + who(remainder, "has", "have")
+             + " no labor status, because no route supports them")
         lines.append("A person must review a partial result. It is never "
                      "approved automatically.")
     return lines
@@ -1278,8 +1763,8 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     _block(screen, "WHAT", [_WHAT, f"proposal: {status}"])
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "UNIVERSE", _universe_lines(screen, proposal, age_gate))
-    _block(screen, "LOGIC", _logic_lines(construction))
-    mapped = _map_lines(proposal)
+    _block(screen, "LOGIC", _logic_lines(screen, construction, proposal, root))
+    mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)
     _block(screen, "NUMBERS", _number_lines(screen, proposal, result))
@@ -1288,7 +1773,6 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     if notes:
         _block(screen, "NOTES", notes)
     screen.rule("")
-    screen.line(_KEY_ROW if screen.styled else _PLAIN_KEY_ROW)
     verdict = str(checker["status"])
     if verdict == "pass":
         screen.mark("done", "Ready for your decision", whole=True)
@@ -1585,32 +2069,33 @@ def review_failed_attempt(
         )
     render_failed_review(screen, root)
 
+    keys = _key_row(screen, approvable=False, code=False)
     while True:
         screen.blank()
-        answer = screen.ask(
-            "Approval is unavailable. Type agent: <instructions> "
-            "(starts a new billable model attempt), or skip for now: "
-        )
+        screen.line(keys)
+        answer = screen.ask(_key_prompt(screen))
+        if answer is not None and answer.strip().casefold() == "s":
+            answer = screen.ask(_NOTE_PROMPT)
+            if answer is not None and not answer.strip():
+                continue
+            key = "s"
+        else:
+            key = None if answer is None else answer.strip().casefold()
         if answer is None:
             screen.end_prompt_line()
             screen.dim("No failure review decision was saved.")
             return ReviewDecision("none", None, failed_attempt=True)
-        answer = answer.strip()
-        folded = answer.casefold()
-        if folded == "approve":
+        if key in {"a", "approve"}:
             screen.mark(
                 "fail", "A failed local attempt cannot be approved.", whole=True
             )
             continue
-        if folded in {"skip", "skip for now"}:
+        if key in {"k", "skip", "skip for now"}:
             path = save_skip(root)
             screen.mark("flag", "Local failure skipped for now", whole=True)
             return ReviewDecision("skip", path, failed_attempt=True)
-        if folded.startswith("agent:"):
-            instructions = answer.split(":", 1)[1].strip()
-            if not instructions:
-                screen.mark("flag", "Add instructions after agent:", whole=True)
-                continue
+        if key == "s":
+            instructions = answer.strip()
             try:
                 path = save_retry(root, instructions)
             except ProposalReviewError as error:
@@ -1621,9 +2106,6 @@ def review_failed_attempt(
             return ReviewDecision(
                 "retry", path, feedback, failed_attempt=True
             )
-        screen.mark(
-            "flag", "Choose agent: <instructions> or skip for now.", whole=True
-        )
 
 
 def review_attempt(
@@ -1633,8 +2115,10 @@ def review_attempt(
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
 
-    ``agent: <instructions>`` records a retry request for the survey controller;
-    this function never starts a billable session itself.  End-of-input leaves
+    The keys are the card's (2026-09-21): [a] approve, [s] spawn agent, [k]
+    skip and [c] show the harmonization code. [s] asks one line for the note
+    and records a retry request for the survey controller; this function
+    never starts a billable session itself. Any other answer asks again.  End-of-input leaves
     the attempt at the review stage so the same screen can be resumed later.
     """
     root = _attempt_root(attempt_root)
@@ -1657,24 +2141,27 @@ def review_attempt(
     assert checker is not None
     status = checker["status"]
 
+    keys = _key_row(screen, approvable=status in {"pass", "review"})
     while True:
         screen.blank()
-        if status in {"pass", "review"}:
-            prompt = "Type approve, agent: <note>, skip, or code: "
+        screen.line(keys)
+        answer = screen.ask(_key_prompt(screen))
+        if answer is not None and answer.strip().casefold() == "s":
+            answer = screen.ask(_NOTE_PROMPT)
+            if answer is not None and not answer.strip():
+                continue
+            folded = "s"
         else:
-            prompt = ("Approval is unavailable. Type agent: <note>, skip, "
-                      "or code: ")
-        answer = screen.ask(prompt)
+            folded = None if answer is None else answer.strip().casefold()
         if answer is None:
             screen.end_prompt_line()
             screen.dim("No review decision was saved.")
             return ReviewDecision("none", None)
         answer = answer.strip()
-        folded = answer.casefold()
-        if folded == "code":
+        if folded in {"c", "code"}:
             _show_code(screen, root)
             continue
-        if folded == "approve":
+        if folded in {"a", "approve"}:
             if status in {"blocked", "fail"}:
                 screen.mark("fail", f"A {status} result cannot be approved.", whole=True)
                 continue
@@ -1705,24 +2192,15 @@ def review_attempt(
             return ReviewDecision(
                 "approve", path, approval_scope=approval_scope
             )
-        if folded in {"skip", "skip for now"}:
+        if folded in {"k", "skip", "skip for now"}:
             path = save_skip(root)
             screen.mark("flag", "Labor status skipped for now", whole=True)
             return ReviewDecision("skip", path)
-        if folded.startswith("agent:"):
-            instructions = answer.split(":", 1)[1].strip()
-            if not instructions:
-                screen.mark("flag", "Add instructions after agent:", whole=True)
-                continue
+        if folded == "s":
             try:
-                path = save_retry(root, instructions)
+                path = save_retry(root, answer)
             except ProposalReviewError as error:
                 screen.mark("fail", str(error), whole=True)
                 continue
             screen.mark("flag", "Agent revision requested", whole=True)
-            return ReviewDecision("retry", path, instructions)
-        if status in {"pass", "review"}:
-            choices = "Choose approve, agent: <note>, skip, or code."
-        else:
-            choices = "Choose agent: <note>, skip, or code."
-        screen.mark("flag", choices, whole=True)
+            return ReviewDecision("retry", path, answer)

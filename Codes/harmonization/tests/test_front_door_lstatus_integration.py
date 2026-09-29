@@ -234,7 +234,11 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         self.assertTrue(all(runner.accepted for runner in runners))
         self.assertTrue(runners[0].documents)
         self.assertEqual(3, len(prompts))
-        self.assertIn(lstatus_pilot.REVISION_MESSAGE, "\n".join(lines))
+        # CHANGED (2026-09-29, card keys): the revision line says why, and
+        # a line longer than the window continues on the next line.
+        joined = " ".join(line.strip() for line in lines)
+        self.assertIn("The proposal is partial (0 people have no labor status), "
+                      + lstatus_pilot.REVISION_MESSAGE, joined)
 
         harmonization = fixture.work / "harmonization"
         current = json.loads(

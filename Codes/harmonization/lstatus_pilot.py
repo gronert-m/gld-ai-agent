@@ -21,18 +21,24 @@ import json
 from pathlib import Path
 import re
 import sys
+import textwrap
+import time
 from typing import Any, Callable, Mapping
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
 
+import child_screen  # noqa: E402
+import file_retry  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
+import progress  # noqa: E402
 import section_session  # noqa: E402
 
 
@@ -55,10 +61,9 @@ FAILED_SKIPPED_MESSAGE = (
 LABEL_FALLBACK_MESSAGE = (
     "No reviewed labels: the run uses the labels stored in assembled.dta."
 )
-REVISION_MESSAGE = (
-    "The checker did not pass, or the proposal is partial. The agent revises "
-    "its proposal once (one more billable session)."
-)
+# CHANGED (2026-09-29, card keys): the revision line says why it runs
+# (``_revision_message``). This is its fixed end.
+REVISION_MESSAGE = "so the agent revises it once (billable)."
 REVISION_FAILED_MESSAGE = (
     "The agent revision gave no valid proposal. The first proposal is shown "
     "for review."
@@ -90,6 +95,7 @@ def _safe_error(error: BaseException) -> str:
         proposal_executor.ProposalExecutionError,
         proposal_review.ProposalReviewError,
         proposal_runtime.ProposalRuntimeError,
+        file_retry.FileHeldError,
     )
     if isinstance(error, known):
         message = " ".join(str(error).split())
@@ -572,8 +578,12 @@ def _execute_and_persist(
     survey: Path,
     payload: payload_builder.PayloadBuild,
     attempt: Path,
+    *,
+    status: Callable[..., None] | None = None,
 ) -> proposal_review.ResumeState:
-    """Validate, execute and check one saved proposal, then persist aggregates."""
+    """Validate, execute and check one saved proposal, then persist aggregates.
+
+    ``status(action=...)`` gets the two local actions for the live line."""
     shared, task = _payload_records(payload)
     proposal, proposal_sha256 = _read_json_snapshot(
         attempt / "proposal.json", "labor-status proposal"
@@ -598,9 +608,17 @@ def _execute_and_persist(
     executor = proposal_executor.LstatusRuntimeExecutor(
         proposal, inputs["before"], copy_inputs=False
     )
+    tell = status or (lambda **_: None)
+
+    def run_routes(block: str) -> Any:
+        tell(action=f"applying routes to {shared['scope']['row_count']:,} rows")
+        execution = executor(block)
+        tell(action="running checks")
+        return execution
+
     checked = proposal_runtime.run_submission(
         {"variable": "lstatus", "proposal": proposal},
-        executor=executor,
+        executor=run_routes,
         defensive_copy_before=False,
         **inputs,
     )
@@ -750,6 +768,115 @@ def _revision_context(attempt: Path, build: Callable) -> dict[str, Any] | None:
         return None
 
 
+def _revision_message(context: Mapping[str, Any]) -> str:
+    """Why the one automatic revision runs, from its revision context."""
+    reasons: list[str] = []
+    if context.get("checker_status") == "fail":
+        names = sorted({proposal_review._words(item.get("check")) or "a check"
+                        for item in context.get("checker_findings") or []
+                        if isinstance(item, Mapping)
+                        and item.get("status") in {"fail", "blocked"}})
+        reasons.append("The checker failed on " + (", ".join(names) or "a check"))
+    proposal = context.get("proposal")
+    proposal = proposal if isinstance(proposal, Mapping) else {}
+    if proposal.get("status") == "partial" or not reasons:
+        diagnostics = context.get("diagnostics")
+        diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+        count = sum(proposal_review._count(diagnostics.get(name)) for name in
+                    ("unresolved_route_rows", "no_true_route_rows"))
+        people = proposal_review._people(count, proposal)
+        reasons.append(("the" if reasons else "The") + f" proposal is partial "
+                       f"({people} {'has' if count == 1 else 'have'} no labor status)")
+    return ", and ".join(reasons) + ", " + REVISION_MESSAGE
+
+
+class _LiveLine:
+    """The one live line of the run: step, action, elapsed time, tokens.
+
+    A VT terminal redraws it in place, and the timer thread of
+    progress.LiveBlock ticks the time each second. The plain form with a
+    clock (a pipe, GLD_PLAIN or --plain) prints one line per change and
+    never redraws. A screen with an injected ``say`` shows no live line.
+    The line holds names and counts only, never a data value.
+    """
+
+    def __init__(self, screen: plan_page.Screen) -> None:
+        self.screen = screen
+        self.started = time.monotonic()
+        self.step_name = ""
+        self.action = ""
+        self.tokens = 0
+        self.requests = 0
+        self.checked = False
+        self.block: progress.LiveBlock | None = None
+        self.printed: tuple[str, str] | None = None
+        self.log = not screen.styled and screen.stamp
+        self.active = False
+
+    def step(self, name: str, action: str) -> None:
+        if not self.active:
+            # A new stretch of work after a review counts from zero.
+            self.started = time.monotonic()
+            self.tokens = self.requests = 0
+            self.active = True
+        self.step_name = name
+        self.checked = self.checked or name == "checking"
+        self.tell(action=action)
+
+    def tell(self, *, action: str | None = None, tokens: int | None = None) -> None:
+        """The current action, or the tokens of one model reply."""
+        if tokens is not None:
+            self.requests += 1
+            self.tokens += max(int(tokens), 0)
+        if action:
+            self.action = proposal_review._terminal_text(action).strip()
+        if self.screen.styled:
+            if self.block is None:
+                block = progress.LiveBlock(1).start(
+                    self.screen.stream, tick=lambda: [self.text()])
+                if not block.vt:
+                    return
+                self.block = self.screen.block = block
+            self.block.update(0, self.text())
+        elif self.log and (self.step_name, self.action) != self.printed:
+            self.printed = (self.step_name, self.action)
+            self.screen.line(", ".join(self.parts()))
+
+    def parts(self) -> list[str]:
+        clock = progress.task_clock(time.monotonic() - self.started)
+        return ["labor status", self.step_name, self.action, clock,
+                *([progress.tokens_text(self.tokens)] if self.tokens else [])]
+
+    def text(self) -> str:
+        """The styled line, cut to the window: the action gets shorter first."""
+        parts = self.parts()
+        over = len(" · ".join(parts)) - (progress.live_columns() - 4)
+        if over > 0:
+            parts[2] = parts[2][:max(len(parts[2]) - over - 3, 0)] + "..."
+        glyph = "▸" if self.screen.glyph_set == "unicode" \
+            else self.screen.marks["live"]
+        return "  " + self.screen.c("c", glyph) + " " + self.screen.sep.join(parts)
+
+    def close(self) -> None:
+        """End the line and stop its timer. After a Ctrl-C the line stays."""
+        if self.block is not None:
+            self.block.finish(None)
+        self.block = self.screen.block = None
+        self.active = False
+        self.printed = None
+
+    def done(self) -> None:
+        """At the review card: replace the line once with the done line."""
+        self.close()
+        if self.checked and (self.screen.styled or self.log):
+            clock = progress.task_clock(time.monotonic() - self.started)
+            self.screen.mark("done", self.screen.sep.join([
+                "labor status", "proposal checked",
+                progress.count(self.requests, "request"), clock,
+                *([progress.tokens_text(self.tokens)] if self.tokens else [])]))
+        self.checked = False
+
+
 def _column_loader(payload: payload_builder.PayloadBuild) -> Callable[[], dict[str, Any]]:
     """Read the confirmed assembly once, when the first cross-tab asks."""
     held: dict[str, dict[str, Any]] = {}
@@ -790,6 +917,23 @@ def run(
     screen = screen or plan_page.Screen(say=say, ask=ask)
     attempt: Path | None = None
     default_session = run_session is section_session.run_lstatus_pilot
+    default_checks = execute_and_persist is _execute_and_persist
+    live = _LiveLine(screen)
+
+    def before_review(review: Callable, finish: Callable[[], None]) -> Callable:
+        def call(root: Path, *, screen: plan_page.Screen):
+            finish()
+            return review(root, screen=screen)
+        return call
+
+    review_attempt = before_review(review_attempt, live.done)
+    review_failed_attempt = before_review(review_failed_attempt, live.close)
+
+    def check_attempt(survey: Path, payload: Any, root: Path) -> Any:
+        live.step("checking", "reading the assembled dataset")
+        if default_checks:
+            return execute_and_persist(survey, payload, root, status=live.tell)
+        return execute_and_persist(survey, payload, root)
 
     def session_options(feedback: str | None) -> dict[str, Any]:
         options: dict[str, Any] = {}
@@ -799,11 +943,16 @@ def run(
             options["review_feedback"] = feedback
         if default_session:
             options["column_loader"] = _column_loader(payload)
+            options["status"] = live.tell
         return options
 
     def start_revision(prior: Path, context: Mapping[str, Any],
                        feedback: str | None) -> Path | None:
-        screen.mark("flag", REVISION_MESSAGE, whole=True)
+        pieces = textwrap.wrap(_revision_message(context), 91)
+        screen.mark("flag", pieces[0], whole=True)
+        for piece in pieces[1:]:
+            screen.line(screen.c("y", piece), 4 if screen.styled else 8)
+        live.step("revising", child_screen.WAITING)
         try:
             result = run_session(survey, payload, **session_options(feedback),
                                  revision_of=prior.name, prior_attempt=context)
@@ -831,7 +980,7 @@ def run(
         return _execute_then_review(
             survey, payload, root,
             screen=screen,
-            execute_and_persist=execute_and_persist,
+            execute_and_persist=check_attempt,
             review_attempt=review_attempt,
             persist_failed_attempt=persist_failed_attempt,
             review_failed_attempt=review_failed_attempt,
@@ -839,6 +988,7 @@ def run(
         )
 
     try:
+        live.step("building the payload", "reading the assembled dataset")
         if confirmation is None:
             payload = build_payload(survey)
         else:
@@ -903,6 +1053,8 @@ def run(
             if prior_context is not None:
                 options["revision_of"] = prior_context[0].name
                 options["prior_attempt"] = prior_context[1]
+            live.step("revising" if prior_context else "model",
+                      child_screen.WAITING)
             result = run_session(survey, payload, **options)
             attempt = Path(result.proposal_path).parent
             current = _current_attempt(survey, payload)
@@ -915,7 +1067,7 @@ def run(
                 decision = _execute_then_review(
                     survey, payload, attempt,
                     screen=screen,
-                    execute_and_persist=execute_and_persist,
+                    execute_and_persist=check_attempt,
                     review_attempt=review_attempt,
                     persist_failed_attempt=persist_failed_attempt,
                     review_failed_attempt=review_failed_attempt,
@@ -927,16 +1079,21 @@ def run(
                 return code
             attempt = None
     except KeyboardInterrupt:
+        live.close()
         if screen.asking:
             screen.end_prompt_line()
         screen.mark("flag", STOPPED_MESSAGE, whole=True)
         return INTERRUPTED
     except Exception as error:  # the command must never print a false completion
+        # The red line of the error replaces the live line.
+        live.close()
         screen.mark("fail", _safe_error(error), whole=True)
         if attempt is not None:
             screen.dim(f"Saved work: {_durable(attempt)}")
         screen.dim(FAILED_MESSAGE)
         return 1
+    finally:
+        live.close()
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -289,6 +289,9 @@ class Screen:
         self.stamp = (not self.styled) and say is None
         self._clock = clock or (lambda: datetime.now().strftime("%H:%M:%S"))
         self.asking = False
+        # A live line at the bottom (progress.LiveBlock), as in
+        # child_screen.Screen: a line goes above it.
+        self.block: Any = None
 
     # -- the pieces ----------------------------------------------------
 
@@ -308,6 +311,9 @@ class Screen:
                 continue
             if self.stamp and line.strip() and not line.startswith("--"):
                 line = f"{self._clock()} {line}"
+            if self.block is not None and self.block.vt:
+                self.block.note(line)
+                continue
             try:
                 self.stream.write(line + "\n")
                 self.stream.flush()

@@ -43,9 +43,11 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
-for _folder in (CODES / "readiness", CODES / "questionnaire_index"):
+for _folder in (HERE, CODES / "readiness", CODES / "questionnaire_index"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
+
+import file_retry  # noqa: E402
 
 FILE_NAME = "plan.json"
 
@@ -340,12 +342,9 @@ def save_dataset(
             handle.write(json.dumps({"dataset": entry}, indent=1) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        file_retry.replace(temporary, path)
     finally:
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
+        file_retry.remove(temporary)
     if retain_confirmation:
         return DatasetConfirmation(
             path=safe_dataset,

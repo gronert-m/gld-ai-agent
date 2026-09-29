@@ -128,9 +128,9 @@ lets the same payload resume local execution or review without another model
 session when an accepted proposal already exists. A schema-valid proposal that
 the restricted runtime cannot use gets a value-free local failure receipt with
 an allowlisted reason and safe corrective text. That text is automatically sent
-with any human retry instructions. Human text after `agent:` is saved verbatim
-and may contain arbitrary content, so it must not contain respondent-level
-values. Each `agent:` decision starts another billable session and continues;
+with any human retry instructions. The note typed after the `s` key (spawn agent) is saved
+verbatim and may contain arbitrary content, so it must not contain
+respondent-level values. Each `s` decision starts another billable session and continues;
 approve or skip ends the command, while end-of-input pauses review with exit 2.
 Attempt directories and named artifacts are create-once, although a later
 approval or retry can supersede a saved skip. The controller stops after the

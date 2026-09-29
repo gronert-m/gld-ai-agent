@@ -48,6 +48,7 @@ for _folder in (
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import file_retry  # noqa: E402
 import plan_choices  # noqa: E402
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -1414,7 +1415,7 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
                 )
         else:
             _assert_output_path(final, output_root)
-            os.rename(stage, final)
+            file_retry.rename(stage, final)
         current = {
             "schema_version": SCHEMA_VERSION,
             "revision": revision,
@@ -1430,12 +1431,9 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
                 handle.flush()
                 os.fsync(handle.fileno())
             _assert_output_path(payload_root / CURRENT_NAME, output_root)
-            os.replace(temporary_name, payload_root / CURRENT_NAME)
+            file_retry.replace(temporary_name, payload_root / CURRENT_NAME)
         finally:
-            try:
-                os.unlink(temporary_name)
-            except OSError:
-                pass
+            file_retry.remove(temporary_name)
         return final
     finally:
         if stage.exists():

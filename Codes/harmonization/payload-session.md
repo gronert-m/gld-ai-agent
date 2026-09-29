@@ -236,7 +236,7 @@ Work/harmonization/variables/lstatus/attempts/<attempt-id>/proposal.json
 It then saves a matching `acceptance.json` receipt containing the proposal hash
 and authoritative validation result. Each attempt also has a `task.json`; a
 replacement attempt includes the person's retry instructions and any safe local
-validation feedback sent back to the model. The human text after `agent:` is
+validation feedback sent back to the model. The note typed after the `s` key is
 saved verbatim and may contain arbitrary content, so users must not put
 respondent-level values in it. A
 later logging, transport, or interruption failure adds a value-free
@@ -308,15 +308,20 @@ age rule before the final dataset.
 If a supplied status column is preserved, the screen also says when no reviewed
 code alignment exists and therefore no agreement comparison was calculated.
 
-The person then chooses one of these answers:
+The person then presses one of these keys and Enter at the `lstatus ▶` prompt:
 
-- `approve` saves an approval when the checker status is `pass` or `review`;
+- `a` (or `approve`) saves an approval when the checker status is `pass` or `review`;
   a `review` result also requires the person to type `reviewed` after reading
   the findings;
-- `agent: <instructions>` saves those instructions and immediately starts a
-  new, separate billable model session in a new attempt, then continues the
-  review loop; or
-- `skip` or `skip for now` records that this result was left unapproved for now.
+- `s` (spawn agent, billable) asks "What should the agent change?", saves
+  that note and immediately starts a new, separate billable model session in a
+  new attempt, then continues the review loop (an empty note returns to the
+  keys);
+- `k` (or `skip`) records that this result was left unapproved for now; or
+- `c` (or `code`) prints the rendered Stata block and asks again.
+
+`a` (or `approve`) is shown only when the result can be approved. Any other
+answer, and an empty line, asks again.
 
 A `blocked` or `fail` result cannot be approved. It can be sent back to the
 agent or skipped.
@@ -328,7 +333,7 @@ Each model attempt has a create-once directory and create-once named artifacts;
 payload. If the command is interrupted or closed after a valid proposal was
 saved, running the same command again resumes the unfinished local calculation
 or review when possible. It does not repeat a model call merely to recreate a
-proposal already accepted for the same payload. An `agent: <instructions>`
+proposal already accepted for the same payload. An `s` (spawn agent)
 decision deliberately creates a new attempt and another billable model session.
 The initial plan-page yes remains the run consent; the review decision is not a
 second yes.

@@ -17,6 +17,54 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: the labor-status review uses the card keys (hash: pending)
+
+What changed: the review card of labor status now ends with the keys of the
+card that the owner approved on 2026-09-21: `[a] approve`, `[s] spawn agent
+(billable)`, `[k] skip` and `[c] show the harmonization code`, then the
+prompt `lstatus ▶`. `s` asks "What should the agent change?" and saves that
+note for the new attempt. An empty line or any other text asks again and never
+approves. `[a]` shows only when the result can be approved. The typed form
+`agent: <note>` is gone. The saved decision records stay the same.
+
+The card is also easier to read. LOGIC has two tables of the same routes in
+the same order, and a route has the same number in both. The "questionnaire"
+table shows the chain of questions and answers that leads to each conclusion,
+for example "B1 = No → B2 = Yes" and "employed (1)". The "data" table shows the
+same route as a Stata-like condition over the source variables and their stored
+codes, the agent's interpretation and the GLD map ("lstatus == 1"). A "codes
+used" legend under it gives the label of each stored code in the conditions.
+The tables stay within 88 columns. MAP shows only the stored codes that need
+attention: a dataset label that clearly differs from the questionnaire answer
+("labels differ", a hint that blocks nothing), and a stored code with no
+questionnaire option. When no code needs attention, MAP says so in one line.
+The full map stays in proposal.json. NUMBERS says what happened to
+the people ("12 people got no labor status: their answers fit none of the
+routes"). When three counts are equal, one flag says they are probably the
+same people and asks you to check UNIVERSE. The revision line says why the
+agent revises the proposal.
+
+While the run works, one line shows that it is alive: the step, the current
+action, the elapsed time and the tokens. The line is redrawn in place, and a
+pipe or `--plain` gets one timestamped line per change. At the card the line
+becomes "✓ labor status · proposal checked · N requests · m:ss · N tokens".
+
+A file replace, link, rename or cleanup that Windows refuses is tried again
+for 5 seconds. A failed cleanup of a temporary file leaves the file and never
+stops the run.
+
+Why: the owner asked for the approved card with a key for the code, and did
+not like `agent: <note>`. The route counts were hard to read, and the run
+showed nothing while the gateway was slow. On a Windows laptop the run stopped
+with "The labor-status run failed safely (PermissionError)" after the agent
+revision started. OneDrive or an antivirus held `current.json` for a moment.
+
+What you will see: the new keys and prompt at the review, the clearer LOGIC,
+MAP and NUMBERS blocks, the live line during the run, and a named file in the
+error when Windows keeps a file locked: "Windows would not let the run replace
+current.json. OneDrive or an antivirus may be holding it. Run the same command
+again."
+
 ## 2026-09-29: the payload never opens a raw input file (hash: 02fae05)
 
 What changed: the payload build reads only the confirmed assembled dataset.

@@ -58,7 +58,7 @@ a personal API key. Two checks run before any client is built:
 | **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label gate, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label gate name the values before the yes. The owner keeps this path (2026-09-19) |
 | Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. |
 | Questionnaire PDFs and bounded assembled-data evidence | default harmonization `lstatus` run | After the plan page previews the current labor-status run and the person types yes, the model receives every questionnaire PDF listed in the trusted payload, assembled column names, labels, types, counts and non-key numeric summaries, and at most 40 integer, digit-like or explicitly labelled category codes with counts. Approved row-key values and their numeric summaries are withheld. Unlabelled free text is not enumerated. No microdata row is sent. One attempt uses one model session, although that session may make several evidence requests. If there is no questionnaire, no document tool is mounted and the model must record the evidence gap. `--plan-only` previews the planned labor-status run, confirms the dataset, and stops without a payload or model session. |
-| Human retry instructions | default harmonization `lstatus` run (`agent: <instructions>`) | The human text after `agent:` is saved verbatim and sent to the replacement model session, together with fixed value-free local validation feedback when applicable. The text is arbitrary human input; the program does not sanitize it into value-free metadata. Do not put respondent-level values in these instructions. |
+| Human retry instructions | default harmonization `lstatus` run (the `s` key, spawn agent) | The note typed after `s` is saved verbatim and sent to the replacement model session, together with fixed value-free local validation feedback when applicable. The text is arbitrary human input; the program does not sanitize it into value-free metadata. Do not put respondent-level values in these instructions. |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
@@ -101,8 +101,9 @@ does not claim that a model-written quote is an exact text match.
 
 The plan-page yes is one consent for this harmonization run. It covers the
 create-once payload and attempt artifacts and the first billable model session.
-At review, `approve`, `skip`, and `agent: <instructions>` are decisions about
-the displayed result. Each `agent:` decision starts another billable session
+At review, the keys `a` (approve), `k` (skip) and `s` (spawn agent, with a
+note) are decisions about the displayed result. Each `s` decision starts another
+billable session
 and continues the same run without another yes. One attempt still contains only
 one model session: that session may make at most eight billable requests, has at
 most one schema repair, and is stopped sooner by three consecutive no-progress
@@ -141,7 +142,7 @@ checker boundaries accept only `approval_scope: complete`.
 
 Attempt folders and their named artifacts are create-once. A same-payload run
 may resume an accepted attempt without another model request. Choosing
-`agent: <instructions>` stores those instructions in that attempt and
+`s` (spawn agent) stores the typed note in that attempt and
 intentionally starts a new billable attempt.
 Although `skip.json` is create-once, skip means "for now": the same attempt may
 later gain an approval or retry record that supersedes the skip for current use.
