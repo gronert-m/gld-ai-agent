@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: labor status reads the questionnaire once (hash: pending)
+## 2026-09-29: labor status reads the questionnaire once (hash: cf32588)
 
 What changed: the labor-status run now starts with a short read of the
 questionnaire. This read sends the full questionnaire files to the model one
