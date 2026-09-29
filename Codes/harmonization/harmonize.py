@@ -2,18 +2,23 @@
 
     python3 Codes/harmonization/harmonize.py <survey folder>
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
+    python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
 
-Milestone 1 follows the owner's rulings of 2026-09-26. The command
+The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
 yes to start <survey>, any other responses spawns an agent. ".
 
-* Yes (in any case, with the spaces at its ends removed): the command
-  saves the assembled dataset that the page shows as the confirmed
-  dataset, in <Work>/harmonization/plan.json (plan_choices.py). Then it
-  exits 0 and prints nothing more. Every later harmonization step uses
-  only that dataset (plan_choices.confirmed_dataset). Without an
-  assembled dataset on the page, the command prints NO_DATASET, saves
-  nothing and exits 1.
+* Yes (in any case, with the spaces at its ends removed): the command saves
+  the assembled dataset shown on the page in
+  <Work>/harmonization/plan.json. The same yes then builds or resumes the
+  labor-status payload, opens one model session for the current attempt when
+  needed, calculates and checks the routing result locally, and shows it for
+  review. Evidence requests can repeat inside that session; one schema repair
+  is allowed, and three consecutive no-progress responses stop it. Approval or
+  skip ends the command, end-of-input pauses review, and ``agent:`` starts a new
+  attempt. ``--plan-only`` previews this scope, confirms the dataset on yes,
+  and stops before building a payload or starting a model. Without an assembled dataset on the page, the command
+  prints NO_DATASET, saves nothing and exits 1.
 * An empty line: the prompt shows again. Nothing else happens.
 * Any other text: the planning agent opens as a child process, and the
   command waits for it. The planning agent is the prep agent's program
@@ -22,8 +27,11 @@ yes to start <survey>, any other responses spawns an agent. ".
   plain form, then the typed text. A Ctrl-C while it runs goes to the
   agent. When the agent ends, the command reads the survey folder
   again, and it shows the page and the prompt again.
-* The end of input (a closed pipe): "Nothing ran.", and exit 0.
-* Ctrl-C at the prompt: "Nothing ran.", and exit 130 with no traceback.
+* The end of input (a closed pipe): "Nothing ran." before any agent starts.
+  After the planning agent ran, it says labor status did not start and any
+  completed planning work was kept. Both cases exit 0.
+* Ctrl-C at the initial prompt: "Nothing ran.", and exit 130 with no traceback.
+  After yes, an interruption says that any completed work was kept.
 * A survey folder that does not exist: the two lines of c104cea, and
   exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
   and exit 1.
@@ -35,10 +43,13 @@ before each line.
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
 
-The command itself makes no model call and no network call. It writes
-one file, plan.json, and only after a yes. The planning agent is the
-one part that may call the model, and only after a typed answer other
-than yes.
+The default command may open one model session for the current attempt after yes.
+That session can make multiple evidence-tool requests, stops after three
+consecutive no-progress responses, and permits one schema repair. A saved proposal is
+executed only by the restricted local Python interpreter; model-authored code
+is never run. The result and checker findings are printed before the person
+approves, asks the agent to start another attempt, or skips. ``--plan-only`` makes no model or
+network call unless a response other than yes opens the planning agent.
 """
 from __future__ import annotations
 
@@ -62,6 +73,16 @@ GLD_SCHEMA = plan_page.GLD_SCHEMA
 
 # The exit code after a Ctrl-C (the shell rule).
 INTERRUPTED = 130
+INTERRUPTED_AFTER_CONFIRMATION = (
+    "The harmonization run was interrupted. Any completed work was kept."
+)
+PLANNING_ONLY = (
+    "Labor status did not start. Any completed planning-agent work was kept."
+)
+INTERRUPTED_AFTER_PLANNING = (
+    "The command was interrupted before labor status started. Any completed "
+    "planning-agent work was kept."
+)
 
 NOTHING_RAN = "Nothing ran."
 WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
@@ -77,6 +98,21 @@ AGENT_COST = prep_screen.AGENT_COST.replace("prep agent", "planning agent")
 AGENT_CAN = prep_screen.AGENT_CAN
 
 
+class ConfirmationStatus(int):
+    """An ordinary exit status that also carries one in-process hash token."""
+
+    confirmation: plan_choices.DatasetConfirmation | None
+
+    def __new__(
+        cls,
+        status: int,
+        confirmation: plan_choices.DatasetConfirmation | None = None,
+    ) -> "ConfirmationStatus":
+        value = int.__new__(cls, status)
+        value.confirmation = confirmation
+        return value
+
+
 def _on_windows() -> bool:
     return os.name == "nt"
 
@@ -89,7 +125,10 @@ def missing_folder_text(survey: Path | str) -> tuple[str, str]:
             "Check the path and the quotes. Nothing ran.")
 
 
-def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
+def _confirm_yes(
+    screen: plan_page.Screen,
+    page: plan_page.PlanPage,
+) -> tuple[int, plan_choices.DatasetConfirmation | None]:
     """The answer was yes. Save the assembled dataset that the page
     showed as the confirmed dataset, and print nothing more. Without an
     assembled dataset, print NO_DATASET and save nothing."""
@@ -98,9 +137,24 @@ def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
         else None
     if dataset is None or not dataset.is_file():
         screen.line(NO_DATASET)
-        return 1
-    plan_choices.save_dataset(page.tasks.survey, dataset)
-    return 0
+        return 1, None
+    try:
+        confirmation = plan_choices.save_dataset(
+            page.tasks.survey, dataset, retain_confirmation=True
+        )
+    except plan_choices.DatasetError as error:
+        screen.line(str(error))
+        return 1, None
+    if not isinstance(confirmation, plan_choices.DatasetConfirmation):
+        screen.line("The assembled dataset confirmation could not be retained.")
+        return 1, None
+    return 0, confirmation
+
+
+def on_yes(screen: plan_page.Screen, page: plan_page.PlanPage) -> int:
+    """Compatibility wrapper for the plan-only confirmation action."""
+    status, confirmation = _confirm_yes(screen, page)
+    return ConfirmationStatus(status, confirmation)
 
 
 def nothing_ran(screen: plan_page.Screen, *, cut: bool) -> None:
@@ -111,6 +165,19 @@ def nothing_ran(screen: plan_page.Screen, *, cut: bool) -> None:
         screen.end_prompt_line()
     screen.asking = False
     screen.dim(NOTHING_RAN)
+
+
+def planning_only(screen: plan_page.Screen, *, cut: bool,
+                  interrupted: bool = False) -> None:
+    """End truthfully after at least one planning-agent conversation."""
+    if cut:
+        screen.end_prompt_line()
+    screen.asking = False
+    message = INTERRUPTED_AFTER_PLANNING if interrupted else PLANNING_ONLY
+    if interrupted:
+        screen.mark("flag", message, whole=True)
+    else:
+        screen.dim(message)
 
 
 def ask_until_answer(screen: plan_page.Screen,
@@ -135,7 +202,9 @@ def opening(page: plan_page.PlanPage, answer: str) -> str:
     form, then the typed text. The page prints no data value."""
     lines: list[str] = []
     plan_page.PlanPage(plan_page.Screen(say=lines.append), page.tasks,
-                       page.survey_name).show()
+                       page.survey_name,
+                       proposal_only=page.proposal_only,
+                       confirmation_only=page.confirmation_only).show()
     shown = "\n".join(lines).strip("\n")
     return (f"The person sees this plan page:\n{shown}\n\n"
             f"The person typed:\n{answer}")
@@ -186,20 +255,43 @@ def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
     run_agent(agent_command(page.tasks.survey, opening(page, answer)))
 
 
+def continue_with_lstatus(
+    survey: Path,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation,
+) -> int:
+    """Product continuation used by the ordinary command after one ``yes``."""
+    import lstatus_pilot  # noqa: PLC0415
+
+    return lstatus_pilot.run(
+        survey, screen=screen, confirmation=confirmation
+    )
+
+
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
-        clock: Callable[[], str] | None = None) -> int:
+        clock: Callable[[], str] | None = None,
+        after_confirmation: Callable[
+            [Path, plan_page.Screen, plan_choices.DatasetConfirmation], int
+        ]
+        | None = None,
+        proposal_only: bool | None = None,
+        confirmation_only: bool = False) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
     one plain line (the tests); without it the page goes to ``stream``,
     styled on a terminal and plain otherwise. ``clock`` gives the clock
-    time of the plain form. The return value is the exit code.
+    time of the plain form. ``after_confirmation`` is an optional next
+    stage called after the confirmed dataset is saved.
+    The return value is the exit code.
     """
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
                               clock=clock)
     survey_argument = str(survey_dir)
+    confirmation_started = False
+    planning_agent_started = False
     try:
         survey = Path(survey_dir)
         if not survey.is_dir():
@@ -223,18 +315,47 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
             # The page reads the disk each time it shows: the planning
             # agent can change the assembly.
             tasks = plan_page.PlanTasks(survey, schema)
-            page = plan_page.PlanPage(screen, tasks, survey.name)
+            page = plan_page.PlanPage(
+                screen, tasks, survey.name,
+                proposal_only=(after_confirmation is not None
+                               if proposal_only is None else proposal_only),
+                confirmation_only=confirmation_only,
+            )
             page.show()
             screen.blank()
             answer = ask_until_answer(screen, page.prompt())
             if answer is None:
-                nothing_ran(screen, cut=True)
+                if planning_agent_started:
+                    planning_only(screen, cut=True)
+                else:
+                    nothing_ran(screen, cut=True)
                 return 0
             if answer.casefold() == "yes":
-                return on_yes(screen, page)
+                confirmation_started = True
+                status = on_yes(screen, page)
+                confirmation = getattr(status, "confirmation", None)
+                if status or after_confirmation is None:
+                    return int(status)
+                if not isinstance(
+                    confirmation, plan_choices.DatasetConfirmation
+                ):
+                    screen.line(
+                        "The assembled dataset confirmation could not be retained."
+                    )
+                    return 1
+                return int(after_confirmation(survey, screen, confirmation))
+            planning_agent_started = True
             open_agent(screen, page, answer)
     except KeyboardInterrupt:
-        nothing_ran(screen, cut=screen.asking)
+        if confirmation_started:
+            if screen.asking:
+                screen.end_prompt_line()
+            screen.asking = False
+            screen.mark("flag", INTERRUPTED_AFTER_CONFIRMATION, whole=True)
+        elif planning_agent_started:
+            planning_only(screen, cut=screen.asking, interrupted=True)
+        else:
+            nothing_ran(screen, cut=screen.asking)
         if _on_windows():
             screen.dim(WINDOWS_HINT)
         return INTERRUPTED
@@ -251,9 +372,30 @@ def main(argv: list[str] | None = None) -> None:
                         default=plan_page.DEFAULT_SCHEMA,
                         help="the GLD Schema folder with the VAR "
                              "pages (default: the repository's own)")
+    parser.add_argument(
+        "--plan-only", action="store_true",
+        help="show and confirm the plan without starting labor status",
+    )
+    # Keep the old switch as a harmless compatibility alias. Labor status is
+    # now the default, so the switch no longer changes behavior.
+    parser.add_argument("--lstatus-pilot", action="store_true",
+                        help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+
+    if not args.plan_only \
+            and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
+        parser.error(
+            "--gld-schema cannot be combined with the labor-status run; it "
+            "uses the repository's pinned GLD contracts and output schemas"
+        )
+
+    after_confirmation = None if args.plan_only else continue_with_lstatus
+
     sys.exit(run(args.survey_dir, plain=args.plain,
-                 gld_schema=args.gld_schema))
+                 gld_schema=args.gld_schema,
+                 after_confirmation=after_confirmation,
+                 proposal_only=True,
+                 confirmation_only=args.plan_only))
 
 
 if __name__ == "__main__":

@@ -160,22 +160,48 @@ the label-loss recovery that motivates the whole check.
 
 ## What the label proposals send
 
-`propose_from_documents.py` asks the model for the variable labels that no
-exact source gives. It is billable, and harmonization-prep runs it only
+When questionnaire PDFs are available, `questionnaire_label_session.py` runs
+the current label path. It is billable, and harmonization-prep runs it only
 after the yes to the profile question or at the label gate, or with
-`--profile` or `--labels-live`. Each call covers at most 25 variables that
-need a label. For each of them the model gets the name, the status, the
-current label and up to 40 distinct observed values from the data
-(`VALUE_SAMPLE`). The call also holds the survey and dataset name, the
-counts of variables and documents in the call, and the excerpts of the
-survey's ranked documents, at most 80,000 characters.
+`--profile` or `--labels-live`. Each batch covers at most 20 source variables.
+For each one the model receives the exact dataset and variable identity,
+current label, storage and profile type, and only the open typed category
+codes that are safe to enumerate. Every verified questionnaire PDF is attached
+in full. The model can search their text and retrieve exact pages; there is no
+prebuilt semantic question index.
 
-The observed values are data values. A numeric column whose values are all
-whole numbers sends up to 40 of its distinct values, the smallest first,
-identifiers included.
-A text column with at most 12 distinct short texts sends those texts. A
-column with fractional values sends no value. A variable whose label only
-repeats its name needs a label, so it goes to the model with its values.
+The model must bind a source variable to one cited question and account for
+every supplied stored code and every printed response option. It may map a
+category only by the same printed code or an explicit documented crosswalk;
+option order is not evidence. Each assigned source receives either a proposal
+or an explicit unresolved answer. The local validator reads the exact extracted
+text of every cited PDF page and requires the cited question, option text,
+printed option code and documented-crosswalk quote to occur there. It also
+checks typed codes, existing labels and review decisions before it writes
+`labels/questionnaire-label-proposals.json`. A page without extractable text,
+including translated evidence whose original wording cannot be checked there,
+is marked visual-only: high certainty is downgraded to medium and the candidate
+requires item-by-item review. Category label text is limited to 32,000
+characters so neither the workbook nor the later Stata boundary silently
+truncates it.
+
+The proposal file is tied to the exact workbook, questionnaire and
+reviewed-label revisions and is still only a proposal. It remains while review
+is pending and is retired after confirmed decisions change the workbook,
+because its old input revision is then stale.
+
+`propose_from_documents.py` remains the fallback when the survey has no usable
+questionnaire PDF. That older path proposes variable labels from bounded text
+excerpts. Each call covers at most 25 variables and sends the name, status,
+current label and up to 40 distinct observed values (`VALUE_SAMPLE`), plus at
+most 80,000 characters from ranked survey documents. It does not propose
+category labels.
+
+The observed codes are aggregate profile values, not microdata rows. Numeric
+categories must be finite integers. Digit-like strings may be offered.
+Unlabelled nonnumeric strings remain withheld even when only two short values
+occur, because cardinality alone cannot distinguish codes from free text. A
+variable whose label only repeats its name still needs a label.
 
 The owner decided on 2026-09-19 to keep the values in the call and to say
 so. The profile question, the label gate, the `--profile` and
@@ -235,14 +261,32 @@ with its evidence is still worth having as long as it is labelled unsure.
 It runs after the label proposals, before the dataset classification. It
 runs only when the variable and categories profile ran, and the profile runs
 only after the yes to prep's one question (`--profile` answers it). By
-default, the person chooses proposals and confirms the write. The same typed
-yes writes the accepted labels into the workbook and into
+default, questionnaire proposals enter a compact table, followed by a matching
+evidence table showing the exact question, page, match basis, limitations and
+unresolved mappings. For each item the person can accept, edit, reject or defer,
+followed by one final confirmation. Accepted and edited labels are written into
+the workbook;
+rejection records a text-free tombstone, and defer changes nothing. The same
+typed yes writes accepted variable labels into the workbook and into
 `Work/harmonization-prep/labels/variable_labels.do` (see below). Only
-VARIABLE labels are written. A category label is counted and reported, never
-proposed and never filled in. For an unattended prep run,
+variable labels enter that Stata do-file; accepted category labels live in the
+workbook and reviewed-label JSON. For an unattended prep run,
 `--profile --apply-proposed-labels` explicitly authorizes paid label
-proposals and applying eligible results to empty workbook cells and to the
-do-file. The spend flag alone does not authorize the write.
+proposals and the workbook write. That unattended route accepts only
+`bulk_exact` items: locally verified, high-certainty, exact-question bindings
+and, for categories, exact printed-code matches with no conflict or limitation.
+Semantic matches and visual-only evidence, including translated evidence whose
+original wording cannot be checked, remain deferred for item review. The spend
+flag alone does not authorize the write.
+
+Every confirmed review publishes an immutable, content-addressed
+`labels/questionnaire-label-review-*.json` receipt. It fingerprints the proposal
+and resulting workbook, records the decisions and the unresolved and conflict
+facts, and keeps each deferred candidate inside an explicitly
+`unapproved_deferred` object. Publishing the receipt and changing the workbook
+are one transaction: if the receipt fails, the workbook is restored to its
+pre-review bytes. If a newer edit appeared after the review write, rollback
+stops rather than overwrite that edit.
 
 Explicit application also loads exact recoveries from the current
 `variable_completeness.json` reports, including variables already fully resolved
@@ -273,6 +317,14 @@ workbook named in its durable spelling is read and written through the
 temporary drive alias of the run, and every path on the screen names the
 durable folder.
 
+The machine-readable `labels/reviewed-labels.json` snapshot is bound to the
+profile receipt and its embedded workbook build marker. A workbook cell still
+marked `raw` is reported as source data only when its text exactly matches the
+label in that receipt's hash-bound profile CSV; changed text is reported as
+human reviewed. An explicit label-specific rejection is retained as a
+text-free tombstone for the exact source variable or typed category code, so
+harmonization cannot restore the rejected meaning from assembled metadata.
+
 ### Two properties worth knowing
 
 **It is idempotent.** A second run finds the cell already filled, leaves it
@@ -295,6 +347,12 @@ the label gate finds an unlabelled dataset and a person confirms.
 `harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
 the workbook, without a model call, a label write or the chat.
 
+Every successfully published profile workbook retires a questionnaire proposal
+bound to the older workbook before the label stage starts. This also happens
+when labels are skipped, no model backend is available, or `--profiles-only`
+was requested. A failed or skipped profile build leaves the still-current
+proposal alone.
+
 The owner removed the workbook on 2026-09-18 and brought it back on
 2026-09-19, with every output under `Work/harmonization-prep`.
 
@@ -305,7 +363,9 @@ preservation. Fresh mode still leaves the old final workbook in place until the
 new build and its receipt validate, and refuses publication if someone edits the
 old workbook during the run. The console, return metadata and receipt identify
 the selected mode. It does not reuse failed-stage CSVs or write to raw datasets.
-The legacy Stata profile engine does not support fresh mode.
+The legacy Stata profile engine is disabled because it cannot publish the
+verified receipt and embedded workbook build marker required by reviewed-label
+lineage. Callers must use the Python engine.
 
 Raw datasets are read only. Their exact variable names, labels, display formats
 and storage types remain available. Category values are stored as text with an
@@ -389,6 +449,9 @@ holds a double quote, backticks and dollar signs removed, and the
   only when the label check report beside it names the variable as having no
   label.
 - **A write replaces the file.** The prep write and the tool both say so.
+- **Zero accepted variable labels retires the file.** If the workbook has no
+  approved variable labels to emit, prep removes an older `variable_labels.do`
+  so a stale script cannot look current beside an empty reviewed-label artifact.
 
 ## The label gate
 

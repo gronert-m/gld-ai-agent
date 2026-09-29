@@ -1,0 +1,789 @@
+"""Deterministic checks of proposals and locally computed harmonization columns.
+
+The caller supplies in-memory columns and trusted run context. This module never
+opens a path supplied by a proposal, runs model code, or changes survey values.
+A passing schema is not semantic approval: missing evidence stays visible as a
+review/blocked finding. Reports contain counts and column names, never row values.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from functools import lru_cache
+import json
+import math
+from numbers import Real
+from pathlib import Path
+import re
+from typing import Any, Mapping, Sequence
+import unicodedata
+
+try:
+    from . import schema_catalog
+except ImportError:
+    import schema_catalog
+
+ROOT = Path(__file__).resolve().parents[2] / 'Environment Prepping' / 'GLD Schema'
+GROUPS = {
+    'survey_metadata': 'countrycode survname survey vermast veralt harmonization year int_year int_month icls_v isco_version isic_version',
+    'ids_panel': 'hhid pid wave panel',
+    'weight': 'weight weight_q',
+    'geography': 'urban subnatid1 subnatidsurvey',
+    'age': 'age',
+    'relationship_hsize': 'relationharm relationcs hsize',
+    'demography': 'male',
+    'marital_age': 'marital',
+    'education': 'ed_mod_age school literacy educat7 educat_orig',
+    'labor_routing': 'minlaborage lstatus potential_lf nlfreason',
+    'employment_arrangement': 'empstat empstat_2 ocusec ocusec_2',
+    'employed_binary': 'contract underemployment',
+    'interval_bounds': 'firmsize_l firmsize_u unempldur_l unempldur_u',
+    'work_time': 'whours whours_2 t_hours_others t_hours_total',
+    'job_count': 'njobs',
+    'classification': 'industry_orig industry_orig_2 occup_orig occup_orig_2 industrycat_isic industrycat_isic_2 occup_isco occup_isco_2 industrycat10 industrycat10_2 occup occup_2',
+    'wage': 'wage_no_compen unitwage',
+}
+CATALOG_SCOPES = schema_catalog.catalog_scopes()
+DERIVATIVES = CATALOG_SCOPES['automatic']
+DEFERRED = CATALOG_SCOPES['deferred']
+COMMON_CHECKS = ('proposal', 'revision', 'sources', 'dependencies', 'row_stability',
+                 'input_preservation', 'type_domain', 'missingness', 'mapping',
+                 'universe', 'evidence', 'provided_comparison')
+REGISTRY = {v: {'scope': 'active', 'group': group, 'checks': COMMON_CHECKS + (group,)}
+            for group, variables in GROUPS.items() for v in variables.split()}
+REGISTRY.update({v: {'scope': 'automatic', 'group': 'automatic',
+                    'checks': COMMON_CHECKS + ('automatic',)}
+                 for v in DERIVATIVES})
+for _deferred in DEFERRED:
+    REGISTRY[_deferred] = {'scope': 'deferred', 'group': 'deferred',
+                           'checks': ('row_stability', 'deferred')}
+
+_UNKNOWN = object()
+_NOT_APPLICABLE = object()
+
+
+def registry() -> dict:
+    """Return JSON-safe coverage; unknown variables never silently get generic QA."""
+    return json.loads(json.dumps(REGISTRY))
+
+
+def check_registry() -> dict:
+    expected = {scope: set(variables)
+                for scope, variables in schema_catalog.catalog_scopes().items()}
+    assigned = {
+        scope: {variable for variable, rule in REGISTRY.items()
+                if rule['scope'] == scope}
+        for scope in expected
+    }
+    drift = {
+        scope: {'missing': sorted(expected[scope] - assigned[scope]),
+                'extra': sorted(assigned[scope] - expected[scope])}
+        for scope in expected if expected[scope] != assigned[scope]
+    }
+    if drift:
+        raise ValueError(f'Checker catalog scope drift: {drift}')
+    try:
+        from .specialized_checks import HANDLERS
+    except ImportError:
+        from specialized_checks import HANDLERS
+    groups = {rule['group'] for rule in REGISTRY.values()
+              if rule['scope'] != 'deferred'}
+    if groups != set(HANDLERS):
+        raise ValueError(
+            'Checker handler drift: '
+            f'missing={sorted(groups - set(HANDLERS))}, '
+            f'extra={sorted(set(HANDLERS) - groups)}')
+    return {scope: len(values) for scope, values in expected.items()}
+
+
+def missing(value: Any) -> bool:
+    """Return a plain bool for scalar missing values, including pandas ``NA``.
+
+    The checker accepts dataframe columns converted to ordinary sequences.  A
+    pandas scalar must never leak its three-valued truth value into ``sum`` or
+    an ``if`` below, because ``bool(pd.NA)`` raises ``TypeError``.
+    """
+    if value is None or isinstance(value, str) and not value.strip():
+        return True
+    value_type = type(value)
+    if (value_type.__module__.startswith('pandas.') and
+            value_type.__name__ in ('NAType', 'NaTType')):
+        return True
+    try:
+        unequal_to_self = value != value
+        return bool(unequal_to_self)
+    except (TypeError, ValueError):
+        return False
+
+
+def equal(a: Any, b: Any) -> bool:
+    a_missing, b_missing = missing(a), missing(b)
+    if a_missing or b_missing:
+        return a_missing and b_missing
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    try:
+        return bool(a == b)
+    except (TypeError, ValueError):
+        return False
+
+
+def numeric(value: Any) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _has(value, options):
+    return any(equal(value, option) for option in options)
+
+
+_EVIDENCE_TEXT_TRANSLATION = str.maketrans({
+    '\u00ad': '',
+    '\u2018': "'", '\u2019': "'", '\u201a': "'", '\u201b': "'", '\u2032': "'",
+    '\u201c': '"', '\u201d': '"', '\u201e': '"', '\u201f': '"', '\u2033': '"',
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-',
+    '\u2015': '-', '\u2212': '-', '\ufe58': '-', '\ufe63': '-', '\uff0d': '-',
+})
+
+
+def _normal(text):
+    """Normalize harmless PDF extraction differences for quote lookup."""
+    normalized = unicodedata.normalize('NFKC', str(text)).translate(
+        _EVIDENCE_TEXT_TRANSLATION)
+    # PDF text extraction may leave a newline or a space after a word broken
+    # with a hyphen at the page margin (for example, ``birth- day``).
+    normalized = re.sub(r'(?<=\w)-\s+(?=\w)', '', normalized)
+    return ' '.join(normalized.split()).casefold()
+
+
+def _lossless_string(value):
+    """Mirror the adapter's integer form without inventing decimal suffixes."""
+    return str(int(value)) if numeric(value) and value == int(value) else str(value)
+
+
+@lru_cache(maxsize=80)
+def contract(variable):
+    path = ROOT / 'contract schema' / f'contract_{variable}.json'
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+class Run:
+    def __init__(self, variable, before, after, proposal, context):
+        self.variable = variable
+        self.before = before
+        self.after = after
+        self.raw_proposal = proposal
+        self.proposal = proposal if isinstance(proposal, Mapping) else {}
+        self.context = context if isinstance(context, Mapping) else {}
+        approved = self.context.get('approved_dependencies', {})
+        self.approved_dependency_context_valid = isinstance(approved, Mapping)
+        self.approved_dependency_records = (
+            approved if isinstance(approved, Mapping) else {})
+        self.approved_dependencies = frozenset()
+        self.invalid_dependency_records = []
+        trusted_survey = self.context.get('expected_survey_id')
+        trusted_revision = self.context.get('expected_revision')
+        for name, identity in self.approved_dependency_records.items():
+            valid = (
+                isinstance(name, str) and bool(name) and
+                isinstance(identity, Mapping) and
+                set(identity) == {
+                    'survey_id', 'input_revision', 'shared_payload_sha256',
+                    'result_revision', 'approval_scope'} and
+                isinstance(trusted_survey, str) and bool(trusted_survey) and
+                identity.get('survey_id') == trusted_survey and
+                identity.get('input_revision') == trusted_revision and
+                isinstance(identity.get('shared_payload_sha256'), str) and
+                re.fullmatch(r'[0-9a-f]{64}',
+                             identity['shared_payload_sha256']) is not None and
+                isinstance(identity.get('result_revision'), str) and
+                re.fullmatch(r'[0-9a-f]{64}', identity['result_revision']) is not None and
+                identity.get('approval_scope') == 'complete'
+            )
+            if valid:
+                self.approved_dependencies = self.approved_dependencies | {name}
+            else:
+                self.invalid_dependency_records.append(
+                    name if isinstance(name, str) and name else '<invalid>')
+        self.findings = []
+        self.n = len(next(iter(after.values()))) if after else 0
+        self.values = after.get(variable, [])
+        raw_sources = self.proposal.get('sources', [])
+        self.sources = ({s['id']: s for s in raw_sources
+                         if isinstance(s, Mapping) and isinstance(s.get('id'), str)}
+                        if isinstance(raw_sources, list) else {})
+        scope = self.proposal.get('scope')
+        self.scope = scope.get('applies_if') if isinstance(scope, Mapping) else None
+        self.rule = REGISTRY[variable]
+        self._question_stack = set()
+
+    def add(self, check, status, message, **metrics):
+        self.findings.append({'check': check, 'status': status, 'message': message, 'metrics': metrics})
+
+    def count(self, check, bad, message, *, review=False, **metrics):
+        self.add(check, ('review' if review else 'fail') if bad else 'pass', message,
+                 affected_rows=int(bad), **metrics)
+
+    def columns(self, *names, check):
+        absent = [name for name in names if name not in self.after]
+        if absent:
+            self.add(check, 'blocked', 'Required columns are unavailable.', columns=absent)
+            return None
+        return [self.after[name] for name in names]
+
+    def source_value(self, name, row):
+        column = self.before.get(name)
+        if column is None and name in self.approved_dependencies:
+            column = self.after.get(name)
+        if column is None:
+            return None
+        value = column[row]
+        if _has(value, self.sources.get(name, {}).get('missing_codes', [])):
+            return None
+        return value
+
+    def input_value(self, ref, row):
+        if 'source_id' in ref:
+            name = ref['source_id']
+            if (name not in self.before and
+                    not (name in self.approved_dependencies and
+                         name in self.after)):
+                return _UNKNOWN
+            return self.source_value(ref['source_id'], row)
+        if 'gld_variable' in ref:
+            name = ref['gld_variable']
+            if name not in self.approved_dependencies:
+                return _UNKNOWN
+            if name not in self.after:
+                return _UNKNOWN
+            return self.after[name][row]
+        if 'question_id' not in ref:
+            return _UNKNOWN
+        bindings = [b for b in self.proposal.get('bindings', [])
+                    if b.get('question_id') == ref['question_id'] and b.get('status') == 'matched']
+        if len(bindings) != 1:
+            return _UNKNOWN
+        question = next((q for q in self.proposal.get('questions', []) if q['id'] == ref['question_id']), {})
+        qid = ref['question_id']
+        if qid in self._question_stack:
+            return _UNKNOWN
+        self._question_stack.add(qid)
+        try:
+            applicable = self.condition(question.get('applies_if'), row)
+        finally:
+            self._question_stack.remove(qid)
+        if applicable is None:
+            return _UNKNOWN
+        if applicable is False or applicable is _NOT_APPLICABLE:
+            # A conclusively skipped question has no missing answer to test.
+            # Preserve that state so ``question == null`` cannot turn a skip
+            # into a positive routing fact.
+            return _NOT_APPLICABLE
+        binding = bindings[0]
+        if not binding.get('code_map'):
+            names = binding.get('source_ids', [])
+            if len(names) != 1:
+                return _UNKNOWN
+            if names[0] not in self.before:
+                return _UNKNOWN
+            return self.source_value(names[0], row)
+        found = []
+        saw_nonmissing = False
+        for source_id in binding.get('source_ids', []):
+            if source_id not in self.before:
+                return _UNKNOWN
+            value = self.source_value(source_id, row)
+            if missing(value):
+                continue
+            saw_nonmissing = True
+            matches = [entry['question_code'] for entry in binding['code_map']
+                       if entry['source_id'] == source_id and
+                       _has(value, entry['stored_codes'])]
+            if not matches:
+                return _UNKNOWN
+            found.extend(matches)
+        question = next((q for q in self.proposal.get('questions', []) if q['id'] == ref['question_id']), {})
+        if question.get('response_type') == 'multiple_choice':
+            return found if saw_nonmissing else None
+        if not saw_nonmissing:
+            return None
+        return found[0] if len(found) == 1 else _UNKNOWN
+
+    def condition(self, condition, row):
+        """Evaluate conditions while keeping unknown and not-applicable apart."""
+        if not isinstance(condition, dict):
+            return None
+        if condition.get('always') is True:
+            return True
+        for key in ('all', 'any'):
+            if key in condition:
+                values = [self.condition(c, row) for c in condition[key]]
+                if key == 'all':
+                    if False in values:
+                        return False
+                    if any(value is _NOT_APPLICABLE for value in values):
+                        return _NOT_APPLICABLE
+                    return None if None in values else True
+                if True in values:
+                    return True
+                if None in values:
+                    return None
+                return (_NOT_APPLICABLE
+                        if any(value is _NOT_APPLICABLE for value in values)
+                        else False)
+        if 'not' in condition:
+            value = self.condition(condition['not'], row)
+            if value is _NOT_APPLICABLE:
+                return _NOT_APPLICABLE
+            return None if value is None else not value
+        left = self.input_value(condition.get('input', condition.get('left', {})), row)
+        right = self.input_value(condition['right'], row) if 'right' in condition else condition.get('value')
+        if left is _UNKNOWN or right is _UNKNOWN:
+            return None
+        if left is _NOT_APPLICABLE or right is _NOT_APPLICABLE:
+            return _NOT_APPLICABLE
+        op = condition.get('operator')
+        # Literal null is an explicit missingness test. For every other equality
+        # comparison, a missing operand is unknown: it cannot make a negative
+        # route conclusive or allow a later route to overwrite uncertainty.
+        literal_null = 'value' in condition and condition['value'] is None
+        if op in ('eq', 'ne'):
+            if literal_null:
+                state = missing(left)
+                return state if op == 'eq' else not state
+            if missing(left) or missing(right):
+                return None
+            state = equal(left, right)
+            return state if op == 'eq' else not state
+        if missing(left) or missing(right):
+            return None
+        if op in ('in', 'not_in'):
+            found = _has(left, right)
+            return found if op == 'in' else not found
+        if op in ('contains_any', 'contains_all'):
+            if not isinstance(left, (list, tuple, set)): return None
+            hits = [_has(v, left) for v in right]
+            return any(hits) if op == 'contains_any' else all(hits)
+        if not numeric(left) or not numeric(right): return None
+        return {'lt': left < right, 'le': left <= right,
+                'gt': left > right, 'ge': left >= right}.get(op)
+
+
+def _common(run):
+    p, ctx, var = run.proposal, run.context, run.variable
+    if run.rule['scope'] == 'active':
+        if run.raw_proposal is None:
+            run.add('proposal', 'blocked', 'No variable proposal was supplied.')
+        elif not isinstance(run.raw_proposal, Mapping):
+            run.add('proposal', 'fail', 'Proposal must be a mapping.',
+                    error_type=type(run.raw_proposal).__name__)
+            return False
+        else:
+            try:
+                schema_catalog.validate_proposal(p, available_columns=run.before)
+                if p['variable'] != var:
+                    raise ValueError('Proposal variable differs from checked output')
+                run.add('proposal', 'pass', 'Proposal schema and internal references validate.')
+            except Exception as exc:
+                # Validation exceptions may contain respondent literals, so the
+                # report records only the exception class. No semantic check may
+                # continue from a proposal whose shape/references did not pass.
+                run.add('proposal', 'fail', 'Proposal structure or references are invalid.',
+                        error_type=type(exc).__name__)
+                return False
+    expected = ctx.get('expected_revision')
+    if expected is None:
+        run.add('revision', 'blocked', 'Trusted assembly revision was not supplied.')
+    elif p and p.get('input_revision') != expected:
+        run.add('revision', 'fail', 'Proposal belongs to a different assembly revision.')
+    elif ctx.get('actual_revision') != expected:
+        run.add('revision', 'blocked' if 'actual_revision' not in ctx else 'fail',
+                'Caller must verify the current dataset and manifest against the approved revision.')
+    else:
+        run.add('revision', 'pass', 'Trusted current and approved input revisions agree.')
+    deps = set(p.get('dependencies', []))
+    if run.rule['scope'] == 'automatic':
+        derivation = ctx.get('derivation')
+        trusted_registry = ctx.get('trusted_derivation_registry')
+        trusted = trusted_registry.get(var) if isinstance(trusted_registry, Mapping) else None
+        if isinstance(derivation, Mapping):
+            parents = derivation.get('parents', [])
+            if isinstance(parents, list):
+                deps.update(parent for parent in parents if isinstance(parent, str))
+        if isinstance(trusted, Mapping):
+            parents = trusted.get('parents', [])
+            if isinstance(parents, list):
+                deps.update(parent for parent in parents if isinstance(parent, str))
+
+    derived = {source_id for source_id, entry in run.sources.items()
+               if entry.get('kind') == 'derived_source'}
+    undeclared_derived = sorted(derived - deps)
+    run.add(
+        'derived_source_dependency',
+        'fail' if undeclared_derived else 'pass',
+        'Every derived source must be a declared, revision-pinned GLD dependency.',
+        undeclared=undeclared_derived,
+    )
+
+    absent = [source_id for source_id, entry in run.sources.items()
+              if source_id not in run.before and not
+              (entry['kind'] == 'derived_source' and source_id in deps and
+               source_id in run.after and source_id in run.approved_dependencies)]
+    run.add('sources', 'fail' if absent else 'pass',
+            'Declared sources checked against the supplied data.',
+            missing_columns=absent)
+
+    missing_approvals = sorted(deps - run.approved_dependencies)
+    unavailable = sorted(dependency for dependency in deps
+                         if dependency not in run.after)
+    invalid_records = sorted(set(run.invalid_dependency_records) & deps)
+    if deps and not run.approved_dependency_context_valid:
+        invalid_records.insert(0, '<approved_dependencies>')
+    if invalid_records:
+        dependency_status = 'fail'
+    elif missing_approvals or unavailable:
+        dependency_status = 'blocked'
+    else:
+        dependency_status = 'pass'
+    run.add(
+        'dependencies', dependency_status,
+        'Executable dependencies require a trusted approval record and a materialized column.',
+        missing_approvals=missing_approvals,
+        unavailable=unavailable,
+        invalid_records=invalid_records,
+    )
+
+    # Active proposals carry the approved-result fingerprints they were built
+    # against. Automatic outputs instead take their parent pin from the trusted
+    # approval record for the exact survey and assembly revision.
+    pinned = p.get('dependency_revisions', {}) if p else {}
+    current = ctx.get('actual_dependency_revisions', {})
+    pinned = pinned if isinstance(pinned, Mapping) else {}
+    current = current if isinstance(current, Mapping) else {}
+    records = run.approved_dependency_records
+    if run.rule['scope'] == 'automatic':
+        pinned = {
+            name: records[name]['result_revision']
+            for name in deps
+            if name in run.approved_dependencies
+        }
+    unpinned = sorted(name for name in deps if name not in pinned or pinned[name] is None)
+    approval_mismatch = sorted(
+        name for name in deps
+        if name in pinned and name in run.approved_dependencies and
+        not equal(pinned[name], records[name]['result_revision'])
+    )
+    unverified = sorted(name for name in deps if name not in current or current[name] is None)
+    stale = sorted(
+        name for name in deps
+        if name in run.approved_dependencies and name not in unverified and
+        not equal(records[name]['result_revision'], current[name])
+    )
+    if approval_mismatch or stale:
+        run.add(
+            'dependency_revision', 'fail',
+            'A proposal pin, approved result, or current upstream result disagrees.',
+            proposal_approval_mismatches=approval_mismatch,
+            stale_dependencies=stale,
+        )
+    elif unpinned or unverified:
+        run.add('dependency_revision', 'blocked',
+                'Every dependency requires an approved-result pin and a current revision.',
+                missing_pins=unpinned, missing_current=unverified)
+    else:
+        run.add('dependency_revision', 'pass',
+                'Proposal, approval and current-result revisions agree for every dependency.',
+                dependencies=sorted(deps))
+    aliases = {a['source_id']: a['name'] for a in p.get('preserve_and_compare', {}).get('preserved_names', [])}
+    changed = []
+    for name, values in run.before.items():
+        output_name = aliases.get(name, name)
+        if name == var and name not in aliases and (p.get('construction') or {}).get('strategy') != 'verified_gld_variable_retained':
+            changed.append(name)
+        elif output_name not in run.after or any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
+            changed.append(name)
+    run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)
+    schema = contract(var)
+    if schema:
+        from jsonschema import Draft7Validator
+        validator = Draft7Validator(schema['$defs']['value'])
+        if var == 'age':
+            # Fractional ages are valid for children under five; from age five
+            # onward GLD stores completed whole years.
+            bad = sum(not missing(v) and
+                      (not numeric(v) or v < 0 or v > 120 or
+                       v >= 5 and v != int(v))
+                      for v in run.values)
+        else:
+            bad = sum(not missing(v) and (isinstance(v, Real) and not math.isfinite(v) or not validator.is_valid(v)) for v in run.values)
+        run.count('type_domain', bad, 'Nonmissing results checked against the variable contract.')
+    else:
+        run.add('type_domain', 'blocked' if run.rule['scope'] == 'active' else 'review',
+                'No active contract is available.' if run.rule['scope'] == 'active' else
+                'Automatic output domains are checked through the trusted derivation result.')
+    nmissing = sum(missing(v) for v in run.values)
+    run.add('missingness', 'review' if run.n and nmissing == run.n else 'pass',
+            'Measured output missingness; an entirely missing result requires review.', total_rows=run.n, missing_rows=nmissing)
+    if not run.n: run.add('empty_result', 'blocked', 'An empty result cannot establish successful harmonization.')
+    states = [run.condition(run.scope, i) for i in range(run.n)] if p else None
+    mask = ctx.get('universe_mask')
+    if mask is not None:
+        if len(mask) != run.n or any(v is not None and type(v) is not bool for v in mask):
+            run.add('universe', 'fail', 'Trusted universe mask has invalid length or states.')
+            mask = None
+    if states is not None:
+        run.count('universe', sum((s is False or s is _NOT_APPLICABLE) and not missing(v)
+                                  for s, v in zip(states, run.values)),
+                  'Values outside declared applicability are invalid.')
+        unknown = sum(s is None and not missing(v) for s, v in zip(states, run.values))
+        run.count('universe_unknown', unknown, 'Values with unresolved applicability need review.', review=True)
+    if mask is not None:
+        run.count('trusted_universe', sum(s is False and not missing(v) for s, v in zip(mask, run.values)), 'Values checked against the independently supplied universe.')
+    elif states is None:
+        run.add('universe', 'blocked', 'Neither a declared nor a trusted universe was supplied.')
+    for question in p.get('questions', []):
+        bindings = [b for b in p.get('bindings', []) if b.get('question_id') == question['id']]
+        bad = unknown = 0
+        for i in range(run.n):
+            answered = any(not missing(run.source_value(sid, i)) for b in bindings for sid in b.get('source_ids', []))
+            applies = run.condition(question.get('applies_if'), i)
+            bad += answered and (applies is False or applies is _NOT_APPLICABLE)
+            unknown += answered and applies is None
+        run.count('question_universe', bad, 'Stored answers outside the declared question universe need correction or documented skip codes.', question_id=question['id'])
+        if unknown:
+            run.add('question_universe_unknown', 'review', 'Question applicability could not be established.', question_id=question['id'], affected_rows=unknown)
+    _mapping(run, states)
+    documents = ctx.get('evidence_documents', {})
+    unsupported = mismatch = checked = 0
+    unmatched_evidence = []
+    for e in p.get('evidence', []):
+        quote = e.get('quote')
+        reference = e.get('reference')
+        text = documents.get((reference, e.get('page')), documents.get(reference))
+        if not quote or text is None: unsupported += 1
+        elif _normal(quote) not in _normal(text):
+            mismatch += 1
+            unmatched_evidence.append({
+                'id': e.get('id'),
+                'reference': reference,
+                'page': e.get('page'),
+            })
+        else: checked += 1
+    run.add('evidence', 'review' if mismatch or unsupported or not p.get('evidence') else 'pass',
+            'Quotes checked against supplied source text; unmatched extraction text requires review, not a semantic failure.',
+            checked_quotes=checked, missing_evidence=unsupported,
+            unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence)
+    _compare(run)
+    if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
+        run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))
+    return True
+
+
+def _mapping(run, states):
+    construction = run.proposal.get('construction') or {}
+    strategy = construction.get('strategy')
+    expected = run.context.get('expected_values')
+    # An independent reference can validate complex calculations without accepting
+    # the model's claimed statistics or embedding a second general interpreter.
+    if expected is not None:
+        if len(expected) != run.n:
+            run.add('mapping', 'fail', 'Expected result has a different number of rows.')
+        else:
+            run.count('mapping', sum(not equal(a, b) for a, b in zip(expected, run.values)), 'Output compared with independently calculated expected values.')
+        return
+    if strategy not in ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize', 'fixed_value_or_metadata', 'multi_question_construction'):
+        run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
+        return
+    errors = routing_incomplete = unresolved_routes = no_true_routes = unmapped = 0
+    for row, actual in enumerate(run.values):
+        if states is not None and states[row] is not True: continue
+        if strategy == 'multi_question_construction':
+            chosen = None
+            route_unresolved = False
+            for route in construction.get('routes', []):
+                state = run.condition(route['when'], row)
+                if state is None:
+                    # With first-conclusive routing, a later true route cannot
+                    # supersede an earlier route whose truth is still unknown.
+                    route_unresolved = True
+                    break
+                if state is True:
+                    chosen = route['assign']
+                    break
+            if chosen is None or 'value' not in chosen:
+                # The proposal's explicit fallback is unresolved_missing.  A
+                # route walk that stops on unknown, or reaches no true route,
+                # therefore has a deterministic expected value of missing.
+                # The incomplete route still remains visible for human review.
+                routing_incomplete += 1
+                unresolved_routes += int(route_unresolved)
+                no_true_routes += int(not route_unresolved)
+                value = None
+            else:
+                value = chosen['value']
+        elif strategy == 'fixed_value_or_metadata':
+            if 'value' not in construction:
+                run.add('mapping', 'blocked',
+                        'The fixed-value construction has no value to check.')
+                return
+            value = construction['value']
+        else:
+            source = construction.get('source_id')
+            if source not in run.before and source not in run.after:
+                run.add('mapping', 'blocked',
+                        'The declared mapping source is unavailable.', source=source)
+                return
+            value = run.source_value(source, row)
+            if missing(value): value = None
+            elif strategy == 'recode_or_standardize':
+                matches = [m['target'] for m in construction.get('mapping', []) if _has(value, m['source_codes'])]
+                if len(matches) > 1: errors += 1; continue
+                if matches: value = matches[0]
+                elif construction.get('unmapped') == 'preserve_nonmissing_source':
+                    value = _lossless_string(value)
+                else: value = None; unmapped += 1
+            elif construction.get('conversion') == 'lossless_numeric':
+                try: value = float(value)
+                except (ValueError, TypeError): errors += 1; continue
+            elif construction.get('conversion') == 'lossless_string':
+                value = _lossless_string(value)
+        errors += not equal(value, actual)
+    run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
+    if routing_incomplete:
+        run.add(
+            'routing_incomplete', 'review',
+            'Rows with an unresolved condition or no true route were checked for the declared missing fallback.',
+            affected_rows=routing_incomplete,
+            unresolved_condition_rows=unresolved_routes,
+            no_true_route_rows=no_true_routes,
+        )
+    if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+
+
+def _compare(run):
+    comparison = run.proposal.get('preserve_and_compare', {})
+    provided = comparison.get('provided_source_ids', [])
+    if not provided:
+        run.add('provided_comparison', 'pass', 'No provided comparator was declared.')
+        return
+    maps = run.context.get('comparison_maps', {})
+    for source in provided:
+        if source not in run.before:
+            run.add('provided_comparison', 'blocked', 'Provided comparison source is unavailable.', source=source)
+            continue
+        mapping = maps.get(source)
+        if mapping is None:
+            run.add('provided_comparison', 'review', 'Provide a reviewed code alignment for the supplied comparator.', source=source)
+            continue
+        compared = mismatched = unaligned = 0
+        missing_disagreements = 0
+        for row, output in enumerate(run.values):
+            raw = run.source_value(source, row)
+            raw_missing, output_missing = missing(raw), missing(output)
+            if raw_missing or output_missing:
+                compared += 1
+                if raw_missing != output_missing:
+                    mismatched += 1
+                    missing_disagreements += 1
+                continue
+            matches = [m['target'] for m in mapping if _has(raw, m['source_codes'])]
+            if len(matches) != 1: unaligned += 1; continue
+            compared += 1
+            mismatched += not equal(matches[0], output)
+        run.add('provided_comparison', 'review' if mismatched or unaligned else 'pass', 'Compared constructed results with the reviewed supplied-code alignment.',
+                source=source, compared_rows=compared, disagreements=mismatched,
+                missing_state_disagreements=missing_disagreements,
+                unaligned_rows=unaligned)
+
+
+def _trusted_row_key_receipt_matches(run, keys) -> bool:
+    """Return whether payload validation still covers these exact key views."""
+    receipt = run.context.get('row_key_receipt')
+    if not isinstance(receipt, Mapping) or set(receipt) != {
+            'input_revision', 'row_keys', 'row_count'}:
+        return False
+    receipt_keys = receipt.get('row_keys')
+    receipt_revision = receipt.get('input_revision')
+    return (
+        isinstance(receipt_keys, list) and
+        receipt_keys == list(keys) and
+        type(receipt.get('row_count')) is int and
+        receipt['row_count'] == run.n and
+        receipt_revision == run.context.get('expected_revision') and
+        receipt_revision == run.context.get('actual_revision') and
+        all(run.before[key] is run.after[key] for key in keys)
+    )
+
+
+def _row_keys_complete_and_unique(before, keys, row_count) -> bool:
+    """Validate key tuples with one streaming set and no full rows copy."""
+    seen = set()
+    for row in zip(*(before[key] for key in keys)):
+        if any(missing(value) for value in row) or row in seen:
+            return False
+        seen.add(row)
+    return len(seen) == row_count
+
+
+def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[str, Sequence], *,
+                 proposal: dict | None = None, context: dict | None = None) -> dict:
+    """Check one result without mutating columns.
+
+    Context is caller-owned, never copied from a model answer. Required:
+    expected_revision/actual_revision and stable row_keys (or row_ids_before /
+    row_ids_after). A trusted row_key_receipt can reuse payload validation only
+    while its revision, ordered keys and row count match and both mappings keep
+    the same key-column objects. Dependencies additionally require
+    expected_survey_id, approved_dependencies identity records and
+    actual_dependency_revisions. Optional: expected_values, universe_mask,
+    evidence_documents, comparison_maps and group-specific data.
+    Missing specialized prerequisites remain visible. No pass grants approval.
+    """
+    if variable not in REGISTRY:
+        raise ValueError(f'No checker assignment for {variable}')
+    run = Run(variable, before, after, proposal, context)
+    run.add('checker_assignment', 'pass', 'Registered common and specialized checks selected.', group=run.rule['group'], scope=run.rule['scope'])
+    sizes_before = {len(v) for v in before.values()}
+    sizes_after = {len(v) for v in after.values()}
+    if len(sizes_before) != 1 or len(sizes_after) != 1 or sizes_before != sizes_after:
+        run.add('row_stability', 'fail', 'Input/output column lengths or row counts differ.')
+        return _report(run)
+    keys = run.context.get('row_keys', [])
+    if keys and all(k in before and k in after for k in keys):
+        if _trusted_row_key_receipt_matches(run, keys):
+            run.count('row_stability', 0, 'Row identifiers checked in their original order.')
+        elif not _row_keys_complete_and_unique(before, keys, run.n):
+            run.add('row_stability', 'blocked', 'Supplied row keys are incomplete or nonunique; use unique tracking IDs.')
+        else:
+            changed = sum(any(not equal(before[k][i], after[k][i]) for k in keys) for i in range(run.n))
+            run.count('row_stability', changed, 'Row identifiers checked in their original order.')
+    else:
+        left, right = run.context.get('row_ids_before'), run.context.get('row_ids_after')
+        if left is None or right is None:
+            run.add('row_stability', 'blocked', 'Stable keys or independently tracked row IDs are required.')
+        elif (len(left) != run.n or len(right) != run.n or
+              any(not equal(a, b) for a, b in zip(left, right)) or
+              any(missing(v) for v in left) or len(set(left)) != run.n):
+            run.add('row_stability', 'fail', 'Row identifiers changed or are incomplete.')
+        else: run.add('row_stability', 'pass', 'Independent row IDs are unchanged.')
+    if variable not in after:
+        run.add('output_column', 'blocked', 'The output column is missing.')
+        return _report(run)
+    if run.rule['scope'] == 'deferred':
+        run.count('deferred', sum(not missing(v) for v in run.values), f'Deferred {variable} must remain missing.')
+        return _report(run)
+    if not _common(run):
+        return _report(run)
+    try:
+        from .specialized_checks import check_specialized
+    except ImportError:
+        from specialized_checks import check_specialized
+    check_specialized(run)
+    return _report(run)
+
+
+def _report(run):
+    counts = Counter(f['status'] for f in run.findings)
+    status = next((s for s in ('fail', 'blocked', 'review') if counts[s]), 'pass')
+    return {'checker_version': 1, 'variable': run.variable, 'scope': run.rule['scope'],
+            'status': status, 'approved': False, 'rows': run.n,
+            'summary': dict(counts), 'findings': run.findings,
+            'limits': 'These are deterministic checks of supplied inputs and outputs, not proof of semantic equivalence or human approval.'}

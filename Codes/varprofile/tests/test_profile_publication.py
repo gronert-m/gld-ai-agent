@@ -136,6 +136,29 @@ class ProfilePublicationTests(unittest.TestCase):
         self.assertEqual('failed', result['status'])
         self.assertEqual(before, Path(first['workbook']).read_bytes())
 
+    def test_workbook_without_current_embedded_marker_is_not_published(self):
+        original = pp._run_script
+
+        def remove_marker(exe, script, args, logs):
+            reason = original(exe, script, args, logs)
+            if not reason and script.name == 'build_harmonizer_workbook.py':
+                staged = Path(args[args.index('--out-xlsx') + 1])
+                book = openpyxl.load_workbook(staged)
+                del book[pp.BUILD_MARKER_SHEET]
+                book.save(staged)
+                book.close()
+                confirmation = staged.with_suffix('.built.json')
+                content = json.loads(confirmation.read_text(encoding='utf-8'))
+                content['workbook_sha256'] = pp.file_sha256(staged)
+                confirmation.write_text(json.dumps(content), encoding='utf-8')
+            return reason
+
+        with mock.patch.object(pp, '_run_script', remove_marker):
+            result = self.build()
+
+        self.assertEqual('failed', result['status'])
+        self.assertIn('profile build marker', result['reason'])
+
     def test_final_swap_failure_restores_prior_receipt_and_workbook(self):
         first = self.build()
         book = Path(first['workbook'])

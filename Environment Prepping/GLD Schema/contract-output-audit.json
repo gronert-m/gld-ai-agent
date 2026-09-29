@@ -12,7 +12,7 @@
     ],
     "not_checked": "General semantic requirement prose is not compared with the official manuals. Targeted regression tests cover selected high-risk rules."
   },
-  "proposal_schema_version": "3.0",
+  "proposal_schema_version": "3.4",
   "catalog_scopes": {
     "active": [
       "age",

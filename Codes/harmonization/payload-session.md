@@ -1,0 +1,331 @@
+# Payload and variable proposal sessions
+
+This is the first complete model-to-review path in harmonization-2. The current
+command runs labor status only. It builds or resumes the trusted payload, gets
+one structured labor-status proposal from the model when one is still needed,
+calculates the proposed result with restricted local Python, runs deterministic
+checks, and shows the proposal and result for a human decision. It then stops.
+No other GLD variable runs and no final harmonization do-file is built.
+
+Run it through the existing plan page:
+
+```console
+harmonization "<survey-folder>"
+```
+
+The default plan page previews the current labor-status run. Its `yes` both
+confirms the assembled dataset and builds or resumes one current `lstatus`
+attempt. That is the run consent; there is no second yes before each payload or
+attempt artifact. Use `--plan-only` to preview the planned labor-status run,
+confirm the dataset, and stop without building an `lstatus` payload or starting
+its specialist model session.
+
+## Inputs
+
+The payload builder accepts only the dataset recorded in
+`Work/harmonization/plan.json`, and only when it is the successful
+`Work/harmonization-prep/assembly/assembled.dta` for the current assembly plan.
+It verifies the plan fingerprint, saved-run status, row count, column count,
+row unit, and unique nonmissing row key.
+
+The connected front door retains the `DatasetConfirmation` produced while the
+yes is saved and passes it directly into payload construction. A direct resume
+uses `confirmed_dataset_confirmation` to obtain the same verified object. The
+object carries the assembly identity and file-stat observations, so the large
+assembled dataset is fully hashed once per run rather than once at every stage.
+
+It profiles that assembled dataset once with `python_profiles.py`. The shared
+payload contains column names, labels, storage types, counts, and numeric
+summaries. A separate categorical artifact contains at most 40 integer codes,
+digit-like string codes, or codes with explicit source value labels. Unlabelled
+text values are withheld. Approved row-key columns keep only non-value metadata:
+their category values, minimum, maximum, and mean are withheld.
+
+Reviewed labels are kept separately from both the statistical profile and the
+assembled dataset. Harmonization-prep publishes the accepted workbook labels as:
+
+```text
+Work/harmonization-prep/labels/reviewed-labels.json
+```
+
+The artifact contains only a source dataset, source variable, accepted label,
+typed category code when applicable, provenance, and exact rejection tombstones.
+A tombstone carries no rejected label text. It identifies the source variable or
+typed category code whose label a person rejected, so the same inherited label
+cannot become effective again. The artifact does not contain review notes,
+examples, formulas, absolute computer paths, or statistics. Its allowed
+provenance values are `source_data`, `exact_recovery`, `human_reviewed`,
+`model_proposal_sure`, and `model_proposal_unsure`.
+
+The payload builder maps these raw labels to assembled columns through the
+approved assembly lineage. It never matches a label by variable name alone. A
+real label already stored in `assembled.dta` wins when contributor evidence is
+not rejected, conflicting, or incomplete. For a column with multiple raw
+contributors, a conflict or incomplete reviewed-label coverage leaves the
+effective variable or value label blank. This also applies when no review
+workbook exists: because no profile receipt binds current raw headers to the
+assembled revision, every input in a multi-dataset plan is conservatively
+treated as a possible contributor. A master-inherited label is therefore not
+treated as global evidence. The assembled label
+remains visible only as source evidence; it is not reported as the effective
+label or its source. When the assembled column has no real label, every raw
+contributor must agree on the meaning before the reviewed label is used. Any
+disagreement remains unresolved and is reported, regardless of which source has
+stronger provenance. When contributors agree, the reported provenance is
+selected in this order: source data, exact recovery, human review, sure model
+proposal, then unsure model proposal. The shared column and category records
+expose the original, reviewed, and effective label separately, together with the
+selected source and any conflict or rejection flags.
+
+Reviewed category labels do not make raw strings safe to enumerate. The privacy
+gate independently permits only integer numeric codes, digit-like strings, or
+string keys with real source value labels. A reviewed label is overlaid only
+after that gate has already admitted the categorical profile.
+
+Before payload publication, harmonization-prep may run a separate questionnaire
+label specialist. It receives safe aggregate profile codes and the verified
+questionnaire PDFs, then produces revision-bound proposals. Before a proposal
+is kept, a local validator checks its cited question, option text and printed
+codes, and any crosswalk quote, against the exact extracted text of the cited
+PDF page. A category proposal is accepted only when its stored code matches the
+printed questionnaire code or an explicit documented crosswalk, and category
+label text is limited to 32,000 characters. Visual-only evidence, including
+translated evidence whose original wording cannot be checked against the
+extracted page text, is downgraded and requires item review.
+
+A person then accepts, edits, rejects or defers each proposed label. Unattended
+application accepts only `bulk_exact` items; semantic and visual-only candidates
+remain deferred. Each confirmed review creates an immutable receipt bound to
+the proposal and workbook revisions. It retains deferred candidates as
+explicitly unapproved and preserves unresolved and conflict facts; if receipt
+publication fails, the workbook write is rolled back. Only accepted or edited
+labels enter the workbook and `reviewed-labels.json`; unresolved, conflicting
+and deferred meanings remain blank. Rejections become text-free tombstones.
+A newly published profile workbook retires a proposal bound to its predecessor,
+even when labels are skipped, no model backend is available, or only profiles
+were requested. An older `variable_labels.do` is also retired when there are no
+approved variable labels to emit. Neither this step nor payload publication
+edits raw or assembled data.
+
+The payload also lists the exact questionnaire PDFs and any crosswalk datasets
+that prep already classified as lookup material. Filenames alone do not make a
+file a crosswalk. Every variable task contains its contract knowledge, complete
+output schema, structured approved-dependency identities, questionnaire-use
+requirements, and the small submission-tool schema. All variable output
+schemas carry `questions` and `bindings` arrays. Only `ed_mod_age`, `school`,
+`literacy`, `educat7`, `educat_orig`, `lstatus`, `wage_no_compen`, and
+`unitwage` may use a `question_id` as an executable condition; for every other
+variable, selected questions are supporting evidence only.
+
+Every variable proposal also carries `label_review_requests`. An agent may use
+this array to identify a missing or conflicting variable/category label that
+needs later human review. Each request
+names an exact assembled column, affected stored values observed through the
+profile tool, and any verified question ids. This is an advisory report for
+later human review, not an operational queue: it cannot edit the workbook,
+reviewed labels, assembled data, or the proposal being reviewed.
+
+## Stored payload
+
+One immutable, content-addressed revision is written under:
+
+```text
+Work/harmonization/payloads/<revision>/
+    shared-section.json
+    categorical-profiles.json
+    reviewed-labels.json
+    tasks/lstatus.json
+    manifest.json
+```
+
+`payloads/current.json` moves only after every artifact validates and is on
+disk. Loading a revision rechecks every artifact hash, all links between the
+shared payload and tasks, the confirmed dataset recorded in `plan.json`, the
+questionnaire and crosswalk files, the reviewed-label artifact and its source
+workbook, and the pinned contract and output schema.
+
+Shared payload and task schema 1.4 use two identities at the model boundary:
+the confirmed assembly identity from `plan.json`, and the exact hash of the
+immutable `shared-section.json` supplied to the agent. A variable task embeds
+the exact output schema used to validate its proposal. Runtime source files and
+unrelated contracts are not part of proposal identity, so a comment or an edit
+to code the current session does not execute cannot invalidate an accepted
+proposal.
+Dependency approvals retain the originating survey, assembly, shared-payload,
+approved-result identity, and required `approval_scope`. The scope is either
+`complete` or `routing_only`; payload construction accepts only `complete` for
+a downstream dependency.
+
+Payload publication refuses any path that leaves the survey's canonical
+`Work/harmonization` folder or traverses a symlink or junction.
+
+## Model session
+
+One attempt opens one model session and gives the variable specialist the shared
+payload and one task once. Every manifest-listed questionnaire PDF is attached
+in full. That one session may make multiple requests while the model does the
+following:
+
+1. read cached profiles for named assembled columns;
+2. search questionnaire text;
+3. retrieve and attach exact questionnaire pages;
+4. submit one complete proposal for its assigned variable; and
+5. if local validation rejects that draft, make one restricted JSON Patch
+   repair.
+
+If the payload has no questionnaire PDF, the session omits the questionnaire
+tools and attachments. The specialist must use a supported provided-source
+fallback or return a partial or unresolved proposal that records the evidence
+gap.
+
+The runtime binds the proposal to the assigned variable, survey, assembled row
+unit, assembly revision, available columns, and questionnaire document/page
+manifest. It also binds the proposal to the task's exact shared-payload hash and
+embedded output schema. Every GLD dependency is reduced from its structured
+identity to the exact approved-result revision only after its survey, assembly,
+and shared-payload identities match. A second complete submission is refused. A repair is
+allowed only for the first invalid draft, only at the reported invalid JSON
+locations, with at most 128 operations and 64 KiB. A failed repair ends the
+attempt. Every attempt also has an absolute ceiling of eight billable model
+requests. Three consecutive no-progress responses stop it sooner:
+refused submissions, failed repair, malformed or cut-off tool calls, and
+transport failures count; a successful profile or questionnaire read and a
+repair-required response reset the count. The session stops immediately when
+no valid submission or repair path remains.
+
+The runner must expose the per-request limit hook; a custom runner without it
+is refused before a model request. The controller also rejects a runner that
+reports more than eight requests after the turn.
+
+Invalid drafts and repair patches remain in memory. The instant a submit or
+repair passes local validation, the session atomically saves the proposal under:
+
+```text
+Work/harmonization/variables/lstatus/attempts/<attempt-id>/proposal.json
+```
+
+It then saves a matching `acceptance.json` receipt containing the proposal hash
+and authoritative validation result. Each attempt also has a `task.json`; a
+replacement attempt includes the person's retry instructions and any safe local
+validation feedback sent back to the model. The human text after `agent:` is
+saved verbatim and may contain arbitrary content, so users must not put
+respondent-level values in it. A
+later logging, transport, or interruption failure adds a value-free
+`failure.json`; it does not remove the accepted
+proposal or its receipt. Attempt directories and their named artifacts are
+create-once. Request logs
+contain only the agent, section, variable, attempt, request status, tool names,
+token counts, timing, and error class.
+
+If an interruption leaves `proposal.json` without `acceptance.json`, resume
+validates the proposal from its exact saved bytes and recreates the receipt
+before reading the assembled data or cited questionnaire pages. The receipt
+keeps that original byte fingerprint, so a concurrently replaced proposal
+cannot inherit another proposal's validation.
+
+The command builds and validates the payload before the billable session. It
+does not re-hash the large assembled dataset after acceptance. Immediately
+before local execution it does recheck the small shared/task artifacts and the
+questionnaire bytes used for quote evidence against their saved manifest
+identities. The saved proposal remains bound to the immutable task and
+shared-payload hashes recorded in `task.json`.
+
+Attempt and request-log writers apply the same output-path confinement as the
+payload publisher.
+
+## Local calculation and checking
+
+After a proposal is accepted by the local schema and reference checks, the
+runtime renders the corresponding GLD template block. A restricted local Python
+interpreter applies the proposal's supported operations to read-only in-memory
+column views from the confirmed assembly. It never runs model-written Python or Stata, and it
+does not change the confirmed assembly.
+
+The deterministic checker then compares the result with the proposal, the
+variable contract, the input revision, row keys, any approved dependencies, and
+the cited questionnaire evidence available locally. The attempt saves the
+rendered block, an aggregate result summary, and the checker report. The saved
+summary contains counts and percentages for employed, unemployed, outside the
+labor force, and missing, plus a count of unexpected values. Respondent-level
+input and output rows remain in memory and are not written to the review
+artifacts.
+
+## Console review
+
+The console shows:
+
+1. proposal status, source-column roles and declared missing codes;
+2. selected questionnaire items, response options, printed routing, and the
+   executable condition that determines when each question applies;
+3. question-to-column/code bindings, construction strategy, and every ordered
+   labor-status route;
+4. ICLS, employment-priority, own-use production, outside-labor-force, and
+   missing-response policies;
+5. preservation/comparison status, label-review requests, limitations, and
+   evidence;
+6. the generated template block, aggregate distribution, route counts, and
+   unresolved-row counts; and
+7. the deterministic checker status and findings.
+
+The official template also contains the labor-age rule. In the current front
+door, reviewed `age` and `minlaborage` dependency columns are not materialized.
+The screen therefore labels the distribution as preliminary and says that
+approval covers the routing proposal only. A later run must apply and check the
+age rule before the final dataset.
+If a supplied status column is preserved, the screen also says when no reviewed
+code alignment exists and therefore no agreement comparison was calculated.
+
+The person then chooses one of these answers:
+
+- `approve` saves an approval when the checker status is `pass` or `review`;
+  a `review` result also requires the person to type `reviewed` after reading
+  the findings;
+- `agent: <instructions>` saves those instructions and immediately starts a
+  new, separate billable model session in a new attempt, then continues the
+  review loop; or
+- `skip` or `skip for now` records that this result was left unapproved for now.
+
+A `blocked` or `fail` result cannot be approved. It can be sent back to the
+agent or skipped.
+
+## Resume and terminal result
+
+Each model attempt has a create-once directory and create-once named artifacts;
+`variables/lstatus/current.json` identifies the current attempt for the current
+payload. If the command is interrupted or closed after a valid proposal was
+saved, running the same command again resumes the unfinished local calculation
+or review when possible. It does not repeat a model call merely to recreate a
+proposal already accepted for the same payload. An `agent: <instructions>`
+decision deliberately creates a new attempt and another billable model session.
+The initial plan-page yes remains the run consent; the review decision is not a
+second yes.
+
+The current result cannot yet include the labor-age rule. Its approval record
+therefore has the detailed top-level `approval_scope`
+`lstatus_routing_pending_labor_age_rule`; the nested dependency identity uses
+`approval_scope: routing_only`. A future fully age-gated approval uses the
+top-level `complete_lstatus_result` and nested `approval_scope: complete`.
+Downstream payload, adapter, runtime, and checker boundaries require the nested
+scope to be `complete` and reject `routing_only` as a dependency.
+
+After the current routing approval, success exits 0 and prints:
+
+```text
+Labor-status routing review finished; the labor-age rule remains pending. No other GLD variable ran.
+```
+
+After `skip` or `skip for now`, success exits 0 but says that labor status was
+skipped and remains unapproved. The same checked result is shown again on a
+later run, so it can be approved or sent back without another model session.
+That later approval or retry creates its own decision artifact and supersedes
+the earlier skip for current use; the create-once `skip.json` itself is not
+rewritten.
+
+End-of-input at the review prompt saves no decision, leaves the attempt ready
+to resume, exits 2, and says that labor-status review is waiting for a decision.
+A failure exits nonzero and never prints a completion claim. At the initial
+plan prompt, end-of-input or Ctrl-C says only `Nothing ran.` when no agent has
+started. After a planning-agent conversation, the ending says labor status did
+not start and completed planning work was kept. After yes, Ctrl-C exits 130 and
+says that completed harmonization work was kept. The remaining variables and
+final do-file are later milestones.

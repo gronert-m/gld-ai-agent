@@ -94,6 +94,7 @@ def _drop_leading_zero(text: str) -> str:
 # Same convention as completeness._read_with_fallback: never errors=
 # "replace", because a silently damaged label is worse than a loud stop.
 FALLBACK_ENCODING = "WINDOWS-1252"
+BUILD_MARKER_SHEET = "_gld_profile_build"
 
 # pyreadstat's readstat type -> the numeric part of Stata's `: type`.
 # Strings are handled separately because they carry a width.
@@ -410,10 +411,13 @@ def categorical_rows_for_variable(series, meta: Any, name: str,
         # label for it. Copying the value into the label column made every
         # string category read as labelled, which hid the gap.
         raw_map = (meta.variable_value_labels or {}).get(name) or {}
-        string_labels = {str(k).strip(): str(v) for k, v in raw_map.items()}
+        # String category identities are lossless. Leading or trailing spaces
+        # can distinguish survey codes, so neither the metadata key nor the
+        # observed value is trimmed while matching.
+        string_labels = {str(k): str(v) for k, v in raw_map.items()}
         for v, n in counts.items():
             raw = v
-            lab = string_labels.get(str(v).strip(), "")
+            lab = string_labels.get(str(v), "")
             if category_labels.is_value_as_label(v, lab):
                 lab = ""
             rows.append({"source_dataset": dataset_name,
@@ -507,6 +511,30 @@ def file_sha256(path: Path) -> str:
 
 def _fingerprint(path: Path) -> str | None:
     return file_sha256(path) if path.exists() else None
+
+
+def _validate_workbook_marker(book: Any, build_id: str) -> None:
+    """Require the staged workbook to identify this exact profiler run."""
+    try:
+        sheet = book[BUILD_MARKER_SHEET]
+        rows = list(sheet.iter_rows(
+            min_row=1, max_row=4, min_col=1, max_col=2,
+            values_only=True,
+        ))
+        while rows and rows[-1] == (None, None):
+            rows.pop()
+        valid = (
+            sheet.sheet_state == "veryHidden"
+            and rows == [
+                ("key", "value"),
+                ("schema_version", "1"),
+                ("build_id", build_id),
+            ]
+        )
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError("built workbook has no valid profile build marker")
 
 
 @contextmanager
@@ -642,6 +670,7 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             try:
                 if not {"raw_variable_profile", "categorical_values"}.issubset(check.sheetnames):
                     raise ValueError("built workbook is missing profile sheets")
+                _validate_workbook_marker(check, build_id)
             finally:
                 check.close()
             print("   Verifying inputs and workbook before publication.", flush=True)

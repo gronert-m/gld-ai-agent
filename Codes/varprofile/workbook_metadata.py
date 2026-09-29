@@ -196,17 +196,26 @@ def _label(row: dict, field: str) -> dict:
     label = row.get(field)
     if label is not None and not isinstance(label, str):
         raise ValueError("workbook labels must be text")
+    had_label = bool(label and label.strip())
     source = str(row.get("label_source") or "unknown").strip()
     explicit_review = str(row.get("label_review_status") or row.get("review_status") or "").strip()
     review = explicit_review or str(row.get("harmonizer_review_status") or "").strip()
-    rejected = review.casefold() in REJECTED or source.casefold() in REJECTED
+    # ``harmonizer_review_status`` approves or rejects a proposed GLD target,
+    # not the text in this label cell.  Keep that status available to the
+    # existing mapping UI, but only a label-specific review column (or an
+    # explicit rejected source mark) may suppress a label.
+    rejected = (explicit_review.casefold() in REJECTED
+                or source.casefold() in REJECTED)
     label = label.strip() if label and not rejected else None
     # Approval of a GLD target is not evidence that its proposed label is right.
     uncertain = bool(label and explicit_review.casefold() not in APPROVED
                      and (source.casefold() not in TRUSTED_SOURCES
                           or explicit_review.casefold() in {"needs_review", "unsure", "uncertain"}))
-    return {"label": label, "label_source": source, "review_status": review,
-            "uncertain": uncertain, "rejected": rejected}
+    return {"label": label, "label_source": source,
+            "review_status": review,
+            "explicit_label_review_status": explicit_review,
+            "uncertain": uncertain, "rejected": rejected,
+            "had_label": had_label}
 
 
 def _count(value: Any, field: str) -> int | None:
@@ -329,10 +338,9 @@ def load_metadata(survey: Path | str, workbook_path: Path | str | None = None,
                     # echo is not an explanatory label or a safe model payload.
                     if kind == "string" and label["label"] == row["raw_value"]:
                         continue
-                    # A rejected category loses its label, so keeping it would
-                    # put only its raw value into the candidate inventory.
-                    if label["rejected"] and not label["label"]:
-                        continue
+                    # A label-specific rejection remains as a value-free
+                    # tombstone. Downstream code needs its exact typed code to
+                    # prevent an inherited assembled label from reappearing.
                     if label["label"] or label["rejected"]:
                         entries[key]["categories"].append({"code": str(row["raw_value"]),
                             "value_kind": kind, "code_identity": typed, **label})

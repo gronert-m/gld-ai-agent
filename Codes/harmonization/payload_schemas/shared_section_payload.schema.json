@@ -1,0 +1,301 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:harmonization:shared-section-payload:1.4",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "survey",
+    "section",
+    "assigned_variables",
+    "input_revision",
+    "scope",
+    "assembly",
+    "columns",
+    "categorical_profiles",
+    "reviewed_labels",
+    "questionnaires",
+    "crosswalk_candidates",
+    "approved_dependencies",
+    "agent_role",
+    "instructions"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.4"},
+    "survey": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "section": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "assigned_variables": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "input_revision": {"$ref": "#/$defs/input_revision"},
+    "scope": {
+      "type": "object",
+      "required": ["row_unit", "row_key", "row_count"],
+      "properties": {
+        "row_unit": {
+          "enum": ["person", "person_period", "household", "survey"]
+        },
+        "row_key": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "row_count": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "assembly": {
+      "type": "object",
+      "required": ["master", "steps"],
+      "properties": {
+        "master": {"type": "string", "minLength": 1},
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["number", "operation", "input", "key", "level"],
+            "properties": {
+              "number": {"type": ["integer", "null"], "minimum": 1},
+              "operation": {"type": "string", "minLength": 1},
+              "input": {"type": "string", "minLength": 1},
+              "key": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {"type": "string", "minLength": 1}
+              },
+              "level": {"type": ["string", "null"]}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/column"}
+    },
+    "categorical_profiles": {"$ref": "#/$defs/artifact_ref"},
+    "reviewed_labels": {"$ref": "#/$defs/artifact_ref"},
+    "questionnaires": {
+      "type": "object",
+      "required": ["source", "documents"],
+      "properties": {
+        "source": {"enum": ["docreview", "questionnaire_folder", "none"]},
+        "documents": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/document"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "crosswalk_candidates": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/crosswalk"}
+    },
+    "approved_dependencies": {"$ref": "#/$defs/dependencies"},
+    "agent_role": {"type": "string", "minLength": 1},
+    "instructions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "file_ref": {
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {"not": {"pattern": "^(?:/|[A-Za-z]:[\\\\/])"}},
+        {"not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+        {"not": {"pattern": "\\\\"}}
+      ]
+    },
+    "artifact_ref": {
+      "type": "object",
+      "required": ["ref", "sha256"],
+      "properties": {
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "additionalProperties": false
+    },
+    "input_revision": {
+      "type": "object",
+      "required": ["assembly_manifest", "assembled_dataset"],
+      "properties": {
+        "assembly_manifest": {
+          "type": "object",
+          "required": ["ref", "sha256"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          },
+          "additionalProperties": false
+        },
+        "assembled_dataset": {
+          "type": "object",
+          "required": ["ref", "sha256", "size"],
+          "properties": {
+            "ref": {"$ref": "#/$defs/file_ref"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "size": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "column": {
+      "type": "object",
+      "required": [
+        "variable",
+        "storage_type",
+        "variable_label",
+        "source_variable_label",
+        "reviewed_variable_label",
+        "effective_variable_label",
+        "variable_label_source",
+        "label_review_status",
+        "label_issues",
+        "display_format",
+        "value_label_name",
+        "total_obs",
+        "nonmissing",
+        "missing",
+        "distinct_nonmissing",
+        "mean",
+        "min",
+        "max",
+        "rule_based_type",
+        "classification_reason",
+        "review_flag",
+        "has_categorical_profile"
+      ],
+      "properties": {
+        "variable": {"type": "string", "minLength": 1},
+        "storage_type": {"type": "string", "minLength": 1},
+        "variable_label": {"type": "string"},
+        "source_variable_label": {"type": "string"},
+        "reviewed_variable_label": {"type": ["string", "null"]},
+        "effective_variable_label": {"type": "string"},
+        "variable_label_source": {
+          "enum": [
+            "assembled_data",
+            "source_data",
+            "exact_recovery",
+            "human_reviewed",
+            "model_proposal_sure",
+            "model_proposal_unsure",
+            "missing",
+            "conflict",
+            "rejected"
+          ]
+        },
+        "label_review_status": {
+          "enum": ["source", "accepted", "missing", "conflict", "rejected"]
+        },
+        "label_issues": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "display_format": {"type": "string"},
+        "value_label_name": {"type": "string"},
+        "total_obs": {"type": "integer", "minimum": 0},
+        "nonmissing": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0},
+        "distinct_nonmissing": {"type": "integer", "minimum": 0},
+        "mean": {"type": ["number", "null"]},
+        "min": {"type": ["number", "null"]},
+        "max": {"type": ["number", "null"]},
+        "rule_based_type": {"type": "string", "minLength": 1},
+        "classification_reason": {"type": "string", "minLength": 1},
+        "review_flag": {"type": "string", "minLength": 1},
+        "has_categorical_profile": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "required": ["id", "ref", "sha256", "size", "pages"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 1},
+        "pages": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "crosswalk": {
+      "type": "object",
+      "required": [
+        "id",
+        "ref",
+        "sha256",
+        "size",
+        "semantic_role",
+        "assembly_use",
+        "status"
+      ],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "ref": {"$ref": "#/$defs/file_ref"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 0},
+        "semantic_role": {
+          "enum": [
+            "crosswalk",
+            "lookup",
+            "geography-lookup",
+            "industry-lookup",
+            "occupation-lookup",
+            "education-lookup"
+          ]
+        },
+        "assembly_use": {
+          "enum": ["master", "merge", "append", "left_out", "no_join", "not_in_plan"]
+        },
+        "status": {"const": "unapproved_candidate"}
+      },
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {"type": "string", "minLength": 1},
+      "additionalProperties": {"$ref": "#/$defs/dependency_identity"}
+    },
+    "dependency_identity": {
+      "type": "object",
+      "required": [
+        "survey_id",
+        "input_revision",
+        "shared_payload_sha256",
+        "result_revision",
+        "approval_scope"
+      ],
+      "properties": {
+        "survey_id": {"type": "string", "minLength": 1},
+        "input_revision": {"$ref": "#/$defs/input_revision"},
+        "shared_payload_sha256": {"$ref": "#/$defs/sha256"},
+        "result_revision": {"$ref": "#/$defs/sha256"},
+        "approval_scope": {"const": "complete"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

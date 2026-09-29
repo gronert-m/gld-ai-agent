@@ -71,7 +71,7 @@ class ContractOutputAuditTests(unittest.TestCase):
                             for row in active))
         self.assertTrue(all(row['malformed_dependency_revision_probe'] == 'PASS_REJECTED'
                             for row in active))
-        self.assertEqual(document['proposal_schema_version'], '3.0')
+        self.assertEqual(document['proposal_schema_version'], '3.4')
         self.assertEqual({name: len(values) for name, values in document['catalog_scopes'].items()},
                          {'active': 65, 'automatic': 6, 'deferred': 2})
 
@@ -262,15 +262,20 @@ class ContractOutputAuditTests(unittest.TestCase):
         p['domain']['documented_maximum_evidence_refs'] = ['e1']
         catalog.validate_proposal(p, available_columns={'raw_value'})
 
-    def test_questionnaire_payload_scope_remains_eight_variables(self):
-        self.assertEqual(catalog.QUESTIONNAIRE_VARIABLES, {
+    def test_questionnaire_evidence_is_universal_but_routes_remain_scoped(self):
+        self.assertEqual(catalog.STRUCTURED_ROUTE_VARIABLES, {
             'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
             'lstatus', 'wage_no_compen', 'unitwage',
         })
         for variable in ('subnatidsurvey', 't_hours_others', 't_hours_total', 'njobs'):
             schema = json.loads((catalog.ROOT / 'output schema' / f'output_{variable}.json').read_text())
-            self.assertNotIn('questions', schema['properties'])
-            self.assertNotIn('bindings', schema['properties'])
+            self.assertIn('questions', schema['properties'])
+            self.assertIn('bindings', schema['properties'])
+            input_kinds = {
+                next(iter(choice['properties']))
+                for choice in schema['$defs']['input']['oneOf']
+            }
+            self.assertNotIn('question_id', input_kinds)
 
     def test_contract_relations_are_documentary_not_executable_dependencies(self):
         policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())

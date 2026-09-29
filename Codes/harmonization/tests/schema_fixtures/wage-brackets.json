@@ -1,5 +1,5 @@
 {
-  "schema_version": "3.0",
+  "schema_version": "3.4",
   "variable": "wage_no_compen",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
   "input_revision": {
@@ -41,6 +41,7 @@
   ],
   "questions": [],
   "bindings": [],
+  "label_review_requests": [],
   "construction": {
     "strategy": "imputation",
     "method": "interval_midpoint",
@@ -83,5 +84,6 @@
     "comparison": "not_needed",
     "reason": "No provided comparator in this fixture."
   },
-  "limitations": []
+  "limitations": [],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 }

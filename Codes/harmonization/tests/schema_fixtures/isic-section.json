@@ -1,5 +1,5 @@
 {
-  "schema_version": "3.0",
+  "schema_version": "3.4",
   "variable": "industrycat_isic",
   "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
   "input_revision": {
@@ -141,5 +141,9 @@
     "comparison": "not_needed",
     "reason": "No provided comparator in this fixture."
   },
-  "limitations": []
+  "limitations": [],
+  "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "questions": [],
+  "bindings": [],
+  "label_review_requests": []
 }

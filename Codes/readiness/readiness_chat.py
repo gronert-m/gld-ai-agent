@@ -1248,13 +1248,18 @@ def _field(obj, name: str):
     return getattr(obj, name, None)
 
 
-def _guarded_output(dispatch, name, args) -> str:
-    """The dispatch answer, or the failure sentence. It never raises."""
+def _guarded_output(dispatch, name, args) -> tuple[str, str]:
+    """The dispatch answer and its value-free observer outcome.
+
+    Ordinary exceptions become tool failure answers. ``BaseException``
+    subclasses still propagate so the transport can record an interruption
+    before stopping.
+    """
     try:
         output = dispatch(name, args)
     except Exception as exc:  # noqa: BLE001 - the model gets the failure
-        return f"tool {name} failed: {type(exc).__name__}: {exc}"
-    return output if isinstance(output, str) else str(output)
+        return f"tool {name} failed: {type(exc).__name__}: {exc}", "failed"
+    return (output if isinstance(output, str) else str(output), "dispatched")
 
 
 # ---------------------------------------------------------------------------
@@ -1271,9 +1276,10 @@ CUT_OFF_OUTPUT = ("your reply was cut off at the output limit before this "
 LEGACY_CUT_OFF_OUTPUT = ("this tool call was cut off before the turn "
                          "finished and was not executed; make it again")
 
-# The outcome of one call in one reply. "skipped" is a call that
-# arrived after the session finished, so the runner did not run it.
-OUTCOMES = ("dispatched", "cut_off", "malformed", "skipped")
+# The outcome of one call in one reply. "skipped" is a call the runner did
+# not reach because the session finished or an earlier call interrupted it.
+OUTCOMES = ("dispatched", "failed", "interrupted", "cut_off", "malformed",
+            "skipped")
 
 # A gateway word (a status, an incomplete reason, an error class) is
 # stored only when it is one short identifier. Anything else is
@@ -1549,9 +1555,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                 elapsed_seconds=elapsed, tool_names=names))
             return msg.content or "(the gateway returned an empty reply)"
         documents = control.pending_documents if control is not None else []
-        called: list = []
+        called = [getattr(getattr(call, "function", None), "name", None)
+                  for call in msg.tool_calls]
         outcomes: list[str] = []
-        for call in msg.tool_calls:
+        for call_number, call in enumerate(msg.tool_calls):
             name = getattr(getattr(call, "function", None), "name", None)
             outcome = "dispatched"
             try:
@@ -1575,10 +1582,24 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                             output = "the session has finished; this tool was not executed"
                             outcome = "skipped"
                         else:
-                            output = _guarded_output(dispatch, name, args)
+                            try:
+                                output, outcome = _guarded_output(
+                                    dispatch, name, args)
+                            except BaseException:
+                                outcomes.append("interrupted")
+                                outcomes.extend(
+                                    "skipped"
+                                    for _ in msg.tool_calls[call_number + 1:])
+                                _notify(observer, request_record(
+                                    request_no=_request_number(control),
+                                    status="incomplete" if stopped else "completed",
+                                    incomplete_reason=finish if stopped else None,
+                                    usage=usage, calls=called, outcomes=outcomes,
+                                    elapsed_seconds=elapsed, tool_names=names))
+                                raise
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
-            called.append(name)
+                outcome = "failed"
             outcomes.append(outcome)
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
@@ -1735,9 +1756,9 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
             return text or "(the gateway returned an empty reply)"
 
         documents = control.pending_documents if control is not None else []
-        called: list = []
+        called = [getattr(call, "name", None) for call in calls]
         outcomes: list[str] = []
-        for call in calls:
+        for call_number, call in enumerate(calls):
             output = None
             name = getattr(call, "name", None)
             outcome = "dispatched"
@@ -1758,10 +1779,25 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
                             output = "the session has finished; this tool was not executed"
                             outcome = "skipped"
                         else:
-                            output = _guarded_output(dispatch, name, args)
+                            try:
+                                output, outcome = _guarded_output(
+                                    dispatch, name, args)
+                            except BaseException:
+                                outcomes.append("interrupted")
+                                outcomes.extend(
+                                    "skipped"
+                                    for _ in calls[call_number + 1:])
+                                _notify(observer, request_record(
+                                    request_no=_request_number(control),
+                                    status=status, incomplete_reason=reason,
+                                    usage=usage, calls=called,
+                                    outcomes=outcomes,
+                                    elapsed_seconds=elapsed,
+                                    tool_names=names))
+                                raise
             except Exception as exc:  # noqa: BLE001 - the call still answers
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
-            called.append(name)
+                outcome = "failed"
             outcomes.append(outcome)
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
@@ -1889,6 +1925,26 @@ class ChatRunner:
             return False
         self._watch["observer"] = observer
         return True
+
+    def queue_documents(self, documents) -> int:
+        """Attach PDF inputs to the next model request.
+
+        Headless callers use this before :meth:`run_turn` when the model must
+        read source documents as native PDFs.  The documents use the same
+        ``input_file`` shape as :class:`transport_control.ToolResult`.  They
+        are validated and copied now, so a malformed attachment fails before
+        a gateway request and later caller mutation cannot change what is
+        queued.  Returns the number of queued documents.
+        """
+        if self._control is None:
+            raise ValueError("this custom runner cannot queue documents")
+        queued = [dict(document) for document in documents]
+        # document_message owns the transport-independent validation.  Use
+        # the Responses shape only to validate; the active transport converts
+        # the copied records when it sends them.
+        document_message(queued, transport="responses")
+        self._control.pending_documents.extend(queued)
+        return len(queued)
 
     def configure_limits(self, *, max_requests: int | None = None,
                          deadline=None, clock=None, should_stop=None) -> None:

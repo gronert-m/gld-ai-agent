@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import schema_catalog as catalog
 
 
+SHARED_PAYLOAD_SHA256 = "c" * 64
+EVIDENCE_REVISION = "d" * 64
+
+
 def source(column='raw_value', kind='raw_answer'):
     return {'id':column,'kind':kind,'missing_codes':[]}
 
@@ -26,16 +30,16 @@ def input_revision():
 def base(variable='age', status='proposed'):
     result={'schema_version':catalog.PROPOSAL_SCHEMA_VERSION,'variable':variable,
         'survey_id':'SYNTHETIC_SCHEMA_EXAMPLE','input_revision':input_revision(),
+        'shared_payload_sha256':SHARED_PAYLOAD_SHA256,
         'status':status,'scope':{'row_unit':'person','applies_if':{'always':True},'reference_period':None},
         'dependencies':[],'dependency_revisions':{},'sources':[source()],
         'evidence':[{'id':'e1','kind':'profile','reference':'synthetic:profile','page':None,'quote':None}],
+        'questions':[],'bindings':[],'label_review_requests':[],
         'construction':{'strategy':'direct_copy','source_id':'raw_value','conversion':'identity',
                         'evidence_refs':['e1'],'explanation':'Synthetic exact source.'},
         'domain':{},'preserve_and_compare':{'provided_source_ids':[],'preserved_names':[],
                                            'comparison':'not_needed','reason':'No provided comparator in this fixture.'},
         'limitations':[]}
-    if variable in catalog.QUESTIONNAIRE_VARIABLES:
-        result.update(questions=[],bindings=[])
     return result
 
 
@@ -88,6 +92,7 @@ def lstatus_routing():
     result['questions']=[{'id':qid,'document_id':'synthetic-form','printed_id':qid,'page':1,
         'text_en':text,'wording':'original_english','response_type':'single_choice',
         'options':[{'code':1,'text_en':'Yes'},{'code':2,'text_en':'No'}],
+        'universe':'All working-age respondents','routing':None,
         'applies_if':{'always':True},'reference_period':'Last seven days','evidence_refs':['e1']}
         for qid,text in [('Q1','Did you work on your farm for at least one hour?'),('Q2','Was production mainly for sale?')]]
     result['bindings']=[{'question_id':qid,'status':'matched','source_ids':[sid],
@@ -242,7 +247,7 @@ class SchemaCatalogTests(unittest.TestCase):
                 self.assertEqual(output['allOf'][0],{k:contract[k] for k in ('type','required','properties','allOf')})
                 self.assertEqual(output['$defs']['value'],contract['$defs']['value'])
 
-    def test_questionnaire_is_limited_to_the_requested_variables(self):
+    def test_questionnaire_evidence_is_universal_but_routing_is_limited(self):
         policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
         education=set()
         for path in (catalog.ROOT/'contract schema').glob('contract_*.json'):
@@ -251,24 +256,42 @@ class SchemaCatalogTests(unittest.TestCase):
                 education.add(contract['properties']['variable']['const'])
         self.assertEqual(education,{
             'ed_mod_age','school','literacy','educat7','educat_orig'})
-        self.assertEqual(catalog.QUESTIONNAIRE_VARIABLES,
+        self.assertEqual(catalog.STRUCTURED_ROUTE_VARIABLES,
                          education|{'lstatus','wage_no_compen','unitwage'})
+        self.assertIs(catalog.QUESTIONNAIRE_VARIABLES,
+                      catalog.STRUCTURED_ROUTE_VARIABLES)
         for variable in policies:
             schema=json.loads((catalog.ROOT/'output schema'/('output_'+variable+'.json')).read_text())
-            expected=variable in catalog.QUESTIONNAIRE_VARIABLES
+            structured=variable in catalog.STRUCTURED_ROUTE_VARIABLES
             with self.subTest(variable=variable):
-                self.assertEqual('questions' in schema['properties'],expected)
-                self.assertEqual('bindings' in schema['properties'],expected)
-                self.assertEqual('questions' in schema['required'],expected)
-                self.assertEqual('bindings' in schema['required'],expected)
-                self.assertEqual('question' in schema['$defs'],expected)
-                self.assertEqual('binding' in schema['$defs'],expected)
+                self.assertIn('questions',schema['properties'])
+                self.assertIn('bindings',schema['properties'])
+                self.assertIn('questions',schema['required'])
+                self.assertIn('bindings',schema['required'])
+                self.assertIn('label_review_requests',schema['properties'])
+                self.assertIn('label_review_requests',schema['required'])
+                self.assertIn('question',schema['$defs'])
+                self.assertIn('binding',schema['$defs'])
+                self.assertIn('label_review_request',schema['$defs'])
                 input_kinds={next(iter(choice['properties'])) for choice in schema['$defs']['input']['oneOf']}
-                self.assertEqual('question_id' in input_kinds,expected)
+                self.assertEqual('question_id' in input_kinds,structured)
                 evidence_kinds=schema['$defs']['evidence']['properties']['kind']['enum']
                 self.assertIn('questionnaire',evidence_kinds)
-        p=age_exact();p.update(questions=[],bindings=[]);self.reject(p)
+        p=age_exact();p.pop('questions');self.reject(p)
+        p=age_exact();p.pop('bindings');self.reject(p)
         p=age_exact();p['evidence'][0].update(kind='questionnaire',page=1,quote='How old are you?')
+        p['questions']=[{
+            'id':'Q1','document_id':'synthetic-form','printed_id':None,'page':1,
+            'text_en':'How old are you?','wording':'original_english',
+            'response_type':'numeric','options':[],
+            'universe':'All household members','routing':None,
+            'applies_if':{'always':True},'reference_period':None,
+            'evidence_refs':['e1'],
+        }]
+        p['bindings']=[{
+            'question_id':'Q1','status':'matched','source_ids':['raw_value'],
+            'code_map':[],'explanation':'The raw column stores this answer.',
+        }]
         catalog.validate_proposal(p)
         p=age_exact();p['scope']['applies_if']={
             'input':{'question_id':'Q1'},'operator':'eq','value':1};self.reject(p)
@@ -276,6 +299,30 @@ class SchemaCatalogTests(unittest.TestCase):
             kind='questionnaire',reference='synthetic-form',page=1,
             quote='Did you work on your farm for at least one hour?')
         catalog.validate_proposal(p)
+
+    def test_questionnaire_bindings_use_only_observed_profile_codes(self):
+        p=lstatus_routing()
+        source_id=p['bindings'][0]['code_map'][0]['source_id']
+        stored=p['bindings'][0]['code_map'][0]['stored_codes'][0]
+        observed={}
+        for binding in p['bindings']:
+            for link in binding['code_map']:
+                observed.setdefault(link['source_id'], []).extend(
+                    link['stored_codes'])
+        catalog.validate_proposal(
+            p,
+            available_columns={source['id'] for source in p['sources']
+                               if source['kind'] != 'derived_source'},
+            available_category_values=observed,
+        )
+        p['bindings'][0]['code_map'][0]['stored_codes']=[999999]
+        with self.assertRaisesRegex(ValueError, 'unobserved stored value'):
+            catalog.validate_proposal(
+                p,
+                available_columns={source['id'] for source in p['sources']
+                                   if source['kind'] != 'derived_source'},
+                available_category_values=observed,
+            )
 
     def test_questionnaire_fact_outside_contract_stops_as_a_limitation(self):
         p=age_exact()
@@ -289,6 +336,48 @@ class SchemaCatalogTests(unittest.TestCase):
             'needed_evidence':'A reviewed contract decision for converting or retaining infant ages.',
         }]
         catalog.validate_proposal(p)
+
+    def test_label_review_requests_are_advisory_and_reference_current_evidence(self):
+        p=age_exact()
+        p['questions']=[{
+            'id':'Q1','document_id':'synthetic-form','printed_id':'Q1','page':1,
+            'text_en':'How old are you?','wording':'original_english',
+            'response_type':'numeric','options':[],
+            'universe':'All household members','routing':None,
+            'applies_if':{'always':True},'reference_period':None,
+            'evidence_refs':['e1'],
+        }]
+        p['bindings']=[{
+            'question_id':'Q1','status':'matched','source_ids':['raw_value'],
+            'code_map':[],'explanation':'The raw column stores this answer.',
+        }]
+        p['label_review_requests']=[{
+            'source_id':'raw_value','label_kind':'variable','raw_values':[],
+            'question_ids':['Q1'],'reason':'missing_variable_label',
+            'needed_evidence':'Confirm the English variable label against Q1.',
+        }]
+        result=catalog.validate_proposal(p,available_columns={'raw_value'})
+        self.assertTrue(result['schema_valid'])
+
+        q=copy.deepcopy(p);q['label_review_requests'][0]['source_id']='not_a_column'
+        with self.assertRaisesRegex(ValueError,'Label review source is absent'):
+            catalog.validate_proposal(q,available_columns={'raw_value'})
+        q=copy.deepcopy(p);q['label_review_requests'][0]['question_ids']=['Q404']
+        with self.assertRaisesRegex(ValueError,'unknown question'):
+            catalog.validate_proposal(q,available_columns={'raw_value'})
+        q=copy.deepcopy(p);q['label_review_requests'][0]['reason']='invented'
+        self.reject(q)
+        q=copy.deepcopy(p);q['label_review_requests'][0]['raw_values']=[1]
+        self.reject(q)
+        q=copy.deepcopy(p);q['label_review_requests'][0].update(
+            label_kind='category', reason='missing_category_label', raw_values=[])
+        self.reject(q)
+
+    def test_label_review_requests_are_required_even_when_empty(self):
+        p=age_exact();p.pop('label_review_requests');self.reject(p)
+        schema=json.loads((catalog.ROOT/'output schema'/'output_age.json').read_text())
+        self.assertIn('label_review_requests',schema['required'])
+        self.assertIn('label_review_request',schema['$defs'])
 
     def test_age_modes_and_numeric_text(self):
         for proposal in [age_exact(),age_dates(),age_bands()]:catalog.validate_proposal(proposal)
@@ -324,6 +413,28 @@ class SchemaCatalogTests(unittest.TestCase):
         self.assertEqual(result['question_inputs_without_confirmed_bindings'],['Q1'])
         self.assertFalse(result['executed'])
         p['construction']['routes'][0]['when']['all'][0]['value']=777;self.reject(p)
+
+    def test_lstatus_direct_copy_admits_only_runtime_supported_conversions(self):
+        for conversion in ('identity', 'lossless_numeric'):
+            with self.subTest(conversion=conversion):
+                p=lstatus_routing()
+                p['status']='proposed';p['limitations']=[]
+                p['sources']=[source('provided_status','provided_classification')]
+                p['questions']=[];p['bindings']=[]
+                p['construction']={
+                    'strategy':'direct_copy','source_id':'provided_status',
+                    'conversion':conversion,'evidence_refs':['e1'],
+                    'explanation':'Use a compatible supplied lstatus variable.',
+                }
+                p['preserve_and_compare']={
+                    'provided_source_ids':[],'preserved_names':[],
+                    'comparison':'not_needed',
+                    'reason':'The supplied status is the selected source.',
+                }
+                catalog.validate_proposal(p)
+
+        p['construction']['conversion']='lossless_string'
+        self.reject(p)
 
     def test_output_domains_and_references(self):
         p=lstatus_routing();p['construction']['routes'][0]['assign']['value']=4;self.reject(p)
@@ -479,9 +590,22 @@ class SchemaCatalogTests(unittest.TestCase):
         self.reject(p)
 
     def test_assembly_inventory_handles_source_roles(self):
-        p=age_exact();p['sources'][0]['kind']='derived_source'
+        p=base('male')
+        p['sources']=[source('age','derived_source')]
+        p['construction']['source_id']='age'
+        p['dependencies']=['age']
+        p['dependency_revisions']={'age':'c' * 64}
         catalog.validate_proposal(p, available_columns=set())
         catalog.validate_proposal(unresolved('age'), available_columns=set())
+        q=copy.deepcopy(p);q['dependencies']=[];q['dependency_revisions']={}
+        with self.assertRaisesRegex(ValueError,'exactly the referenced'):
+            catalog.validate_proposal(q, available_columns=set())
+        q=copy.deepcopy(p);q['sources'][0]['id']='unknown_output'
+        q['construction']['source_id']='unknown_output'
+        q['dependencies']=['unknown_output']
+        q['dependency_revisions']={'unknown_output':'c' * 64}
+        with self.assertRaisesRegex(ValueError,'Unknown GLD dependency'):
+            catalog.validate_proposal(q, available_columns=set())
         p=lstatus_routing();p['sources'].append(source('lstatus','provided_classification'))
         p['preserve_and_compare'].update(provided_source_ids=['lstatus'],comparison='requested',
             preserved_names=[{'source_id':'lstatus','name':'lstatus_provided'}])

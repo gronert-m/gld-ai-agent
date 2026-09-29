@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": "3.0"
+      "const": "3.4"
     },
     "variable": {
       "const": "hhid"
@@ -61,6 +61,11 @@
         "assembled_dataset"
       ],
       "additionalProperties": false
+    },
+    "shared_payload_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Copy task.shared_payload.sha256 exactly. This binds the proposal to the exact shared section payload."
     },
     "status": {
       "enum": [
@@ -132,6 +137,28 @@
         "$ref": "#/$defs/evidence"
       },
       "minItems": 0
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/question"
+      },
+      "minItems": 0
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      },
+      "minItems": 0
+    },
+    "label_review_requests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/label_review_request"
+      },
+      "minItems": 0,
+      "description": "Label gaps discovered while preparing this proposal. These are reported for later human review and never alter labels during the current harmonization run."
     },
     "construction": {
       "oneOf": [
@@ -551,12 +578,16 @@
     "variable",
     "survey_id",
     "input_revision",
+    "shared_payload_sha256",
     "status",
     "scope",
     "dependencies",
     "dependency_revisions",
     "sources",
     "evidence",
+    "questions",
+    "bindings",
+    "label_review_requests",
     "construction",
     "domain",
     "preserve_and_compare",
@@ -564,9 +595,9 @@
   ],
   "additionalProperties": false,
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:gld:output:hhid:3",
+  "$id": "urn:gld:output:hhid:3.4",
   "title": "GLD hhid agent output",
-  "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.",
+  "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. Selected questions and bindings are supporting evidence only and cannot be executable inputs for this variable. Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.",
   "$defs": {
     "value": {
       "type": "string",
@@ -969,6 +1000,340 @@
         "missing_codes"
       ],
       "additionalProperties": false
+    },
+    "question": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "document_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "printed_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text_en": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wording": {
+          "enum": [
+            "original_english",
+            "translated_to_english"
+          ]
+        },
+        "response_type": {
+          "enum": [
+            "single_choice",
+            "multiple_choice",
+            "numeric",
+            "date",
+            "text",
+            "mixed"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "text_en": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "text_en"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "universe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "applies_if": {
+          "$ref": "#/$defs/condition"
+        },
+        "reference_period": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "document_id",
+        "printed_id",
+        "page",
+        "text_en",
+        "wording",
+        "response_type",
+        "options",
+        "universe",
+        "routing",
+        "applies_if",
+        "reference_period",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "missing",
+            "uncertain"
+          ]
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "code_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "question_code": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "source_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "stored_codes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "question_code",
+              "source_id",
+              "stored_codes"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "question_id",
+        "status",
+        "source_ids",
+        "code_map",
+        "explanation"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "matched"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source_ids": {
+                "maxItems": 0
+              },
+              "code_map": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "label_review_request": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact assembled-data column whose label evidence needs review."
+        },
+        "label_kind": {
+          "enum": [
+            "variable",
+            "category"
+          ]
+        },
+        "raw_values": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "minItems": 0,
+          "uniqueItems": true,
+          "description": "Stored values observed through the profile tool and affected by a category-label request; use an empty array when the request concerns the variable label."
+        },
+        "question_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true,
+          "description": "Verified proposal question ids relevant to the request."
+        },
+        "reason": {
+          "enum": [
+            "missing_variable_label",
+            "missing_category_label",
+            "conflicting_label",
+            "questionnaire_mapping_gap"
+          ]
+        },
+        "needed_evidence": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "source_id",
+        "label_kind",
+        "raw_values",
+        "question_ids",
+        "reason",
+        "needed_evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "label_kind": {
+                "const": "variable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "raw_values": {
+                "maxItems": 0
+              },
+              "reason": {
+                "enum": [
+                  "missing_variable_label",
+                  "conflicting_label",
+                  "questionnaire_mapping_gap"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "raw_values": {
+                "minItems": 1
+              },
+              "reason": {
+                "enum": [
+                  "missing_category_label",
+                  "conflicting_label",
+                  "questionnaire_mapping_gap"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "description": "Advisory finding for later human review. It does not create a prep queue, edit labels, or change the current proposal or assembled data."
     },
     "route": {
       "type": "object",
