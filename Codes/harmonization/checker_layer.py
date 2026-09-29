@@ -738,25 +738,39 @@ def _common(run):
             run.add('question_universe_unknown', 'review', 'Question applicability could not be established.', question_id=question['id'], affected_rows=unknown)
     _mapping(run, states)
     documents = ctx.get('evidence_documents', {})
-    unsupported = mismatch = checked = 0
+    unsupported = mismatch = checked = extract_only = 0
     unmatched_evidence = []
     for e in p.get('evidence', []):
         quote = e.get('quote')
         reference = e.get('reference')
         text = documents.get((reference, e.get('page')), documents.get(reference))
+        # CHANGED (2026-09-29, questionnaire read): a list holds the page
+        # text first, then the texts of the questionnaire extract for that
+        # page. A quote that matches only the extract counts separately.
+        texts = list(text) if isinstance(text, (list, tuple)) else [text]
         if not quote or text is None: unsupported += 1
-        elif _normal(quote) not in _normal(text):
+        elif _normal(quote) in _normal(texts[0] or ''): checked += 1
+        elif any(_normal(quote) in _normal(item) for item in texts[1:] if item):
+            checked += 1
+            extract_only += 1
+        else:
             mismatch += 1
             unmatched_evidence.append({
                 'id': e.get('id'),
                 'reference': reference,
                 'page': e.get('page'),
             })
-        else: checked += 1
     run.add('evidence', 'review' if mismatch or unsupported or not p.get('evidence') else 'pass',
             'Quotes checked against supplied source text; unmatched extraction text requires review, not a semantic failure.',
             checked_quotes=checked, missing_evidence=unsupported,
-            unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence)
+            unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence,
+            extract_matched_quotes=extract_only)
+    if extract_only:
+        run.add('evidence_extract', 'review',
+                f'{extract_only} quote{"" if extract_only == 1 else "s"} '
+                'match only the questionnaire extract, not the page text. '
+                'Check them on the questionnaire page.',
+                extract_matched_quotes=extract_only)
     _compare(run)
     if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
         run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))

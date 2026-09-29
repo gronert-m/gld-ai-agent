@@ -833,8 +833,8 @@ class ValueFreeRequestLog:
 
     _FIELDS = (
         "request_no", "status", "incomplete_reason", "input_tokens",
-        "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
-        "empty_reply", "elapsed_seconds", "error_type",
+        "output_tokens", "reasoning_tokens", "cached_tokens", "tool_calls",
+        "outcomes", "empty_reply", "elapsed_seconds", "error_type",
     )
 
     def __init__(self, path: Path | str, *, agent: str, variable: str,
@@ -864,6 +864,23 @@ class ValueFreeRequestLog:
         with self.path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(_canonical_json(entry) + "\n")
         self.records += 1
+
+
+def prompt_cache_key(survey_id: Any, variable: str) -> str:
+    """The stable prompt cache key of one survey and variable.
+
+    CHANGED (2026-09-29, prompt cache): the key holds the survey id and the
+    variable name only, never a data value. It has at most 64 characters.
+    """
+    text = re.sub(r"[^A-Za-z0-9._-]+", "_", f"gld-{survey_id}-{variable}")
+    return text[:64]
+
+
+def set_prompt_cache_key(runner: Any, key: str) -> None:
+    """Give the key to a runner that can send it. Other runners ignore it."""
+    setter = getattr(runner, "set_prompt_cache_key", None)
+    if callable(setter):
+        setter(key)
 
 
 def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
@@ -981,10 +998,17 @@ class VariableAgentSession:
         column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
         prior_attempt: Mapping[str, Any] | None = None,
         status: Callable[..., None] | None = None,
+        questionnaire_extract: Mapping[str, Any] | None = None,
     ) -> None:
         # The live line of the caller: ``status(action=...)`` names the
         # current tool call, ``status(tokens=...)`` counts one model reply.
         self.status = status
+        # CHANGED (2026-09-29, questionnaire read): the questionnaire items
+        # of the first read. With an extract, the opening message holds it
+        # as text and the full PDFs are not attached. The page tools stay.
+        self.questionnaire_extract = (dict(questionnaire_extract)
+                                      if questionnaire_extract is not None
+                                      else None)
         self.shared_payload = dict(shared_payload)
         # The earlier proposal with its counts and checker findings, for the
         # one automatic revision. It holds no respondent value.
@@ -1202,6 +1226,7 @@ class VariableAgentSession:
             "company", system_prompt, self.tools,
             self.dispatch, observer=self._observe_request,
         )
+        set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, variable))
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -1216,23 +1241,40 @@ class VariableAgentSession:
             raise SectionSessionError(
                 "The model runner refused the required request limit."
             ) from error
+        self._queue_questionnaires()
+        self._initial_text = self._opening_text()
+
+    def _queue_questionnaires(self) -> None:
+        """Attach the full PDFs, unless the opening holds an extract."""
+        if self.questionnaire_extract is not None:
+            return
         attachments = self.questionnaire_tools.full_attachments()
         if attachments:
             self.runner.queue_documents(attachments)
-        self._initial_text = self._opening_text()
 
     def _opening_text(self) -> str:
-        opening = {
-            "message_type": "harmonization_specialist_task",
-            "agent": self.agent_name,
-            "shared_payload": self.shared_payload,
-            "variable_task": self.task_payload,
-        }
-        if self.review_feedback is not None:
-            opening["human_review_feedback"] = self.review_feedback
+        """The opening message. The parts that do not change come first.
+
+        CHANGED (2026-09-29, prompt cache): the shared payload, the task and
+        the extract come first, and the prior attempt and the feedback come
+        last. A revision then starts with the same text as the first
+        attempt, so the gateway can reuse its prompt cache.
+        """
+        parts: list[tuple[str, Any]] = [
+            ("message_type", "harmonization_specialist_task"),
+            ("agent", self.agent_name),
+            ("shared_payload", self.shared_payload),
+            ("variable_task", self.task_payload),
+        ]
+        if self.questionnaire_extract is not None:
+            parts.append(("questionnaire_extract", self.questionnaire_extract))
         if self.prior_attempt is not None:
-            opening["prior_attempt"] = self.prior_attempt
-        return _canonical_json(opening)
+            parts.append(("prior_attempt", self.prior_attempt))
+        if self.review_feedback is not None:
+            parts.append(("human_review_feedback", self.review_feedback))
+        return "{" + ",".join(
+            json.dumps(key) + ":" + _canonical_json(value)
+            for key, value in parts) + "}"
 
     def _repair_required(self, error: BaseException) -> bool:
         kind = getattr(proposal_transport, "ProposalRepairRequired", ())
@@ -1267,6 +1309,15 @@ class VariableAgentSession:
         self.last_check_message = message[:300] if message else None
         errors = self._error_counts[-1]
         self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
+
+    def _tell_tokens(self, record: Mapping[str, Any]) -> None:
+        """Report the tokens of one reply, and its cached tokens above zero."""
+        cached = record.get("cached_tokens")
+        extra = ({"cached": cached} if isinstance(cached, int)
+                 and not isinstance(cached, bool) and cached > 0 else {})
+        self._tell(tokens=sum(value for value in (
+            record.get("input_tokens"), record.get("output_tokens"))
+            if isinstance(value, int) and not isinstance(value, bool)), **extra)
 
     def _tell(self, **fields: Any) -> None:
         """Report to the live line. A failed report never stops the session."""
@@ -1392,9 +1443,7 @@ class VariableAgentSession:
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Persist one audit row and update the consecutive-stall breaker."""
         self.observed_requests += 1
-        self._tell(tokens=sum(value for value in (
-            record.get("input_tokens"), record.get("output_tokens"))
-            if isinstance(value, int) and not isinstance(value, bool)))
+        self._tell_tokens(record)
         outcomes = record.get("outcomes")
         stalled_outcome = (
             isinstance(outcomes, Sequence)
@@ -1591,9 +1640,7 @@ class VariableAgentSession:
         # The provider lost both the text and the native files. Queue the same
         # manifest-bound documents for the fresh chain before returning the
         # self-contained opening message.
-        attachments = self.questionnaire_tools.full_attachments()
-        if attachments:
-            self.runner.queue_documents(attachments)
+        self._queue_questionnaires()
         return self._initial_text
 
     def run(self) -> SessionResult:
@@ -1739,6 +1786,7 @@ def run_variable_agent(
     revision_of: str | None = None,
     prior_attempt: Mapping[str, Any] | None = None,
     status: Callable[..., None] | None = None,
+    questionnaire_extract: Mapping[str, Any] | None = None,
 ) -> SessionResult:
     """Run one variable agent from a ``payload_builder.PayloadBuild``.
 
@@ -1893,6 +1941,7 @@ def run_variable_agent(
             column_loader=column_loader,
             prior_attempt=prior_attempt,
             status=status,
+            questionnaire_extract=questionnaire_extract,
         )
         return model_session.run()
     except BaseException as error:
@@ -1946,6 +1995,7 @@ def run_lstatus_pilot(
     revision_of: str | None = None,
     prior_attempt: Mapping[str, Any] | None = None,
     status: Callable[..., None] | None = None,
+    questionnaire_extract: Mapping[str, Any] | None = None,
 ) -> SessionResult:
     """Run the lstatus specialist with its established public interface."""
     return run_variable_agent(
@@ -1959,6 +2009,7 @@ def run_lstatus_pilot(
         revision_of=revision_of,
         prior_attempt=prior_attempt,
         status=status,
+        questionnaire_extract=questionnaire_extract,
     )
 
 

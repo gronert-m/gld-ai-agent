@@ -201,8 +201,11 @@ class ProposalReviewTests(unittest.TestCase):
         # CHANGED (2026-09-29, lstatus MVP): the card prints the route
         # counts on one line.
         self.assertIn("route rows: 1: 2", rendered)
-        self.assertIn("Outside the declared scope", rendered)
-        self.assertIn("3 rows", rendered)
+        # CHANGED (2026-09-29, questionnaire read): the rows outside the
+        # declared scope get one plain line in the owner's words. The row
+        # unit is person, so the count reads "3 people", not "3 rows".
+        self.assertIn("3 people are outside the labor universe (not asked "
+                      "the labor questions)", rendered)
         self.assertIn("Observed source code was not mapped", rendered)
 
         result["diagnostics"]["row_values"] = ["SECRET-ROW-VALUE"]

@@ -992,8 +992,9 @@ _WHAT = "Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 # CHANGED (2026-09-29, card keys): the key row of the card approved on
 # 2026-09-21. [s] asks one line for the note of the new attempt.
 _NOTE_PROMPT = "What should the agent change? "
+# CHANGED (2026-09-29, questionnaire read): the rows outside the declared
+# scope get a plain line in _number_lines, not a flag.
 _DIAGNOSTIC_FLAGS = (
-    ("out_of_scope_rows", "Outside the declared scope"),
     ("scope_unknown_rows", "Scope could not be determined"),
     ("unmapped_rows", "Observed source code was not mapped"),
 )
@@ -1671,6 +1672,11 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         lines.append(_flagged(screen, "fail",
                               f"Unexpected labor-status values: "
                               f"{summary['unexpected_rows']:,} rows"))
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    if outside:
+        lines += _fold(f"{_people(outside, proposal)} "
+                       f"{'is' if outside == 1 else 'are'} outside the labor "
+                       "universe (not asked the labor questions)")
     routes = [item for item in diagnostics.get("route_counts") or []
               if isinstance(item, Mapping)]
     if routes:

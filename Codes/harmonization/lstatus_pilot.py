@@ -39,6 +39,7 @@ import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import progress  # noqa: E402
+import questionnaire_extract  # noqa: E402
 import section_session  # noqa: E402
 
 
@@ -67,6 +68,11 @@ REVISION_MESSAGE = "so the agent revises it once (billable)."
 REVISION_FAILED_MESSAGE = (
     "The agent revision gave no valid proposal. The first proposal is shown "
     "for review."
+)
+# CHANGED (2026-09-29, questionnaire read): the one flag line when the read
+# gives no valid extract. The agent then gets the full questionnaire.
+READ_FAILED_MESSAGE = (
+    "The questionnaire extract failed, so the full questionnaire is attached."
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -404,8 +410,14 @@ def _questionnaire_text(
     survey: Path,
     shared: Mapping[str, Any],
     proposal: Mapping[str, Any],
-) -> dict[Any, str]:
-    """Extract cited pages from manifest-verified, cached PDF bytes."""
+    extract: Mapping[str, Any] | None = None,
+) -> dict[Any, Any]:
+    """Extract cited pages from manifest-verified, cached PDF bytes.
+
+    CHANGED (2026-09-29, questionnaire read): with a saved extract, a cited
+    page gives a list: its page text first, then the extract texts of that
+    page. The checker counts a quote that matches only the extract.
+    """
     pages = _document_pages(shared)
     requested: dict[str, set[int]] = {}
     references: list[tuple[str, str, int]] = []
@@ -446,11 +458,13 @@ def _questionnaire_text(
         raise LstatusPilotError(
             f"A cited questionnaire page could not be checked ({type(error).__name__})."
         ) from None
-    result: dict[Any, str] = {}
+    result: dict[Any, Any] = {}
     for reference, document_id, page in references:
         text = extracted[(document_id, page)]
-        result[(reference, page)] = text
-        result.setdefault(reference, text)
+        more = questionnaire_extract.page_texts(extract, document_id, page)
+        value = [text, *more] if more else text
+        result[(reference, page)] = value
+        result.setdefault(reference, value)
     return result
 
 
@@ -510,6 +524,13 @@ def _runtime_inputs(
             "The labor-status pilot cannot yet materialize an approved dependency column."
         )
     before = _load_columns(payload)
+    try:
+        extract = questionnaire_extract.saved_extract(
+            survey, payload, shared, task)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        # A quote then matches the page text only, as before.
+        extract = None
     inputs.update({
         "before": before,
         "checker_context": {
@@ -520,7 +541,8 @@ def _runtime_inputs(
                 "row_keys": list(scope["row_key"]),
                 "row_count": row_count,
             },
-            "evidence_documents": _questionnaire_text(survey, shared, proposal),
+            "evidence_documents": _questionnaire_text(
+                survey, shared, proposal, extract),
         },
         "column_types": _column_types(shared),
     })
@@ -806,6 +828,7 @@ class _LiveLine:
         self.step_name = ""
         self.action = ""
         self.tokens = 0
+        self.cached = 0
         self.requests = 0
         self.checked = False
         self.block: progress.LiveBlock | None = None
@@ -817,17 +840,24 @@ class _LiveLine:
         if not self.active:
             # A new stretch of work after a review counts from zero.
             self.started = time.monotonic()
-            self.tokens = self.requests = 0
+            self.tokens = self.cached = self.requests = 0
             self.active = True
         self.step_name = name
         self.checked = self.checked or name == "checking"
         self.tell(action=action)
 
-    def tell(self, *, action: str | None = None, tokens: int | None = None) -> None:
-        """The current action, or the tokens of one model reply."""
+    def tell(self, *, action: str | None = None, tokens: int | None = None,
+             cached: int | None = None) -> None:
+        """The current action, or the tokens of one model reply.
+
+        CHANGED (2026-09-29, prompt cache): ``cached`` is the cached input
+        tokens of the reply. The line shows them when the sum is above zero.
+        """
         if tokens is not None:
             self.requests += 1
             self.tokens += max(int(tokens), 0)
+        if cached is not None:
+            self.cached += max(int(cached), 0)
         if action:
             self.action = proposal_review._terminal_text(action).strip()
         if self.screen.styled:
@@ -845,7 +875,8 @@ class _LiveLine:
     def parts(self) -> list[str]:
         clock = progress.task_clock(time.monotonic() - self.started)
         return ["labor status", self.step_name, self.action, clock,
-                *([progress.tokens_text(self.tokens)] if self.tokens else [])]
+                *([progress.tokens_text(self.tokens)] if self.tokens else []),
+                *([f"{self.cached:,} cached"] if self.cached > 0 else [])]
 
     def text(self) -> str:
         """The styled line, cut to the window: the action gets shorter first."""
@@ -906,12 +937,19 @@ def run(
     revision_context: Callable = proposal_review.revision_context,
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    read_questionnaire: Callable = questionnaire_extract.read_or_load,
 ) -> int:
     """Run or resume the one-variable labor-status vertical slice.
 
     CHANGED (2026-09-29, lstatus MVP): after the first check, one automatic
     revision runs when the checker failed or the proposal is partial.
     The default session gets cross_tabulate_columns.
+
+    CHANGED (2026-09-29, questionnaire read): before the first model session,
+    the default session reads the questionnaire once. The labor-status
+    session and its revision get the extract and not the full PDFs. A read
+    that gives no valid extract shows one flag line, and the session gets
+    the full PDFs as before.
     """
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
@@ -935,6 +973,25 @@ def run(
             return execute_and_persist(survey, payload, root, status=live.tell)
         return execute_and_persist(survey, payload, root)
 
+    extract_state: dict[str, Any] = {}
+
+    def extract_for_session() -> Mapping[str, Any] | None:
+        """The questionnaire extract, read at most once in this run."""
+        if "value" not in extract_state:
+            extract_state["value"] = None
+            try:
+                extract_state["value"] = read_questionnaire(
+                    survey, payload, runner_factory=runner_factory,
+                    status=live.tell,
+                    before_read=lambda: live.step(
+                        "reading the questionnaire", child_screen.WAITING),
+                )
+            except questionnaire_extract.SavedExtractError:
+                raise
+            except Exception:  # noqa: BLE001 - the full PDFs replace it
+                screen.mark("flag", READ_FAILED_MESSAGE, whole=True)
+        return extract_state["value"]
+
     def session_options(feedback: str | None) -> dict[str, Any]:
         options: dict[str, Any] = {}
         if runner_factory is not None:
@@ -944,6 +1001,7 @@ def run(
         if default_session:
             options["column_loader"] = _column_loader(payload)
             options["status"] = live.tell
+            options["questionnaire_extract"] = extract_for_session()
         return options
 
     def start_revision(prior: Path, context: Mapping[str, Any],
@@ -952,9 +1010,10 @@ def run(
         screen.mark("flag", pieces[0], whole=True)
         for piece in pieces[1:]:
             screen.line(screen.c("y", piece), 4 if screen.styled else 8)
+        options = session_options(feedback)
         live.step("revising", child_screen.WAITING)
         try:
-            result = run_session(survey, payload, **session_options(feedback),
+            result = run_session(survey, payload, **options,
                                  revision_of=prior.name, prior_attempt=context)
         except section_session.SectionSessionError:
             section_session.restore_current_attempt(

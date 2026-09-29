@@ -1304,7 +1304,7 @@ def _number(value) -> int | None:
 
 
 def _usage_numbers(usage) -> dict:
-    """Input, output and reasoning tokens of one reply, when present."""
+    """Input, output, reasoning and cached tokens of one reply, when present."""
     found = {"input_tokens": None, "output_tokens": None,
              "reasoning_tokens": None}
     if usage is None:
@@ -1323,6 +1323,15 @@ def _usage_numbers(usage) -> dict:
             value = _number(_field(details, "reasoning_tokens"))
             if value is not None:
                 found["reasoning_tokens"] = value
+                break
+    # CHANGED (2026-09-29, prompt cache): the cached input tokens of the
+    # reply. The key is present only when the gateway reports the number.
+    for name in ("input_tokens_details", "prompt_tokens_details"):
+        details = _field(usage, name)
+        if details is not None:
+            value = _number(_field(details, "cached_tokens"))
+            if value is not None:
+                found["cached_tokens"] = value
                 break
     return found
 
@@ -1664,8 +1673,34 @@ def _sanitized_replay(items) -> list[dict]:
     return out
 
 
+# CHANGED (2026-09-29, prompt cache): the first gateway refusal of the
+# prompt_cache_key field stops the field for the rest of the command run.
+_PROMPT_CACHE_KEY = {"refused": False}
+
+
+def _cache_key_refused(exc: Exception) -> bool:
+    """Whether a request error says that the gateway refuses the cache key."""
+    return ("prompt_cache_key" in str(exc)
+            and getattr(exc, "status_code", 400) in (400, 422))
+
+
+def _create_response(client, kwargs, control, observer, names):
+    """Send one Responses request. A failed request gets an error record."""
+    request_client = control.client_for_request(client) if control else client
+    started = time.monotonic()
+    try:
+        return (request_client.responses.create(**kwargs),
+                time.monotonic() - started)
+    except Exception as exc:
+        _notify(observer, request_record(
+            request_no=_request_number(control), status="error",
+            elapsed_seconds=time.monotonic() - started,
+            tool_names=names, error_type=type(exc).__name__))
+        raise
+
+
 def turn_responses(client, model, state, tools, dispatch, *, control=None,
-                   observer=None) -> str:
+                   observer=None, prompt_cache_key=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -1683,6 +1718,11 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     request (see request_record), and a call in a cut-off reply gets
     CUT_OFF_OUTPUT, which tells the model to submit fewer entries per
     call. Without an observer the turn behaves exactly as before.
+
+    ``prompt_cache_key``, when given, goes to the gateway in the request
+    body. If the gateway refuses the field, the same request goes once
+    more without it, and the run stops sending it. The refused request
+    counts as one request.
     """
     oa_tools = to_responses_tools(tools)
     names = _tool_names(tools)
@@ -1702,17 +1742,20 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
         )
         if server_state and state.get("previous_id"):
             kwargs["previous_response_id"] = state["previous_id"]
-        request_client = control.client_for_request(client) if control else client
-        started = time.monotonic()
+        if prompt_cache_key and not _PROMPT_CACHE_KEY["refused"]:
+            kwargs["extra_body"] = {"prompt_cache_key": str(prompt_cache_key)}
         try:
-            resp = request_client.responses.create(**kwargs)
+            resp, elapsed = _create_response(
+                client, kwargs, control, observer, names)
         except Exception as exc:
-            _notify(observer, request_record(
-                request_no=_request_number(control), status="error",
-                elapsed_seconds=time.monotonic() - started,
-                tool_names=names, error_type=type(exc).__name__))
-            raise
-        elapsed = time.monotonic() - started
+            if "extra_body" not in kwargs or not _cache_key_refused(exc):
+                raise
+            _PROMPT_CACHE_KEY["refused"] = True
+            del kwargs["extra_body"]
+            if control is not None and not control.begin_request():
+                return "(the session has finished)"
+            resp, elapsed = _create_response(
+                client, kwargs, control, observer, names)
         items = list(getattr(resp, "output", None) or [])
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         replay = [] if server_state else _sanitized_replay(items)
@@ -1926,6 +1969,17 @@ class ChatRunner:
         self._watch["observer"] = observer
         return True
 
+    def set_prompt_cache_key(self, key: str | None) -> bool:
+        """Send ``key`` as the prompt cache key of the later requests.
+
+        Only the Responses transport sends it. Returns False when this
+        runner has no holder for it (a custom runner); nothing changes then.
+        """
+        if self._watch is None:
+            return False
+        self._watch["prompt_cache_key"] = key
+        return True
+
     def queue_documents(self, documents) -> int:
         """Attach PDF inputs to the next model request.
 
@@ -2044,7 +2098,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
 
     model = wb_auth.company_model()
     control = RequestControl()
-    watch = {"observer": observer}
+    watch = {"observer": observer, "prompt_cache_key": None}
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
@@ -2065,7 +2119,8 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
         history = state["input"]  # user turns are appended here
         run_turn = lambda text: turn_responses(
             box["client"], model, state, tools, dispatch, control=control,
-            observer=watch["observer"]
+            observer=watch["observer"],
+            prompt_cache_key=watch.get("prompt_cache_key"),
         )
         repair = lambda: repair_responses(state)
 

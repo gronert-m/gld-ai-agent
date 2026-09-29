@@ -17,6 +17,39 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: labor status reads the questionnaire once (hash: pending)
+
+What changed: the labor-status run now starts with a short read of the
+questionnaire. This read sends the full questionnaire files to the model one
+time, with at most 3 requests. The model returns a list of the questions that
+labor status needs, with their pages, texts, answer codes, skip rules and
+recall periods, and the age filter that the labor module prints. The code
+checks the list and saves it once for each payload in
+`Work/harmonization/variables/lstatus/questionnaire-extracts/`. The
+labor-status agent and its revision then get this list as text, and not the
+full files. The agent can still search the questionnaire and read single
+pages. If the read gives no valid list, the screen shows one flag line, and the
+agent gets the full files as before.
+
+The agent now states the printed age filter of the labor module as the
+universe of its proposal. People below that age were not asked the labor
+questions. A quote that matches only the list, and not the page text, shows
+as a review note on the card. The NUMBERS block now says "N people are
+outside the labor universe (not asked the labor questions)".
+
+The run also sends a fixed cache key for each survey and variable to the
+gateway, and it records the cached input tokens of each request. If the
+gateway refuses the key, the run stops sending it.
+
+Why: the owner has a limited token budget. On GEO 2024, the full
+questionnaire costs about 29,000 tokens in each request of the agent: 11,561
+tokens of page text (measured) and about 17,600 tokens of page images
+(estimated). The list is estimated at 2,000 to 4,000 tokens.
+
+What you will see: a first step "reading the questionnaire" on the live line,
+the words "N cached" after the tokens when the gateway reuses a cached prompt,
+and a new folder of saved lists.
+
 ## 2026-09-29: the codes legend lists every code of a variable (hash: c9a2ad4)
 
 What changed: the "codes used" legend under the LOGIC data table has one block

@@ -21,6 +21,15 @@ questionnaire documents. Read them. Do not judge whether they fit the
 survey period, even when a name or a cover shows another quarter, round
 or year.
 
+When the first message has `questionnaire_extract`, a first read of the
+full questionnaire made it for you, and the full PDFs are not attached. It
+holds the questions for labor status with their pages, texts, options, skip
+rules and recall periods, and the printed universe of the labor module in
+`labor_universe`. It is survey evidence like the rest of the payload. Work
+from it. When you need a question that it does not hold, or you need to see
+a page, use `search_questionnaire` and `read_questionnaire_pages`. A quote
+in `evidence` may copy the extract text or the page text exactly.
+
 Work from the approved assembled dataset's exact column names. Use
 `read_column_profiles` to inspect likely source columns. When those tools are
 available, use `search_questionnaire` and `read_questionnaire_pages` for exact
@@ -49,6 +58,12 @@ stored values you actually observed through the profile tool, and only question
 ids recorded in this proposal. Leave the array empty when there is no label
 issue. This is an advisory report for later human review; it does not create a
 prep queue or change a label or the current harmonization proposal.
+
+State the universe filter that the questionnaire prints for the labor
+module, for example an age filter, as the proposal's `scope.applies_if`
+over the age column of the data. People outside it were not asked the labor
+questions. This is questionnaire routing. It is not the GLD labor-age rule,
+which a later step applies.
 
 Build the employment routes first, then unemployment routes for people not
 classified as employed. Consider own-use production only as the GLD contract

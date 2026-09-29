@@ -157,6 +157,34 @@ class _ScriptedRunner:
     def run_turn(self, text, *, retry_text=None):
         self.requests += 1
         opening = json.loads(text)
+        # CHANGED (2026-09-29, questionnaire read): the first session reads
+        # the questionnaire and submits one extract.
+        if opening.get("message_type") == "questionnaire_read_task":
+            document = opening["questionnaires"][0]["document_id"]
+            reply = json.loads(self.dispatch("submit_questionnaire_extract", {
+                "questions": [{
+                    "id": "Q1", "document_id": document, "printed_id": "Q1",
+                    "page": 1, "text_en": "Did you work last week?",
+                    "text_original": None, "wording": "original_english",
+                    "response_type": "single_choice",
+                    "options": [
+                        {"code": 1, "text_en": "Yes", "text_original": None},
+                        {"code": 2, "text_en": "No", "text_original": None},
+                    ],
+                    "universe": "Everyone", "routing": None,
+                    "reference_period": "last week",
+                }],
+                "labor_universe": None,
+            }))
+            self.accepted = reply.get("status") == "accepted"
+            if self.observer is not None:
+                self.observer({"request_no": self.requests,
+                               "status": "completed", "input_tokens": 100,
+                               "output_tokens": 25,
+                               "tool_calls": ["submit_questionnaire_extract"],
+                               "outcomes": ["dispatched"],
+                               "empty_reply": False, "elapsed_seconds": 0.1})
+            return "Extract submitted."
         reply = json.loads(self.dispatch("submit_variable_proposal", {
             "variable": "lstatus",
             "proposal": _proposal(opening),
@@ -229,10 +257,15 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         # so the agent revises it once. The second session is that revision,
         # and the approved attempt names the first one. A result that only
         # needs review gets no revision.
-        self.assertEqual(2, len(runners))
-        self.assertEqual([1, 1], [runner.requests for runner in runners])
+        # CHANGED (2026-09-29, questionnaire read): the first session reads
+        # the questionnaire with the full PDFs. The labor-status session and
+        # its revision get the extract as text and no full PDF.
+        self.assertEqual(3, len(runners))
+        self.assertEqual([1, 1, 1], [runner.requests for runner in runners])
         self.assertTrue(all(runner.accepted for runner in runners))
         self.assertTrue(runners[0].documents)
+        self.assertEqual([], runners[1].documents)
+        self.assertEqual([], runners[2].documents)
         self.assertEqual(3, len(prompts))
         # CHANGED (2026-09-29, card keys): the revision line says why, and
         # a line longer than the window continues on the next line.
