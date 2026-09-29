@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: labor status reads every filed questionnaire, and the review screen is short (hash: pending)
+## 2026-09-29: labor status reads every filed questionnaire, and the review screen is short (hash: add7b12)
 
 What changed: four changes to the labor-status run.
 
@@ -56,7 +56,7 @@ because the questionnaire list changed. A saved questionnaire-label proposal
 must be made again once for the same reason. When the checker flags a result,
 the run makes one more billable model request before the review screen.
 
-## 2026-09-29: labor-status routes follow printed skips, and partial constructions reach review (hash: pending)
+## 2026-09-29: labor-status routes follow printed skips, and partial constructions reach review (hash: add7b12)
 
 What changed: the labor-status calculation now handles a **skipped question**
 correctly. A route that tests only a skipped question no longer stops a later
