@@ -1,0 +1,960 @@
+"""Render validated proposal constructions inside the official GLD template.
+
+Only the target's generator statement is replaced. Its tags, comments, notes,
+labels, cleanup and all other template bytes stay intact. This module emits
+Stata; it does not execute it, approve proposals or claim semantic validation.
+Unsupported constructions raise rather than silently becoming missing values.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any, Iterable, Mapping
+
+try:
+    from . import schema_catalog
+except ImportError:
+    import schema_catalog
+
+
+TEMPLATES = Path(__file__).with_name("templates")
+DEFAULT_TEMPLATE = TEMPLATES / "GLD_Harmonization_Template.do"
+DERIVATIVE_DIAGNOSTIC_VARIABLES = (
+    "educat4", "educat5", "industrycat4", "industrycat4_2", "njobs",
+    "occup_skill", "occup_skill_2", "subnatidsurvey", "t_hours_others", "t_hours_total",
+)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# Require a Stata comment at the beginning; ignore inline note and preamble tags.
+_TAG = re.compile(r"^[ \t]*\*[ \t]*<(/?)_([A-Za-z][A-Za-z0-9_]*)_>[^\r\n]*(?:\r?\n|$)", re.M)
+_GEN = re.compile(r"^(?P<indent>[ \t]*)(?:gen(?:erate)?|egen)[ \t]+(?:(?:byte|int|long|float|double|strL|str\d*)[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=.*?(?:\r?\n|$)", re.M)
+
+
+class TemplateError(ValueError):
+    """The template has missing, repeated or unsafe construction slots."""
+
+
+class UnsupportedConstruction(ValueError):
+    """The proposal needs an operation without a defined rendering rule."""
+
+
+@dataclass(frozen=True)
+class Block:
+    variable: str
+    start: int
+    end: int
+    slot_start: int
+    slot_end: int
+    indent: str
+
+
+@dataclass(frozen=True)
+class Template:
+    text: str
+    blocks: Mapping[str, Block]
+    provenance: Mapping[str, str] | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> "Template":
+        blocks: dict[str, Block] = {}
+        opened = None
+        for tag in _TAG.finditer(text):
+            closing, name = tag.group(1, 2)
+            if not closing:
+                if opened is not None:
+                    raise TemplateError(f"Nested variable tags: {opened.group(2)}, {name}")
+                if name in blocks:
+                    raise TemplateError(f"Duplicate variable tag: {name}")
+                opened = tag
+                continue
+            if opened is None or opened.group(2) != name:
+                raise TemplateError(f"Unmatched closing tag: {name}")
+            body = text[opened.end():tag.start()]
+            # Ignore generators inside /* note blocks */ and line comments.
+            masked = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\r\n]", " ", m[0]), body, flags=re.S)
+            slots = [m for m in _GEN.finditer(masked) if m.group("name") == name]
+            if len(slots) != 1:
+                raise TemplateError(f"Expected one construction slot for {name}; found {len(slots)}")
+            slot = slots[0]
+            blocks[name] = Block(name, opened.start(), tag.end(),
+                                 opened.end() + slot.start(), opened.end() + slot.end(),
+                                 slot.group("indent"))
+            opened = None
+        if opened is not None:
+            raise TemplateError(f"Unclosed variable tag: {opened.group(2)}")
+        return cls(text, blocks)
+
+    @classmethod
+    def from_path(cls, path: Path | str = DEFAULT_TEMPLATE) -> "Template":
+        path = Path(path)
+        data = path.read_bytes()
+        provenance = None
+        if path.resolve() == DEFAULT_TEMPLATE.resolve():
+            manifest = json.loads((TEMPLATES / "template-source.json").read_text())
+            if hashlib.sha256(data).hexdigest() != manifest["sha256"]:
+                raise TemplateError("Pinned GLD template differs from its source manifest")
+            provenance = {key: manifest[key]
+                          for key in ("repository", "commit", "path", "sha256")}
+        parsed = cls.parse(data.decode("utf-8"))
+        return cls(parsed.text, parsed.blocks, provenance)
+
+    def block(self, variable: str) -> str:
+        block = self.blocks[variable]
+        return self.text[block.start:block.end]
+
+    def check_catalog(self) -> None:
+        policies = json.loads((schema_catalog.ROOT / "schema-policies.json").read_text())
+        missing = set(policies) - self.blocks.keys()
+        if missing:
+            raise TemplateError("GLD variables have no template block: " + ", ".join(sorted(missing)))
+
+    def derivative_diagnostics(self) -> dict[str, dict]:
+        """Describe historical derivative blocks, including placeholders.
+
+        This diagnostic helper is deliberately broader than the production
+        automatic registry. A placeholder has ``has_formula=False`` and must
+        never be treated as an executable automatic derivative.
+        """
+        result = {}
+        for variable in DERIVATIVE_DIAGNOSTIC_VARIABLES:
+            body = self.block(variable)
+            commands = []
+            uncommented = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+            for line in uncommented.splitlines(keepends=True):
+                if re.match(r"\s*(?:gen(?:erate)?|egen|replace|recode)\s", line):
+                    commands.append(line)
+            formula = "".join(commands)
+            tokens = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", formula))
+            parents = sorted(tokens.intersection(self.blocks) - {variable})
+            provenance = dict(self.provenance) if self.provenance is not None else None
+            result[variable] = {"block": body, "formula": formula,
+                                "formula_sha256": hashlib.sha256(formula.encode("utf-8")).hexdigest(),
+                                "parents": parents, "has_formula": bool(parents),
+                                "provenance": provenance}
+        return result
+
+    def automatic_derivatives(self) -> dict[str, dict]:
+        """Return only the schema registry's closed automatic derivatives."""
+        if self.provenance is None:
+            raise TemplateError("Automatic derivatives require pinned template provenance")
+        records = self.derivative_diagnostics()
+        configured = _configured_automatic_derivatives(records)
+        missing = sorted(set(configured) - records.keys())
+        if missing:
+            raise TemplateError("Automatic derivative is outside the reviewed template registry: " + ", ".join(missing))
+        placeholders = sorted(name for name in configured if not records[name]["has_formula"])
+        if placeholders:
+            raise TemplateError("Automatic derivative is only a template placeholder: " + ", ".join(placeholders))
+        fields = ("formula", "parents", "has_formula", "formula_sha256", "provenance")
+        return {name: {field: records[name][field] for field in fields}
+                for name in configured}
+
+
+def automatic_derivatives(template: Template | None = None) -> dict[str, dict]:
+    """Return the formula-backed variables in the schema's automatic registry."""
+    return (template or Template.from_path()).automatic_derivatives()
+
+
+def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
+    """Return formula and placeholder diagnostics for historical candidates."""
+    return (template or Template.from_path()).derivative_diagnostics()
+
+
+def _configured_automatic_derivatives(records: Mapping[str, dict]) -> tuple[str, ...]:
+    """Read the exact automatic set from the shared 73-variable catalog."""
+    names = tuple(schema_catalog.catalog_scopes()["automatic"])
+    unknown = sorted(set(names) - records.keys())
+    if unknown:
+        raise TemplateError(
+            "Automatic catalog variable is outside derivative diagnostics: "
+            + ", ".join(unknown))
+    return names
+
+
+def _name(value: str) -> str:
+    if not isinstance(value, str) or not _NAME.fullmatch(value):
+        raise UnsupportedConstruction(f"Unsupported Stata column name: {value!r}")
+    return value
+
+
+def _literal(value: Any) -> str:
+    if value is None:
+        return "."
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise UnsupportedConstruction("Nonfinite numeric literal")
+        return str(value)
+    if isinstance(value, str):
+        # Strings are data, never macro expansions, commands or delimiters.
+        if any(token in value for token in ('"', '`', '$', '\r', '\n', '\x00')):
+            raise UnsupportedConstruction("String literal needs unsupported Stata escaping")
+        return '"' + value + '"'
+    raise UnsupportedConstruction(f"Unsupported literal: {value!r}")
+
+
+def _literal_kind(value: Any) -> str:
+    if isinstance(value, bool):
+        raise UnsupportedConstruction("Boolean values are not Stata numeric or string data literals")
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (int, float)):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise UnsupportedConstruction("Nonfinite numeric literal")
+        return "numeric"
+    if value is None:
+        return "missing"
+    raise UnsupportedConstruction(f"Unsupported literal: {value!r}")
+
+
+def _stata_code_key(value: Any) -> tuple[str, str]:
+    """Return the equality key Stata applies to a source-code literal."""
+    kind = _literal_kind(value)
+    if kind == "missing":
+        raise UnsupportedConstruction("Missing cannot be a crosswalk/recode source code")
+    if kind == "string":
+        return kind, value
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        raise UnsupportedConstruction(f"Numeric source code is outside Stata double range: {value!r}") from None
+    if not math.isfinite(number):
+        raise UnsupportedConstruction(f"Numeric source code is outside Stata double range: {value!r}")
+    # IEEE negative zero compares equal to zero in Stata.
+    if number == 0:
+        number = 0.0
+    return kind, number.hex()
+
+
+def _value_kind(variable: str) -> str:
+    contract = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{variable}.json").read_text())
+    value = contract["$defs"]["value"]
+    return "string" if value.get("type") == "string" or (
+        value.get("enum") and all(isinstance(v, str) for v in value["enum"])) else "numeric"
+
+
+def _columns(value: Iterable[str]) -> frozenset[str]:
+    if isinstance(value, (str, bytes)):
+        raise ValueError("Assembly columns must be a collection of column names")
+    try:
+        columns = frozenset(value)
+    except TypeError:
+        raise ValueError("Assembly columns must be a collection of column names") from None
+    if not all(isinstance(column, str) and column for column in columns):
+        raise ValueError("Assembly columns must be nonempty strings")
+    return columns
+
+
+def _column_types(value: Mapping[str, str] | None) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError("column_types must map column names to string or numeric")
+    result = dict(value)
+    if not all(isinstance(name, str) and name and kind in {"string", "numeric"}
+               for name, kind in result.items()):
+        raise ValueError("column_types must map column names to string or numeric")
+    return result
+
+
+def _check_expected_context(proposals: Iterable[dict], expected_survey_id: str,
+                            expected_input_revision: Mapping[str, Any],
+                            expected_shared_payload_sha256: str) -> None:
+    if not isinstance(expected_survey_id, str) or not expected_survey_id:
+        raise ValueError("expected_survey_id must be a trusted nonempty string")
+    if not isinstance(expected_input_revision, Mapping):
+        raise ValueError("expected_input_revision must be a trusted mapping")
+    if (not isinstance(expected_shared_payload_sha256, str)
+            or not _SHA256.fullmatch(expected_shared_payload_sha256)):
+        raise ValueError(
+            "expected_shared_payload_sha256 must be a trusted SHA-256"
+        )
+    proposals = tuple(proposals)
+    if proposals:
+        first_survey = proposals[0].get("survey_id")
+        first_revision = proposals[0].get("input_revision")
+        if any(proposal.get("survey_id") != first_survey for proposal in proposals[1:]):
+            raise ValueError("Batch proposals must share one survey_id")
+        if any(proposal.get("input_revision") != first_revision for proposal in proposals[1:]):
+            raise ValueError("Batch proposals must share one input_revision")
+        first_shared = proposals[0].get("shared_payload_sha256")
+        if any(proposal.get("shared_payload_sha256") != first_shared
+               for proposal in proposals[1:]):
+            raise ValueError(
+                "Batch proposals must share one shared_payload_sha256"
+            )
+    revision = dict(expected_input_revision)
+    for proposal in proposals:
+        if proposal.get("survey_id") != expected_survey_id:
+            raise ValueError("Proposal survey_id does not match the trusted expected survey")
+        if proposal.get("input_revision") != revision:
+            raise ValueError("Proposal input_revision does not match the trusted expected revision")
+        if proposal.get("shared_payload_sha256") \
+                != expected_shared_payload_sha256:
+            raise ValueError(
+                "Proposal shared_payload_sha256 does not match the trusted payload"
+            )
+
+
+def _approved_dependency_revisions(
+        approved_dependencies: Mapping[str, Mapping[str, Any]], *,
+        expected_survey_id: str, expected_input_revision: Mapping[str, Any],
+        official_template: Template) -> dict[str, str]:
+    """Validate approved results and bind each one to this exact input."""
+    if not isinstance(approved_dependencies, Mapping):
+        raise ValueError("approved_dependencies must be a trusted mapping")
+    expected_revision = dict(expected_input_revision)
+    result = {}
+    for variable, identity in approved_dependencies.items():
+        variable = _name(variable)
+        if variable not in official_template.blocks:
+            raise ValueError("Approved dependency is not a GLD template variable: " + variable)
+        if not isinstance(identity, Mapping) or set(identity) != {
+                "survey_id", "input_revision", "shared_payload_sha256",
+                "result_revision", "approval_scope"}:
+            raise ValueError(
+                "Each approved dependency must contain only survey_id, input_revision "
+                "shared_payload_sha256, result_revision and approval_scope")
+        if identity["survey_id"] != expected_survey_id:
+            raise ValueError("Approved dependency survey_id does not match the trusted survey: " + variable)
+        if identity["input_revision"] != expected_revision:
+            raise ValueError("Approved dependency input_revision does not match the trusted revision: " + variable)
+        if (not isinstance(identity["shared_payload_sha256"], str)
+                or not _SHA256.fullmatch(identity["shared_payload_sha256"])):
+            raise ValueError(
+                "Approved dependency shared_payload_sha256 must be a lowercase "
+                "SHA-256: " + variable)
+        revision = identity["result_revision"]
+        if not isinstance(revision, str) or not _SHA256.fullmatch(revision):
+            raise ValueError(
+                "Approved dependency result_revision must be a lowercase SHA-256: "
+                + variable)
+        if identity.get("approval_scope") != "complete":
+            raise ValueError(
+                "Approved dependency is not a complete result: " + variable)
+        result[variable] = revision
+    return result
+
+
+def _check_global_preservation_names(proposals: Iterable[dict], template: Template,
+                                     available_columns: frozenset[str]) -> None:
+    proposals = tuple(proposals)
+    proposal_sources = {source["id"] for proposal in proposals
+                        for source in proposal.get("sources", [])}
+    aliases: dict[str, str] = {}
+    for proposal in proposals:
+        variable = proposal.get("variable", "<unknown>")
+        preservation = proposal.get("preserve_and_compare") or {}
+        for entry in preservation.get("preserved_names", []):
+            alias = _name(entry["name"])
+            if alias in aliases:
+                raise UnsupportedConstruction(
+                    f"Preservation name {alias} is reused by {aliases[alias]} and {variable}")
+            if alias in template.blocks:
+                raise UnsupportedConstruction("Preservation name collides with a GLD template variable: " + alias)
+            if alias in proposal_sources:
+                raise UnsupportedConstruction("Preservation name collides with a proposal source: " + alias)
+            if alias in available_columns:
+                raise UnsupportedConstruction("Preservation name already exists in the approved assembly: " + alias)
+            aliases[alias] = variable
+
+
+class _Compiler:
+    def __init__(self, proposal: dict, *, available_columns: frozenset[str],
+                 template_order: Mapping[str, int],
+                 approved_dependency_revisions: Mapping[str, str],
+                 column_types: Mapping[str, str] | None = None,
+                 crosswalks: Mapping[str, list[dict]] | None = None):
+        self.proposal = proposal
+        self.variable = _name(proposal["variable"])
+        self.kind = _value_kind(self.variable)
+        self.sources = {s["id"]: s for s in proposal["sources"]}
+        self.bindings = {b["question_id"]: b for b in proposal.get("bindings", [])}
+        self.questions = {q["id"]: q for q in proposal.get("questions", [])}
+        self.available_columns = available_columns
+        self.target_exists = self.variable in available_columns
+        self.template_order = dict(template_order)
+        self.approved_dependency_revisions = dict(approved_dependency_revisions)
+        self.types = _column_types(column_types)
+        self.crosswalks = crosswalks or {}
+        self.lines: list[str] = []
+        self.serial = 0
+        self.question_stack: set[str] = set()
+
+    def source_kind(self, source: str) -> str:
+        source = _name(source)
+        if source not in self.types:
+            raise UnsupportedConstruction(
+                "Source literal or expression needs trusted column_types: " + source)
+        return self.types[source]
+
+    def input_kind(self, value: dict) -> str:
+        if "source_id" in value:
+            return self.source_kind(value["source_id"])
+        if "gld_variable" in value:
+            return _value_kind(self.input(value))
+        raise UnsupportedConstruction("Question inputs in expressions need explicit source-column expressions")
+
+    def validate_literal(self, source: str, value: Any) -> None:
+        if value is None:
+            return
+        actual = _literal_kind(value)
+        expected = self.source_kind(source)
+        if actual != expected:
+            raise UnsupportedConstruction(
+                f"Literal {value!r} is {actual}, but source {source} is {expected}")
+
+    def validate_input_literal(self, input_value: dict, value: Any) -> None:
+        if value is None:
+            return
+        actual = _literal_kind(value)
+        expected = self.input_kind(input_value)
+        if actual != expected:
+            raise UnsupportedConstruction(
+                f"Literal {value!r} is {actual}, but input {self.input(input_value)} is {expected}")
+
+    def validate_dependencies(self) -> None:
+        target_rank = self.template_order.get(self.variable)
+        if target_rank is None:
+            raise TemplateError("Proposal target has no official template block: " + self.variable)
+        for dependency in self.proposal.get("dependencies", []):
+            dependency = _name(dependency)
+            dependency_rank = self.template_order.get(dependency)
+            if dependency_rank is None:
+                raise UnsupportedConstruction("Unknown GLD dependency: " + dependency)
+            if dependency_rank >= target_rank:
+                raise UnsupportedConstruction(
+                    f"Forward GLD dependency {dependency} cannot construct {self.variable} in official template order")
+            if dependency not in self.approved_dependency_revisions:
+                raise UnsupportedConstruction(
+                    f"GLD dependency {dependency} has no trusted approved result")
+            expected_revision = self.proposal["dependency_revisions"][dependency]
+            if self.approved_dependency_revisions[dependency] != expected_revision:
+                raise UnsupportedConstruction(
+                    f"GLD dependency {dependency} approved result_revision does not match "
+                    "the proposal dependency_revision")
+
+    def validate_sources(self) -> None:
+        for source, record in self.sources.items():
+            _name(source)
+            if record["kind"] == "derived_source":
+                if source not in self.proposal["dependencies"]:
+                    raise UnsupportedConstruction(
+                        "Derived source must be a declared GLD dependency: " + source)
+                if source not in self.approved_dependency_revisions:
+                    raise UnsupportedConstruction(
+                        "Derived source has no trusted approved result: " + source)
+            for code in record.get("missing_codes", []):
+                if code is not None:
+                    self.validate_literal(source, code)
+
+    def validate_question_bindings(self) -> None:
+        for qid, binding in self.bindings.items():
+            question = self.questions[qid]
+            if binding["status"] != "matched" or question["response_type"] != "single_choice":
+                continue
+            seen: dict[tuple[str, str], Any] = {}
+            for link in binding["code_map"]:
+                source = link["source_id"]
+                for code in link["stored_codes"]:
+                    self.validate_literal(source, code)
+                    key = _stata_code_key(code)
+                    if key in seen:
+                        raise UnsupportedConstruction(
+                            f"Overlapping single-choice stored-code mapping for {qid}: "
+                            f"{seen[key]!r} and {code!r}")
+                    seen[key] = code
+
+    def temp(self, purpose: str, kind: str, value: str) -> str:
+        self.serial += 1
+        local = f"gld_{purpose}{self.serial}"
+        self.lines.append(f"tempvar {local}")
+        name = f"`{local}'"
+        self.lines.append(f"generate {kind} {name} = {value}")
+        return name
+
+    def known(self, source: str) -> str:
+        source = _name(source)
+        terms = [f"!missing({source})"]
+        for code in self.sources.get(source, {}).get("missing_codes", []):
+            if code is not None:
+                self.validate_literal(source, code)
+                terms.append(f"({source} != {_literal(code)})")
+        return "(" + " & ".join(terms) + ")"
+
+    def input(self, value: dict) -> str:
+        if "source_id" in value:
+            return _name(value["source_id"])
+        if "gld_variable" in value:
+            dependency = _name(value["gld_variable"])
+            target_rank = self.template_order.get(self.variable)
+            dependency_rank = self.template_order.get(dependency)
+            if dependency_rank is None:
+                raise UnsupportedConstruction("Unknown GLD dependency: " + dependency)
+            if target_rank is None or dependency_rank >= target_rank:
+                raise UnsupportedConstruction(
+                    f"Forward GLD dependency {dependency} cannot construct {self.variable} in official template order")
+            return dependency
+        raise UnsupportedConstruction("Question inputs in arithmetic need explicit source-column expressions")
+
+    def input_known(self, value: dict) -> str:
+        name = self.input(value)
+        return self.known(name) if "source_id" in value else f"!missing({name})"
+
+    def combine(self, expressions: list[str], mode: str) -> str:
+        # Four states: 1 true, 0 false, . unknown, -1 not applicable.
+        # Not-applicable is false for routing but survives negation, which is
+        # necessary when different questionnaire forms feed alternate routes.
+        if mode == "all":
+            false = " | ".join(f"({e} == 0)" for e in expressions)
+            not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+            true = " & ".join(f"({e} == 1)" for e in expressions)
+            return (
+                f"cond({false}, 0, cond({not_applicable}, -1, "
+                f"cond({true}, 1, .)))"
+            )
+        true = " | ".join(f"({e} == 1)" for e in expressions)
+        unknown = " | ".join(f"missing({e})" for e in expressions)
+        not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+        return (
+            f"cond({true}, 1, cond({unknown}, ., "
+            f"cond({not_applicable}, -1, 0)))"
+        )
+
+    def test(self, value: dict, operator: str, wanted: Any) -> str:
+        if "question_id" in value:
+            qid = value["question_id"]
+            if qid in self.question_stack:
+                raise UnsupportedConstruction("Cyclic questionnaire routing: " + qid)
+            binding = self.bindings[qid]
+            if binding["status"] != "matched":
+                return "."
+            question = self.questions[qid]
+            if question["response_type"] != "single_choice" or len(binding["source_ids"]) != 1:
+                raise UnsupportedConstruction("Question tests currently require one single-choice column: " + qid)
+            if operator not in {"eq", "ne", "in", "not_in"}:
+                raise UnsupportedConstruction("Question test needs an explicit source expression: " + operator)
+            source = binding["source_ids"][0]
+            self.question_stack.add(qid)
+            try:
+                asked = self.condition(question["applies_if"])
+            finally:
+                self.question_stack.remove(qid)
+            if wanted is None and operator in {"eq", "ne"}:
+                known = self.known(source)
+                positive = f"!({known})" if operator == "eq" else known
+                return (
+                    f"cond(({asked}) == 1, {positive}, "
+                    f"cond(inlist(({asked}), 0, -1), -1, .))"
+                )
+            codes = wanted if isinstance(wanted, list) else [wanted]
+            matching = [link for link in binding["code_map"] if link["question_code"] in codes]
+            if not matching:
+                raise UnsupportedConstruction("Question response has no stored-code mapping: " + qid)
+            stored = [code for link in matching for code in link["stored_codes"]]
+            all_stored = [code for link in binding["code_map"] for code in link["stored_codes"]]
+            positive = self.test({"source_id": source}, "in", stored)
+            if operator in {"ne", "not_in"}:
+                positive = f"cond(missing({positive}), ., !({positive}))"
+            # A nonmissing value that is absent from the complete reviewed
+            # code map is unknown, not a conclusive negative. This prevents an
+            # undocumented stored code from reaching a later default route.
+            represented = self.test({"source_id": source}, "in", all_stored)
+            positive = f"cond(({represented}) == 1, {positive}, .)"
+            return (
+                f"cond(({asked}) == 1, {positive}, "
+                f"cond(inlist(({asked}), 0, -1), -1, .))"
+            )
+        name = self.input(value)
+        known = self.input_known(value)
+        if wanted is None and operator in {"eq", "ne"}:
+            return f"!({known})" if operator == "eq" else known
+        if operator in {"contains_any", "contains_all"}:
+            raise UnsupportedConstruction("Multi-response storage must be explicitly resolved before rendering")
+        if operator in {"in", "not_in"}:
+            for item in wanted:
+                self.validate_input_literal(value, item)
+            comparisons = [f"({name} == {_literal(x)})" for x in wanted]
+            inner = "(" + " | ".join(comparisons) + ")"
+            if operator == "not_in":
+                inner = f"!({inner})"
+        else:
+            self.validate_input_literal(value, wanted)
+            sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+            inner = f"({name} {sign} {_literal(wanted)})"
+        return f"cond({known}, {inner}, .)"
+
+    def condition(self, node: dict) -> str:
+        if "always" in node:
+            return "1"
+        if "unresolved" in node:
+            return "."
+        for key in ("all", "any"):
+            if key in node:
+                return self.combine([self.condition(c) for c in node[key]], key)
+        if "not" in node:
+            child = self.condition(node["not"])
+            return f"cond(({child}) == -1, -1, cond(missing({child}), ., !({child})))"
+        if "input" in node:
+            return self.test(node["input"], node["operator"], node["value"])
+        left, right = self.input(node["left"]), self.input(node["right"])
+        if self.input_kind(node["left"]) != self.input_kind(node["right"]):
+            raise UnsupportedConstruction("Compared inputs must have the same trusted type")
+        known = self.input_known(node["left"]) + " & " + self.input_known(node["right"])
+        sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[node["operator"]]
+        return f"cond({known}, {left} {sign} {right}, .)"
+
+    def expression(self, node: dict) -> tuple[str, str, str]:
+        """Return (Stata expression, known-values guard, result kind)."""
+        if "literal" in node:
+            value = node["literal"]
+            return _literal(value), "1" if value is not None else "0", _literal_kind(value)
+        if "input" in node:
+            return (self.input(node["input"]), self.input_known(node["input"]),
+                    self.input_kind(node["input"]))
+        op = node["operator"]
+        params = {p["name"]: p["value"] for p in node["parameters"]}
+        if len(params) != len(node["parameters"]):
+            raise UnsupportedConstruction("Duplicate expression parameters")
+        if op not in {"add", "subtract", "multiply", "divide", "minimum", "maximum", "floor", "round", "concatenate"}:
+            raise UnsupportedConstruction(f"Expression {op} needs an explicit execution specification")
+        allowed = {"separator"} if op == "concatenate" else {"increment"} if op == "round" else set()
+        if set(params) - allowed:
+            raise UnsupportedConstruction(f"Unsupported {op} parameters: {sorted(set(params) - allowed)}")
+        parts = [self.expression(a) for a in node["arguments"]]
+        expressions = [p[0] for p in parts]
+        known = "(" + " & ".join(p[1] for p in parts) + ")"
+        kinds = [p[2] for p in parts]
+        if op in {"floor", "round"}:
+            if len(parts) != 1:
+                raise UnsupportedConstruction(f"{op} needs one argument")
+            if kinds != ["numeric"]:
+                raise UnsupportedConstruction(f"{op} requires one numeric argument")
+            if op == "floor":
+                return f"floor({expressions[0]})", known, "numeric"
+            increment = params.get("increment", 1)
+            if not isinstance(increment, (int, float)) or isinstance(increment, bool) or increment <= 0:
+                raise UnsupportedConstruction("Round increment must be positive")
+            return f"round({expressions[0]}, {_literal(increment)})", known, "numeric"
+        if op in {"minimum", "maximum"}:
+            if len(parts) < 2:
+                raise UnsupportedConstruction(f"{op} needs at least two arguments")
+            if any(kind != "numeric" for kind in kinds):
+                raise UnsupportedConstruction(f"{op} requires numeric arguments")
+            return (f"{'min' if op == 'minimum' else 'max'}({', '.join(expressions)})",
+                    known, "numeric")
+        if op == "concatenate":
+            if len(parts) < 2:
+                raise UnsupportedConstruction("concatenate needs at least two arguments")
+            if any(kind != "string" for kind in kinds):
+                raise UnsupportedConstruction(
+                    "Concatenation requires string inputs; supply trusted column_types or an explicit prior conversion")
+            separator_value = params.get("separator", "")
+            if not isinstance(separator_value, str):
+                raise UnsupportedConstruction("Concatenation separator must be a string")
+            separator = _literal(separator_value)
+            return "(" + (" + " + separator + " + ").join(expressions) + ")", known, "string"
+        if len(parts) < 2:
+            raise UnsupportedConstruction(f"{op} needs at least two arguments")
+        if any(kind != "numeric" for kind in kinds):
+            raise UnsupportedConstruction(f"{op} requires numeric arguments")
+        symbol = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
+        if op == "divide":
+            known += " & " + " & ".join(f"({e} != 0)" for e in expressions[1:])
+        return "(" + f" {symbol} ".join(expressions) + ")", known, "numeric"
+
+    def copy(self, target: str, source: str, conversion: str, guard: str) -> None:
+        source = _name(source)
+        guard = f"({guard}) & {self.known(source)}"
+        expected = "string" if self.kind == "string" else "numeric"
+        if conversion == "identity":
+            self.lines.extend([f"confirm {expected} variable {source}",
+                               f"replace {target} = {source} if {guard}"])
+        elif conversion == "lossless_numeric":
+            if self.kind == "string":
+                raise UnsupportedConstruction("Numeric conversion cannot construct a string target")
+            self.lines.extend([f"capture confirm numeric variable {source}", "if _rc == 0 {",
+                               f"    replace {target} = {source} if {guard}", "}", "else {",
+                               f"    assert !missing(real({source})) if {guard}",
+                               f"    replace {target} = real({source}) if {guard}", "}"])
+        elif conversion == "lossless_string":
+            if self.kind != "string":
+                raise UnsupportedConstruction("String conversion cannot construct a numeric target")
+            self.lines.extend([f"capture confirm string variable {source}", "if _rc == 0 {",
+                               f"    replace {target} = {source} if {guard}", "}", "else {",
+                               f'    replace {target} = strtrim(strofreal({source}, "%24.17g")) if {guard}',
+                               f"    assert real({target}) == {source} if {guard}", "}"])
+        else:
+            raise UnsupportedConstruction("Unsupported conversion: " + conversion)
+
+    def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
+        from jsonschema import Draft7Validator
+        value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
+        seen: dict[tuple[str, str], Any] = {}
+        for row in rows:
+            Draft7Validator(value).validate(row["target"])
+            codes = row["source_codes"]
+            if not codes:
+                raise UnsupportedConstruction("Empty crosswalk/recode source codes")
+            for code in codes:
+                self.validate_literal(source, code)
+                key = _stata_code_key(code)
+                if key in seen:
+                    raise UnsupportedConstruction(
+                        "Overlapping crosswalk/recode source codes under Stata equality: "
+                        f"{seen[key]!r} and {code!r}")
+                seen[key] = code
+            condition = self.test({"source_id": source}, "in", codes)
+            self.lines.append(f"replace {target} = {_literal(row['target'])} if ({guard}) & ({condition}) == 1")
+
+    def compile(self) -> list[str]:
+        p = self.proposal
+        self.validate_dependencies()
+        self.validate_sources()
+        self.validate_question_bindings()
+        if p["status"] == "unresolved":
+            if self.target_exists:
+                raise UnsupportedConstruction(
+                    "Unresolved proposal cannot replace an existing target safely: " + self.variable)
+            missing = '""' if self.kind == "string" else "."
+            return ["* Unresolved: no construction approved; retain a missing placeholder.",
+                    f"generate {'strL' if self.kind == 'string' else 'double'} {self.variable} = {missing}"]
+        scope = self.temp("scope", "byte", self.condition(p["scope"]["applies_if"]))
+        target = self.temp("result", "strL" if self.kind == "string" else "double", '""' if self.kind == "string" else ".")
+        guard = f"{scope} == 1"
+        c = p["construction"]
+        strategy = c["strategy"]
+        if strategy in {"direct_copy", "verified_gld_variable_retained"}:
+            if strategy == "verified_gld_variable_retained" and not self.target_exists:
+                raise UnsupportedConstruction(
+                    "Verified retained target is absent from the approved assembly: " + self.variable)
+            self.copy(target, c["source_id"], c.get("conversion", "identity"), guard)
+        elif strategy == "fixed_value_or_metadata":
+            self.lines.append(f"replace {target} = {_literal(c['value'])} if {guard}")
+        elif strategy == "recode_or_standardize":
+            if c["unmapped"] == "preserve_nonmissing_source":
+                self.copy(target, c["source_id"], "lossless_string" if self.kind == "string" else "identity", guard)
+            self.mapping(target, c["source_id"], c["mapping"], guard)
+        elif strategy == "classification_crosswalk":
+            rows = self.crosswalks.get(c["crosswalk_reference"])
+            if not rows:
+                raise UnsupportedConstruction("Crosswalk reference needs validated mapping rows: " + c["crosswalk_reference"])
+            self.mapping(target, c["source_id"], rows, guard)
+        elif strategy == "calculation_or_derivation":
+            expression, known, result_kind = self.expression(c["expression"])
+            if result_kind != self.kind:
+                raise UnsupportedConstruction(
+                    f"Expression result is {result_kind}, but target {self.variable} is {self.kind}")
+            self.lines.append(f"replace {target} = {expression} if ({guard}) & ({known})")
+        elif strategy == "imputation":
+            if c["method"] == "donor_mean":
+                raise UnsupportedConstruction("Donor-mean imputation needs the approved donor execution plan")
+            rows = []
+            for interval in c["intervals"]:
+                lower, upper = interval["lower"], interval["upper"]
+                if lower is None:
+                    if c["open_lower_rule"] != "zero_if_documented_nonnegative":
+                        raise UnsupportedConstruction("Unsupported open lower interval")
+                    lower = 0
+                value = lower if upper is None else (lower + upper) / 2
+                if c["closed_band_rule"] == "lower_integer_median":
+                    value = math.floor(value)
+                rows.append({"source_codes": [interval["source_code"]], "target": value})
+            self.mapping(target, c["band_source_id"], rows, guard)
+        elif strategy == "multi_question_construction":
+            previous: list[str] = []
+            for route in c["routes"]:
+                condition = self.temp("route", "byte", self.condition(route["when"]))
+                if "value" in route["assign"]:
+                    value, known = _literal(route["assign"]["value"]), "1"
+                else:
+                    value, known, result_kind = self.expression(route["assign"]["expression"])
+                    if result_kind != self.kind:
+                        raise UnsupportedConstruction(
+                            f"Expression result is {result_kind}, but target {self.variable} is {self.kind}")
+                # An unknown earlier route must not fall through to outside-LF.
+                reached = " & ".join(
+                    f"({r} == 0 | {r} == -1)" for r in previous
+                ) or "1"
+                self.lines.append(f"replace {target} = {value} if ({guard}) & ({reached}) & {condition} == 1 & ({known})")
+                previous.append(condition)
+        else:
+            raise UnsupportedConstruction("Unsupported construction strategy: " + strategy)
+
+        preservation = {entry["source_id"]: _name(entry["name"]) for entry in p["preserve_and_compare"]["preserved_names"]}
+        if len(set(preservation.values())) != len(preservation):
+            raise UnsupportedConstruction("Preserved source names must be unique")
+        for source, alias in preservation.items():
+            if alias == self.variable or alias in self.sources:
+                raise UnsupportedConstruction("Preservation name collides with a target or source")
+            self.lines.append(f"clonevar {alias} = {_name(source)}")
+        self_same = strategy == "verified_gld_variable_retained" and c["source_id"] == self.variable
+        if self.target_exists:
+            if self_same:
+                self.lines.append(f"replace {self.variable} = {target}")
+            elif self.variable in preservation:
+                self.lines.extend([f"drop {self.variable}", f"rename {target} {self.variable}"])
+            else:
+                raise UnsupportedConstruction("Existing target needs verified retention or explicit preservation: " + self.variable)
+        else:
+            self.lines.append(f"confirm new variable {self.variable}")
+            self.lines.append(f"rename {target} {self.variable}")
+        return self.lines
+
+
+def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
+                          proposal_schema: Mapping[str, Any],
+                          official_template: Template,
+                          approved_dependency_revisions: Mapping[str, str],
+                          column_types: Mapping[str, str] | None,
+                          crosswalks: Mapping[str, list[dict]] | None) -> str:
+    if not isinstance(proposal_schema, Mapping):
+        raise ValueError("proposal_schema must be the trusted task output schema")
+    schema_catalog.validate_proposal(
+        proposal,
+        available_columns=available_columns,
+        output_schema=proposal_schema,
+    )
+    order = {name: index for index, name in enumerate(official_template.blocks)}
+    compiler = _Compiler(proposal, available_columns=available_columns,
+                         template_order=order,
+                         approved_dependency_revisions=approved_dependency_revisions,
+                         column_types=column_types,
+                         crosswalks=crosswalks)
+    return "\n".join(compiler.compile()) + "\n"
+
+
+def render_construction(proposal: dict, *, available_columns: Iterable[str],
+                        proposal_schema: Mapping[str, Any],
+                        expected_survey_id: str,
+                        expected_input_revision: Mapping[str, Any],
+                        expected_shared_payload_sha256: str,
+                        approved_dependencies: Mapping[str, Mapping[str, Any]],
+                        template: Template | None = None,
+                        column_types: Mapping[str, str] | None = None,
+                        crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+    """Validate and emit construction commands, without template labels.
+
+    Trusted survey identity, input revision and approved assembly columns are
+    required. ``column_types`` supplies ``string``/``numeric`` types whenever
+    source literals or expressions need compile-time type checking. Crosswalk
+    rows are explicit source_codes/target dictionaries keyed by the exact
+    crosswalk_reference; paths are never read implicitly.
+    """
+    official_template = Template.from_path()
+    template = template or official_template
+    template.check_catalog()
+    columns = _columns(available_columns)
+    _check_expected_context(
+        (proposal,), expected_survey_id, expected_input_revision,
+        expected_shared_payload_sha256,
+    )
+    approved = _approved_dependency_revisions(
+        approved_dependencies, expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        official_template=official_template)
+    _check_global_preservation_names((proposal,), official_template, columns)
+    return _compile_construction(
+        proposal, available_columns=columns, proposal_schema=proposal_schema,
+        official_template=official_template,
+        approved_dependency_revisions=approved,
+        column_types=column_types, crosswalks=crosswalks)
+
+
+def render_template(proposals: Iterable[dict], *, available_columns: Iterable[str],
+                    proposal_schemas: Mapping[str, Mapping[str, Any]],
+                    expected_survey_id: str,
+                    expected_input_revision: Mapping[str, Any],
+                    expected_shared_payload_sha256: str,
+                    approved_dependencies: Mapping[str, Mapping[str, Any]],
+                    template: Template | None = None,
+                    column_types: Mapping[str, str] | None = None,
+                    crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+    """Render proposals into a fresh template; omitted/deferred blocks stay exact.
+
+    This returns a template draft, not a runnable completed survey do-file:
+    assembly, paths and metadata still require the owning workflow. Always use
+    the original template as input, not a previously rendered output.
+    """
+    official_template = Template.from_path()
+    template = template or official_template
+    template.check_catalog()
+    proposals = tuple(proposals)
+    columns = _columns(available_columns)
+    _check_expected_context(
+        proposals, expected_survey_id, expected_input_revision,
+        expected_shared_payload_sha256,
+    )
+    approved = _approved_dependency_revisions(
+        approved_dependencies, expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        official_template=official_template)
+    _check_global_preservation_names(proposals, official_template, columns)
+    variables = [proposal["variable"] for proposal in proposals]
+    if len(set(variables)) != len(variables):
+        duplicate = next(variable for variable in variables if variables.count(variable) > 1)
+        raise TemplateError("Duplicate proposal: " + duplicate)
+    if not isinstance(proposal_schemas, Mapping):
+        raise ValueError("proposal_schemas must map each target to its trusted task output schema")
+    if set(proposal_schemas) != set(variables):
+        raise ValueError("proposal_schemas must contain exactly the proposal variables")
+    if not all(isinstance(schema, Mapping) for schema in proposal_schemas.values()):
+        raise ValueError("proposal_schemas must contain trusted task output schemas")
+    replacements = []
+    for proposal in proposals:
+        variable = proposal["variable"]
+        if variable not in template.blocks:
+            raise TemplateError("Proposal target has no official template block: " + variable)
+        construction = _compile_construction(
+            proposal, available_columns=columns,
+            proposal_schema=proposal_schemas[variable],
+            official_template=official_template,
+            approved_dependency_revisions=approved,
+            column_types=column_types,
+            crosswalks=crosswalks)
+        block = template.blocks[variable]
+        newline = "\r\n" if "\r\n" in template.text else "\n"
+        rendered = "".join(block.indent + line + newline for line in construction.splitlines())
+        replacements.append((block.slot_start, block.slot_end, rendered))
+    result = template.text
+    for start, end, replacement in sorted(replacements, reverse=True):
+        result = result[:start] + replacement + result[end:]
+    return result
+
+
+def render_proposal(proposal: dict, *, available_columns: Iterable[str],
+                    proposal_schema: Mapping[str, Any],
+                    expected_survey_id: str,
+                    expected_input_revision: Mapping[str, Any],
+                    expected_shared_payload_sha256: str,
+                    approved_dependencies: Mapping[str, Mapping[str, Any]],
+                    template: Template | None = None,
+                    column_types: Mapping[str, str] | None = None,
+                    crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+    """Return only the target's tagged template block for a validated proposal."""
+    template = template or Template.from_path()
+    variable = proposal["variable"]
+    rendered = render_template(
+        [proposal], template=template, available_columns=available_columns,
+        proposal_schemas={variable: proposal_schema},
+        expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+        expected_shared_payload_sha256=expected_shared_payload_sha256,
+        approved_dependencies=approved_dependencies,
+        column_types=column_types, crosswalks=crosswalks)
+    block = template.blocks[variable]
+    delta = len(rendered) - len(template.text)
+    return rendered[block.start:block.end + delta]

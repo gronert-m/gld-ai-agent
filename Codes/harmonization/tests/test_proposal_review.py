@@ -1,0 +1,545 @@
+"""Focused tests for the durable lstatus result and human-review boundary."""
+from __future__ import annotations
+
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+import plan_page  # noqa: E402
+import proposal_review as review  # noqa: E402
+import proposal_runtime as runtime  # noqa: E402
+
+
+FIXTURE = HERE / "schema_fixtures" / "lstatus-routing.json"
+
+
+def canonical_revision(value):
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def write_json(path: Path, value) -> None:
+    path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8")
+
+
+def pointer(path: Path) -> dict[str, str]:
+    return {"ref": path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+class ProposalReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name) / "attempt-1"
+        self.root.mkdir()
+        self.proposal = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        write_json(self.root / "task.json", {
+            "schema_version": "1.0", "variable": "lstatus",
+            "attempt_id": "attempt-1",
+        })
+        write_json(self.root / "proposal.json", self.proposal)
+        write_json(self.root / "acceptance.json", {
+            "schema_version": "1.0",
+            "status": "accepted",
+            "variable": "lstatus",
+            "proposal": pointer(self.root / "proposal.json"),
+            "validation": {"schema_valid": True, "references_valid": True},
+            "accepted_at_utc": "2026-09-29T12:00:00+00:00",
+        })
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def checked(self, status="pass", values=None):
+        if values is None:
+            values = [1, 1, 2, 3, None]
+        findings = [
+            {
+                "check": "mapping",
+                "status": "pass",
+                "message": "The saved result matches the declared routes.",
+                "metrics": {"affected_rows": 0},
+            }
+        ]
+        summary = {"pass": 1}
+        if status != "pass":
+            findings.append({
+                "check": "routing_incomplete",
+                "status": status,
+                "message": "One route still needs a person to review it.",
+                "metrics": {"affected_rows": 1},
+            })
+            summary[status] = 1
+        report = {
+            "checker_version": 1,
+            "variable": "lstatus",
+            "scope": "active",
+            "status": status,
+            "approved": False,
+            "rows": len(values),
+            "summary": summary,
+            "findings": findings,
+            "limits": "Synthetic aggregate report.",
+        }
+        prepared = runtime.PreparedProposal(
+            proposal=self.proposal,
+            validation={"schema_valid": True, "references_valid": True},
+            rendered_block="*<_lstatus_>\ngen byte lstatus = .\n*</_lstatus_>\n",
+            proposal_revision=canonical_revision(self.proposal),
+        )
+        execution = runtime.ExecutionResult(
+            after={
+                "respondent_id": ["SECRET-001", "SECRET-002", "SECRET-003",
+                                  "SECRET-004", "SECRET-005"],
+                "lstatus": values,
+            },
+            result_revision="d" * 64,
+        )
+        return runtime.CheckedProposal(
+            prepared=prepared,
+            execution=execution,
+            report=report,
+            checker_status=status,
+            checker_report_revision=canonical_revision(report),
+            result_revision=execution.result_revision,
+        )
+
+    @staticmethod
+    def screen(*answers):
+        lines = []
+        held = iter(answers)
+
+        def ask(prompt):
+            try:
+                answer = next(held)
+            except StopIteration:
+                raise EOFError from None
+            lines.append(prompt + ("" if answer is None else answer))
+            return answer
+
+        return plan_page.Screen(say=lines.append, ask=ask), lines
+
+    def test_persisted_result_is_aggregate_only_and_restart_safe(self):
+        checked = self.checked()
+        state = review.persist_checked_attempt(self.root, checked)
+        self.assertEqual("review", state.next_action)
+        self.assertEqual(
+            {"rendered-block.do", "result.json", "checker.json"},
+            {name for name in (review.RENDERED_BLOCK, review.RESULT_RECORD,
+                              review.CHECKER_RECORD)
+             if (self.root / name).is_file()},
+        )
+        result_text = (self.root / "result.json").read_text(encoding="utf-8")
+        self.assertNotIn("SECRET-001", result_text)
+        self.assertNotIn("respondent_id", result_text)
+        self.assertNotIn('"after"', result_text)
+        result = json.loads(result_text)
+        self.assertEqual(5, result["summary"]["total_rows"])
+        rows = {item["label"]: item["rows"]
+                for item in result["summary"]["distribution"]}
+        self.assertEqual({
+            "Employed": 2,
+            "Unemployed": 1,
+            "Outside the labor force": 1,
+            "Missing": 1,
+        }, rows)
+        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        review.persist_checked_attempt(self.root, checked)
+        self.assertEqual(before,
+                         {path.name: path.read_bytes() for path in self.root.iterdir()})
+
+    def test_execution_diagnostics_are_persisted_validated_and_rendered(self):
+        display = {
+            "route_counts": [
+                {"index": 1, "assigned_value": 1, "count": 2},
+                {"index": 2, "assigned_value": 2, "count": 1},
+            ],
+            "out_of_scope_rows": 3,
+            "scope_unknown_rows": 0,
+            "unresolved_route_rows": 1,
+            "no_true_route_rows": 0,
+            "unmapped_rows": 2,
+        }
+        review.persist_checked_attempt(
+            self.root, self.checked(), execution_display=display
+        )
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        self.assertEqual({
+            "route_counts": [
+                {"route": 1, "assigned_value": 1,
+                 "label": "Employed", "rows": 2},
+                {"route": 2, "assigned_value": 2,
+                 "label": "Unemployed", "rows": 1},
+            ],
+            "out_of_scope_rows": 3,
+            "scope_unknown_rows": 0,
+            "unresolved_route_rows": 1,
+            "no_true_route_rows": 0,
+            "unmapped_rows": 2,
+            "labor_age_gate": {
+                "status": "pending_dependencies",
+                "rows_set_missing": 0,
+            },
+        }, result["diagnostics"])
+
+        screen, lines = self.screen()
+        review.render_review(screen, self.root)
+        rendered = "\n".join(lines)
+        self.assertIn("Route 1 assigned 2 rows to Employed.", rendered)
+        self.assertIn("Outside the declared scope", rendered)
+        self.assertIn("3 rows", rendered)
+        self.assertIn("Observed source code was not mapped", rendered)
+
+        result["diagnostics"]["row_values"] = ["SECRET-ROW-VALUE"]
+        write_json(self.root / review.RESULT_RECORD, result)
+        with self.assertRaisesRegex(
+            review.ProposalReviewError, "aggregate execution diagnostics"
+        ):
+            review._read_result(self.root)
+
+    def test_local_failure_receipt_is_immutable_and_value_free(self):
+        secret = "SECRET respondent=42\n\x1b[31mprivate"
+        state = review.persist_failed_attempt(
+            self.root,
+            stage="execution",
+            error=RuntimeError(secret),
+            failed_at_utc="2026-09-29T12:04:00+00:00",
+        )
+        self.assertEqual("failure_review", state.next_action)
+        self.assertEqual("execution", state.failure_stage)
+        self.assertFalse((self.root / review.RENDERED_BLOCK).exists())
+        self.assertFalse((self.root / review.RESULT_RECORD).exists())
+        self.assertFalse((self.root / review.CHECKER_RECORD).exists())
+
+        failure_path = self.root / review.LOCAL_FAILURE_RECORD
+        original = failure_path.read_bytes()
+        text = original.decode("utf-8")
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("respondent", text)
+        self.assertNotIn("private", text)
+        failure = json.loads(text)
+        self.assertEqual("execution", failure["stage"])
+        self.assertEqual("RuntimeError", failure["error_type"])
+        self.assertEqual(
+            {"schema_version", "variable", "status", "stage", "error_type",
+             "error_code", "safe_explanation", "failed_at_utc", "proposal",
+             "acceptance"},
+            set(failure),
+        )
+
+        resumed = review.persist_failed_attempt(
+            self.root, stage="execution", error=RuntimeError("another message")
+        )
+        self.assertEqual("failure_review", resumed.next_action)
+        self.assertEqual(original, failure_path.read_bytes())
+        with self.assertRaisesRegex(
+            review.ProposalReviewError, "another local failure"
+        ):
+            review.persist_failed_attempt(
+                self.root, stage="check", error=ValueError("different")
+            )
+
+    def test_failed_attempt_never_approves_and_saves_stage_aware_retry(self):
+        secret = "SECRET value 9001"
+        review.persist_failed_attempt(
+            self.root,
+            stage="check",
+            error=LookupError(secret),
+            failed_at_utc="2026-09-29T12:05:00+00:00",
+        )
+        with self.assertRaisesRegex(
+            review.ProposalReviewError, "cannot be approved"
+        ):
+            review.save_approval(self.root)
+        screen, lines = self.screen(
+            "approve", "agent:", "agent: revise the cited routing"
+        )
+        decision = review.review_failed_attempt(self.root, screen=screen)
+        self.assertEqual("retry", decision.decision)
+        self.assertIn("Local validation feedback:", decision.instructions)
+        self.assertIn("revise the cited routing", decision.instructions)
+        self.assertFalse((self.root / review.APPROVAL_RECORD).exists())
+        retry = json.loads((self.root / review.RETRY_RECORD).read_text())
+        self.assertEqual("check", retry["failure_stage"])
+        self.assertEqual(
+            "A local post-proposal step failed. Review the proposal structure "
+            "and the trusted inputs for this stage before starting another "
+            "model attempt.",
+            retry["automatic_feedback"],
+        )
+        self.assertEqual(review.LOCAL_FAILURE_RECORD, retry["failure"]["ref"])
+        self.assertNotIn("rendered_block", retry)
+        self.assertNotIn("result", retry)
+        self.assertNotIn("checker", retry)
+        output = "\n".join(lines)
+        self.assertIn("Exception type: LookupError", output)
+        self.assertIn("Reason code: local_check_failed", output)
+        self.assertIn("Stage: check", output)
+        self.assertIn("new billable model attempt", output)
+        self.assertIn("cannot be approved", output)
+        self.assertNotIn(secret, output)
+        state = review.inspect_attempt(self.root)
+        self.assertEqual(("complete", "retry", "check"),
+                         (state.next_action, state.decision,
+                          state.failure_stage))
+
+    def test_failed_attempt_retry_feedback_must_fit_the_model_limit(self):
+        review.persist_failed_attempt(
+            self.root,
+            stage="execution",
+            error=RuntimeError("hidden runtime detail"),
+        )
+
+        with self.assertRaisesRegex(
+            review.ProposalReviewError, "plus automatic local feedback"
+        ):
+            review.save_retry(self.root, "x" * 4000)
+
+        self.assertFalse((self.root / review.RETRY_RECORD).exists())
+
+    def test_failed_attempt_skip_reopens_the_same_safe_screen(self):
+        secret = "SECRET persistence detail"
+        review.persist_failed_attempt(
+            self.root,
+            stage="persistence",
+            error=OSError(secret),
+            failed_at_utc="2026-09-29T12:06:00+00:00",
+        )
+        first_screen, first_lines = self.screen("skip for now")
+        decision = review.review_failed_attempt(self.root, screen=first_screen)
+        self.assertEqual("skip", decision.decision)
+        state = review.inspect_attempt(self.root)
+        self.assertEqual(("failure_review", "skip", "persistence"),
+                         (state.next_action, state.decision,
+                          state.failure_stage))
+        skip = json.loads((self.root / review.SKIP_RECORD).read_text())
+        self.assertEqual("persistence", skip["failure_stage"])
+        self.assertEqual(review.LOCAL_FAILURE_RECORD, skip["failure"]["ref"])
+        self.assertNotIn("rendered_block", skip)
+        self.assertNotIn("result", skip)
+        self.assertNotIn("checker", skip)
+
+        restart_screen, restart_lines = self.screen()
+        restarted = review.review_failed_attempt(self.root, screen=restart_screen)
+        self.assertEqual("none", restarted.decision)
+        for expected in (
+            "local failure", "Stage: persistence", "Exception type: OSError",
+            "Approval is unavailable",
+        ):
+            self.assertIn(expected, "\n".join(first_lines))
+            self.assertIn(expected, "\n".join(restart_lines))
+        self.assertNotIn(secret, "\n".join(first_lines + restart_lines))
+
+    def test_a_different_checked_result_cannot_replace_an_attempt(self):
+        checked = self.checked()
+        review.persist_checked_attempt(self.root, checked)
+        changed_prepared = replace(
+            checked.prepared,
+            rendered_block="*<_lstatus_>\ngen byte lstatus = 1\n*</_lstatus_>\n",
+        )
+        changed = replace(checked, prepared=changed_prepared)
+        with self.assertRaisesRegex(review.ProposalReviewError,
+                                    "different content"):
+            review.persist_checked_attempt(self.root, changed)
+        self.assertEqual(checked.prepared.rendered_block,
+                         (self.root / review.RENDERED_BLOCK).read_text())
+
+    def test_resume_helper_reports_each_durable_boundary(self):
+        empty = self.root.parent / "empty"
+        empty.mkdir()
+        self.assertEqual("proposal", review.next_resume_action(empty))
+
+        proposed = self.root.parent / "proposed"
+        proposed.mkdir()
+        write_json(proposed / "proposal.json", self.proposal)
+        self.assertEqual("acceptance", review.next_resume_action(proposed))
+
+        self.assertEqual("execution", review.next_resume_action(self.root))
+        (self.root / review.RENDERED_BLOCK).write_text("trusted block\n")
+        self.assertEqual("result", review.next_resume_action(self.root))
+
+        # A complete persisted run advances to the review boundary.
+        other = self.root.parent / "complete"
+        other.mkdir()
+        write_json(other / "proposal.json", self.proposal)
+        write_json(other / "acceptance.json", {
+            "status": "accepted", "variable": "lstatus",
+            "proposal": pointer(other / "proposal.json"),
+        })
+        review.persist_checked_attempt(other, self.checked())
+        self.assertEqual("review", review.next_resume_action(other))
+        review.save_skip(other, decided_at_utc="2026-09-29T12:01:00+00:00")
+        state = review.inspect_attempt(other)
+        self.assertEqual(("review", "skip"),
+                         (state.next_action, state.decision))
+
+    def test_skip_for_now_can_be_revisited_and_approved_without_rerunning(self):
+        review.persist_checked_attempt(self.root, self.checked())
+        review.save_skip(
+            self.root, decided_at_utc="2026-09-29T12:01:00+00:00"
+        )
+        screen, lines = self.screen("approve")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("approve", decision.decision)
+        self.assertTrue((self.root / "skip.json").is_file())
+        self.assertTrue((self.root / "approval.json").is_file())
+        self.assertEqual("complete", review.inspect_attempt(self.root).next_action)
+        self.assertTrue(any("agent proposal" in line for line in lines))
+
+    def test_pass_screen_prints_result_and_saves_approval(self):
+        review.persist_checked_attempt(self.root, self.checked())
+        screen, lines = self.screen("approve")
+        with mock.patch.object(runtime, "approve_result",
+                               wraps=runtime.approve_result) as promote:
+            decision = review.review_attempt(self.root, screen=screen)
+        promote.assert_called_once()
+        self.assertEqual("approve", decision.decision)
+        self.assertTrue((self.root / "approval.json").is_file())
+        text = "\n".join(lines)
+        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - labor status",
+                      text)
+        self.assertIn("Employed", text)
+        self.assertIn("2   40.0%", text)
+        self.assertIn("Q1", text)
+        self.assertIn("Proposal status: partial", text)
+        self.assertIn("q1: raw answer; missing codes: none declared", text)
+        self.assertIn("Did you work on your farm for at least one hour?", text)
+        self.assertIn("Used when: always", text)
+        self.assertIn("Q1 -> q1 (matched)", text)
+        self.assertIn("q1: stored 1 -> answer 1 (Yes)", text)
+        self.assertIn(
+            "Route 1: IF (answer to Q1 = 1 AND answer to Q2 = 1)", text
+        )
+        self.assertIn("THEN lstatus = 1 (Employed)", text)
+        self.assertIn("Who receives lstatus: always", text)
+        self.assertIn("Other employment and unemployment paths omitted", text)
+        self.assertIn("Provided comparison columns: none", text)
+        self.assertIn("Employment is evaluated before unemployment: yes", text)
+        self.assertIn("Own-use production:", text)
+        self.assertIn("label questions for later review", text)
+        self.assertIn("generated template block", text)
+        self.assertIn("preliminary result before the labor-age rule", text)
+        self.assertIn("approval applies to routing logic only", text)
+        self.assertIn("gen byte lstatus = .", text)
+        self.assertIn("Proposal:", text)
+        self.assertIn("Saved:", text)
+        self.assertIn(
+            "Labor-status routing approved; the labor-age rule remains pending",
+            text,
+        )
+        approval = json.loads((self.root / "approval.json").read_text())
+        self.assertEqual("approve", approval["decision"])
+        self.assertEqual(
+            "lstatus_routing_pending_labor_age_rule",
+            approval["approval_scope"],
+        )
+        self.assertEqual("routing_only", approval["identity"]["approval_scope"])
+        self.assertEqual(
+            "lstatus_routing_pending_labor_age_rule", decision.approval_scope
+        )
+        self.assertEqual("d" * 64, approval["identity"]["result_revision"])
+        self.assertFalse(approval["review_acknowledged"])
+        resumed = review.review_attempt(self.root, screen=self.screen()[0])
+        self.assertEqual(
+            "lstatus_routing_pending_labor_age_rule", resumed.approval_scope
+        )
+        with mock.patch.object(runtime, "approve_result",
+                               wraps=runtime.approve_result) as resume_promote:
+            self.assertEqual("complete", review.next_resume_action(self.root))
+        resume_promote.assert_called_once()
+
+    def test_review_status_requires_the_word_reviewed(self):
+        review.persist_checked_attempt(self.root, self.checked("review"))
+        screen, lines = self.screen("approve", "yes", "approve", "reviewed")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("approve", decision.decision)
+        approval = json.loads((self.root / "approval.json").read_text())
+        self.assertTrue(approval["review_acknowledged"])
+        self.assertTrue(any("Approval was not saved" in line for line in lines))
+        self.assertTrue(any("Affected rows: 1" in line for line in lines))
+        self.assertEqual(2, sum(line.startswith("Type approve") for line in lines))
+
+    def test_fail_cannot_approve_and_can_request_a_new_agent_attempt(self):
+        review.persist_checked_attempt(self.root, self.checked("fail"))
+        screen, lines = self.screen("approve", "agent:",
+                                    "agent: inspect the unemployment route")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("retry", decision.decision)
+        self.assertEqual("inspect the unemployment route", decision.instructions)
+        self.assertFalse((self.root / "approval.json").exists())
+        retry = json.loads((self.root / "retry.json").read_text())
+        self.assertEqual(decision.instructions, retry["instructions"])
+        self.assertTrue(any("cannot be approved" in line for line in lines))
+        self.assertTrue(any("Add instructions" in line for line in lines))
+
+    def test_blocked_result_can_be_skipped_but_never_approved(self):
+        review.persist_checked_attempt(self.root, self.checked("blocked"))
+        with self.assertRaisesRegex(review.ProposalReviewError,
+                                    "cannot be approved"):
+            review.save_approval(self.root)
+        screen, _ = self.screen("skip")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("skip", decision.decision)
+        self.assertTrue((self.root / "skip.json").is_file())
+
+    def test_review_accepts_the_literal_skip_for_now_shown_in_prompt(self):
+        review.persist_checked_attempt(self.root, self.checked("blocked"))
+        screen, _ = self.screen("skip for now")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("skip", decision.decision)
+        self.assertTrue((self.root / "skip.json").is_file())
+
+    def test_existing_decision_resumes_without_prompting(self):
+        review.persist_checked_attempt(self.root, self.checked())
+        review.save_retry(
+            self.root, "Use the second questionnaire route.",
+            decided_at_utc="2026-09-29T12:02:00+00:00",
+        )
+        screen, lines = self.screen()
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("retry", decision.decision)
+        self.assertEqual("Use the second questionnaire route.",
+                         decision.instructions)
+        self.assertEqual([], lines)
+
+    def test_changed_artifact_and_conflicting_decision_are_refused(self):
+        review.persist_checked_attempt(self.root, self.checked())
+        review.save_retry(
+            self.root, "Try another source.",
+            decided_at_utc="2026-09-29T12:03:00+00:00",
+        )
+        with self.assertRaisesRegex(review.ProposalReviewError,
+                                    "already has another"):
+            review.save_approval(self.root)
+
+        result = json.loads((self.root / "result.json").read_text())
+        result["summary"]["total_rows"] = 999
+        write_json(self.root / "result.json", result)
+        with self.assertRaisesRegex(review.ProposalReviewError,
+                                    "changed after"):
+            review.inspect_attempt(self.root)
+
+    def test_end_of_input_leaves_the_review_resumable(self):
+        review.persist_checked_attempt(self.root, self.checked())
+        screen, lines = self.screen()
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("none", decision.decision)
+        self.assertEqual("review", review.next_resume_action(self.root))
+        self.assertTrue(any("No review decision was saved" in line for line in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

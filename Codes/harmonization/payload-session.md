@@ -1,19 +1,24 @@
 # Payload and variable proposal sessions
 
-This is the first complete model path in harmonization-2. The current command
-runs the labor-status pilot, while the same session boundary now supports any
-variable task present in the trusted payload. It stops after a valid proposal
-is saved. It does not execute the proposal, check the resulting data, or ask a
-person to approve it.
+This is the first complete model-to-review path in harmonization-2. The current
+command runs labor status only. It builds or resumes the trusted payload, gets
+one structured labor-status proposal from the model when one is still needed,
+calculates the proposed result with restricted local Python, runs deterministic
+checks, and shows the proposal and result for a human decision. It then stops.
+No other GLD variable runs and no final harmonization do-file is built.
 
 Run it through the existing plan page:
 
-```powershell
-python Codes\harmonization\harmonize.py <survey-folder> --lstatus-pilot
+```console
+harmonization "<survey-folder>"
 ```
 
-The plan-page `yes` both confirms the assembled dataset and starts the pilot.
-There is no second confirmation question.
+The default plan page previews the current labor-status run. Its `yes` both
+confirms the assembled dataset and builds or resumes one current `lstatus`
+attempt. That is the run consent; there is no second yes before each payload or
+attempt artifact. Use `--plan-only` to preview the planned labor-status run,
+confirm the dataset, and stop without building an `lstatus` payload or starting
+its specialist model session.
 
 ## Inputs
 
@@ -22,6 +27,12 @@ The payload builder accepts only the dataset recorded in
 `Work/harmonization-prep/assembly/assembled.dta` for the current assembly plan.
 It verifies the plan fingerprint, saved-run status, row count, column count,
 row unit, and unique nonmissing row key.
+
+The connected front door retains the `DatasetConfirmation` produced while the
+yes is saved and passes it directly into payload construction. A direct resume
+uses `confirmed_dataset_confirmation` to obtain the same verified object. The
+object carries the assembly identity and file-stat observations, so the large
+assembled dataset is fully hashed once per run rather than once at every stage.
 
 It profiles that assembled dataset once with `python_profiles.py`. The shared
 payload contains column names, labels, storage types, counts, and numeric
@@ -133,22 +144,27 @@ shared payload and tasks, the confirmed dataset recorded in `plan.json`, the
 questionnaire and crosswalk files, the reviewed-label artifact and its source
 workbook, and the pinned contract and output schema.
 
-Shared payload and task schema 1.3 use two identities at the model boundary:
+Shared payload and task schema 1.4 use two identities at the model boundary:
 the confirmed assembly identity from `plan.json`, and the exact hash of the
 immutable `shared-section.json` supplied to the agent. A variable task embeds
 the exact output schema used to validate its proposal. Runtime source files and
 unrelated contracts are not part of proposal identity, so a comment or an edit
-to code the pilot does not execute cannot invalidate an accepted proposal.
+to code the current session does not execute cannot invalidate an accepted
+proposal.
 Dependency approvals retain the originating survey, assembly, shared-payload,
-and approved-result identities.
+approved-result identity, and required `approval_scope`. The scope is either
+`complete` or `routing_only`; payload construction accepts only `complete` for
+a downstream dependency.
 
 Payload publication refuses any path that leaves the survey's canonical
 `Work/harmonization` folder or traverses a symlink or junction.
 
 ## Model session
 
-The variable specialist receives the shared payload and one task once. Every
-manifest-listed questionnaire PDF is attached in full. The model can then:
+One attempt opens one model session and gives the variable specialist the shared
+payload and one task once. Every manifest-listed questionnaire PDF is attached
+in full. That one session may make multiple requests while the model does the
+following:
 
 1. read cached profiles for named assembled columns;
 2. search questionnaire text;
@@ -170,11 +186,16 @@ identity to the exact approved-result revision only after its survey, assembly,
 and shared-payload identities match. A second complete submission is refused. A repair is
 allowed only for the first invalid draft, only at the reported invalid JSON
 locations, with at most 128 operations and 64 KiB. A failed repair ends the
-attempt. Three consecutive no-progress responses also stop the session:
+attempt. Every attempt also has an absolute ceiling of eight billable model
+requests. Three consecutive no-progress responses stop it sooner:
 refused submissions, failed repair, malformed or cut-off tool calls, and
 transport failures count; a successful profile or questionnaire read and a
 repair-required response reset the count. The session stops immediately when
 no valid submission or repair path remains.
+
+The runner must expose the per-request limit hook; a custom runner without it
+is refused before a model request. The controller also rejects a runner that
+reports more than eight requests after the turn.
 
 Invalid drafts and repair patches remain in memory. The instant a submit or
 repair passes local validation, the session atomically saves the proposal under:
@@ -184,29 +205,127 @@ Work/harmonization/variables/lstatus/attempts/<attempt-id>/proposal.json
 ```
 
 It then saves a matching `acceptance.json` receipt containing the proposal hash
-and authoritative validation result. Each attempt also has a value-free
-`task.json`. A later logging, transport, or interruption failure adds a
-value-free `failure.json`; it does not remove the accepted
-proposal or its receipt. Attempt directories are never reused. Request logs
+and authoritative validation result. Each attempt also has a `task.json`; a
+replacement attempt includes the person's retry instructions and any safe local
+validation feedback sent back to the model. The human text after `agent:` is
+saved verbatim and may contain arbitrary content, so users must not put
+respondent-level values in it. A
+later logging, transport, or interruption failure adds a value-free
+`failure.json`; it does not remove the accepted
+proposal or its receipt. Attempt directories and their named artifacts are
+create-once. Request logs
 contain only the agent, section, variable, attempt, request status, tool names,
 token counts, timing, and error class.
 
-The pilot builds and validates the payload before the billable session. It does
-not re-hash the dataset or revalidate mutable source files after acceptance.
-The saved proposal remains bound to the immutable task and shared-payload hashes
-recorded in `task.json`.
+If an interruption leaves `proposal.json` without `acceptance.json`, resume
+validates the proposal from its exact saved bytes and recreates the receipt
+before reading the assembled data or cited questionnaire pages. The receipt
+keeps that original byte fingerprint, so a concurrently replaced proposal
+cannot inherit another proposal's validation.
+
+The command builds and validates the payload before the billable session. It
+does not re-hash the large assembled dataset after acceptance. Immediately
+before local execution it does recheck the small shared/task artifacts and the
+questionnaire bytes used for quote evidence against their saved manifest
+identities. The saved proposal remains bound to the immutable task and
+shared-payload hashes recorded in `task.json`.
 
 Attempt and request-log writers apply the same output-path confinement as the
 payload publisher.
 
-## Terminal result
+## Local calculation and checking
 
-Success exits 0 and prints:
+After a proposal is accepted by the local schema and reference checks, the
+runtime renders the corresponding GLD template block. A restricted local Python
+interpreter applies the proposal's supported operations to read-only in-memory
+column views from the confirmed assembly. It never runs model-written Python or Stata, and it
+does not change the confirmed assembly.
+
+The deterministic checker then compares the result with the proposal, the
+variable contract, the input revision, row keys, any approved dependencies, and
+the cited questionnaire evidence available locally. The attempt saves the
+rendered block, an aggregate result summary, and the checker report. The saved
+summary contains counts and percentages for employed, unemployed, outside the
+labor force, and missing, plus a count of unexpected values. Respondent-level
+input and output rows remain in memory and are not written to the review
+artifacts.
+
+## Console review
+
+The console shows:
+
+1. proposal status, source-column roles and declared missing codes;
+2. selected questionnaire items, response options, printed routing, and the
+   executable condition that determines when each question applies;
+3. question-to-column/code bindings, construction strategy, and every ordered
+   labor-status route;
+4. ICLS, employment-priority, own-use production, outside-labor-force, and
+   missing-response policies;
+5. preservation/comparison status, label-review requests, limitations, and
+   evidence;
+6. the generated template block, aggregate distribution, route counts, and
+   unresolved-row counts; and
+7. the deterministic checker status and findings.
+
+The official template also contains the labor-age rule. In the current front
+door, reviewed `age` and `minlaborage` dependency columns are not materialized.
+The screen therefore labels the distribution as preliminary and says that
+approval covers the routing proposal only. A later run must apply and check the
+age rule before the final dataset.
+If a supplied status column is preserved, the screen also says when no reviewed
+code alignment exists and therefore no agreement comparison was calculated.
+
+The person then chooses one of these answers:
+
+- `approve` saves an approval when the checker status is `pass` or `review`;
+  a `review` result also requires the person to type `reviewed` after reading
+  the findings;
+- `agent: <instructions>` saves those instructions and immediately starts a
+  new, separate billable model session in a new attempt, then continues the
+  review loop; or
+- `skip` or `skip for now` records that this result was left unapproved for now.
+
+A `blocked` or `fail` result cannot be approved. It can be sent back to the
+agent or skipped.
+
+## Resume and terminal result
+
+Each model attempt has a create-once directory and create-once named artifacts;
+`variables/lstatus/current.json` identifies the current attempt for the current
+payload. If the command is interrupted or closed after a valid proposal was
+saved, running the same command again resumes the unfinished local calculation
+or review when possible. It does not repeat a model call merely to recreate a
+proposal already accepted for the same payload. An `agent: <instructions>`
+decision deliberately creates a new attempt and another billable model session.
+The initial plan-page yes remains the run consent; the review decision is not a
+second yes.
+
+The current result cannot yet include the labor-age rule. Its approval record
+therefore has the detailed top-level `approval_scope`
+`lstatus_routing_pending_labor_age_rule`; the nested dependency identity uses
+`approval_scope: routing_only`. A future fully age-gated approval uses the
+top-level `complete_lstatus_result` and nested `approval_scope: complete`.
+Downstream payload, adapter, runtime, and checker boundaries require the nested
+scope to be `complete` and reject `routing_only` as a dependency.
+
+After the current routing approval, success exits 0 and prints:
 
 ```text
-Proposal saved; it has not been executed, checked, or approved.
+Labor-status routing review finished; the labor-age rule remains pending. No other GLD variable ran.
 ```
 
-A failure exits nonzero and never prints a completion claim. Ctrl-C exits 130.
-Execution, deterministic checks, the human review screen, approval records,
-and the remaining variables are later milestones.
+After `skip` or `skip for now`, success exits 0 but says that labor status was
+skipped and remains unapproved. The same checked result is shown again on a
+later run, so it can be approved or sent back without another model session.
+That later approval or retry creates its own decision artifact and supersedes
+the earlier skip for current use; the create-once `skip.json` itself is not
+rewritten.
+
+End-of-input at the review prompt saves no decision, leaves the attempt ready
+to resume, exits 2, and says that labor-status review is waiting for a decision.
+A failure exits nonzero and never prints a completion claim. At the initial
+plan prompt, end-of-input or Ctrl-C says only `Nothing ran.` when no agent has
+started. After a planning-agent conversation, the ending says labor status did
+not start and completed planning work was kept. After yes, Ctrl-C exits 130 and
+says that completed harmonization work was kept. The remaining variables and
+final do-file are later milestones.

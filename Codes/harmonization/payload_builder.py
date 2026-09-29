@@ -58,8 +58,8 @@ import workbook_metadata  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
 PROFILE_SCHEMA_VERSION = "1.2"
-SHARED_SCHEMA_VERSION = "1.3"
-TASK_SCHEMA_VERSION = "1.3"
+SHARED_SCHEMA_VERSION = "1.4"
+TASK_SCHEMA_VERSION = "1.4"
 PAYLOAD_FOLDER = "payloads"
 SHARED_NAME = "shared-section.json"
 CATEGORIES_NAME = "categorical-profiles.json"
@@ -124,6 +124,12 @@ class PayloadBuild:
     task_paths: dict[str, Path]
     input_revision: InputRevision
     available_columns: tuple[str, ...]
+    # The same confirmed dataset that was verified while this payload was
+    # built or loaded.  Keeping the path here lets the immediately following
+    # local execution reuse that verification instead of hashing a large
+    # assembled file again.
+    dataset_path: Path | None = None
+    dataset_stat: plan_choices.FileStatSignature | None = None
 
 
 @dataclass(frozen=True)
@@ -134,7 +140,7 @@ class _AssemblyInputs:
     plan_path: Path
     plan: dict[str, Any]
     input_revision: InputRevision
-    dataset_stat: tuple[int, int, int]
+    dataset_stat: plan_choices.FileStatSignature
 
 
 def _sha256(data: bytes) -> str:
@@ -212,18 +218,20 @@ def _fingerprint(path: Path) -> tuple[int, str]:
         raise PayloadBuildError(f"A payload source changed or disappeared: {path.name}") from None
 
 
-def _stat_signature(path: Path) -> tuple[int, int, int]:
+def _stat_signature(path: Path) -> plan_choices.FileStatSignature:
     """Cheaply detect an in-progress file replacement after its one full hash."""
     try:
-        value = path.stat()
+        return plan_choices.dataset_stat_signature(path)
     except OSError:
         raise PayloadBuildError(
             f"A payload source changed or disappeared: {path.name}"
         ) from None
-    return value.st_size, value.st_mtime_ns, getattr(value, "st_ino", 0)
 
 
-def _assembly_inputs(survey_dir: Path | str) -> _AssemblyInputs:
+def _assembly_inputs(
+    survey_dir: Path | str,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+) -> _AssemblyInputs:
     """Read and bind the confirmed dataset to the successful assembly plan."""
     import assembly  # noqa: PLC0415
     import prep_paths  # noqa: PLC0415
@@ -240,8 +248,8 @@ def _assembly_inputs(survey_dir: Path | str) -> _AssemblyInputs:
     confirmation_path = harmonization_root / plan_choices.FILE_NAME
     _assert_trusted_input_file(confirmation_path, survey,
                                direct_parent=harmonization_root)
-    confirmation, _ = _load_json_bytes(confirmation_path)
-    confirmation_entry = confirmation.get("dataset")
+    confirmation_document, _ = _load_json_bytes(confirmation_path)
+    confirmation_entry = confirmation_document.get("dataset")
     if not isinstance(confirmation_entry, dict) \
             or not isinstance(confirmation_entry.get("path"), str) \
             or not confirmation_entry["path"]:
@@ -263,10 +271,28 @@ def _assembly_inputs(survey_dir: Path | str) -> _AssemblyInputs:
         confirmed_lexical, survey, direct_parent=assembly_lexical
     )
     try:
-        dataset, confirmed_entry = plan_choices.confirmed_dataset_record(survey)
-        dataset = dataset.resolve(strict=True)
+        if confirmation is None:
+            confirmation = plan_choices.confirmed_dataset_confirmation(survey)
+        elif not isinstance(confirmation, plan_choices.DatasetConfirmation):
+            raise PayloadBuildError(
+                "The in-process dataset confirmation token is invalid."
+            )
+        dataset = confirmation.path.resolve(strict=True)
+        confirmed_entry = confirmation.record()
     except plan_choices.DatasetError as error:
         raise PayloadBuildError(str(error)) from None
+    except OSError:
+        raise PayloadBuildError(
+            "The confirmed dataset changed or disappeared after confirmation."
+        ) from None
+    if confirmed_entry != confirmation_entry:
+        raise PayloadBuildError(
+            "The in-process dataset confirmation does not match plan.json."
+        )
+    if _stat_signature(dataset) != confirmation.stat_signature:
+        raise PayloadBuildError(
+            "The confirmed dataset changed after it was verified."
+        )
     try:
         same_dataset = os.path.samefile(dataset, expected_dataset)
     except OSError:
@@ -331,7 +357,7 @@ def _assembly_inputs(survey_dir: Path | str) -> _AssemblyInputs:
     }
     return _AssemblyInputs(
         survey, prep, dataset, plan_path, plan, input_revision,
-        _stat_signature(dataset),
+        confirmation.stat_signature,
     )
 
 
@@ -436,15 +462,30 @@ def _category_sort_key(value: Mapping[str, Any]) -> bytes:
     return _canonical_bytes(value["raw_value"])
 
 
-def _profile_dataset(dataset: Path) -> tuple[Any, Any, list[dict[str, Any]]]:
-    """Read once with python_profiles and apply its established profiler."""
+def _profile_dataset(
+    dataset: Path,
+    *,
+    expected_stat: plan_choices.FileStatSignature,
+) -> tuple[Any, Any, list[dict[str, Any]]]:
+    """Read once with the profiler while holding the confirmed identity."""
     import python_profiles  # noqa: PLC0415
 
     try:
+        before = _stat_signature(dataset)
+        if before != expected_stat:
+            raise PayloadBuildError(
+                "assembled.dta changed immediately before it was profiled."
+            )
         frame, metadata = python_profiles.read_dta(dataset)
+        if _stat_signature(dataset) != before:
+            raise PayloadBuildError(
+                "assembled.dta changed while it was profiled."
+            )
         records = python_profiles._profile_frame(
             frame, metadata, dataset, dataset.name
         )
+    except PayloadBuildError:
+        raise
     except Exception as error:  # the class is enough; source values stay out
         raise PayloadBuildError(
             f"assembled.dta could not be profiled ({type(error).__name__})."
@@ -999,11 +1040,12 @@ def _approved_dependencies(
             )
         if set(identity) != {
             "survey_id", "input_revision", "shared_payload_sha256",
-            "result_revision",
+            "result_revision", "approval_scope",
         }:
             raise PayloadBuildError(
                 "Approved dependency identities must contain only survey_id, "
-                "input_revision, shared_payload_sha256 and result_revision."
+                "input_revision, shared_payload_sha256, result_revision and "
+                "approval_scope."
             )
         if identity["survey_id"] != survey_id:
             raise PayloadBuildError(
@@ -1019,6 +1061,10 @@ def _approved_dependencies(
                 raise PayloadBuildError(
                     f"Approved dependency {name} has an invalid {field}."
                 )
+        if identity.get("approval_scope") != "complete":
+            raise PayloadBuildError(
+                f"Approved dependency {name} is not a complete result."
+            )
         result[name] = copy.deepcopy(dict(identity))
     return dict(sorted(result.items()))
 
@@ -1378,7 +1424,10 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
             shutil.rmtree(stage, ignore_errors=True)
 
 
-def _build_result(root: Path, revision: str, shared: Mapping[str, Any]) -> PayloadBuild:
+def _build_result(root: Path, revision: str, shared: Mapping[str, Any],
+                  *, dataset_path: Path | None = None,
+                  dataset_stat: plan_choices.FileStatSignature | None = None,
+                  ) -> PayloadBuild:
     task_paths = {
         variable: root / "tasks" / f"{variable}.json"
         for variable in shared["assigned_variables"]
@@ -1392,6 +1441,8 @@ def _build_result(root: Path, revision: str, shared: Mapping[str, Any]) -> Paylo
         task_paths=task_paths,
         input_revision=dict(shared["input_revision"]),
         available_columns=tuple(column["variable"] for column in shared["columns"]),
+        dataset_path=dataset_path,
+        dataset_stat=dataset_stat,
     )
 
 
@@ -1401,6 +1452,7 @@ def build_and_persist_payload(
     section: str,
     assigned_variables: Sequence[str],
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> PayloadBuild:
     """Build, validate and atomically publish one section payload revision."""
     section = str(section).upper()
@@ -1409,9 +1461,11 @@ def build_and_persist_payload(
     variables = tuple(dict.fromkeys(str(item) for item in assigned_variables))
     if not variables or any(not item for item in variables):
         raise PayloadBuildError("At least one non-empty assigned variable is required.")
-    inputs = _assembly_inputs(survey_dir)
+    inputs = _assembly_inputs(survey_dir, confirmation)
 
-    frame, metadata, records = _profile_dataset(inputs.dataset)
+    frame, metadata, records = _profile_dataset(
+        inputs.dataset, expected_stat=inputs.dataset_stat
+    )
     scope = _scope(frame, inputs.plan)
     if "lstatus" in variables and scope["row_unit"] not in {"person", "person_period"}:
         raise PayloadBuildError("lstatus requires a person or person-period assembly.")
@@ -1537,13 +1591,18 @@ def build_and_persist_payload(
         payload_root, artifacts, manifest, manifest_bytes,
         output_root=output_root,
     )
-    return _build_result(root, revision, shared)
+    return _build_result(
+        root, revision, shared,
+        dataset_path=inputs.dataset,
+        dataset_stat=inputs.dataset_stat,
+    )
 
 
 def build_and_persist_lstatus_payload(
     survey_dir: Path | str,
     *,
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> PayloadBuild:
     """The first specialist pilot: one LAB task, ``lstatus``."""
     return build_and_persist_payload(
@@ -1551,6 +1610,7 @@ def build_and_persist_lstatus_payload(
         section="LAB",
         assigned_variables=("lstatus",),
         approved_dependencies=approved_dependencies,
+        confirmation=confirmation,
     )
 
 
@@ -1607,7 +1667,88 @@ def _confined_repo_ref(ref: Any) -> Path:
     return candidate
 
 
-def load_current_payload(survey_dir: Path | str) -> PayloadBuild:
+def load_verified_payload_records(
+    payload: PayloadBuild,
+    variables: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Reload selected model inputs through their saved payload manifest.
+
+    A model session can last long enough for files on disk to change.  The
+    session therefore must not reopen ``shared-section.json`` or a task file
+    directly after the model answers.  This narrow loader rechecks the
+    content-addressed manifest and the exact bytes of the selected artifacts,
+    then returns the decoded in-memory objects.  It deliberately does not
+    inspect or hash ``assembled.dta``; that file has a separate in-process
+    confirmation and stat check at execution time.
+    """
+    if (not isinstance(payload, PayloadBuild)
+            or not isinstance(payload.revision, str)
+            or not _SHA256.fullmatch(payload.revision)):
+        raise PayloadBuildError("The payload has no valid revision identity.")
+    selected = tuple(dict.fromkeys(str(item) for item in variables))
+    if not selected or any(not item for item in selected):
+        raise PayloadBuildError("At least one variable task must be selected.")
+
+    root = Path(payload.root).absolute()
+    manifest_path = root / MANIFEST_NAME
+    if _link_like(root) or _link_like(manifest_path):
+        raise PayloadBuildError("The payload revision cannot use a link.")
+    manifest, _ = _load_json_bytes(manifest_path)
+    _validate("manifest", manifest)
+    artifacts = manifest.get("artifacts")
+    if (manifest.get("revision") != payload.revision
+            or not isinstance(artifacts, Mapping)
+            or _sha256(_canonical_bytes(artifacts)) != payload.revision):
+        raise PayloadBuildError("The payload manifest identity does not match.")
+
+    expected_shared = (root / SHARED_NAME).absolute()
+    if Path(payload.shared_path).absolute() != expected_shared:
+        raise PayloadBuildError("The payload shared artifact path is inconsistent.")
+    shared_identity = artifacts.get(SHARED_NAME)
+    if not isinstance(shared_identity, Mapping):
+        raise PayloadBuildError("The payload manifest is missing the shared artifact.")
+    shared = _decode_artifact(
+        _read_artifact(_confined_artifact(root, SHARED_NAME), shared_identity),
+        "shared payload",
+    )
+    if shared.get("input_revision") != payload.input_revision:
+        raise PayloadBuildError("The shared artifact belongs to another input revision.")
+
+    tasks: dict[str, dict[str, Any]] = {}
+    shared_sha = shared_identity.get("sha256")
+    for variable in selected:
+        ref = f"tasks/{variable}.json"
+        expected_path = (root / "tasks" / f"{variable}.json").absolute()
+        task_path = payload.task_paths.get(variable)
+        if task_path is None or Path(task_path).absolute() != expected_path:
+            raise PayloadBuildError(
+                f"The payload has no consistent task path for {variable}."
+            )
+        identity = artifacts.get(ref)
+        if not isinstance(identity, Mapping):
+            raise PayloadBuildError(f"The payload manifest is missing {ref}.")
+        task = _decode_artifact(
+            _read_artifact(_confined_artifact(root, ref), identity),
+            f"{variable} task",
+        )
+        if (task.get("variable") != variable
+                or task.get("input_revision") != payload.input_revision
+                or task.get("shared_payload") != {
+                    "ref": SHARED_NAME,
+                    "sha256": shared_sha,
+                }):
+            raise PayloadBuildError(
+                f"The {variable} task does not match its shared payload."
+            )
+        tasks[variable] = task
+    return shared, tasks
+
+
+def load_current_payload(
+    survey_dir: Path | str,
+    *,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+) -> PayloadBuild:
     """Load a complete current revision and reject a stale assembly binding."""
     survey = Path(survey_dir).resolve()
     output_root = _harmonization_output_root(survey)
@@ -1685,7 +1826,7 @@ def load_current_payload(survey_dir: Path | str) -> PayloadBuild:
             "The shared payload dependency identities are not canonical."
         )
 
-    current_inputs = _assembly_inputs(survey)
+    current_inputs = _assembly_inputs(survey, confirmation)
     if shared.get("input_revision") != current_inputs.input_revision:
         raise PayloadBuildError("The current payload belongs to a different assembly revision.")
     try:
@@ -1746,7 +1887,11 @@ def load_current_payload(survey_dir: Path | str) -> PayloadBuild:
         raise PayloadBuildError("The questionnaire set changed after this payload.")
     if _crosswalk_manifest(current_inputs) != shared["crosswalk_candidates"]:
         raise PayloadBuildError("The crosswalk candidate set changed after this payload.")
-    return _build_result(root, revision, shared)
+    return _build_result(
+        root, revision, shared,
+        dataset_path=current_inputs.dataset,
+        dataset_stat=current_inputs.dataset_stat,
+    )
 
 
 __all__ = [
@@ -1755,5 +1900,6 @@ __all__ = [
     "PayloadBuildError",
     "build_and_persist_lstatus_payload",
     "build_and_persist_payload",
+    "load_verified_payload_records",
     "load_current_payload",
 ]

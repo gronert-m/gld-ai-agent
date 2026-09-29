@@ -238,11 +238,16 @@ def strategy_shapes(variable):
     common = {'evidence_refs':refs(1), 'explanation':TEXT}
     def shape(strategy, fields):
         return obj({'strategy':{'const':strategy}, **fields, **common})
+    direct_copy_conversions = (
+        ['identity', 'lossless_numeric'] if variable == 'lstatus'
+        else ['identity', 'lossless_numeric', 'lossless_string']
+    )
     shapes = {
         'verified_gld_variable_retained':shape('verified_gld_variable_retained',{
             'source_id':TEXT, 'alignment':obj({field:obj({'evidence_refs':refs(1),'finding':TEXT})
                                              for field in ['definition','universe','reference_period','codes_and_units']})}),
-        'direct_copy':shape('direct_copy',{'source_id':TEXT,'conversion':{'enum':['identity','lossless_numeric','lossless_string']}}),
+        'direct_copy':shape('direct_copy',{'source_id':TEXT,
+                                          'conversion':{'enum':direct_copy_conversions}}),
         'recode_or_standardize':shape('recode_or_standardize',{'source_id':TEXT,
             'mapping':arr(obj({'source_codes':arr(SCALAR,1),'target':ref('value'),'evidence_refs':refs(1)}),1),
             'unmapped':{'const':'missing_and_flag'}}),
@@ -586,7 +591,9 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'else':{'properties':{'construction':{'type':'object'},'domain':{'type':'object'},'evidence':{'minItems':1}}}
         },{'if':{'properties':{'status':{'const':'partial'}}},'then':{'properties':{'limitations':{'minItems':1}}}}],
         'x-contract':{'file':'../contract schema/contract_'+variable+'.json','source_sha256':provenance['sha256'],
-                      'compiled_constraints':True,'runtime_integration':'not_connected'}})
+                      'compiled_constraints':True,
+                      'runtime_integration':('console_review' if variable == 'lstatus'
+                                             else 'not_connected')}})
     return contract,output
 
 
@@ -770,7 +777,15 @@ def validate_proposal(proposal, available_columns=None,
                 if question and question['response_type'] in ('single_choice','multiple_choice'):
                     allowed=[o['code'] for o in question['options']]
                     tested=node['value'] if isinstance(node['value'],list) else [node['value']]
-                    if not all(code in allowed for code in tested):raise ValueError('Unknown questionnaire response code')
+                    # ``question == null`` and ``question != null`` are
+                    # missing-response tests, not claims that null is a
+                    # printed questionnaire option.
+                    missing_test = (
+                        node['operator'] in ('eq', 'ne') and
+                        node['value'] is None
+                    )
+                    if not missing_test and not all(code in allowed for code in tested):
+                        raise ValueError('Unknown questionnaire response code')
             for key,value in node.items():
                 if key=='source_id' or key in ('band_source_id','exact_source_id'):
                     if value not in sources:raise ValueError('Unknown source: '+value)

@@ -489,15 +489,21 @@ with a `raw_variable_profile` sheet and a `categorical_values` sheet.
 Accepted labels fill only its blank cells, and each row's `label_source`
 says where its label came from.
 
-**Typed yes.** Nothing changes files without a person typing yes at
-the keyboard, one yes per action. Silence, a closed window, or an
-empty line always means no.
+**Typed yes.** The explicit consent gate before a tool starts the work it
+describes. Most prep and workspace-assistant actions use one yes per action.
+The current `harmonization` front door instead uses one **harmonization run
+consent**: its yes may create the payload, create or resume the current attempt,
+and start its model session. Later `approve`, `skip`, and `agent:` choices are
+review decisions, not a new yes for each file. Silence or an empty line at the
+initial question does not consent.
 
 **Repair call.** A second model call, sent when the first reply does not
 fit the schema the step asked for. It carries the errors and asks for a
 corrected answer. It is billable, and a step sends at most one of them,
 so a step that says it makes ONE call can cost two. The consent box says
-so before a person approves it.
+so before a person approves it. In the current labor-status attempt, this is
+one additional request inside the attempt's one model session, not a second
+session.
 
 **Waiver.** A person's recorded decision that a finding is acceptable,
 with the reason. The file then shows `WA` on the screen. A waiver is
@@ -671,8 +677,9 @@ error prints one warning line and never blocks the review.
 ## The entry command
 
 > The entry command came back on harmonization-2 on 2026-09-26
-> (milestone 1). **Entry command**, **Plan page**, **Planning agent**,
-> **Tool menu** and **Confirmed dataset** describe it now. The other terms of this section
+> (milestone 1). **Entry command**, **Harmonization run consent**,
+> **Labor-status review**, **Plan page**, **Planning agent**, **Tool menu** and
+> **Confirmed dataset** describe it now. The other terms of this section
 > name code that was removed on 2026-09-25 with the harmonization
 > pipeline. They stay as history.
 
@@ -680,22 +687,63 @@ error prints one warning line and never blocks the review.
 (`harmonize.py`). You type `harmonization "<survey folder>"`. The
 command shows the **plan page** and asks the owner's question: "Type
 yes to start <survey>, any other responses spawns an agent. " Yes
-saves the **confirmed dataset** and ends the command. In milestone 1
-nothing runs after the yes.
+saves the **confirmed dataset**, then builds or resumes one current
+labor-status attempt. One attempt has one model session, with at most eight
+billable model requests, at most one schema repair, and an earlier stop after
+three consecutive no-progress responses. Restricted local Python executes the
+validated proposal; the Stata block is saved for review and is not run. The
+console shows the proposal, preliminary routing result and findings. The person
+chooses `approve`, `agent: <instructions>`, or `skip`. Each `agent:` starts a
+new billable session and the command continues; approve or skip ends it.
+End-of-input at review pauses the attempt and exits 2. The command does not run
+another GLD variable or build the final do-file. `--plan-only` previews the
+planned labor-status run, confirms the dataset, and stops without building an
+`lstatus` payload or starting its specialist model session.
 
-An empty line at the question asks again and calls no model. Any other
-text opens the **planning agent**, and after it the page shows again.
-Ctrl-C at the question and the end of input print "Nothing ran.". The
+An empty line at the initial question asks again and calls no model. Any other
+text opens the **planning agent**, and after it the page shows again. Only
+end-of-input or Ctrl-C before an agent starts prints "Nothing ran.". After a
+planning-agent conversation, the ending says labor status did not start and any
+completed planning work was kept. After yes, an interruption says that any
+completed harmonization work was kept. The
 launcher `bin/harmonization` starts the
 entry command from anywhere. The `--status` flag of the removed
 version does not exist.
 
+**Harmonization run consent.** The one plan-page yes that authorizes the
+current labor-status run. It covers its create-once payload and attempt writes
+and its first billable model session. The result screen then asks for review
+decisions. `agent: <instructions>` is an explicit decision to buy another
+attempt and continue under the same run consent; it does not ask a second yes.
+
+**Labor-status review.** The first connected result review of the entry
+command. It shows the model's selected sources, questionnaire items,
+construction routes, the preliminary counts and percentages produced for
+`lstatus`, and the deterministic findings. The result is preliminary because
+reviewed `age` and `minlaborage` columns are not yet materialized. `approve`
+therefore saves the detailed top-level scope
+`lstatus_routing_pending_labor_age_rule`; its nested dependency identity says
+`routing_only`, so a downstream variable cannot use it as a complete result. A
+later fully age-gated approval would use the top-level scope
+`complete_lstatus_result` and nested scope `complete`. A result marked `review`
+also requires `reviewed`.
+
+`agent: <instructions>` records the human text verbatim and starts a new
+billable model attempt. The text may contain arbitrary content, so do not type
+respondent-level values there. `skip` records that the result remains unapproved
+for now. Attempt directories and their named artifacts are create-once, but a
+later approval or retry may supersede a saved skip. A blocked or failed result
+cannot be approved. If the command ends before a decision, a later run resumes
+the current same-payload attempt where possible instead of buying the accepted
+proposal again.
+
 **Plan page.** The plan page is the screen of the entry command
 (`plan_page.py`). It has the words and the layout of commit c104cea,
-without the row that encoded the questionnaires. It shows the run
-box, "what runs, in order" and "the assembled dataset". It reads the
-survey folder and the GLD Schema pages each time it shows. It makes no
-model call and writes no file.
+without the row that encoded the questionnaires. The current front door labels
+the scope "current labor-status run"; `--plan-only` labels the same preview
+"planned labor-status run" and says that yes stops after dataset confirmation.
+The page also shows "the assembled dataset". It reads the survey folder and the
+GLD Schema pages each time it shows. It makes no model call and writes no file.
 
 **Planning agent.** The planning agent answers any typed text other
 than yes on the **plan page**. It is the prep agent's program
@@ -728,10 +776,15 @@ that the **plan page** showed when you typed yes. The yes saves its
 path, its size in bytes, its sha256 and the UTC time in
 `Work/harmonization/plan.json`. With no assembled dataset, the yes
 saves nothing and exits 1. Every later harmonization step must get its
-dataset from `plan_choices.confirmed_dataset`. That function gives the
-path only while the file has the saved size and sha256. Otherwise it
-stops with one sentence that names the file. A plan.json of the plan
-agent holds no confirmed dataset. The function ignores its old fields,
+dataset through `plan_choices.confirmed_dataset_confirmation` (or the
+path-only compatibility reader `confirmed_dataset`). The current front door
+keeps the `DatasetConfirmation` returned by the yes in process and passes it
+into the payload stage. A direct resume obtains the same object from
+`confirmed_dataset_confirmation`. The object carries the verified identity and
+file-stat observations, so the assembled file is fully hashed once per run.
+The readers accept it only while the file keeps the saved size and sha256;
+otherwise they stop with one sentence that names the file. A `plan.json` of the
+planning agent holds no confirmed dataset. The reader ignores its old fields,
 and a yes replaces the file.
 
 **Autopilot.** The driver behind the entry command (`pilot.py`). It runs
@@ -1203,10 +1256,8 @@ The agent reads each of them with `read_run_log` (`data`, `doc` or
 A decline is recorded like an action, because a survey where somebody
 said "no" must not look like a survey nobody opened.
 
-**Request log.** Removed on harmonization-2 (2026-09-25) with the
-section and variable sessions that wrote it. The text below is
-history. The record of every model request that a section or
-variable session sends. It is a different record from the **run log**.
+**Request log.** The value-free record of every model request that the current
+labor-status specialist sends. It is a different record from the **run log**.
 The log is in the survey's durable Work folder, in
 `Work/harmonization/request-log/<day>.jsonl`, with one file per day
 (UTC).
@@ -1214,19 +1265,16 @@ The log is in the survey's durable Work folder, in
 One line per request holds the request number, the status, the
 incomplete reason and the input, output and reasoning tokens. It also
 holds the tool names, one outcome per call, whether the reply was
-empty, and the seconds that the request took. An outcome is
-`dispatched`, `cut_off`, `malformed` or `skipped`. The line also names
-the step (`candidates`, `audit` or `variable`), the section, the
-variable (variable agent only) and the attempt id. One more line marks
-each session end with its status and reason.
+empty, and the seconds that the request took. The line also names the
+agent, section, variable and attempt id. The attempt's immutable receipts,
+rather than a special session-end log row, record whether a proposal was
+accepted or the attempt failed.
 
 A line never holds the model's text or a tool call's arguments. A
-failed write loses its line, and the session goes on.
-`Codes/harmonization/request_log.py` writes the log. The module does
-not use the name `runlog`, because `Codes/readiness/runlog.py` has that
-name. The module also prints the free diagnosis. Run `python3
-Codes/harmonization/request_log.py <survey> --diagnose` on the laptop,
-or request the mailbox command `harmonization-diagnose`.
+failed write stops further model requests so the audit cannot silently become
+incomplete. A proposal already accepted before that failure remains saved.
+`ValueFreeRequestLog` in `Codes/harmonization/section_session.py` writes the
+log.
 
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,

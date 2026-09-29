@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:gld:harmonization:shared-section-payload:1.3",
+  "$id": "urn:gld:harmonization:shared-section-payload:1.4",
   "type": "object",
   "required": [
     "schema_version",
@@ -20,7 +20,7 @@
     "instructions"
   ],
   "properties": {
-    "schema_version": {"const": "1.3"},
+    "schema_version": {"const": "1.4"},
     "survey": {
       "type": "object",
       "required": ["id"],
@@ -285,13 +285,15 @@
         "survey_id",
         "input_revision",
         "shared_payload_sha256",
-            "result_revision"
+        "result_revision",
+        "approval_scope"
       ],
       "properties": {
         "survey_id": {"type": "string", "minLength": 1},
         "input_revision": {"$ref": "#/$defs/input_revision"},
         "shared_payload_sha256": {"$ref": "#/$defs/sha256"},
-            "result_revision": {"$ref": "#/$defs/sha256"}
+        "result_revision": {"$ref": "#/$defs/sha256"},
+        "approval_scope": {"const": "complete"}
       },
       "additionalProperties": false
     }

@@ -143,6 +143,10 @@ class _InertRunner:
         self.observer = observer
         self.action = action
 
+    def configure_limits(self, *, max_requests, should_stop):
+        self.max_requests = max_requests
+        self.should_stop = should_stop
+
     def queue_documents(self, documents):
         return len(documents)
 
@@ -184,7 +188,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
             "pages": 2,
         }]
         self.shared = {
-            "schema_version": "1.3",
+            "schema_version": "1.4",
             "survey": {"id": "GEO_2024_LFS"},
             "section": "LAB",
             "assigned_variables": ["lstatus"],
@@ -228,7 +232,7 @@ class LstatusAuditRegressionTests(unittest.TestCase):
             "sha256": _shared_sha(self.categories),
         }
         self.task = {
-            "schema_version": "1.3",
+            "schema_version": "1.4",
             "survey_id": "GEO_2024_LFS",
             "section": "LAB",
             "variable": "lstatus",

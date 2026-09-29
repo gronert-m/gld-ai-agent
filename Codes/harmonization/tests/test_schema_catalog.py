@@ -414,6 +414,28 @@ class SchemaCatalogTests(unittest.TestCase):
         self.assertFalse(result['executed'])
         p['construction']['routes'][0]['when']['all'][0]['value']=777;self.reject(p)
 
+    def test_lstatus_direct_copy_admits_only_runtime_supported_conversions(self):
+        for conversion in ('identity', 'lossless_numeric'):
+            with self.subTest(conversion=conversion):
+                p=lstatus_routing()
+                p['status']='proposed';p['limitations']=[]
+                p['sources']=[source('provided_status','provided_classification')]
+                p['questions']=[];p['bindings']=[]
+                p['construction']={
+                    'strategy':'direct_copy','source_id':'provided_status',
+                    'conversion':conversion,'evidence_refs':['e1'],
+                    'explanation':'Use a compatible supplied lstatus variable.',
+                }
+                p['preserve_and_compare']={
+                    'provided_source_ids':[],'preserved_names':[],
+                    'comparison':'not_needed',
+                    'reason':'The supplied status is the selected source.',
+                }
+                catalog.validate_proposal(p)
+
+        p['construction']['conversion']='lossless_string'
+        self.reject(p)
+
     def test_output_domains_and_references(self):
         p=lstatus_routing();p['construction']['routes'][0]['assign']['value']=4;self.reject(p)
         p=lstatus_routing();p['construction']['routes'][0]['assign']['variable']='age';self.reject(p)

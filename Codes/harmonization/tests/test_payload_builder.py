@@ -25,6 +25,7 @@ for folder in (HARMONIZATION, READINESS_TESTS):
         sys.path.insert(0, str(folder))
 
 import payload_builder as builder
+import harmonize
 import plan_choices
 import proposal_transport
 import protocol_fakes
@@ -357,6 +358,7 @@ class PayloadBuilderTests(unittest.TestCase):
                 built.shared_path.read_bytes()
             ).hexdigest(),
             "result_revision": result_revision,
+            "approval_scope": "complete",
         }
 
     def test_builds_stable_complete_relative_payload(self) -> None:
@@ -399,7 +401,7 @@ class PayloadBuilderTests(unittest.TestCase):
         self.assertEqual(shared["input_revision"], task["input_revision"])
         self.assertNotIn("evidence_revision", task)
         self.assertNotIn("construction_revision", task)
-        self.assertEqual("1.3", task["schema_version"])
+        self.assertEqual("1.4", task["schema_version"])
         self.assertEqual({
             "policy": "required_if_available",
             "available": True,
@@ -424,6 +426,16 @@ class PayloadBuilderTests(unittest.TestCase):
         self.assertNotIn("ISIC Questionnaire.pdf",
                          json.dumps(shared["crosswalk_candidates"]))
 
+    def test_routing_only_approval_cannot_become_a_dependency(self) -> None:
+        self.plant()
+        seed = self.build()
+        identity = self.approval_identity(seed, "a" * 64)
+        identity["approval_scope"] = "routing_only"
+        with self.assertRaisesRegex(
+            builder.PayloadBuildError, "not a complete result"
+        ):
+            self.build(approved_dependencies={"lstatus": identity})
+
     def test_build_hashes_the_confirmed_dataset_once(self) -> None:
         self.plant()
         original = plan_choices.fingerprint
@@ -447,6 +459,44 @@ class PayloadBuilderTests(unittest.TestCase):
                          shared["input_revision"]["assembly_manifest"]["sha256"])
         self.assertEqual(hashlib.sha256(data_bytes).hexdigest(),
                          shared["input_revision"]["assembled_dataset"]["sha256"])
+
+    def test_just_confirmed_token_avoids_a_second_dataset_hash(self) -> None:
+        self.plant()
+        original = plan_choices._fingerprint_with_signature
+        dataset_hashes = []
+
+        def tracked(path):
+            candidate = Path(path)
+            if candidate.resolve() == self.dataset.resolve():
+                dataset_hashes.append(candidate)
+            return original(path)
+
+        with mock.patch.object(
+            plan_choices, "_fingerprint_with_signature", side_effect=tracked
+        ):
+            page = SimpleNamespace(
+                facts={"state": "assembled", "path": str(self.dataset)},
+                tasks=SimpleNamespace(survey=self.survey),
+            )
+            status = harmonize.on_yes(
+                harmonize.plan_page.Screen(say=lambda _line: None), page
+            )
+            self.assertEqual(0, status)
+            confirmation = status.confirmation
+            built = builder.build_and_persist_lstatus_payload(
+                self.survey, confirmation=confirmation
+            )
+            loaded = builder.load_current_payload(
+                self.survey, confirmation=confirmation
+            )
+
+        self.assertEqual(built.revision, loaded.revision)
+        self.assertEqual([self.dataset.resolve()], [
+            path.resolve() for path in dataset_hashes
+        ])
+        self.assertEqual(
+            confirmation.stat_signature, built.dataset_stat
+        )
 
     def test_general_variable_uses_questionnaire_only_when_ambiguous(self) -> None:
         self.plant()
@@ -1162,6 +1212,29 @@ class PayloadBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(builder.PayloadBuildError,
                                     "questionnaire set changed"):
             builder.load_current_payload(self.survey)
+
+    def test_post_model_loader_refuses_changed_shared_or_task_artifacts(self) -> None:
+        """A saved model answer cannot run against payload bytes it never saw."""
+        self.plant()
+        built = self.build()
+        shared, tasks = builder.load_verified_payload_records(
+            built, ("lstatus",)
+        )
+        self.assertEqual(SURVEY_ID, shared["survey"]["id"])
+        self.assertEqual("lstatus", tasks["lstatus"]["variable"])
+
+        for ref in (builder.SHARED_NAME, "tasks/lstatus.json"):
+            with self.subTest(ref=ref):
+                artifact = built.root / ref
+                original = artifact.read_bytes()
+                try:
+                    artifact.write_bytes(original + b" ")
+                    with self.assertRaisesRegex(
+                        builder.PayloadBuildError, "payload artifact changed"
+                    ):
+                        builder.load_verified_payload_records(built, ("lstatus",))
+                finally:
+                    artifact.write_bytes(original)
 
     def test_current_and_manifest_cannot_traverse(self) -> None:
         self.plant()
