@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: the codes legend lists every code of a variable (hash: pending)
+## 2026-09-29: the codes legend lists every code of a variable (hash: c9a2ad4)
 
 What changed: the "codes used" legend under the LOGIC data table has one block
 per source variable in the conditions. The variable name is on its own line.
