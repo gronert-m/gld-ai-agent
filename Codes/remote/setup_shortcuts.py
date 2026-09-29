@@ -65,8 +65,19 @@ def commands() -> dict[str, list[str]]:
     return held
 
 
-def bat_text(exe: str, script: str) -> str:
-    return f'@echo off\n"{exe}" "{script}" %*\n'
+def bat_text(exe: str, script: str, *, copy_safe: bool = False) -> str:
+    """One launcher, optionally reserving Ctrl-C for terminal copying.
+
+    ``start /wait /b`` keeps the program in this window and returns its exit
+    code, while Windows documents that Ctrl-C handling is ignored for the
+    started application unless it explicitly enables it. Harmonization also
+    installs its own process-level guard; the launcher protects the wrapping
+    ``cmd.exe`` boundary that a normal ``.bat`` invocation adds.
+    """
+    command = f'"{exe}" "{script}" %*'
+    if copy_safe:
+        command = f'start "" /wait /b {command}\nexit /b %ERRORLEVEL%'
+    return f"@echo off\n{command}\n"
 
 
 def launcher_dir() -> Path | None:
@@ -83,7 +94,9 @@ def write_launchers(target: Path) -> list[str]:
     written = []
     for name, launcher in sorted(commands().items()):
         path = target / f"{name}.bat"
-        path.write_text(bat_text(launcher[0], launcher[1]),
+        path.write_text(bat_text(
+            launcher[0], launcher[1], copy_safe=name == "harmonization"
+        ),
                         encoding="ascii")
         written.append(path.name)
     return written
