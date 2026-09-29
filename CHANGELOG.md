@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: readiness holds possible alternate representations of one dataset (hash: pending)
+## 2026-09-29: readiness holds possible alternate representations of one dataset (hash: c98bdc1)
 
 What changed: readiness now finds files that may be one dataset stored in
 different ways. An example is raw category codes in one file and text labels in
