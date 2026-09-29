@@ -1,5 +1,9 @@
 # Variable contract and output schemas
 
+For a plain-language, field-by-field explanation of the contract, output,
+payload, and provenance layers, start with
+[README.md](README.md).
+
 This catalog contains **65 active variable pairs** from an audited inventory of
 73 GEO priority variables. Six variables have closed formulas in the official
 template. `educat_isced` is deferred by an approved decision, and
@@ -151,26 +155,22 @@ are retained under each contract's `cautions` instead of silently inventing poli
 
 ## Where questionnaire routing fits
 
-Questionnaire content is part of only eight output schemas: `lstatus`;
-`ed_mod_age`, `school`, `literacy`, `educat7` and `educat_orig`; and
-`wage_no_compen` and `unitwage`. These are the variables
-where wording, response options, reference periods or routing materially affect
-the construction. Their agents select only the relevant material from the
-original questionnaire. They do not need a global question index or a manually
-defined dictionary of concepts such as "recent search."
+Every output schema contains `questions` and `bindings` arrays. The agent selects
+only material relevant to its variable rather than building a global question
+index. The arrays may be empty when no questionnaire item is needed.
 
-The other 57 output schemas contain no `questions` or `bindings` and do not
-allow `question_id` as an input. They may still cite a questionnaire through the
-generic evidence record: document reference, page and checked quote. That is a
-lightweight citation, not a second question index or an executable route. This
-keeps an empty questionnaire template from being repeated while preserving
-unexpected evidence that matters to review.
+Eight structured-routing variables may use `question_id` as an executable input:
+`lstatus`; `ed_mod_age`, `school`, `literacy`, `educat7` and
+`educat_orig`; and `wage_no_compen` and `unitwage`. For the other 57
+variables, selected questions can support source meaning, coding, universe,
+reference period or another ambiguity, but executable logic must refer to an
+assembled `source_id` or an approved `gld_variable`.
 
-For the eight questionnaire-bearing outputs, `bindings` connect questions/options
-to assembled source columns/stored codes. A question
+`bindings` connect questions/options to assembled source columns/stored codes. A question
 can map to several columns, and a missing answer column is an explicit binding
 status. Numeric and date questions do not need fabricated categorical options.
-An input reference distinguishes `question_id`, `source_id` and `gld_variable`.
+For a structured-routing variable, an input reference distinguishes
+`question_id`, `source_id` and `gld_variable`.
 Every `source_id` is therefore a direct reference to a source record whose `id`
 is an assembled column name; it is not a private alias chosen by an agent.
 
