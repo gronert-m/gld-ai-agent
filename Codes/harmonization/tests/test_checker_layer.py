@@ -31,6 +31,14 @@ def context(n=3, **extras):
             'row_ids_before': list(range(n)), 'row_ids_after': list(range(n)), **extras}
 
 
+def row_key_receipt(n=3, keys=None, revision=None):
+    return {
+        'input_revision': copy.deepcopy(REVISION if revision is None else revision),
+        'row_keys': list(keys or ['id']),
+        'row_count': n,
+    }
+
+
 def approved_dependency(name, result_revision=RESULT_REVISION):
     return {
         name: {
@@ -38,6 +46,7 @@ def approved_dependency(name, result_revision=RESULT_REVISION):
             'input_revision': copy.deepcopy(REVISION),
             'shared_payload_sha256': SHARED_PAYLOAD_SHA256,
             'result_revision': result_revision,
+            'approval_scope': 'complete',
         }
     }
 
@@ -54,6 +63,39 @@ def proposal_with_dependency(name='lstatus', result_revision=RESULT_REVISION):
 
 def finding(result, check):
     return next(f for f in result['findings'] if f['check'] == check)
+
+
+def alternate_forms_proposal():
+    p = proposal('lstatus-routing')
+    p['sources'].append({'id': 'form', 'kind': 'raw_answer', 'missing_codes': []})
+    p['questions'][0]['applies_if'] = {
+        'input': {'source_id': 'form'}, 'operator': 'eq', 'value': 1,
+    }
+    p['questions'][1]['applies_if'] = {
+        'input': {'source_id': 'form'}, 'operator': 'eq', 'value': 2,
+    }
+    evidence = p['construction']['routes'][0]['evidence_refs']
+    q1_yes = {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': 1}
+    p['construction']['routes'] = [
+        {'when': q1_yes, 'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence, 'explanation': 'Form one records employment.'},
+        {'when': {'not': copy.deepcopy(q1_yes)},
+         'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence,
+         'explanation': 'A negative form-one response is a synthetic route.'},
+        {'when': {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': None},
+         'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence,
+         'explanation': 'An applicable missing form-one response is explicit.'},
+        {'when': {'input': {'question_id': 'Q2'}, 'operator': 'eq', 'value': 1},
+         'assign': {'variable': 'lstatus', 'value': 2},
+         'evidence_refs': evidence, 'explanation': 'Form two records unemployment.'},
+        {'when': {'always': True},
+         'assign': {'variable': 'lstatus', 'value': 3},
+         'evidence_refs': evidence,
+         'explanation': 'All applicable questions were conclusively negative.'},
+    ]
+    return p
 
 
 def derivation_record(parent='educat7', formula='recode educat7 to educat4'):
@@ -185,6 +227,75 @@ class CommonTests(unittest.TestCase):
 
     def test_nonunique_keys_do_not_establish_row_stability(self):
         r = checks.check_result('age', {'id': [1, 1]}, {'id': [1, 1], 'age': [20, 30]}, context=context(2, row_keys=['id']))
+        self.assertEqual(finding(r, 'row_stability')['status'], 'blocked')
+
+    def test_matching_row_key_receipt_reuses_payload_validation(self):
+        class NonIterableKeys(list):
+            def __iter__(self):
+                raise AssertionError('trusted row keys must not be scanned again')
+
+        keys = NonIterableKeys([1, 2])
+        r = checks.check_result(
+            'educat_isced',
+            {'id': keys},
+            {'id': keys, 'educat_isced': [None, None]},
+            context=context(
+                2,
+                row_keys=['id'],
+                row_key_receipt=row_key_receipt(2),
+            ),
+        )
+        self.assertEqual(finding(r, 'row_stability')['status'], 'pass')
+
+    def test_forged_or_mismatched_row_key_receipts_fall_back_to_validation(self):
+        bad_receipts = {
+            'revision': row_key_receipt(2, revision={}),
+            'keys': row_key_receipt(2, keys=['other']),
+            'count': row_key_receipt(3),
+            'forged_shape': {**row_key_receipt(2), 'validated': True},
+        }
+        for label, receipt in bad_receipts.items():
+            with self.subTest(label=label):
+                keys = [1, 1]
+                r = checks.check_result(
+                    'educat_isced',
+                    {'id': keys},
+                    {'id': keys, 'educat_isced': [None, None]},
+                    context=context(
+                        2, row_keys=['id'], row_key_receipt=receipt
+                    ),
+                )
+                self.assertEqual(
+                    finding(r, 'row_stability')['status'], 'blocked'
+                )
+
+    def test_matching_receipt_does_not_cover_replaced_or_changed_keys(self):
+        r = checks.check_result(
+            'educat_isced',
+            {'id': [1, 2]},
+            {'id': [2, 1], 'educat_isced': [None, None]},
+            context=context(
+                2,
+                row_keys=['id'],
+                row_key_receipt=row_key_receipt(2),
+            ),
+        )
+        self.assertEqual(finding(r, 'row_stability')['status'], 'fail')
+
+    def test_duplicate_key_fallback_stops_without_materializing_all_rows(self):
+        class DuplicateThenExplodes(list):
+            def __iter__(self):
+                yield 1
+                yield 1
+                raise AssertionError('checker materialized the full row list')
+
+        keys = DuplicateThenExplodes([1, 1, 2])
+        r = checks.check_result(
+            'educat_isced',
+            {'id': keys},
+            {'id': keys, 'educat_isced': [None, None, None]},
+            context=context(3, row_keys=['id']),
+        )
         self.assertEqual(finding(r, 'row_stability')['status'], 'blocked')
 
     def test_contract_relations_are_not_execution_dependencies(self):
@@ -373,6 +484,56 @@ class CommonTests(unittest.TestCase):
                 self.assertEqual(
                     incomplete['metrics']['unresolved_condition_rows'], 1)
 
+    def test_not_applicable_question_cannot_satisfy_missing_answer_route(self):
+        p = proposal('lstatus-routing')
+        question = p['questions'][1]
+        question.update(response_type='numeric', options=[])
+        question['applies_if'] = {
+            'input': {'source_id': 'q1'}, 'operator': 'eq', 'value': 1,
+        }
+        p['bindings'][1]['code_map'] = []
+        evidence = p['construction']['routes'][0]['evidence_refs']
+        p['construction']['routes'] = [
+            {
+                'when': {'input': {'question_id': 'Q2'},
+                         'operator': 'eq', 'value': None},
+                'assign': {'variable': 'lstatus', 'value': 2},
+                'evidence_refs': evidence,
+                'explanation': 'Applicable nonresponse needs review.',
+            },
+            {
+                'when': {'always': True},
+                'assign': {'variable': 'lstatus', 'value': 3},
+                'evidence_refs': evidence,
+                'explanation': 'All applicable routes were negative.',
+            },
+        ]
+
+        correct = result('lstatus', [3],
+                         columns={'q1': [2], 'q2': [None]}, p=p)
+        self.assertEqual(finding(correct, 'mapping')['status'], 'pass')
+        self.assertFalse(any(item['check'] == 'routing_incomplete'
+                             for item in correct['findings']))
+
+        wrong = result('lstatus', [2],
+                       columns={'q1': [2], 'q2': [None]}, p=p)
+        self.assertEqual(finding(wrong, 'mapping')['status'], 'fail')
+
+    def test_inapplicable_first_form_falls_through_to_second_form(self):
+        p = alternate_forms_proposal()
+        columns = {
+            'form': [2, 2, 2],
+            'q1': [None, None, None],
+            'q2': [1, 2, None],
+        }
+
+        checked = result('lstatus', [2, 3, None], columns=columns, p=p)
+
+        self.assertEqual(finding(checked, 'mapping')['status'], 'pass')
+        incomplete = finding(checked, 'routing_incomplete')
+        self.assertEqual(incomplete['metrics']['unresolved_condition_rows'], 1)
+        self.assertEqual(incomplete['metrics']['no_true_route_rows'], 0)
+
     def test_evidence_quote_match_and_missing_text(self):
         p = proposal(); p['evidence'][0]['quote'] = 'How old are you?'
         ref = p['evidence'][0]['reference']
@@ -465,6 +626,34 @@ class CommonTests(unittest.TestCase):
         incomplete = finding(r, 'routing_incomplete')
         self.assertEqual(incomplete['status'], 'review')
         self.assertEqual(incomplete['metrics']['no_true_route_rows'], 1)
+
+    def test_lstatus_can_reach_review_before_age_outputs_are_approved(self):
+        p = proposal('lstatus-routing')
+        r = result(
+            'lstatus', [1], columns={'q1': [1], 'q2': [1]}, p=p,
+        )
+        age_check = finding(r, 'labor_age_universe')
+        self.assertEqual('review', age_check['status'])
+        self.assertEqual(
+            ['age', 'minlaborage'], age_check['metrics']['missing_columns']
+        )
+        self.assertNotEqual('blocked', r['status'])
+
+    def test_raw_same_named_age_columns_do_not_satisfy_dependency_gate(self):
+        p = proposal('lstatus-routing')
+        r = result(
+            'lstatus', [1],
+            columns={
+                'q1': [1], 'q2': [1], 'age': [14], 'minlaborage': [15],
+            },
+            p=p,
+        )
+        age_check = finding(r, 'labor_age_universe')
+        self.assertEqual('review', age_check['status'])
+        self.assertEqual(
+            ['age', 'minlaborage'], age_check['metrics']['missing_columns']
+        )
+        self.assertNotEqual('fail', age_check['status'])
 
     def test_unmapped_question_code_blocks_later_true_route(self):
         p = proposal('lstatus-routing')

@@ -47,6 +47,7 @@ MAX_SEARCH_RESULTS = 30
 MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
 MAX_CONSECUTIVE_NO_PROGRESS = 3
+MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
 ACCEPTANCE_RECEIPT = "acceptance.json"
 SAVED_MESSAGE = (
     "Proposal saved; it has not been executed, checked, or approved."
@@ -699,6 +700,7 @@ class VariableAgentSession:
         agent_name: str = GENERIC_AGENT_NAME,
         system_prompt: str | None = None,
         allowed_row_units: Iterable[str] | None = None,
+        review_feedback: str | None = None,
     ) -> None:
         self.shared_payload = dict(shared_payload)
         self.task_payload = dict(task_payload)
@@ -714,6 +716,13 @@ class VariableAgentSession:
             raise SectionSessionError("The variable agent name is invalid")
         self.variable = variable
         self.agent_name = agent_name
+        if review_feedback is not None:
+            review_feedback = str(review_feedback).strip()
+            if not review_feedback or len(review_feedback) > 4000:
+                raise SectionSessionError(
+                    "Review feedback must contain 1 to 4,000 characters"
+                )
+        self.review_feedback = review_feedback
         expected_revision = self.task_payload.get("input_revision")
         if expected_revision != self.shared_payload.get("input_revision"):
             raise SectionSessionError("The variable task and shared payload revisions differ")
@@ -761,7 +770,7 @@ class VariableAgentSession:
                     or not isinstance(identity, Mapping)
                     or set(identity) != {
                         "survey_id", "input_revision", "shared_payload_sha256",
-                        "result_revision",
+                        "result_revision", "approval_scope",
                     }
                     or identity.get("survey_id") != survey_id
                     or identity.get("input_revision") != expected_revision
@@ -772,7 +781,8 @@ class VariableAgentSession:
                     or not isinstance(identity.get("result_revision"), str)
                     or not re.fullmatch(
                         r"[0-9a-f]{64}", identity["result_revision"]
-                    )):
+                    )
+                    or identity.get("approval_scope") != "complete"):
                 raise SectionSessionError(
                     "The shared payload has an invalid dependency approval"
                 )
@@ -821,8 +831,10 @@ class VariableAgentSession:
         self.repair_attempts = 0
         self.submission_attempted = False
         self.consecutive_no_progress = 0
+        self.observed_requests = 0
         self._request_made_progress = False
         self._request_stalled = False
+        self._evidence_reads: set[tuple[Any, ...]] = set()
         self.no_valid_path_remaining = False
         self.request_audit_failed = False
         self.proposal_persisted = False
@@ -887,26 +899,34 @@ class VariableAgentSession:
             self.dispatch, observer=self._observe_request,
         )
         configure_limits = getattr(self.runner, "configure_limits", None)
-        if callable(configure_limits):
-            try:
-                configure_limits(should_stop=self.should_stop)
-            except (TypeError, ValueError):
-                # Small test and embedding runners predate the public limit
-                # hook. Dispatch still enforces the same stop boundary.
-                if runner_factory is None:
-                    raise
+        if not callable(configure_limits):
+            raise SectionSessionError(
+                "The model runner does not expose the required request limit."
+            )
+        try:
+            configure_limits(
+                max_requests=MAX_MODEL_REQUESTS_PER_ATTEMPT,
+                should_stop=self.should_stop,
+            )
+        except (TypeError, ValueError) as error:
+            raise SectionSessionError(
+                "The model runner refused the required request limit."
+            ) from error
         attachments = self.questionnaire_tools.full_attachments()
         if attachments:
             self.runner.queue_documents(attachments)
         self._initial_text = self._opening_text()
 
     def _opening_text(self) -> str:
-        return _canonical_json({
+        opening = {
             "message_type": "harmonization_specialist_task",
             "agent": self.agent_name,
             "shared_payload": self.shared_payload,
             "variable_task": self.task_payload,
-        })
+        }
+        if self.review_feedback is not None:
+            opening["human_review_feedback"] = self.review_feedback
+        return _canonical_json(opening)
 
     def _repair_required(self, error: BaseException) -> bool:
         kind = getattr(proposal_transport, "ProposalRepairRequired", ())
@@ -947,6 +967,52 @@ class VariableAgentSession:
     def _made_no_progress(self) -> None:
         self._request_stalled = True
 
+    def _evidence_read_key(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> tuple[Any, ...]:
+        """Return the semantic identity of one successful evidence read.
+
+        Models sometimes repeat the same inexpensive-looking tool call after a
+        refusal.  Those calls still create another billed request, so only a
+        previously unseen profile selection, questionnaire search, or page
+        selection counts as progress.  Sorting set-like arguments prevents a
+        caller from evading the breaker by merely reordering columns or pages.
+        """
+        if name == "read_column_profiles":
+            columns = arguments.get("columns")
+            return (name, *sorted(str(item) for item in columns))
+        if name == "search_questionnaire":
+            query = " ".join(str(arguments.get("query", "")).split()).casefold()
+            document_ids = arguments.get("document_ids")
+            if document_ids is None:
+                document_ids = self.questionnaire_tools.document_ids
+            max_results = arguments.get("max_results", 12)
+            return (
+                name,
+                query,
+                tuple(sorted(str(item) for item in document_ids)),
+                int(max_results),
+            )
+        if name == "read_questionnaire_pages":
+            pages = arguments.get("pages")
+            return (
+                name,
+                str(arguments.get("document_id", "")),
+                tuple(sorted(int(page) for page in pages)),
+            )
+        raise SectionSessionError("Unknown evidence read")
+
+    def _record_evidence_read(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> None:
+        """Count a new successful evidence read as progress exactly once."""
+        key = self._evidence_read_key(name, arguments)
+        if key in self._evidence_reads:
+            self._made_no_progress()
+            return
+        self._evidence_reads.add(key)
+        self._made_progress()
+
     def _refresh_valid_path(self) -> None:
         if self.accepted_persisted:
             self.no_valid_path_remaining = True
@@ -958,15 +1024,17 @@ class VariableAgentSession:
         self.no_valid_path_remaining = not (can_submit or can_repair)
 
     def should_stop(self) -> bool:
-        """Stop model traffic at acceptance, exhaustion, or three stalls."""
+        """Stop at acceptance, exhaustion, three stalls, or the hard cap."""
         return (
             self.proposal_persisted
             or self.no_valid_path_remaining
             or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
+            or self.observed_requests >= MAX_MODEL_REQUESTS_PER_ATTEMPT
         )
 
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Persist one audit row and update the consecutive-stall breaker."""
+        self.observed_requests += 1
         outcomes = record.get("outcomes")
         stalled_outcome = (
             isinstance(outcomes, Sequence)
@@ -1042,11 +1110,11 @@ class VariableAgentSession:
             return self._stopped_reply()
         if name == "read_column_profiles":
             result = _canonical_json(self.profiles.read(arguments.get("columns")))
-            self._made_progress()
+            self._record_evidence_read(name, arguments)
             return result
         if self.questionnaire_tools.handles(name):
             result = self.questionnaire_tools.dispatch(name, arguments)
-            self._made_progress()
+            self._record_evidence_read(name, arguments)
             return result
         if name == proposal_transport.TOOL_NAME:
             if self.submission_attempted:
@@ -1156,6 +1224,10 @@ class VariableAgentSession:
             requests = int(usage.get("requests", 0))
         except (TypeError, ValueError):
             requests = -1
+        if requests > MAX_MODEL_REQUESTS_PER_ATTEMPT:
+            raise SectionSessionError(
+                "The model runner exceeded the eight-request attempt limit."
+            )
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
             raise SectionSessionError(
@@ -1205,6 +1277,74 @@ def _load_json(path: Path) -> Any:
         ) from None
 
 
+def load_review_feedback(
+    attempt_root: Path | str,
+    *,
+    variable: str,
+    payload_revision: str,
+) -> str | None:
+    """Read retry instructions from a validated immutable attempt task.
+
+    A replacement model attempt can fail before it produces ``proposal.json``.
+    Its ``task.json`` still records the human's retry instructions, so the
+    controller can carry those instructions into the next replacement instead
+    of silently dropping them.
+    """
+    root = Path(attempt_root).absolute()
+    if (_link_like(root)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", root.name)
+            or ".." in root.name
+            or root.parent.name != "attempts"
+            or root.parent.parent.name != variable
+            or root.parent.parent.parent.name != "variables"):
+        raise SectionSessionError("The variable attempt path is unsafe")
+    harmonization_root = root.parents[3]
+    task_path = root / "task.json"
+    current_path = root.parent.parent / "current.json"
+    _assert_confined_output(current_path, harmonization_root)
+    _assert_confined_output(task_path, harmonization_root)
+    if (not current_path.is_file() or _link_like(current_path)
+            or not task_path.is_file() or _link_like(task_path)):
+        raise SectionSessionError("The variable attempt task is missing or unsafe")
+    pointer = _load_json(current_path)
+    task_pointer = pointer.get("task") if isinstance(pointer, Mapping) else None
+    if (not isinstance(pointer, Mapping)
+            or pointer.get("variable") != variable
+            or pointer.get("attempt_id") != root.name
+            or pointer.get("attempt_ref") != root.relative_to(
+                harmonization_root
+            ).as_posix()
+            or pointer.get("payload_revision") != payload_revision
+            or not isinstance(task_pointer, Mapping)
+            or task_pointer.get("ref") != task_path.relative_to(
+                harmonization_root
+            ).as_posix()
+            or not isinstance(task_pointer.get("sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", task_pointer["sha256"])
+            or _sha256(task_path) != task_pointer["sha256"]):
+        raise SectionSessionError(
+            "The variable attempt task does not match its current pointer"
+        )
+    task = _load_json(task_path)
+    if (not isinstance(task, Mapping)
+            or task.get("schema_version") != "1.0"
+            or task.get("attempt_id") != root.name
+            or task.get("variable") != variable
+            or task.get("payload_revision") != payload_revision):
+        raise SectionSessionError(
+            "The variable attempt task does not match the active run"
+        )
+    feedback = task.get("human_review_feedback")
+    if feedback is None:
+        return None
+    if (not isinstance(feedback, str) or feedback != feedback.strip()
+            or not feedback or len(feedback) > 4000):
+        raise SectionSessionError(
+            "The variable attempt has invalid human review feedback"
+        )
+    return feedback
+
+
 def run_variable_agent(
     survey_root: Path | str,
     payload_build: Any,
@@ -1212,6 +1352,7 @@ def run_variable_agent(
     variable: str,
     attempt_id: str | None = None,
     runner_factory: Callable[..., Any] | None = None,
+    review_feedback: str | None = None,
 ) -> SessionResult:
     """Run one variable agent from a ``payload_builder.PayloadBuild``.
 
@@ -1233,6 +1374,12 @@ def run_variable_agent(
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt)
             or ".." in attempt):
         raise SectionSessionError("attempt_id must be one safe path segment")
+    if review_feedback is not None:
+        review_feedback = str(review_feedback).strip()
+        if not review_feedback or len(review_feedback) > 4000:
+            raise SectionSessionError(
+                "Review feedback must contain 1 to 4,000 characters"
+            )
 
     expected_revision = str(getattr(payload_build, "revision", ""))
     if not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
@@ -1291,6 +1438,7 @@ def run_variable_agent(
         ) from None
 
     agent_name = AGENT_NAME if variable == VARIABLE else GENERIC_AGENT_NAME
+    started_at = datetime.now(timezone.utc).isoformat()
     task_record = {
         "schema_version": "1.0",
         "attempt_id": attempt,
@@ -1301,10 +1449,35 @@ def run_variable_agent(
         "variable_task": _artifact_pointer(
             Path(task_paths[variable]), harmonization_root
         ),
-        "started_at_utc": datetime.now(timezone.utc).isoformat(),
+        "started_at_utc": started_at,
     }
+    if review_feedback is not None:
+        task_record["human_review_feedback"] = review_feedback
     _atomic_json(attempt_root / "task.json", task_record,
                  root=harmonization_root)
+    # Move the variable's current pointer before a billable request begins.
+    # If the new attempt later fails, consumers see that failed attempt rather
+    # than silently falling back to an older approved result.
+    _atomic_json(
+        attempt_root.parent.parent / "current.json",
+        {
+            "schema_version": "1.0",
+            "variable": variable,
+            "attempt_id": attempt,
+            "attempt_ref": attempt_root.relative_to(
+                harmonization_root
+            ).as_posix(),
+            "payload_revision": str(payload_build.revision),
+            "task": {
+                "ref": (attempt_root / "task.json").relative_to(
+                    harmonization_root
+                ).as_posix(),
+                "sha256": _sha256(attempt_root / "task.json"),
+            },
+            "started_at_utc": started_at,
+        },
+        root=harmonization_root,
+    )
     try:
         session_class = LstatusSession if variable == VARIABLE else VariableAgentSession
         model_session = session_class(
@@ -1317,6 +1490,7 @@ def run_variable_agent(
             attempt_id=attempt,
             runner_factory=runner_factory,
             output_root=harmonization_root,
+            review_feedback=review_feedback,
         )
         return model_session.run()
     except BaseException as error:
@@ -1362,6 +1536,7 @@ def run_lstatus_pilot(
     *,
     attempt_id: str | None = None,
     runner_factory: Callable[..., Any] | None = None,
+    review_feedback: str | None = None,
 ) -> SessionResult:
     """Run the lstatus specialist with its established public interface."""
     return run_variable_agent(
@@ -1370,4 +1545,5 @@ def run_lstatus_pilot(
         variable=VARIABLE,
         attempt_id=attempt_id,
         runner_factory=runner_factory,
+        review_feedback=review_feedback,
     )

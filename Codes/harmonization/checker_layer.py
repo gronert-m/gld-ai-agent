@@ -58,6 +58,7 @@ for _deferred in DEFERRED:
                            'checks': ('row_stability', 'deferred')}
 
 _UNKNOWN = object()
+_NOT_APPLICABLE = object()
 
 
 def registry() -> dict:
@@ -186,7 +187,7 @@ class Run:
                 isinstance(identity, Mapping) and
                 set(identity) == {
                     'survey_id', 'input_revision', 'shared_payload_sha256',
-                    'result_revision'} and
+                    'result_revision', 'approval_scope'} and
                 isinstance(trusted_survey, str) and bool(trusted_survey) and
                 identity.get('survey_id') == trusted_survey and
                 identity.get('input_revision') == trusted_revision and
@@ -194,7 +195,8 @@ class Run:
                 re.fullmatch(r'[0-9a-f]{64}',
                              identity['shared_payload_sha256']) is not None and
                 isinstance(identity.get('result_revision'), str) and
-                re.fullmatch(r'[0-9a-f]{64}', identity['result_revision']) is not None
+                re.fullmatch(r'[0-9a-f]{64}', identity['result_revision']) is not None and
+                identity.get('approval_scope') == 'complete'
             )
             if valid:
                 self.approved_dependencies = self.approved_dependencies | {name}
@@ -270,8 +272,11 @@ class Run:
             self._question_stack.remove(qid)
         if applicable is None:
             return _UNKNOWN
-        if applicable is False:
-            return None
+        if applicable is False or applicable is _NOT_APPLICABLE:
+            # A conclusively skipped question has no missing answer to test.
+            # Preserve that state so ``question == null`` cannot turn a skip
+            # into a positive routing fact.
+            return _NOT_APPLICABLE
         binding = bindings[0]
         if not binding.get('code_map'):
             names = binding.get('source_ids', [])
@@ -303,7 +308,7 @@ class Run:
         return found[0] if len(found) == 1 else _UNKNOWN
 
     def condition(self, condition, row):
-        """Three-valued conditions: missing comparisons are unknown, including ne."""
+        """Evaluate conditions while keeping unknown and not-applicable apart."""
         if not isinstance(condition, dict):
             return None
         if condition.get('always') is True:
@@ -312,15 +317,29 @@ class Run:
             if key in condition:
                 values = [self.condition(c, row) for c in condition[key]]
                 if key == 'all':
-                    return False if False in values else None if None in values else True
-                return True if True in values else None if None in values else False
+                    if False in values:
+                        return False
+                    if any(value is _NOT_APPLICABLE for value in values):
+                        return _NOT_APPLICABLE
+                    return None if None in values else True
+                if True in values:
+                    return True
+                if None in values:
+                    return None
+                return (_NOT_APPLICABLE
+                        if any(value is _NOT_APPLICABLE for value in values)
+                        else False)
         if 'not' in condition:
             value = self.condition(condition['not'], row)
+            if value is _NOT_APPLICABLE:
+                return _NOT_APPLICABLE
             return None if value is None else not value
         left = self.input_value(condition.get('input', condition.get('left', {})), row)
         right = self.input_value(condition['right'], row) if 'right' in condition else condition.get('value')
         if left is _UNKNOWN or right is _UNKNOWN:
             return None
+        if left is _NOT_APPLICABLE or right is _NOT_APPLICABLE:
+            return _NOT_APPLICABLE
         op = condition.get('operator')
         # Literal null is an explicit missingness test. For every other equality
         # comparison, a missing operand is unknown: it cannot make a negative
@@ -511,7 +530,9 @@ def _common(run):
             run.add('universe', 'fail', 'Trusted universe mask has invalid length or states.')
             mask = None
     if states is not None:
-        run.count('universe', sum(s is False and not missing(v) for s, v in zip(states, run.values)), 'Values outside declared applicability are invalid.')
+        run.count('universe', sum((s is False or s is _NOT_APPLICABLE) and not missing(v)
+                                  for s, v in zip(states, run.values)),
+                  'Values outside declared applicability are invalid.')
         unknown = sum(s is None and not missing(v) for s, v in zip(states, run.values))
         run.count('universe_unknown', unknown, 'Values with unresolved applicability need review.', review=True)
     if mask is not None:
@@ -524,7 +545,7 @@ def _common(run):
         for i in range(run.n):
             answered = any(not missing(run.source_value(sid, i)) for b in bindings for sid in b.get('source_ids', []))
             applies = run.condition(question.get('applies_if'), i)
-            bad += answered and applies is False
+            bad += answered and (applies is False or applies is _NOT_APPLICABLE)
             unknown += answered and applies is None
         run.count('question_universe', bad, 'Stored answers outside the declared question universe need correction or documented skip codes.', question_id=question['id'])
         if unknown:
@@ -673,16 +694,47 @@ def _compare(run):
                 unaligned_rows=unaligned)
 
 
+def _trusted_row_key_receipt_matches(run, keys) -> bool:
+    """Return whether payload validation still covers these exact key views."""
+    receipt = run.context.get('row_key_receipt')
+    if not isinstance(receipt, Mapping) or set(receipt) != {
+            'input_revision', 'row_keys', 'row_count'}:
+        return False
+    receipt_keys = receipt.get('row_keys')
+    receipt_revision = receipt.get('input_revision')
+    return (
+        isinstance(receipt_keys, list) and
+        receipt_keys == list(keys) and
+        type(receipt.get('row_count')) is int and
+        receipt['row_count'] == run.n and
+        receipt_revision == run.context.get('expected_revision') and
+        receipt_revision == run.context.get('actual_revision') and
+        all(run.before[key] is run.after[key] for key in keys)
+    )
+
+
+def _row_keys_complete_and_unique(before, keys, row_count) -> bool:
+    """Validate key tuples with one streaming set and no full rows copy."""
+    seen = set()
+    for row in zip(*(before[key] for key in keys)):
+        if any(missing(value) for value in row) or row in seen:
+            return False
+        seen.add(row)
+    return len(seen) == row_count
+
+
 def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[str, Sequence], *,
                  proposal: dict | None = None, context: dict | None = None) -> dict:
     """Check one result without mutating columns.
 
     Context is caller-owned, never copied from a model answer. Required:
     expected_revision/actual_revision and stable row_keys (or row_ids_before /
-    row_ids_after). Dependencies additionally require expected_survey_id,
-    approved_dependencies identity records and actual_dependency_revisions.
-    Optional: expected_values, universe_mask, evidence_documents,
-    comparison_maps and group-specific data.
+    row_ids_after). A trusted row_key_receipt can reuse payload validation only
+    while its revision, ordered keys and row count match and both mappings keep
+    the same key-column objects. Dependencies additionally require
+    expected_survey_id, approved_dependencies identity records and
+    actual_dependency_revisions. Optional: expected_values, universe_mask,
+    evidence_documents, comparison_maps and group-specific data.
     Missing specialized prerequisites remain visible. No pass grants approval.
     """
     if variable not in REGISTRY:
@@ -696,8 +748,9 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
         return _report(run)
     keys = run.context.get('row_keys', [])
     if keys and all(k in before and k in after for k in keys):
-        rows = list(zip(*(before[k] for k in keys)))
-        if any(any(missing(v) for v in row) for row in rows) or len(set(rows)) != run.n:
+        if _trusted_row_key_receipt_matches(run, keys):
+            run.count('row_stability', 0, 'Row identifiers checked in their original order.')
+        elif not _row_keys_complete_and_unique(before, keys, run.n):
             run.add('row_stability', 'blocked', 'Supplied row keys are incomplete or nonunique; use unique tracking IDs.')
         else:
             changed = sum(any(not equal(before[k][i], after[k][i]) for k in keys) for i in range(run.n))

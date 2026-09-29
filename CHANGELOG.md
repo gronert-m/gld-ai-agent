@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: the harmonization command reaches labor-status review (hash: pending)
+
+What changed: `harmonization "folder"` now previews the current labor-status
+run and continues from the plan-page yes to one current `lstatus` attempt. That
+yes is consent for the run, rather than a separate yes before every artifact.
+One attempt has one model session, which may make at most eight billable model
+requests, may repair the proposal schema once, and stops sooner after three
+consecutive no-progress responses. Restricted local Python executes the validated proposal;
+the matching Stata block is saved for review and is not run. The terminal then
+shows the proposal, preliminary routing distribution and deterministic
+findings. `age` and `minlaborage` are not materialized yet, so the current
+approval is explicitly routing-only and the labor-age rule remains pending.
+
+The person can approve, skip, or type `agent: <instructions>`. Each `agent:`
+decision saves the human text and immediately continues with another billable
+attempt under the same run consent. Approve or skip ends the command;
+end-of-input at review pauses it with exit 2. An accepted same-payload attempt
+resumes without another model call, and a skipped attempt can later be
+superseded by approval or a retry. Attempt folders and the artifacts inside
+them are create-once. `--plan-only` instead previews the planned labor-status
+run, confirms the dataset on yes, and stops without building an `lstatus`
+payload or starting its specialist model session.
+
+Why: the proposal, executor, checker and review pieces existed separately, but
+the command stopped before a person could see and decide on a calculated
+result.
+
+What you will see differently: the ordinary command now reaches a colored
+labor-status routing review after one yes. The current front door carries its
+in-process dataset confirmation into payload construction, so the assembled
+file is fully hashed once in the run. At the initial prompt only, end-of-input
+or Ctrl-C says `Nothing ran.`. After a planning-agent conversation, the ending
+instead says that labor status did not start and completed planning work was
+kept. After yes, an interruption says that completed harmonization work was
+kept. No other GLD variable runs and no final harmonization do-file is built.
+
 ## 2026-09-28: hold the deterministic result runtime for later integration (hash: pending)
 
 What changed: a separate, inactive layer can render a validated proposal into

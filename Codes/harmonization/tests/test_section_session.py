@@ -120,6 +120,12 @@ class ScriptedRunner:
         self.action = action
         self.documents = []
         self.turns = []
+        self.max_requests = None
+        self.should_stop = None
+
+    def configure_limits(self, *, max_requests, should_stop):
+        self.max_requests = max_requests
+        self.should_stop = should_stop
 
     def queue_documents(self, documents):
         copied = [dict(item) for item in documents]
@@ -155,7 +161,7 @@ class SectionSessionCase(unittest.TestCase):
         )
         self.digest = hashlib.sha256(self.pdf.read_bytes()).hexdigest()
         self.shared = {
-            "schema_version": "1.3",
+            "schema_version": "1.4",
             "survey": {"id": "GEO_2024_LFS"},
             "section": "LAB",
             "assigned_variables": ["lstatus"],
@@ -191,7 +197,7 @@ class SectionSessionCase(unittest.TestCase):
             "ref": "categorical-profiles.json",
             "sha256": _shared_sha(self.categories),
         }
-        self.task = {"schema_version": "1.3", "survey_id": "GEO_2024_LFS",
+        self.task = {"schema_version": "1.4", "survey_id": "GEO_2024_LFS",
                      "section": "LAB", "variable": "lstatus",
                      "input_revision": REVISION,
                      "shared_payload": {
@@ -272,7 +278,8 @@ class SectionSessionCase(unittest.TestCase):
         self.assertEqual("Yes", categorical["values"][0]["value_label"])
 
     def make_session(self, action, *, draft=None, shared_payload=None,
-                     task_payload=None, categorical_profiles=None):
+                     task_payload=None, categorical_profiles=None,
+                     review_feedback=None):
         holder = {}
 
         def factory(_provider, _system, tools, dispatch, *, observer=None):
@@ -296,8 +303,20 @@ class SectionSessionCase(unittest.TestCase):
             runner_factory=factory,
             proposal_session_factory=lambda **_kwargs: draft,
             output_root=self.root / "Work" / "harmonization",
+            review_feedback=review_feedback,
         )
         return built, holder, draft
+
+    def test_review_feedback_is_visible_in_the_retry_opening(self):
+        built, _holder, _draft = self.make_session(
+            lambda _dispatch: None,
+            review_feedback="Check the unemployment search route.",
+        )
+        opening = json.loads(built._initial_text)
+        self.assertEqual(
+            "Check the unemployment search route.",
+            opening["human_review_feedback"],
+        )
 
     def test_categorical_cache_is_bound_to_shared_survey_and_revision(self):
         changed = json.loads(json.dumps(self.categories))
@@ -627,7 +646,7 @@ class SectionSessionCase(unittest.TestCase):
         self.assertEqual(0, built.consecutive_no_progress)
 
         built._observe_request({
-            "request_no": 2, "status": "completed", "outcomes": ["cut_off"],
+            "request_no": 4, "status": "completed", "outcomes": ["cut_off"],
         })
         questionnaire = json.loads(str(built.dispatch(
             "read_questionnaire_pages",
@@ -647,6 +666,63 @@ class SectionSessionCase(unittest.TestCase):
         self.assertEqual("repair_required", invalid["status"])
         built._observe_request({
             "request_no": 7, "status": "completed", "outcomes": ["dispatched"],
+        })
+        self.assertEqual(0, built.consecutive_no_progress)
+
+    def test_repeated_identical_evidence_reads_stop_after_three_requests(self):
+        calls = (
+            ("read_column_profiles", {"columns": ["worked", "searched"]}),
+            ("search_questionnaire", {
+                "query": "looked work", "document_ids": ["labor-form"],
+                "max_results": 12,
+            }),
+            ("read_questionnaire_pages", {
+                "document_id": "labor-form", "pages": [1, 2],
+            }),
+        )
+        for name, arguments in calls:
+            with self.subTest(tool=name):
+                built, _holder, _draft = self.make_session(
+                    lambda _dispatch: None
+                )
+                built.dispatch(name, arguments)
+                built._observe_request({
+                    "request_no": 1, "status": "completed",
+                    "outcomes": ["dispatched"],
+                })
+                self.assertEqual(0, built.consecutive_no_progress)
+
+                for request_no in (2, 3, 4):
+                    built.dispatch(name, arguments)
+                    built._observe_request({
+                        "request_no": request_no, "status": "completed",
+                        "outcomes": ["dispatched"],
+                    })
+                    self.assertEqual(
+                        request_no - 1, built.consecutive_no_progress
+                    )
+                self.assertTrue(built.should_stop())
+
+    def test_distinct_evidence_read_resets_repeated_read_stalls(self):
+        built, _holder, _draft = self.make_session(lambda _dispatch: None)
+        first = {"columns": ["worked"]}
+        second = {"columns": ["searched"]}
+        built.dispatch("read_column_profiles", first)
+        built._observe_request({
+            "request_no": 1, "status": "completed",
+            "outcomes": ["dispatched"],
+        })
+        built.dispatch("read_column_profiles", first)
+        built._observe_request({
+            "request_no": 2, "status": "completed",
+            "outcomes": ["dispatched"],
+        })
+        self.assertEqual(1, built.consecutive_no_progress)
+
+        built.dispatch("read_column_profiles", second)
+        built._observe_request({
+            "request_no": 3, "status": "completed",
+            "outcomes": ["dispatched"],
         })
         self.assertEqual(0, built.consecutive_no_progress)
 
@@ -758,7 +834,74 @@ class SectionSessionCase(unittest.TestCase):
             output_root=self.root / "Work" / "harmonization",
         )
         self.assertIs(holder["should_stop"].__self__, built)
+        self.assertEqual(
+            session.MAX_MODEL_REQUESTS_PER_ATTEMPT,
+            holder["max_requests"],
+        )
         self.assertFalse(holder["should_stop"]())
+
+    def test_runner_without_required_limit_hook_is_refused_before_a_request(self):
+        class NoLimitRunner(ScriptedRunner):
+            configure_limits = None
+
+        def factory(_provider, _system, _tools, dispatch, *, observer=None):
+            return NoLimitRunner(dispatch, observer, lambda _dispatch: None)
+
+        with self.assertRaisesRegex(
+            session.SectionSessionError, "required request limit"
+        ):
+            session.LstatusSession(
+                shared_payload=self.shared,
+                task_payload=self.task,
+                questionnaire_paths={"labor-form": self.pdf},
+                categorical_profiles=self.categories,
+                proposal_path=self.root / "Work" / "harmonization" / "proposal.json",
+                request_log_path=self.root / "Work" / "harmonization" / "requests.jsonl",
+                attempt_id="no-limit-hook",
+                runner_factory=factory,
+                proposal_session_factory=lambda **_kwargs: FakeDraft(),
+                output_root=self.root / "Work" / "harmonization",
+            )
+
+    def test_runner_cannot_report_more_than_the_absolute_request_cap(self):
+        class OverBudgetRunner(ScriptedRunner):
+            def usage(self):
+                return {
+                    "requests": session.MAX_MODEL_REQUESTS_PER_ATTEMPT + 1,
+                    "input_tokens": 1,
+                    "output_tokens": 1,
+                }
+
+        def factory(_provider, _system, _tools, dispatch, *, observer=None):
+            return OverBudgetRunner(dispatch, observer, lambda _dispatch: None)
+
+        built = session.LstatusSession(
+            shared_payload=self.shared,
+            task_payload=self.task,
+            questionnaire_paths={"labor-form": self.pdf},
+            categorical_profiles=self.categories,
+            proposal_path=self.root / "Work" / "harmonization" / "proposal.json",
+            request_log_path=self.root / "Work" / "harmonization" / "requests.jsonl",
+            attempt_id="over-budget-runner",
+            runner_factory=factory,
+            proposal_session_factory=lambda **_kwargs: FakeDraft(),
+            output_root=self.root / "Work" / "harmonization",
+        )
+        with self.assertRaisesRegex(session.SectionSessionError, "eight-request"):
+            built.run()
+
+    def test_absolute_request_cap_stops_distinct_progressing_reads(self):
+        built, _holder, _draft = self.make_session(lambda _dispatch: None)
+        for request_no in range(1, session.MAX_MODEL_REQUESTS_PER_ATTEMPT + 1):
+            built._made_progress()
+            built._observe_request({
+                "request_no": request_no,
+                "status": "completed",
+                "outcomes": ["dispatched"],
+            })
+            if request_no < session.MAX_MODEL_REQUESTS_PER_ATTEMPT:
+                self.assertFalse(built.should_stop())
+        self.assertTrue(built.should_stop())
 
     def test_rehydrate_without_invalid_draft_resends_payload_and_documents(self):
         built, holder, _draft = self.make_session(lambda _dispatch: None)
@@ -841,7 +984,13 @@ class SectionSessionCase(unittest.TestCase):
                    "lstatus" / "attempts" / "failed-attempt")
         task = json.loads((attempt / "task.json").read_text())
         failure = json.loads((attempt / "failure.json").read_text())
+        current = json.loads((attempt.parent.parent / "current.json").read_text())
         self.assertEqual("f" * 64, task["payload_revision"])
+        self.assertEqual("failed-attempt", current["attempt_id"])
+        self.assertEqual(
+            "variables/lstatus/attempts/failed-attempt",
+            current["attempt_ref"],
+        )
         self.assertFalse(Path(task["shared_payload"]["ref"]).is_absolute())
         self.assertEqual("failed", failure["status"])
         self.assertEqual("SectionSessionError", failure["error_type"])
@@ -849,6 +998,35 @@ class SectionSessionCase(unittest.TestCase):
         self.assertNotIn(SENTINEL, combined)
         self.assertNotIn(str(self.root), combined)
         self.assertFalse((attempt / "proposal.json").exists())
+
+    def test_failed_replacement_keeps_validated_review_feedback(self):
+        build = self.persisted_build()
+
+        def factory(_provider, _system, _tools, dispatch, *, observer=None):
+            return ScriptedRunner(dispatch, observer, lambda _dispatch: None)
+
+        with self.assertRaisesRegex(session.SectionSessionError, "nothing was saved"):
+            session.run_lstatus_pilot(
+                self.root, build, attempt_id="replacement-failed",
+                runner_factory=factory,
+                review_feedback="Check the unemployment search route.",
+            )
+        attempt = (self.root / "Work" / "harmonization" / "variables" /
+                   "lstatus" / "attempts" / "replacement-failed")
+        self.assertEqual(
+            "Check the unemployment search route.",
+            session.load_review_feedback(
+                attempt,
+                variable="lstatus",
+                payload_revision="f" * 64,
+            ),
+        )
+        with self.assertRaisesRegex(session.SectionSessionError, "current pointer"):
+            session.load_review_feedback(
+                attempt,
+                variable="lstatus",
+                payload_revision="e" * 64,
+            )
 
     def test_pilot_rejects_attempt_id_path_escape(self):
         build = self.persisted_build()

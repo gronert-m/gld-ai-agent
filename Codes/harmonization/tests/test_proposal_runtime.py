@@ -38,15 +38,18 @@ class ProposalRuntimeTests(unittest.TestCase):
             "row_ids_after": [0, 1, 2],
         }
 
-    def test_output_schemas_explicitly_leave_runtime_disconnected(self):
+    def test_only_lstatus_is_connected_to_the_console_review_runtime(self):
         root = runtime.proposal_transport.schema_catalog.ROOT / "output schema"
         paths = sorted(root.glob("output_*.json"))
         self.assertEqual(len(paths), 65)
-        self.assertTrue(all(
-            json.loads(path.read_text(encoding="utf-8"))["x-contract"]["runtime_integration"]
-            == "not_connected"
+        states = {
+            path.stem.removeprefix("output_"):
+                json.loads(path.read_text(encoding="utf-8"))["x-contract"]
+                    ["runtime_integration"]
             for path in paths
-        ))
+        }
+        self.assertEqual("console_review", states.pop("lstatus"))
+        self.assertEqual({"not_connected"}, set(states.values()))
 
     def run_stage(self, values=(21, 0, None)):
         calls = []
@@ -109,6 +112,23 @@ class ProposalRuntimeTests(unittest.TestCase):
         render.assert_not_called()
         self.assertEqual(executed, [])
 
+    def test_validation_boundary_does_not_render(self):
+        with mock.patch.object(runtime.template_adapter, "render_proposal") as render:
+            proposal, validation = runtime.validate_submission(
+                self.envelope,
+                expected_variable="age",
+                available_columns=set(self.before),
+                expected_survey_id=self.proposal["survey_id"],
+                expected_row_unit="person",
+                expected_input_revision=REVISION,
+                expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
+                approved_dependencies={},
+            )
+        self.assertEqual(self.proposal, proposal)
+        self.assertTrue(validation["schema_valid"])
+        render.assert_not_called()
+
     def test_runtime_rebinds_questionnaire_proposals_to_trusted_context(self):
         proposal = json.loads((
             Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
@@ -161,21 +181,32 @@ class ProposalRuntimeTests(unittest.TestCase):
     def test_human_approval_creates_revision_bound_dependency_identity(self):
         checked, _ = self.run_stage()
         with self.assertRaisesRegex(runtime.PromotionError, "Explicit human approval"):
-            runtime.approve_result(checked, human_decision="skip")
+            runtime.approve_result(
+                checked, human_decision="skip",
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+            )
         if checked.report["status"] == "review":
             with self.assertRaisesRegex(runtime.PromotionError, "acknowledgement"):
-                runtime.approve_result(checked, human_decision="approve")
+                runtime.approve_result(
+                    checked, human_decision="approve",
+                    approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+                )
             record = runtime.approve_result(
-                checked, human_decision="approve", review_acknowledged=True
+                checked, human_decision="approve", review_acknowledged=True,
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
             )
         else:
-            record = runtime.approve_result(checked, human_decision="approve")
+            record = runtime.approve_result(
+                checked, human_decision="approve",
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+            )
         self.assertEqual(record["variable"], "age")
         self.assertEqual(record["identity"], {
             "survey_id": self.proposal["survey_id"],
             "input_revision": REVISION,
             "shared_payload_sha256": SHARED_PAYLOAD_SHA256,
             "result_revision": "c" * 64,
+            "approval_scope": "complete",
         })
         self.assertIn(record["checker_status"], {"pass", "review"})
         self.assertEqual(record["checker_report_revision"], checked.checker_report_revision)
@@ -184,7 +215,10 @@ class ProposalRuntimeTests(unittest.TestCase):
         failed, _ = self.run_stage(values=(99, 0, None))
         self.assertEqual(failed.report["status"], "fail")
         with self.assertRaisesRegex(runtime.PromotionError, "cannot be approved"):
-            runtime.approve_result(failed, human_decision="approve")
+            runtime.approve_result(
+                failed, human_decision="approve",
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+            )
 
     def test_unanswered_route_can_be_reviewed_but_wrong_value_cannot_promote(self):
         proposal = json.loads((
@@ -232,13 +266,17 @@ class ProposalRuntimeTests(unittest.TestCase):
                        if item["check"] == "routing_incomplete")
         self.assertEqual(finding["metrics"]["affected_rows"], 1)
         runtime.approve_result(
-            checked, human_decision="approve", review_acknowledged=True)
+            checked, human_decision="approve", review_acknowledged=True,
+            approval_scope=runtime.ROUTING_ONLY_APPROVAL_SCOPE,
+        )
 
         failed = run([1, 3])
         self.assertEqual(failed.report["status"], "fail")
         with self.assertRaisesRegex(runtime.PromotionError, "cannot be approved"):
             runtime.approve_result(
-                failed, human_decision="approve", review_acknowledged=True)
+                failed, human_decision="approve", review_acknowledged=True,
+                approval_scope=runtime.ROUTING_ONLY_APPROVAL_SCOPE,
+            )
 
     def test_executor_and_checker_context_are_trusted_contracts(self):
         with self.assertRaisesRegex(runtime.ProposalRuntimeError, "ExecutionResult"):
@@ -360,7 +398,63 @@ class ProposalRuntimeTests(unittest.TestCase):
         self.assertEqual(findings["input_preservation"]["status"], "fail")
         with self.assertRaises(runtime.PromotionError):
             runtime.approve_result(
-                checked, human_decision="approve", review_acknowledged=True
+                checked, human_decision="approve", review_acknowledged=True,
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+            )
+
+    def test_trusted_in_process_run_shares_read_only_input_columns(self):
+        source = self.before["raw_value"]
+        observed = {}
+        original = runtime.checker_layer.check_result
+
+        def inspect(variable, before, after, **kwargs):
+            observed["column"] = before["raw_value"]
+            return original(variable, before, after, **kwargs)
+
+        with mock.patch.object(
+            runtime.checker_layer, "check_result", side_effect=inspect
+        ):
+            runtime.run_submission(
+                self.envelope,
+                expected_variable="age",
+                before=self.before,
+                available_columns=set(self.before),
+                expected_survey_id=self.proposal["survey_id"],
+                expected_row_unit="person",
+                expected_input_revision=REVISION,
+                expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
+                approved_dependencies={},
+                checker_context=self.context,
+                executor=lambda _block: runtime.ExecutionResult(
+                    after={**self.before, "age": [21, 0, None]},
+                    result_revision="c" * 64,
+                ),
+                column_types={"raw_value": "numeric"},
+                defensive_copy_before=False,
+            )
+
+        self.assertIs(source, observed["column"])
+
+    def test_defensive_copy_option_must_be_boolean(self):
+        with self.assertRaisesRegex(
+            runtime.ProposalRuntimeError, "defensive_copy_before"
+        ):
+            runtime.run_submission(
+                self.envelope,
+                expected_variable="age",
+                before=self.before,
+                available_columns=set(self.before),
+                expected_survey_id=self.proposal["survey_id"],
+                expected_row_unit="person",
+                expected_input_revision=REVISION,
+                expected_shared_payload_sha256=SHARED_PAYLOAD_SHA256,
+                proposal_schema=runtime.proposal_transport.load_output_schema("age"),
+                approved_dependencies={},
+                checker_context=self.context,
+                executor=lambda _block: None,
+                column_types={"raw_value": "numeric"},
+                defensive_copy_before=1,
             )
 
     def test_schema_valid_but_unsupported_construction_never_executes(self):
@@ -368,7 +462,9 @@ class ProposalRuntimeTests(unittest.TestCase):
         envelope = {"variable": "age", "proposal": proposal}
         before = {"birth_date": ["2000-01-01"], "interview_date": ["2024-01-01"]}
         calls = []
-        with self.assertRaises(runtime.template_adapter.UnsupportedConstruction):
+        with self.assertRaisesRegex(
+            runtime.ProposalRuntimeError, "cannot be rendered"
+        ):
             runtime.run_submission(
                 envelope,
                 expected_variable="age",
@@ -396,7 +492,19 @@ class ProposalRuntimeTests(unittest.TestCase):
             age_checked,
             human_decision="approve",
             review_acknowledged=age_checked.report["status"] == "review",
+            approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
         )
+
+        routing_only = copy.deepcopy(age_approval["identity"])
+        routing_only["approval_scope"] = runtime.ROUTING_ONLY_APPROVAL_SCOPE
+        with self.assertRaisesRegex(
+            runtime.ProposalRuntimeError, "not a complete result"
+        ):
+            runtime._dependency_revisions(
+                {"age": routing_only},
+                expected_survey_id=self.proposal["survey_id"],
+                expected_input_revision=REVISION,
+            )
 
         proposal = base("male")
         proposal["sources"] = [source("age", "derived_source")]
@@ -512,7 +620,8 @@ class ProposalRuntimeTests(unittest.TestCase):
         self.assertEqual(stale.report["status"], "fail")
         with self.assertRaises(runtime.PromotionError):
             runtime.approve_result(
-                stale, human_decision="approve", review_acknowledged=True
+                stale, human_decision="approve", review_acknowledged=True,
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
             )
 
         with self.assertRaisesRegex(runtime.ProposalRuntimeError, "exactly match"):
@@ -543,13 +652,17 @@ class ProposalRuntimeTests(unittest.TestCase):
         checked, _ = self.run_stage(values=(99, 0, None))
         checked.report["status"] = "pass"
         with self.assertRaisesRegex(runtime.PromotionError, "report changed"):
-            runtime.approve_result(checked, human_decision="approve")
+            runtime.approve_result(
+                checked, human_decision="approve",
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
+            )
 
         checked, _ = self.run_stage()
         checked.prepared.proposal["survey_id"] = "FORGED"
         with self.assertRaisesRegex(runtime.PromotionError, "Proposal changed"):
             runtime.approve_result(
-                checked, human_decision="approve", review_acknowledged=True
+                checked, human_decision="approve", review_acknowledged=True,
+                approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
             )
 
     def test_approval_record_is_a_deep_copy(self):
@@ -558,12 +671,14 @@ class ProposalRuntimeTests(unittest.TestCase):
             checked,
             human_decision="approve",
             review_acknowledged=checked.report["status"] == "review",
+            approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
         )
         first["identity"]["input_revision"]["assembled_dataset"]["sha256"] = "f" * 64
         second = runtime.approve_result(
             checked,
             human_decision="approve",
             review_acknowledged=checked.report["status"] == "review",
+            approval_scope=runtime.COMPLETE_APPROVAL_SCOPE,
         )
         self.assertEqual(
             second["identity"]["input_revision"]["assembled_dataset"]["sha256"],

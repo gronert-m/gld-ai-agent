@@ -25,7 +25,8 @@ trusted = {
         "age": {"survey_id": survey_id,
                 "input_revision": verified_input_revision,
                 "shared_payload_sha256": generating_age_payload_sha256,
-                "result_revision": approved_age_result_sha256},
+                "result_revision": approved_age_result_sha256,
+                "approval_scope": "complete"},
     },
     "column_types": assembled_column_types,
 }
@@ -52,6 +53,9 @@ consumer in the official template. `dependencies` contains only GLD outputs the
 proposal actually reads, and `dependency_revisions` contains exactly the same
 names. For each name, `approved_dependencies` must carry the same lowercase
 SHA-256 result revision, as well as the same trusted survey and input revision.
+It must also carry `approval_scope`, with either `complete` or `routing_only` as
+the recorded value. The adapter accepts only `complete`; `routing_only` records
+a real but preliminary human approval and cannot authorize downstream code.
 The approval's `shared_payload_sha256` records the exact
 upstream payload that generated it and must be a valid SHA-256, but it does not
 need to equal the downstream section payload. This permits reviewed results to
@@ -62,6 +66,14 @@ result must first be reviewed and approved; the downstream proposal is then
 generated against that approved result revision. This prevents a changed or
 unreviewed upstream proposal from silently changing downstream code. Use an
 empty mapping when the proposal has no dependencies.
+
+In the current `harmonization` front door, restricted local Python interprets
+the validated `lstatus` proposal against read-only assembly columns. This
+adapter still renders the matching Stata block, but the block is saved for the
+terminal review and later template assembly rather than executed. Because
+reviewed `age` and `minlaborage` are not yet materialized, the displayed
+`lstatus` distribution is preliminary routing output and its nested approval
+scope is `routing_only`.
 
 The returned full template is a **draft**, not a runnable completed survey file.
 The owning workflow must still fill dataset assembly, paths and metadata. Always

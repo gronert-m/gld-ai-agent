@@ -315,8 +315,7 @@
             "conversion": {
               "enum": [
                 "identity",
-                "lossless_numeric",
-                "lossless_string"
+                "lossless_numeric"
               ]
             },
             "evidence_refs": {
@@ -1632,6 +1631,6 @@
     "file": "../contract schema/contract_lstatus.json",
     "source_sha256": "544852651fcc8a9887de44cb90d006aebe25652deac96e3fad45df76357e1409",
     "compiled_constraints": true,
-    "runtime_integration": "not_connected"
+    "runtime_integration": "console_review"
   }
 }

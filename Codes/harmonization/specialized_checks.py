@@ -135,8 +135,26 @@ def _labor(run):
             run.count('labor_status_universe', bad,
                       'Potential labor force values and nonparticipation reasons require outside-LF status.')
         return
-    cols = run.columns('age', 'minlaborage', check='labor_age_universe')
-    if cols:
+    declared_dependencies = set(run.proposal.get('dependencies', []))
+    missing_age_inputs = [
+        name for name in ('age', 'minlaborage')
+        if (name not in declared_dependencies
+            or name not in run.approved_dependencies
+            or name not in run.after)
+    ]
+    if missing_age_inputs:
+        # lstatus is the first connected variable in the pilot, so reviewed
+        # age/minlaborage outputs may not exist yet.  The proposal's own scope
+        # is still checked above; repeat this cross-variable check once those
+        # upstream results have been approved.
+        run.add(
+            'labor_age_universe', 'review',
+            'The cross-variable labor-age check is pending until age and '
+            'minlaborage are available.',
+            missing_columns=missing_age_inputs,
+        )
+    else:
+        cols = [run.after['age'], run.after['minlaborage']]
         run.count('labor_age_universe', sum(not missing(v) and numeric(a) and numeric(m) and a < m
                                           for v, a, m in zip(run.values, *cols)),
                   'Labor status must respect the measured labor-module age universe.')

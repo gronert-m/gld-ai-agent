@@ -324,10 +324,10 @@ def _approved_dependency_revisions(
             raise ValueError("Approved dependency is not a GLD template variable: " + variable)
         if not isinstance(identity, Mapping) or set(identity) != {
                 "survey_id", "input_revision", "shared_payload_sha256",
-                "result_revision"}:
+                "result_revision", "approval_scope"}:
             raise ValueError(
                 "Each approved dependency must contain only survey_id, input_revision "
-                "shared_payload_sha256 and result_revision")
+                "shared_payload_sha256, result_revision and approval_scope")
         if identity["survey_id"] != expected_survey_id:
             raise ValueError("Approved dependency survey_id does not match the trusted survey: " + variable)
         if identity["input_revision"] != expected_revision:
@@ -342,6 +342,9 @@ def _approved_dependency_revisions(
             raise ValueError(
                 "Approved dependency result_revision must be a lowercase SHA-256: "
                 + variable)
+        if identity.get("approval_scope") != "complete":
+            raise ValueError(
+                "Approved dependency is not a complete result: " + variable)
         result[variable] = revision
     return result
 
@@ -512,12 +515,24 @@ class _Compiler:
         return self.known(name) if "source_id" in value else f"!missing({name})"
 
     def combine(self, expressions: list[str], mode: str) -> str:
-        # Three-valued logic: false dominates AND, true dominates OR.
-        decisive = "0" if mode == "all" else "1"
-        other = "1" if mode == "all" else "0"
-        first = " | ".join(f"({e} == {decisive})" for e in expressions)
-        rest = " & ".join(f"({e} == {other})" for e in expressions)
-        return f"cond({first}, {decisive}, cond({rest}, {other}, .))"
+        # Four states: 1 true, 0 false, . unknown, -1 not applicable.
+        # Not-applicable is false for routing but survives negation, which is
+        # necessary when different questionnaire forms feed alternate routes.
+        if mode == "all":
+            false = " | ".join(f"({e} == 0)" for e in expressions)
+            not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+            true = " & ".join(f"({e} == 1)" for e in expressions)
+            return (
+                f"cond({false}, 0, cond({not_applicable}, -1, "
+                f"cond({true}, 1, .)))"
+            )
+        true = " | ".join(f"({e} == 1)" for e in expressions)
+        unknown = " | ".join(f"missing({e})" for e in expressions)
+        not_applicable = " | ".join(f"({e} == -1)" for e in expressions)
+        return (
+            f"cond({true}, 1, cond({unknown}, ., "
+            f"cond({not_applicable}, -1, 0)))"
+        )
 
     def test(self, value: dict, operator: str, wanted: Any) -> str:
         if "question_id" in value:
@@ -532,11 +547,23 @@ class _Compiler:
                 raise UnsupportedConstruction("Question tests currently require one single-choice column: " + qid)
             if operator not in {"eq", "ne", "in", "not_in"}:
                 raise UnsupportedConstruction("Question test needs an explicit source expression: " + operator)
+            source = binding["source_ids"][0]
+            self.question_stack.add(qid)
+            try:
+                asked = self.condition(question["applies_if"])
+            finally:
+                self.question_stack.remove(qid)
+            if wanted is None and operator in {"eq", "ne"}:
+                known = self.known(source)
+                positive = f"!({known})" if operator == "eq" else known
+                return (
+                    f"cond(({asked}) == 1, {positive}, "
+                    f"cond(inlist(({asked}), 0, -1), -1, .))"
+                )
             codes = wanted if isinstance(wanted, list) else [wanted]
             matching = [link for link in binding["code_map"] if link["question_code"] in codes]
             if not matching:
                 raise UnsupportedConstruction("Question response has no stored-code mapping: " + qid)
-            source = binding["source_ids"][0]
             stored = [code for link in matching for code in link["stored_codes"]]
             all_stored = [code for link in binding["code_map"] for code in link["stored_codes"]]
             positive = self.test({"source_id": source}, "in", stored)
@@ -547,12 +574,10 @@ class _Compiler:
             # undocumented stored code from reaching a later default route.
             represented = self.test({"source_id": source}, "in", all_stored)
             positive = f"cond(({represented}) == 1, {positive}, .)"
-            self.question_stack.add(qid)
-            try:
-                asked = self.condition(question["applies_if"])
-            finally:
-                self.question_stack.remove(qid)
-            return f"cond(({asked}) == 1, {positive}, .)"
+            return (
+                f"cond(({asked}) == 1, {positive}, "
+                f"cond(inlist(({asked}), 0, -1), -1, .))"
+            )
         name = self.input(value)
         known = self.input_known(value)
         if wanted is None and operator in {"eq", "ne"}:
@@ -582,7 +607,7 @@ class _Compiler:
                 return self.combine([self.condition(c) for c in node[key]], key)
         if "not" in node:
             child = self.condition(node["not"])
-            return f"cond(missing({child}), ., !({child}))"
+            return f"cond(({child}) == -1, -1, cond(missing({child}), ., !({child})))"
         if "input" in node:
             return self.test(node["input"], node["operator"], node["value"])
         left, right = self.input(node["left"]), self.input(node["right"])
@@ -761,7 +786,9 @@ class _Compiler:
                         raise UnsupportedConstruction(
                             f"Expression result is {result_kind}, but target {self.variable} is {self.kind}")
                 # An unknown earlier route must not fall through to outside-LF.
-                reached = " & ".join(f"{r} == 0" for r in previous) or "1"
+                reached = " & ".join(
+                    f"({r} == 0 | {r} == -1)" for r in previous
+                ) or "1"
                 self.lines.append(f"replace {target} = {value} if ({guard}) & ({reached}) & {condition} == 1 & ({known})")
                 previous.append(condition)
         else:

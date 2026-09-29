@@ -37,6 +37,39 @@ def recode():
     return p
 
 
+def alternate_forms_proposal():
+    p = lstatus_routing()
+    p['sources'].append(source('form'))
+    p['questions'][0]['applies_if'] = {
+        'input': {'source_id': 'form'}, 'operator': 'eq', 'value': 1,
+    }
+    p['questions'][1]['applies_if'] = {
+        'input': {'source_id': 'form'}, 'operator': 'eq', 'value': 2,
+    }
+    evidence = p['construction']['routes'][0]['evidence_refs']
+    q1_yes = {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': 1}
+    p['construction']['routes'] = [
+        {'when': q1_yes, 'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence, 'explanation': 'Form one records employment.'},
+        {'when': {'not': copy.deepcopy(q1_yes)},
+         'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence,
+         'explanation': 'A negative form-one response is a synthetic route.'},
+        {'when': {'input': {'question_id': 'Q1'}, 'operator': 'eq', 'value': None},
+         'assign': {'variable': 'lstatus', 'value': 1},
+         'evidence_refs': evidence,
+         'explanation': 'An applicable missing form-one response is explicit.'},
+        {'when': {'input': {'question_id': 'Q2'}, 'operator': 'eq', 'value': 1},
+         'assign': {'variable': 'lstatus', 'value': 2},
+         'evidence_refs': evidence, 'explanation': 'Form two records unemployment.'},
+        {'when': {'always': True},
+         'assign': {'variable': 'lstatus', 'value': 3},
+         'evidence_refs': evidence,
+         'explanation': 'All applicable questions were conclusively negative.'},
+    ]
+    return p
+
+
 def constant():
     p = base('year')
     p['sources'] = []
@@ -238,8 +271,22 @@ class TemplateAdapterTests(unittest.TestCase):
         second = copy.deepcopy(p['construction']['routes'][0])
         second['when'] = {'always': True}; second['assign']['value'] = 3
         p['construction']['routes'].append(second)
-        self.assertIn("(`gld_route3' == 0)",
+        self.assertIn("(`gld_route3' == 0 | `gld_route3' == -1)",
                       render(p, column_types={'q1': 'numeric', 'q2': 'numeric'}))
+
+    def test_alternate_forms_render_not_applicable_fallthrough(self):
+        rendered = render(
+            alternate_forms_proposal(),
+            column_types={'form': 'numeric', 'q1': 'numeric', 'q2': 'numeric'},
+        )
+
+        # -1 is the generated-code state for a question on another form. It
+        # can reach the later form route, but negation and null tests preserve
+        # -1 instead of converting it to true.
+        self.assertIn('inlist((', rendered)
+        self.assertIn('), 0, -1), -1, .)', rendered)
+        self.assertIn('== 0 | `gld_route', rendered)
+        self.assertIn('== -1', rendered)
 
     def test_unmapped_questionnaire_codes_are_unknown_and_maps_cannot_overlap(self):
         p = lstatus_routing()
@@ -455,6 +502,7 @@ class TemplateAdapterTests(unittest.TestCase):
                 'input_revision': copy.deepcopy(p['input_revision']),
                 'shared_payload_sha256': p['shared_payload_sha256'],
                 'result_revision': 'c' * 64,
+                'approval_scope': 'complete',
             },
         }
         self.assertIn('(age + 1)', render(p, approved_dependencies=approved))
@@ -492,6 +540,7 @@ class TemplateAdapterTests(unittest.TestCase):
                 'input_revision': copy.deepcopy(p['input_revision']),
                 'shared_payload_sha256': p['shared_payload_sha256'],
                 'result_revision': 'c' * 64,
+                'approval_scope': 'complete',
             },
         }
         self.assertIn('confirm numeric variable age',

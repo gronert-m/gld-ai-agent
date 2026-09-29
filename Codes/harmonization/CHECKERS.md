@@ -1,8 +1,9 @@
 # Deterministic proposal and result checks
 
-> **Integration status:** held. These checkers have no product-flow caller yet.
-> Keep them outside the proposal-only pilot until the execution and human-review
-> flow is built and exercises this boundary end to end.
+> **Integration status:** connected for `lstatus` only. The default
+> `harmonization "<survey-folder>"` command runs these checks after restricted
+> local Python calculates labor status. The remaining variables are not
+> connected to a product flow.
 
 `checker_layer.check_result()` checks one locally computed variable. It never
 executes model-written code, edits a dataset or grants approval. Registry coverage
@@ -25,6 +26,7 @@ report = check_result(
                 "input_revision": approved_revision,
                 "shared_payload_sha256": generating_shared_payload_sha256,
                 "result_revision": approved_lstatus_sha256,
+                "approval_scope": "complete",
             },
         },
         "actual_dependency_revisions": {
@@ -47,7 +49,7 @@ The checker receives already opened data; it does not follow proposal paths.
 
 ## Findings
 
-Each finding has a check ID, status, explanation and aggregate metrics:
+Each finding has a check ID, status, message and aggregate metrics:
 
 - `pass`: the named check ran successfully on the supplied evidence.
 - `fail`: measured values or the proposal contradict a check.
@@ -88,7 +90,10 @@ proposal's stored-code maps. Circular or unresolved questionnaire routing remain
 unknown rather than recursing indefinitely.
 
 Every proposal dependency needs an approval record containing exactly
-`survey_id`, `input_revision`, `shared_payload_sha256`, and `result_revision`.
+`survey_id`, `input_revision`, `shared_payload_sha256`, `result_revision`, and
+`approval_scope`. The scope must be `complete`; a `routing_only` identity is a
+real human approval but is not a complete materialized result and cannot satisfy
+a downstream dependency.
 The survey, assembly, and proposal's `dependency_revisions` pin are compatibility
 checks. The shared-payload hash
 records which exact payload generated the approved result; it is validated as a
@@ -130,7 +135,7 @@ not assume equivalent definitions, overwrite a source or silently reconcile them
   dependency record.
 - `approved_dependencies`: mapping from dependency name to exact `survey_id`,
   `input_revision`, generating `shared_payload_sha256`, and lowercase SHA-256
-  `result_revision`.
+  `result_revision`, plus required `approval_scope: complete`.
 - `actual_dependency_revisions`: current independently observed result SHA-256
   for every dependency, used to detect stale upstream outputs.
 - `universe_mask`: an independent Boolean/unknown mask for expected applicability.
@@ -169,6 +174,12 @@ parent lists or duplicate the template formulas. The four formerly excluded blan
 template placeholders (`njobs`, `subnatidsurvey`, `t_hours_others`,
 `t_hours_total`) require active survey-specific proposals.
 
-These modules are a callable checker layer, not an integrated coding runtime.
-Synthetic tests establish checks on controlled inputs; they are not a GEO run,
-model evaluation or proof of successful harmonization.
+The labor-status controller calls this checker and shows its findings in the
+console before a human decision. Because the current front door has not
+materialized reviewed `age` and `minlaborage`, that result is a preliminary
+routing calculation. Its detailed approval is
+`lstatus_routing_pending_labor_age_rule` and its nested dependency identity is
+`routing_only`, so this checker and the other downstream boundaries will not
+accept it as complete input. The wider registry remains callable wiring for
+later variables. Synthetic tests establish checks on controlled inputs; they
+are not a GEO run, model evaluation or proof of successful harmonization.

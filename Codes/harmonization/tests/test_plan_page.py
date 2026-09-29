@@ -158,6 +158,15 @@ class _Survey(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class ScreenInputTests(unittest.TestCase):
+
+    def test_callback_none_is_end_of_input(self):
+        screen = plan_page.Screen(say=lambda _line: None,
+                                  ask=lambda _prompt: None)
+        self.assertIsNone(screen.ask("prompt"))
+        self.assertFalse(screen.asking)
+
+
 class GoldenPageTests(_Survey):
 
     def check(self, state: str, form: str) -> None:

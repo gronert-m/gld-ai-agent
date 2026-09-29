@@ -1,11 +1,12 @@
 """Run one validated GLD proposal through rendering, execution and review.
 
-This module stages the callable boundary between a model response and a future
-owning harmonization application.  It is not connected to the product flow.
-It deliberately does not start Stata or Python itself.  A future caller must
-supply a controlled executor that receives only the locally rendered template
-block and returns the resulting columns, the saved result fingerprint, and
-revisions of any materialized dependency columns.
+This module is the callable boundary between a model response and the owning
+harmonization application.  The labor-status console flow uses it today; later
+variables can use the same boundary as their executors and review screens are
+connected.  The module deliberately does not start Stata or Python itself.  A
+caller supplies a controlled executor that receives only the locally rendered
+template block and returns the resulting columns, the saved result fingerprint,
+and revisions of any materialized dependency columns.
 
 The sequence is fixed:
 
@@ -38,6 +39,12 @@ except ImportError:  # Direct script/test execution from Codes/harmonization.
 
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+COMPLETE_APPROVAL_SCOPE = "complete"
+ROUTING_ONLY_APPROVAL_SCOPE = "routing_only"
+APPROVAL_SCOPES = frozenset({
+    COMPLETE_APPROVAL_SCOPE,
+    ROUTING_ONLY_APPROVAL_SCOPE,
+})
 
 
 class ProposalRuntimeError(ValueError):
@@ -46,6 +53,10 @@ class ProposalRuntimeError(ValueError):
 
 class PromotionError(ProposalRuntimeError):
     """A checked result is not eligible for the approval store."""
+
+
+class ProposalConstructionError(ProposalRuntimeError):
+    """A valid model proposal uses a construction this runtime cannot execute."""
 
 
 @dataclass(frozen=True)
@@ -118,11 +129,12 @@ def _dependency_revisions(
             raise ProposalRuntimeError("approved_dependencies contains an invalid record")
         if set(identity) != {
             "survey_id", "input_revision", "shared_payload_sha256",
-            "result_revision",
+            "result_revision", "approval_scope",
         }:
             raise ProposalRuntimeError(
                 "approved dependency identities must contain only survey_id, "
-                "input_revision, shared_payload_sha256 and result_revision"
+                "input_revision, shared_payload_sha256, result_revision and "
+                "approval_scope"
             )
         if identity["survey_id"] != expected_survey_id:
             raise ProposalRuntimeError(
@@ -136,6 +148,10 @@ def _dependency_revisions(
             identity["shared_payload_sha256"],
             f"approved dependency {variable} shared_payload_sha256",
         )
+        if identity.get("approval_scope") != COMPLETE_APPROVAL_SCOPE:
+            raise ProposalRuntimeError(
+                f"approved dependency {variable} is not a complete result"
+            )
         revisions[variable] = _revision(
             identity.get("result_revision"),
             f"approved dependency {variable} result_revision",
@@ -143,7 +159,7 @@ def _dependency_revisions(
     return revisions
 
 
-def prepare_submission(
+def validate_submission(
     arguments: str | Mapping[str, Any],
     *,
     expected_variable: str,
@@ -155,10 +171,14 @@ def prepare_submission(
     proposal_schema: Mapping[str, Any],
     approved_dependencies: Mapping[str, Mapping[str, Any]],
     questionnaire_documents: Mapping[str, int] | None = None,
-    column_types: Mapping[str, str] | None = None,
-    crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
-) -> PreparedProposal:
-    """Validate a tool submission and render its official template block."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate a tool submission without compiling or executing it.
+
+    This is the durable model-acceptance boundary.  A controller can record the
+    returned proposal and validation receipt before any fallible local rendering
+    or execution step.  That keeps a paid, schema-valid proposal recoverable even
+    when the local construction is not yet supported.
+    """
     dependency_revisions = _dependency_revisions(
         approved_dependencies,
         expected_survey_id=expected_survey_id,
@@ -184,19 +204,55 @@ def prepare_submission(
         questionnaire_documents=questionnaire_documents,
         expected_dependency_revisions=dependency_revisions,
     )
-    proposal = copy.deepcopy(proposal)
-    validation = copy.deepcopy(validation)
-    rendered = template_adapter.render_proposal(
-        proposal,
+    return copy.deepcopy(proposal), copy.deepcopy(validation)
+
+
+def prepare_submission(
+    arguments: str | Mapping[str, Any],
+    *,
+    expected_variable: str,
+    available_columns: Sequence[str] | set[str] | frozenset[str],
+    expected_survey_id: str,
+    expected_row_unit: str,
+    expected_input_revision: Mapping[str, Any],
+    expected_shared_payload_sha256: str,
+    proposal_schema: Mapping[str, Any],
+    approved_dependencies: Mapping[str, Mapping[str, Any]],
+    questionnaire_documents: Mapping[str, int] | None = None,
+    column_types: Mapping[str, str] | None = None,
+    crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> PreparedProposal:
+    """Validate a tool submission and render its official template block."""
+    proposal, validation = validate_submission(
+        arguments,
+        expected_variable=expected_variable,
         available_columns=available_columns,
         expected_survey_id=expected_survey_id,
+        expected_row_unit=expected_row_unit,
         expected_input_revision=expected_input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
         proposal_schema=proposal_schema,
         approved_dependencies=approved_dependencies,
-        column_types=column_types,
-        crosswalks=crosswalks,
+        questionnaire_documents=questionnaire_documents,
     )
+    try:
+        rendered = template_adapter.render_proposal(
+            proposal,
+            available_columns=available_columns,
+            expected_survey_id=expected_survey_id,
+            expected_input_revision=expected_input_revision,
+            expected_shared_payload_sha256=expected_shared_payload_sha256,
+            proposal_schema=proposal_schema,
+            approved_dependencies=approved_dependencies,
+            column_types=column_types,
+            crosswalks=crosswalks,
+        )
+    except (template_adapter.UnsupportedConstruction,
+            template_adapter.TemplateError) as error:
+        raise ProposalConstructionError(
+            "The validated proposal cannot be rendered by the supported local "
+            f"template adapter ({type(error).__name__})"
+        ) from error
     return PreparedProposal(
         proposal=proposal,
         validation=validation,
@@ -222,8 +278,14 @@ def run_submission(
     questionnaire_documents: Mapping[str, int] | None = None,
     column_types: Mapping[str, str] | None = None,
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
+    defensive_copy_before: bool = True,
 ) -> CheckedProposal:
-    """Run one submission through the fixed validation-to-check sequence."""
+    """Run one submission through the fixed validation-to-check sequence.
+
+    External executors receive the historical defensive snapshot by default.
+    The trusted in-process interpreter may opt into read-only shared column
+    views to avoid duplicating an entire assembled dataset in memory.
+    """
     if not isinstance(before, Mapping):
         raise ProposalRuntimeError("before-columns must be a mapping")
     if not isinstance(expected_input_revision, Mapping):
@@ -238,7 +300,12 @@ def run_submission(
         raise ProposalRuntimeError("proposal_schema must be a trusted mapping")
     if not isinstance(approved_dependencies, Mapping):
         raise ProposalRuntimeError("approved_dependencies must be a trusted mapping")
-    before_snapshot = copy.deepcopy(dict(before))
+    if type(defensive_copy_before) is not bool:
+        raise ProposalRuntimeError("defensive_copy_before must be boolean")
+    before_snapshot = (
+        copy.deepcopy(dict(before))
+        if defensive_copy_before else dict(before)
+    )
     input_revision = copy.deepcopy(dict(expected_input_revision))
     dependency_store = copy.deepcopy(dict(approved_dependencies))
     if available_columns is None or isinstance(available_columns, (str, bytes)):
@@ -348,6 +415,7 @@ def approve_result(
     *,
     human_decision: str,
     review_acknowledged: bool = False,
+    approval_scope: str,
 ) -> dict[str, Any]:
     """Return the exact approval-store record for an explicitly approved run."""
     if not isinstance(checked, CheckedProposal):
@@ -369,6 +437,8 @@ def approve_result(
         raise PromotionError("Checker returned an unknown status")
     if status == "review" and review_acknowledged is not True:
         raise PromotionError("Review findings require explicit human acknowledgement")
+    if approval_scope not in APPROVAL_SCOPES:
+        raise PromotionError("Approval scope is not supported")
     proposal = checked.prepared.proposal
     return copy.deepcopy({
         "variable": proposal["variable"],
@@ -386,5 +456,6 @@ def approve_result(
             "result_revision": _revision(
                 checked.execution.result_revision, "executor result_revision"
             ),
+            "approval_scope": approval_scope,
         },
     })

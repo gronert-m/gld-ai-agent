@@ -18,10 +18,11 @@ file, <Work>/harmonization/plan.json (the numbers here are invented):
 plan.json and replaces plan.json with it in one step. It writes no
 other file, and it creates <Work>/harmonization when it does not exist.
 
-``confirmed_dataset_record`` is the one verifying reader. Every later
-harmonization step must get its dataset from it. It gives the saved path and
-the fingerprint it just checked, so downstream code does not hash the same
-large file again. ``confirmed_dataset`` keeps the earlier path-only API.
+``confirmed_dataset_confirmation`` is the verifying reader. Every later
+harmonization step must get its dataset from it. It gives the saved path,
+fingerprint and current file identity, so downstream code does not hash the
+same large file again. ``confirmed_dataset_record`` and
+``confirmed_dataset`` keep the earlier APIs.
 
 The plan agent of milestone 1 is gone, and with it the plan choices (a
 skipped section, the benchmark fetch and a chosen dataset). A plan.json
@@ -35,8 +36,10 @@ import hashlib
 import json
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -50,6 +53,34 @@ FILE_NAME = "plan.json"
 class DatasetError(Exception):
     """The confirmed dataset cannot be used. The message is one plain
     sentence that names the file."""
+
+
+FileStatSignature = tuple[int, int, int, int, int]
+
+
+@dataclass(frozen=True)
+class DatasetConfirmation:
+    """One in-process proof of a fully hashed, unchanged dataset.
+
+    The token is deliberately not written to disk.  The saved plan keeps the
+    durable bytes and SHA-256 record; this token also retains the file identity
+    observed immediately before and after that hash so the next stage can
+    avoid hashing a large ``assembled.dta`` a second time in the same run.
+    """
+
+    path: Path
+    bytes: int
+    sha256: str
+    confirmed_at_utc: str
+    stat_signature: FileStatSignature
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "bytes": self.bytes,
+            "sha256": self.sha256,
+            "confirmed_at_utc": self.confirmed_at_utc,
+        }
 
 
 def _link_like(path: Path) -> bool:
@@ -145,21 +176,74 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def fingerprint(path: Path | str) -> tuple[int, str]:
-    """The size in bytes and the sha256 of a file. OSError when the file
-    cannot be read."""
+def _stat_signature(value: os.stat_result) -> FileStatSignature:
+    return (
+        int(value.st_dev),
+        int(value.st_ino),
+        int(value.st_size),
+        int(value.st_mtime_ns),
+        int(value.st_ctime_ns),
+    )
+
+
+def dataset_stat_signature(path: Path | str) -> FileStatSignature:
+    """Return the cheap identity used around each trusted dataset read."""
+    return _stat_signature(Path(path).stat())
+
+
+def _fingerprint_with_signature(
+    path: Path | str,
+) -> tuple[int, str, FileStatSignature]:
+    """Hash one stable path and retain the identity on both sides of the read."""
+    candidate = Path(path)
+    before_path = dataset_stat_signature(candidate)
     digest = hashlib.sha256()
     size = 0
-    with open(path, "rb") as handle:
+    with candidate.open("rb") as handle:
+        before_handle = _stat_signature(os.fstat(handle.fileno()))
+        if before_handle != before_path:
+            raise OSError("file identity changed before hashing")
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
             size += len(block)
-    return size, digest.hexdigest()
+        after_handle = _stat_signature(os.fstat(handle.fileno()))
+    after_path = dataset_stat_signature(candidate)
+    if before_path != before_handle or before_handle != after_handle \
+            or after_handle != after_path or size != after_path[2]:
+        raise OSError("file identity changed while hashing")
+    return size, digest.hexdigest(), after_path
 
 
-def save_dataset(survey: Path | str, dataset: Path | str) -> dict:
-    """Save the dataset as the confirmed dataset of the survey, and return
-    the saved entry. The one writer of plan.json.
+def fingerprint(path: Path | str) -> tuple[int, str]:
+    """The size in bytes and the sha256 of a file. OSError when the file
+    cannot be read."""
+    size, sha256, _signature = _fingerprint_with_signature(path)
+    return size, sha256
+
+
+def _confirmed_fingerprint(
+    path: Path | str,
+) -> tuple[int, str, FileStatSignature]:
+    """Use the public hash boundary and retain its surrounding identity."""
+    before = dataset_stat_signature(path)
+    size, sha256 = fingerprint(path)
+    after = dataset_stat_signature(path)
+    if before != after or size != after[2]:
+        raise OSError("file identity changed around hashing")
+    return size, sha256, after
+
+
+def save_dataset(
+    survey: Path | str,
+    dataset: Path | str,
+    *,
+    retain_confirmation: bool = False,
+) -> dict | DatasetConfirmation:
+    """Save the dataset as the confirmed dataset of the survey.
+
+    The default return is the saved entry. ``retain_confirmation=True``
+    returns the same record plus its in-process file identity. This is the one
+    writer of plan.json.
 
     It validates the survey-confined input and output paths before reading or
     writing. A missing or linked dataset raises DatasetError and plan.json
@@ -167,9 +251,15 @@ def save_dataset(survey: Path | str, dataset: Path | str) -> dict:
     """
     path, survey_root = _safe_plan_path(survey, create_parent=True)
     safe_dataset = _safe_dataset_path(survey_root, dataset)
-    size, sha256 = fingerprint(safe_dataset)
+    try:
+        size, sha256, signature = _confirmed_fingerprint(safe_dataset)
+    except OSError:
+        raise DatasetError(
+            f"The confirmed dataset {safe_dataset} changed while it was read."
+        ) from None
+    confirmed_at = utc_now()
     entry = {"path": str(safe_dataset), "bytes": size, "sha256": sha256,
-             "confirmed_at_utc": utc_now()}
+             "confirmed_at_utc": confirmed_at}
     temporary = path.with_name("." + FILE_NAME + ".tmp")
     if temporary.exists() or _link_like(temporary):
         raise DatasetError(
@@ -186,6 +276,14 @@ def save_dataset(survey: Path | str, dataset: Path | str) -> dict:
             temporary.unlink()
         except OSError:
             pass
+    if retain_confirmation:
+        return DatasetConfirmation(
+            path=safe_dataset,
+            bytes=size,
+            sha256=sha256,
+            confirmed_at_utc=confirmed_at,
+            stat_signature=signature,
+        )
     return entry
 
 
@@ -202,7 +300,9 @@ def _entry(held: object) -> dict | None:
     return entry
 
 
-def confirmed_dataset_record(survey_dir: Path | str) -> tuple[Path, dict]:
+def confirmed_dataset_confirmation(
+    survey_dir: Path | str,
+) -> DatasetConfirmation:
     """Return the verified dataset path and its saved fingerprint record.
 
     Every later harmonization step must get its dataset from this
@@ -228,14 +328,26 @@ def confirmed_dataset_record(survey_dir: Path | str) -> tuple[Path, dict]:
     dataset = Path(entry["path"])
     try:
         dataset = _safe_dataset_path(survey, dataset)
-        size, sha256 = fingerprint(dataset)
+        size, sha256, signature = _confirmed_fingerprint(dataset)
     except OSError:
         raise DatasetError(f"The confirmed dataset {dataset} is "
                            "missing.") from None
     if (size, sha256) != (entry["bytes"], entry["sha256"]):
         raise DatasetError(f"The confirmed dataset {dataset} changed after "
                            "the yes on the plan page.")
-    return dataset, dict(entry)
+    return DatasetConfirmation(
+        path=dataset,
+        bytes=size,
+        sha256=sha256,
+        confirmed_at_utc=str(entry.get("confirmed_at_utc") or ""),
+        stat_signature=signature,
+    )
+
+
+def confirmed_dataset_record(survey_dir: Path | str) -> tuple[Path, dict]:
+    """Return the verified path and durable record, hashing the file once."""
+    confirmation = confirmed_dataset_confirmation(survey_dir)
+    return confirmation.path, confirmation.record()
 
 
 def confirmed_dataset(survey_dir: Path | str) -> Path:

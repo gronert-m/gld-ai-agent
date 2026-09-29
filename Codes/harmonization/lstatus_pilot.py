@@ -1,46 +1,65 @@
-"""Build the trusted payload and run the first ``lstatus`` specialist.
+"""Run the first connected harmonization review: labor-status routing.
 
-This is the proposal-only milestone.  The survey must already have a current
-``Work/harmonization/plan.json`` created by the yes on the harmonization plan
-page.  That confirmation is the consent for this model call; this command does
-not ask for a second yes.
+The plan-page confirmation authorizes one labor-status model proposal. The
+model returns structured data only. This controller interprets that proposal
+with the restricted local Python executor, runs the deterministic checker,
+prints the result, and asks the person to approve it, ask the agent to try
+again, or skip it for now.  Until reviewed ``age`` and ``minlaborage`` outputs
+exist, the result covers labor-status routing while the labor-age rule remains
+explicitly pending.
 
-The successful stopping point is a schema-valid saved proposal.  Nothing in
-this command executes the proposal, checks its result, or approves it.
+All durable files live below ``Work/harmonization``. Reopening the command
+resumes an accepted proposal or an unfinished review without repeating a paid
+model request. The approved assembly is read in memory and is never changed.
 """
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import payload_builder  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_executor  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_runtime  # noqa: E402
 import section_session  # noqa: E402
 
 
 INTERRUPTED = 130
-SAVED_MESSAGE = section_session.SAVED_MESSAGE
-STOPPED_MESSAGE = (
-    "The lstatus proposal run stopped; no proposal was saved by this attempt."
+REVIEW_PENDING = 2
+STOPPED_MESSAGE = "The labor-status run was interrupted. Its completed work was kept."
+FAILED_MESSAGE = "The labor-status run stopped safely before review was completed."
+FINISHED_MESSAGE = "Labor-status result review finished. No other GLD variable ran."
+ROUTING_FINISHED_MESSAGE = (
+    "Labor-status routing review finished; the labor-age rule remains pending. "
+    "No other GLD variable ran."
 )
-STOPPED_AFTER_SAVE_MESSAGE = (
-    "The lstatus proposal was saved before the run was interrupted; it has "
-    "not been executed, checked, or approved."
+PAUSED_MESSAGE = "Labor-status review is waiting for your decision. No other GLD variable ran."
+SKIPPED_MESSAGE = ("Labor-status review was skipped for now. The result remains "
+                   "unapproved, and no other GLD variable ran.")
+FAILED_SKIPPED_MESSAGE = (
+    "The failed labor-status attempt was skipped for now. No checked result was "
+    "approved, and no other GLD variable ran."
 )
-FAILED_AFTER_SAVE_MESSAGE = (
-    "The proposal was saved before the later run failure; it has not been "
-    "executed, checked, or approved."
-)
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class LstatusPilotError(RuntimeError):
+    """The current payload, proposal, or local execution cannot be resumed."""
 
 
 def _durable(text: object) -> str:
-    """Render a local path through the repository's durable-path helper."""
     readiness = HERE.parent / "readiness"
     if str(readiness) not in sys.path:
         sys.path.insert(0, str(readiness))
@@ -52,61 +71,680 @@ def _durable(text: object) -> str:
 
 
 def _safe_error(error: BaseException) -> str:
-    """A bounded failure line that cannot echo model or questionnaire text."""
-    if isinstance(error, (payload_builder.PayloadBuildError,
-                          section_session.SectionSessionError)):
+    """Return a bounded failure line without model text or data values."""
+    known = (
+        LstatusPilotError,
+        payload_builder.PayloadBuildError,
+        section_session.SectionSessionError,
+        proposal_executor.ProposalExecutionError,
+        proposal_review.ProposalReviewError,
+        proposal_runtime.ProposalRuntimeError,
+    )
+    if isinstance(error, known):
         message = " ".join(str(error).split())
-        if len(message) <= 500:
+        if message and len(message) <= 500:
             return _durable(message)
     name = type(error).__name__
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
         name = "RunFailure"
-    return f"The lstatus proposal run failed safely ({name})."
+    return f"The labor-status run failed safely ({name})."
+
+
+def _read_json(path: Path, label: str) -> dict[str, Any]:
+    return _read_json_snapshot(path, label)[0]
+
+
+def _read_json_snapshot(path: Path, label: str) -> tuple[dict[str, Any], str]:
+    """Read one exact JSON snapshot and return its byte fingerprint."""
+    try:
+        content = path.read_bytes()
+        value = json.loads(content.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise LstatusPilotError(f"The {label} is not readable JSON.") from error
+    if not isinstance(value, dict):
+        raise LstatusPilotError(f"The {label} must contain one JSON object.")
+    return value, hashlib.sha256(content).hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _harmonization_root(survey: Path) -> Path:
+    root = Path(plan_choices.plan_file(survey)).parent.absolute()
+    try:
+        relative = root.relative_to(survey.absolute())
+        component = survey.absolute()
+        for part in relative.parts:
+            component = component / part
+            if component.exists() and _link_like(component):
+                raise LstatusPilotError(
+                    "The survey's Work/harmonization path cannot contain a link."
+                )
+        root.resolve(strict=False).relative_to(survey.resolve(strict=True))
+    except (OSError, ValueError):
+        raise LstatusPilotError(
+            "The survey's Work/harmonization folder is outside the survey."
+        ) from None
+    return root
+
+
+def _link_like(path: Path) -> bool:
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or bool(junction and junction())
+
+
+def _reject_link_components(path: Path, root: Path) -> None:
+    """Reject any existing symlink or junction below a trusted root."""
+    try:
+        relative = path.absolute().relative_to(root.absolute())
+    except ValueError:
+        raise LstatusPilotError(
+            "A labor-status path is outside Work/harmonization."
+        ) from None
+    component = root.absolute()
+    for part in relative.parts:
+        component = component / part
+        if component.exists() and _link_like(component):
+            raise LstatusPilotError(
+                "A labor-status path cannot contain a link."
+            )
+
+
+def _current_attempt(survey: Path, payload: payload_builder.PayloadBuild) -> Path | None:
+    """Return the current same-payload attempt after checking its pointer."""
+    root = _harmonization_root(survey)
+    pointer_path = root / "variables" / "lstatus" / "current.json"
+    _reject_link_components(pointer_path, root)
+    if not pointer_path.exists():
+        return None
+    if _link_like(pointer_path):
+        raise LstatusPilotError("The labor-status current pointer cannot be a link.")
+    pointer = _read_json(pointer_path, "labor-status current pointer")
+    if pointer.get("variable") != "lstatus":
+        raise LstatusPilotError("The labor-status current pointer names another variable.")
+    if pointer.get("payload_revision") != payload.revision:
+        return None
+    attempt_id = pointer.get("attempt_id")
+    attempt_ref = pointer.get("attempt_ref")
+    expected_ref = f"variables/lstatus/attempts/{attempt_id}"
+    if (not isinstance(attempt_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id)
+            or ".." in attempt_id or attempt_ref != expected_ref):
+        raise LstatusPilotError("The labor-status current pointer is malformed.")
+    attempt = (root / expected_ref).absolute()
+    expected_parent = (root / "variables" / "lstatus" / "attempts").absolute()
+    _reject_link_components(attempt, root)
+    if attempt.parent != expected_parent or not attempt.is_dir() or _link_like(attempt):
+        raise LstatusPilotError("The labor-status current attempt is missing or unsafe.")
+    task_pointer = pointer.get("task")
+    task_path = attempt / "task.json"
+    _reject_link_components(task_path, root)
+    expected_task_ref = f"{expected_ref}/task.json"
+    if (not isinstance(task_pointer, Mapping)
+            or task_pointer.get("ref") != expected_task_ref
+            or not isinstance(task_pointer.get("sha256"), str)
+            or not _SHA256.fullmatch(task_pointer["sha256"])
+            or not task_path.is_file()
+            or _sha256(task_path) != task_pointer["sha256"]):
+        raise LstatusPilotError("The labor-status attempt task changed after it started.")
+    return attempt
+
+
+def _payload_records(
+    payload: payload_builder.PayloadBuild,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load post-model inputs only after rechecking their manifest hashes."""
+    try:
+        shared, tasks = payload_builder.load_verified_payload_records(
+            payload, ("lstatus",)
+        )
+    except payload_builder.PayloadBuildError as error:
+        raise LstatusPilotError(str(error)) from None
+    return shared, tasks["lstatus"]
+
+
+def _load_or_build_payload(
+    survey: Path,
+    *,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+) -> payload_builder.PayloadBuild:
+    """Reuse a verified packet while hashing the large dataset at most once."""
+    if confirmation is None:
+        try:
+            confirmation = plan_choices.confirmed_dataset_confirmation(survey)
+        except plan_choices.DatasetError as error:
+            raise LstatusPilotError(str(error)) from None
+    try:
+        current = payload_builder.load_current_payload(
+            survey, confirmation=confirmation
+        )
+        if "lstatus" in current.task_paths:
+            return current
+    except payload_builder.PayloadBuildError:
+        pass
+    return payload_builder.build_and_persist_lstatus_payload(
+        survey, confirmation=confirmation
+    )
+
+
+def _document_pages(shared: Mapping[str, Any]) -> dict[str, int]:
+    holder = shared.get("questionnaires")
+    records = holder.get("documents") if isinstance(holder, Mapping) else []
+    result: dict[str, int] = {}
+    for record in records or []:
+        if not isinstance(record, Mapping):
+            raise LstatusPilotError("The questionnaire manifest is malformed.")
+        document_id = record.get("id")
+        pages = record.get("pages")
+        if (not isinstance(document_id, str) or not document_id
+                or isinstance(pages, bool) or not isinstance(pages, int)
+                or pages < 1 or document_id in result):
+            raise LstatusPilotError("The questionnaire manifest is malformed.")
+        result[document_id] = pages
+    return result
+
+
+def _column_types(shared: Mapping[str, Any]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    columns = shared.get("columns")
+    if not isinstance(columns, list):
+        raise LstatusPilotError("The shared payload has no column inventory.")
+    for record in columns:
+        if not isinstance(record, Mapping):
+            raise LstatusPilotError("The shared column inventory is malformed.")
+        name = record.get("variable")
+        storage = record.get("storage_type")
+        if not isinstance(name, str) or not name or not isinstance(storage, str):
+            raise LstatusPilotError("The shared column inventory is malformed.")
+        result[name] = "string" if storage.casefold().startswith("str") else "numeric"
+    return result
+
+
+def _load_columns(payload: payload_builder.PayloadBuild) -> dict[str, Any]:
+    """Read the confirmed assembly once and expose non-copying column views."""
+    dataset = payload.dataset_path
+    expected_stat = payload.dataset_stat
+    if dataset is None or expected_stat is None:
+        raise LstatusPilotError(
+            "The payload did not retain its confirmed dataset identity."
+        )
+    varprofile = HERE.parent / "varprofile"
+    if str(varprofile) not in sys.path:
+        sys.path.insert(0, str(varprofile))
+    try:
+        import python_profiles  # noqa: PLC0415
+
+        before = plan_choices.dataset_stat_signature(dataset)
+        if before != expected_stat:
+            raise LstatusPilotError(
+                "The confirmed assembly changed immediately before it was read."
+            )
+        frame, _ = python_profiles.read_dta(Path(dataset))
+        if plan_choices.dataset_stat_signature(dataset) != before:
+            raise LstatusPilotError(
+                "The confirmed assembly changed while it was read."
+            )
+    except Exception as error:
+        if isinstance(error, LstatusPilotError):
+            raise
+        raise LstatusPilotError(
+            f"The confirmed assembly could not be read ({type(error).__name__})."
+        ) from None
+    columns: dict[str, Any] = {}
+    for name in frame.columns:
+        view = frame[name].to_numpy(copy=False)
+        # The trusted executor is read-only over assembly inputs.  A read-only
+        # view keeps that contract without duplicating every large column.
+        try:
+            view.setflags(write=False)
+        except (AttributeError, ValueError):
+            pass
+        columns[str(name)] = view
+    if tuple(columns) != tuple(payload.available_columns):
+        raise LstatusPilotError(
+            "The confirmed assembly columns differ from the verified payload."
+        )
+    return columns
+
+
+def _questionnaire_text(
+    survey: Path,
+    shared: Mapping[str, Any],
+    proposal: Mapping[str, Any],
+) -> dict[Any, str]:
+    """Extract cited pages from manifest-verified, cached PDF bytes."""
+    pages = _document_pages(shared)
+    requested: dict[str, set[int]] = {}
+    references: list[tuple[str, str, int]] = []
+    for evidence in proposal.get("evidence") or []:
+        if not isinstance(evidence, Mapping) or evidence.get("kind") != "questionnaire":
+            continue
+        reference = evidence.get("reference")
+        page = evidence.get("page")
+        if not isinstance(reference, str) or not isinstance(page, int):
+            continue
+        document_id = next(
+            (item for item in pages
+             if reference == item or reference.startswith(item + ":")),
+            None,
+        )
+        if document_id is not None and 1 <= page <= pages[document_id]:
+            requested.setdefault(document_id, set()).add(page)
+            references.append((reference, document_id, page))
+    if not requested:
+        return {}
+    try:
+        paths = section_session.resolve_questionnaire_paths(survey, shared)
+        holder = shared.get("questionnaires")
+        manifest = holder.get("documents") if isinstance(holder, Mapping) else None
+        if not isinstance(manifest, list):
+            raise section_session.SectionSessionError(
+                "The questionnaire manifest is malformed"
+            )
+        library = section_session.QuestionnaireLibrary(manifest, paths)
+        extracted: dict[tuple[str, int], str] = {}
+        for document_id, selected in requested.items():
+            for page in selected:
+                extracted[(document_id, page)] = \
+                    library.page_text(document_id, page) or ""
+    except section_session.SectionSessionError as error:
+        raise LstatusPilotError(str(error)) from None
+    except Exception as error:
+        raise LstatusPilotError(
+            f"A cited questionnaire page could not be checked ({type(error).__name__})."
+        ) from None
+    result: dict[Any, str] = {}
+    for reference, document_id, page in references:
+        text = extracted[(document_id, page)]
+        result[(reference, page)] = text
+        result.setdefault(reference, text)
+    return result
+
+
+def _validation_inputs(
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build the trusted, value-free inputs for proposal acceptance."""
+    output = task.get("output")
+    schema = output.get("schema") if isinstance(output, Mapping) else None
+    shared_pointer = task.get("shared_payload")
+    shared_sha = (shared_pointer.get("sha256")
+                  if isinstance(shared_pointer, Mapping) else None)
+    scope = shared.get("scope")
+    dependencies = shared.get("approved_dependencies")
+    survey_record = shared.get("survey")
+    survey_id = survey_record.get("id") if isinstance(survey_record, Mapping) else None
+    row_count = scope.get("row_count") if isinstance(scope, Mapping) else None
+    if (not isinstance(schema, Mapping)
+            or not isinstance(shared_sha, str) or not _SHA256.fullmatch(shared_sha)
+            or not isinstance(scope, Mapping)
+            or scope.get("row_unit") not in {"person", "person_period"}
+            or not isinstance(scope.get("row_key"), list)
+            or isinstance(row_count, bool) or not isinstance(row_count, int)
+            or row_count < 1
+            or not isinstance(dependencies, Mapping)
+            or not isinstance(survey_id, str) or not survey_id):
+        raise LstatusPilotError("The trusted labor-status runtime inputs are incomplete.")
+    return {
+        "expected_variable": "lstatus",
+        "available_columns": payload.available_columns,
+        "expected_survey_id": survey_id,
+        "expected_row_unit": str(scope["row_unit"]),
+        "expected_input_revision": payload.input_revision,
+        "expected_shared_payload_sha256": shared_sha,
+        "proposal_schema": schema,
+        "approved_dependencies": dict(dependencies),
+        "questionnaire_documents": _document_pages(shared),
+    }
+
+
+def _runtime_inputs(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    proposal: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    task: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Add fallible dataset and cited-page reads after proposal acceptance."""
+    inputs = _validation_inputs(payload, proposal, shared, task)
+    scope = shared["scope"]
+    row_count = scope["row_count"]
+    if proposal.get("dependencies"):
+        raise LstatusPilotError(
+            "The labor-status pilot cannot yet materialize an approved dependency column."
+        )
+    before = _load_columns(payload)
+    inputs.update({
+        "before": before,
+        "checker_context": {
+            "actual_revision": payload.input_revision,
+            "row_keys": list(scope["row_key"]),
+            "row_key_receipt": {
+                "input_revision": payload.input_revision,
+                "row_keys": list(scope["row_key"]),
+                "row_count": row_count,
+            },
+            "evidence_documents": _questionnaire_text(survey, shared, proposal),
+        },
+        "column_types": _column_types(shared),
+    })
+    return inputs
+
+
+def _recover_acceptance(
+    attempt: Path,
+    validation: Mapping[str, Any],
+    *,
+    proposal_sha256: str,
+) -> None:
+    """Recreate a missing machine receipt after full local revalidation."""
+    proposal_path = attempt / "proposal.json"
+    if not _SHA256.fullmatch(proposal_sha256) \
+            or _sha256(proposal_path) != proposal_sha256:
+        raise LstatusPilotError(
+            "The saved labor-status proposal changed while acceptance was recovered."
+        )
+    acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
+    proposal_review._write_json_immutable(
+        acceptance_path,
+        {
+            "schema_version": "1.0",
+            "status": "accepted",
+            "variable": "lstatus",
+            "proposal": {"ref": "proposal.json", "sha256": proposal_sha256},
+            "validation": dict(validation),
+            "accepted_at_utc": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    if _sha256(proposal_path) != proposal_sha256:
+        raise LstatusPilotError(
+            "The saved labor-status proposal changed while acceptance was recovered."
+        )
+
+
+def _verify_acceptance(attempt: Path, proposal_sha256: str) -> None:
+    """Bind an existing acceptance receipt to the exact proposal snapshot."""
+    receipt = _read_json(
+        attempt / section_session.ACCEPTANCE_RECEIPT,
+        "labor-status acceptance receipt",
+    )
+    if (receipt.get("status") != "accepted"
+            or receipt.get("variable") != "lstatus"
+            or receipt.get("proposal") != {
+                "ref": "proposal.json", "sha256": proposal_sha256,
+            }):
+        raise LstatusPilotError(
+            "The labor-status acceptance receipt does not match the saved proposal."
+        )
+
+
+def _execute_and_persist(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+) -> proposal_review.ResumeState:
+    """Validate, execute and check one saved proposal, then persist aggregates."""
+    shared, task = _payload_records(payload)
+    proposal, proposal_sha256 = _read_json_snapshot(
+        attempt / "proposal.json", "labor-status proposal"
+    )
+    acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
+    if not acceptance_path.exists():
+        validation_inputs = _validation_inputs(payload, proposal, shared, task)
+        validated, validation = proposal_runtime.validate_submission(
+            {"variable": "lstatus", "proposal": proposal},
+            **validation_inputs,
+        )
+        if validated != proposal:
+            raise LstatusPilotError(
+                "Local validation returned a different labor-status proposal."
+            )
+        _recover_acceptance(
+            attempt, validation, proposal_sha256=proposal_sha256
+        )
+    else:
+        _verify_acceptance(attempt, proposal_sha256)
+    inputs = _runtime_inputs(survey, payload, proposal, shared, task)
+    executor = proposal_executor.LstatusRuntimeExecutor(
+        proposal, inputs["before"], copy_inputs=False
+    )
+    checked = proposal_runtime.run_submission(
+        {"variable": "lstatus", "proposal": proposal},
+        executor=executor,
+        defensive_copy_before=False,
+        **inputs,
+    )
+    if executor.last_execution is None:
+        raise LstatusPilotError(
+            "The restricted labor-status executor returned no result."
+        )
+    return proposal_review.persist_checked_attempt(
+        attempt,
+        checked,
+        execution_display=executor.last_execution.display,
+    )
+
+
+def _execute_then_review(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    screen: plan_page.Screen,
+    execute_and_persist: Callable,
+    review_attempt: Callable,
+    persist_failed_attempt: Callable,
+    review_failed_attempt: Callable,
+) -> proposal_review.ReviewDecision:
+    """Run the free local stages and open the matching human review.
+
+    A proposal/runtime incompatibility needs a different proposal, so it gets a
+    durable, value-free failure screen.  Infrastructure and persistence errors
+    still propagate to the command's nonzero failure path; another model call
+    would not repair those errors.
+    """
+    try:
+        execute_and_persist(survey, payload, attempt)
+    except (proposal_executor.ProposalExecutionError,
+            proposal_runtime.ProposalConstructionError) as error:
+        persist_failed_attempt(
+            attempt, stage="execution", error=error
+        )
+        return review_failed_attempt(attempt, screen=screen)
+    return review_attempt(attempt, screen=screen)
+
+
+def _decision_outcome(
+    screen: plan_page.Screen,
+    decision: proposal_review.ReviewDecision,
+) -> tuple[str | None, int | None]:
+    """Return retry feedback or the truthful terminal status for a review."""
+    if decision.decision == "retry":
+        if not decision.instructions:
+            raise LstatusPilotError(
+                "The requested agent revision has no review instructions."
+            )
+        return decision.instructions, None
+    if decision.decision == "none":
+        screen.dim(PAUSED_MESSAGE)
+        return None, REVIEW_PENDING
+    if decision.decision == "skip":
+        screen.dim(
+            FAILED_SKIPPED_MESSAGE if decision.failed_attempt else SKIPPED_MESSAGE
+        )
+        return None, 0
+    if decision.decision == "approve":
+        if decision.approval_scope == proposal_review.LSTATUS_ROUTING_PENDING_AGE:
+            screen.dim(ROUTING_FINISHED_MESSAGE)
+        else:
+            screen.dim(FINISHED_MESSAGE)
+        return None, 0
+    raise LstatusPilotError("The labor-status review returned an unknown decision.")
+
+
+def _show_completed(
+    screen: plan_page.Screen,
+    attempt: Path,
+    state: proposal_review.ResumeState,
+) -> int:
+    proposal_review.render_review(screen, attempt)
+    if state.decision == "approve":
+        if state.decision_path is None:
+            raise LstatusPilotError("The saved approval has no record path.")
+        approval = _read_json(state.decision_path, "saved approval")
+        scope = approval.get("approval_scope")
+        if scope == proposal_review.LSTATUS_ROUTING_PENDING_AGE:
+            screen.mark(
+                "done",
+                "Labor-status routing was already approved; the labor-age rule remains pending",
+                whole=True,
+            )
+            screen.dim(ROUTING_FINISHED_MESSAGE)
+        elif scope == proposal_review.COMPLETE_LSTATUS_RESULT:
+            screen.mark("done", "Labor status was already approved", whole=True)
+            screen.dim(FINISHED_MESSAGE)
+        else:
+            raise LstatusPilotError("The saved approval has an unknown approval scope.")
+    else:
+        screen.mark("flag", "Labor status was already skipped for now", whole=True)
+        screen.dim(SKIPPED_MESSAGE)
+    return 0
 
 
 def run(
     survey_dir: Path | str,
     *,
+    screen: plan_page.Screen | None = None,
     say: Callable[[str], None] = print,
-    build_payload: Callable = payload_builder.build_and_persist_lstatus_payload,
+    ask: Callable[[str], str | None] | None = None,
+    build_payload: Callable = _load_or_build_payload,
     run_session: Callable = section_session.run_lstatus_pilot,
+    execute_and_persist: Callable = _execute_and_persist,
+    inspect_attempt: Callable = proposal_review.inspect_attempt,
+    review_attempt: Callable = proposal_review.review_attempt,
+    persist_failed_attempt: Callable = proposal_review.persist_failed_attempt,
+    review_failed_attempt: Callable = proposal_review.review_failed_attempt,
+    load_review_feedback: Callable = section_session.load_review_feedback,
     runner_factory: Callable | None = None,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> int:
-    """Build one payload, run one specialist session, and report its boundary."""
+    """Run or resume the one-variable labor-status vertical slice."""
+    survey = Path(survey_dir).resolve()
+    screen = screen or plan_page.Screen(say=say, ask=ask)
+    attempt: Path | None = None
     try:
-        payload = build_payload(Path(survey_dir))
-        options = ({"runner_factory": runner_factory}
-                   if runner_factory is not None else {})
-        result = run_session(Path(survey_dir), payload, **options)
-    except KeyboardInterrupt as error:
-        proposal_path = getattr(error, "proposal_path", None)
-        if proposal_path is not None:
-            say(f"Proposal: {_durable(proposal_path)}")
-            say(STOPPED_AFTER_SAVE_MESSAGE)
+        if confirmation is None:
+            payload = build_payload(survey)
         else:
-            say(STOPPED_MESSAGE)
-        return INTERRUPTED
-    except Exception as error:  # the CLI must never claim success on failure
-        say(_safe_error(error))
-        proposal_path = getattr(error, "proposal_path", None)
-        if proposal_path is not None:
-            say(f"Proposal: {_durable(proposal_path)}")
-            say(FAILED_AFTER_SAVE_MESSAGE)
-        else:
-            say("No proposal was executed, checked, or approved.")
-        return 1
+            payload = build_payload(survey, confirmation=confirmation)
+        feedback: str | None = None
+        while True:
+            attempt = _current_attempt(survey, payload)
+            if attempt is not None:
+                state = inspect_attempt(attempt)
+                if state.next_action == "complete":
+                    if state.decision != "retry":
+                        return _show_completed(screen, attempt, state)
+                    if state.failure_stage is None:
+                        decision = review_attempt(attempt, screen=screen)
+                    else:
+                        decision = review_failed_attempt(attempt, screen=screen)
+                    feedback, code = _decision_outcome(screen, decision)
+                    if code is not None:
+                        return code
+                    attempt = None
+                elif state.next_action == "review":
+                    decision = review_attempt(attempt, screen=screen)
+                    feedback, code = _decision_outcome(screen, decision)
+                    if code is not None:
+                        return code
+                    attempt = None
+                elif state.next_action == "failure_review":
+                    decision = review_failed_attempt(attempt, screen=screen)
+                    feedback, code = _decision_outcome(screen, decision)
+                    if code is not None:
+                        return code
+                    attempt = None
+                elif state.next_action in {"acceptance", "execution", "result", "checker"}:
+                    decision = _execute_then_review(
+                        survey, payload, attempt,
+                        screen=screen,
+                        execute_and_persist=execute_and_persist,
+                        review_attempt=review_attempt,
+                        persist_failed_attempt=persist_failed_attempt,
+                        review_failed_attempt=review_failed_attempt,
+                    )
+                    feedback, code = _decision_outcome(screen, decision)
+                    if code is not None:
+                        return code
+                    attempt = None
+                elif state.next_action == "proposal":
+                    feedback = load_review_feedback(
+                        attempt,
+                        variable="lstatus",
+                        payload_revision=payload.revision,
+                    )
+                    attempt = None
+                else:
+                    attempt = None
 
-    say(f"Proposal: {_durable(result.proposal_path)}")
-    say(SAVED_MESSAGE)
-    return 0
+            options: dict[str, Any] = {}
+            if runner_factory is not None:
+                options["runner_factory"] = runner_factory
+            if feedback is not None:
+                options["review_feedback"] = feedback
+            result = run_session(survey, payload, **options)
+            attempt = Path(result.proposal_path).parent
+            current = _current_attempt(survey, payload)
+            if current is None or current.resolve() != attempt.resolve():
+                raise LstatusPilotError(
+                    "The saved proposal does not match the current labor-status attempt."
+                )
+            screen.mark("done", "Labor-status proposal received", whole=True)
+            decision = _execute_then_review(
+                survey, payload, attempt,
+                screen=screen,
+                execute_and_persist=execute_and_persist,
+                review_attempt=review_attempt,
+                persist_failed_attempt=persist_failed_attempt,
+                review_failed_attempt=review_failed_attempt,
+            )
+            feedback, code = _decision_outcome(screen, decision)
+            if code is not None:
+                return code
+            attempt = None
+    except KeyboardInterrupt:
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.mark("flag", STOPPED_MESSAGE, whole=True)
+        return INTERRUPTED
+    except Exception as error:  # the command must never print a false completion
+        screen.mark("fail", _safe_error(error), whole=True)
+        if attempt is not None:
+            screen.dim(f"Saved work: {_durable(attempt)}")
+        screen.dim(FAILED_MESSAGE)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("survey_dir", type=Path,
                         help="survey folder with a confirmed assembled dataset")
+    parser.add_argument("--plain", action="store_true",
+                        help="show plain text without terminal colors")
     args = parser.parse_args(argv)
-    raise SystemExit(run(args.survey_dir))
+    raise SystemExit(run(
+        args.survey_dir,
+        screen=plan_page.Screen(plain=args.plain),
+    ))
 
 
 if __name__ == "__main__":
