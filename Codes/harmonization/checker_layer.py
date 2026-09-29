@@ -15,6 +15,7 @@ from numbers import Real
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
+import unicodedata
 
 try:
     from . import schema_catalog
@@ -133,8 +134,28 @@ def _has(value, options):
     return any(equal(value, option) for option in options)
 
 
+_EVIDENCE_TEXT_TRANSLATION = str.maketrans({
+    '\u00ad': '',
+    '\u2018': "'", '\u2019': "'", '\u201a': "'", '\u201b': "'", '\u2032': "'",
+    '\u201c': '"', '\u201d': '"', '\u201e': '"', '\u201f': '"', '\u2033': '"',
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-',
+    '\u2015': '-', '\u2212': '-', '\ufe58': '-', '\ufe63': '-', '\uff0d': '-',
+})
+
+
 def _normal(text):
-    return ' '.join(str(text).split())
+    """Normalize harmless PDF extraction differences for quote lookup."""
+    normalized = unicodedata.normalize('NFKC', str(text)).translate(
+        _EVIDENCE_TEXT_TRANSLATION)
+    # PDF text extraction may leave a newline or a space after a word broken
+    # with a hyphen at the page margin (for example, ``birth- day``).
+    normalized = re.sub(r'(?<=\w)-\s+(?=\w)', '', normalized)
+    return ' '.join(normalized.split()).casefold()
+
+
+def _lossless_string(value):
+    """Mirror the adapter's integer form without inventing decimal suffixes."""
+    return str(int(value)) if numeric(value) and value == int(value) else str(value)
 
 
 @lru_cache(maxsize=80)
@@ -527,15 +548,24 @@ def _common(run):
     _mapping(run, states)
     documents = ctx.get('evidence_documents', {})
     unsupported = mismatch = checked = 0
+    unmatched_evidence = []
     for e in p.get('evidence', []):
         quote = e.get('quote')
         reference = e.get('reference')
         text = documents.get((reference, e.get('page')), documents.get(reference))
         if not quote or text is None: unsupported += 1
-        elif _normal(quote) not in _normal(text): mismatch += 1
+        elif _normal(quote) not in _normal(text):
+            mismatch += 1
+            unmatched_evidence.append({
+                'id': e.get('id'),
+                'reference': reference,
+                'page': e.get('page'),
+            })
         else: checked += 1
-    run.add('evidence', 'fail' if mismatch else 'review' if unsupported or not p.get('evidence') else 'pass',
-            'Quotes checked against supplied source text; semantics still require review.', checked_quotes=checked, missing_evidence=unsupported, unmatched_quotes=mismatch)
+    run.add('evidence', 'review' if mismatch or unsupported or not p.get('evidence') else 'pass',
+            'Quotes checked against supplied source text; unmatched extraction text requires review, not a semantic failure.',
+            checked_quotes=checked, missing_evidence=unsupported,
+            unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence)
     _compare(run)
     if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
         run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))
@@ -557,49 +587,69 @@ def _mapping(run, states):
     if strategy not in ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize', 'fixed_value_or_metadata', 'multi_question_construction'):
         run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
         return
-    errors = unknown = unmapped = 0
+    errors = routing_incomplete = unresolved_routes = no_true_routes = unmapped = 0
     for row, actual in enumerate(run.values):
         if states is not None and states[row] is not True: continue
         if strategy == 'multi_question_construction':
             chosen = None
+            route_unresolved = False
             for route in construction.get('routes', []):
                 state = run.condition(route['when'], row)
                 if state is None:
                     # With first-conclusive routing, a later true route cannot
                     # supersede an earlier route whose truth is still unknown.
+                    route_unresolved = True
                     break
                 if state is True:
                     chosen = route['assign']
                     break
             if chosen is None or 'value' not in chosen:
-                # All-false routes are unresolved too: ``otherwise`` is
-                # explicitly unresolved_missing, not an independently checked
-                # assignment of a missing output.
-                unknown += 1
-                continue
-            value = chosen['value']
+                # The proposal's explicit fallback is unresolved_missing.  A
+                # route walk that stops on unknown, or reaches no true route,
+                # therefore has a deterministic expected value of missing.
+                # The incomplete route still remains visible for human review.
+                routing_incomplete += 1
+                unresolved_routes += int(route_unresolved)
+                no_true_routes += int(not route_unresolved)
+                value = None
+            else:
+                value = chosen['value']
         elif strategy == 'fixed_value_or_metadata':
-            if 'value' not in construction: unknown += 1; continue
+            if 'value' not in construction:
+                run.add('mapping', 'blocked',
+                        'The fixed-value construction has no value to check.')
+                return
             value = construction['value']
         else:
             source = construction.get('source_id')
-            if source not in run.before and source not in run.after: unknown += 1; continue
+            if source not in run.before and source not in run.after:
+                run.add('mapping', 'blocked',
+                        'The declared mapping source is unavailable.', source=source)
+                return
             value = run.source_value(source, row)
             if missing(value): value = None
             elif strategy == 'recode_or_standardize':
                 matches = [m['target'] for m in construction.get('mapping', []) if _has(value, m['source_codes'])]
                 if len(matches) > 1: errors += 1; continue
                 if matches: value = matches[0]
-                elif construction.get('unmapped') == 'preserve_nonmissing_source': value = str(value)
+                elif construction.get('unmapped') == 'preserve_nonmissing_source':
+                    value = _lossless_string(value)
                 else: value = None; unmapped += 1
             elif construction.get('conversion') == 'lossless_numeric':
                 try: value = float(value)
                 except (ValueError, TypeError): errors += 1; continue
             elif construction.get('conversion') == 'lossless_string':
-                value = str(int(value)) if numeric(value) and value == int(value) else str(value)
+                value = _lossless_string(value)
         errors += not equal(value, actual)
     run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
-    if unknown: run.add('mapping_unchecked', 'blocked', 'Some rows could not be independently evaluated.', affected_rows=unknown)
+    if routing_incomplete:
+        run.add(
+            'routing_incomplete', 'review',
+            'Rows with an unresolved condition or no true route were checked for the declared missing fallback.',
+            affected_rows=routing_incomplete,
+            unresolved_condition_rows=unresolved_routes,
+            no_true_route_rows=no_true_routes,
+        )
     if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
 
 

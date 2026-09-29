@@ -1,5 +1,9 @@
 # Proposal runtime boundary
 
+> **Integration status:** held. No product flow currently calls this module. It
+> must remain outside the proposal-only pilot until an execution and human-review
+> flow owns the executor, result display, approval persistence and survey loop.
+
 `proposal_runtime.py` is the application-facing boundary for one model proposal.
 It connects the existing components in a fixed order:
 
@@ -84,6 +88,7 @@ receive through `approved_dependencies`.
 No checker report sets `approved: true` by itself. This keeps deterministic
 validation and the human decision as separate audit events.
 
-This module is callable wiring. It does not yet provide the PowerShell review
-screen, approval persistence, an authenticated reviewer identity, or the
-survey-level loop that submits every variable.
+This module is callable wiring under synthetic test coverage. It is not an active
+product runtime and does not yet provide the PowerShell review screen, approval
+persistence, an authenticated reviewer identity, or the survey-level loop that
+submits every variable.

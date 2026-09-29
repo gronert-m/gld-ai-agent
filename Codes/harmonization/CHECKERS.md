@@ -1,5 +1,9 @@
 # Deterministic proposal and result checks
 
+> **Integration status:** held. These checkers have no product-flow caller yet.
+> Keep them outside the proposal-only pilot until the execution and human-review
+> flow is built and exercises this boundary end to end.
+
 `checker_layer.check_result()` checks one locally computed variable. It never
 executes model-written code, edits a dataset or grants approval. Registry coverage
 is 65 active variables, six deterministic template derivatives and two deferred
@@ -76,8 +80,11 @@ from an independent implementation. Equality and inequality with a non-null
 operand remain unknown when either side is missing. Only a literal-null `eq` or
 `ne` condition is a conclusive missingness test. Ordered routes still remain
 unknown when an input cannot be resolved.
-Under first-conclusive routing, an earlier unknown blocks a later true route, and
-an all-false route list remains unchecked rather than silently assigning missing.
+Under first-conclusive routing, an earlier unknown blocks a later true route. An
+earlier unknown or an all-false route list invokes the proposal's declared
+`unresolved_missing` fallback. The checker expects a missing output for that row
+and emits `routing_incomplete` for human review; a nonmissing output fails the
+mapping check.
 Questionnaire answers are bound through the
 proposal's stored-code maps. Circular or unresolved questionnaire routing remains
 unknown rather than recursing indefinitely.
@@ -134,7 +141,9 @@ not assume equivalent definitions, overwrite a source or silently reconcile them
 - `universe_mask`: an independent Boolean/unknown mask for expected applicability.
 - `expected_values`: independent expected column for complex constructions.
 - `evidence_documents`: document reference or `(reference, page)` to source text.
-  Quote matching does not prove interpretation or translation accuracy.
+  Quote lookup normalizes harmless PDF extraction differences. An unmatched quote
+  is a review finding identified by evidence ID, reference and page; quote matching
+  does not prove interpretation or translation accuracy.
 - `comparison_maps`: comparator column to reviewed `source_codes`/`target` records.
 - `period_keys`, `person_keys`, `complete_roster`, `reported_relation_values`:
   household, panel and head-preservation evidence.

@@ -186,6 +186,54 @@ class ProposalRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(runtime.PromotionError, "cannot be approved"):
             runtime.approve_result(failed, human_decision="approve")
 
+    def test_unanswered_route_can_be_reviewed_but_wrong_value_cannot_promote(self):
+        proposal = json.loads((
+            Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
+        ).read_text(encoding="utf-8"))
+        envelope = {"variable": "lstatus", "proposal": proposal}
+        before = {
+            "q1": [1, 1],
+            "q2": [1, None],
+            "age": [30, 30],
+            "minlaborage": [15, 15],
+        }
+        context = {
+            "actual_revision": copy.deepcopy(REVISION),
+            "row_ids_before": [0, 1],
+            "row_ids_after": [0, 1],
+        }
+
+        def run(values):
+            return runtime.run_submission(
+                envelope,
+                expected_variable="lstatus",
+                before=before,
+                available_columns=set(before),
+                expected_survey_id=proposal["survey_id"],
+                expected_input_revision=REVISION,
+                approved_dependencies={},
+                checker_context=context,
+                executor=lambda block: runtime.ExecutionResult(
+                    after={**before, "lstatus": values},
+                    result_revision="e" * 64,
+                ),
+                column_types={name: "numeric" for name in before},
+            )
+
+        checked = run([1, None])
+        self.assertEqual(checked.report["status"], "review")
+        finding = next(item for item in checked.report["findings"]
+                       if item["check"] == "routing_incomplete")
+        self.assertEqual(finding["metrics"]["affected_rows"], 1)
+        runtime.approve_result(
+            checked, human_decision="approve", review_acknowledged=True)
+
+        failed = run([1, 3])
+        self.assertEqual(failed.report["status"], "fail")
+        with self.assertRaisesRegex(runtime.PromotionError, "cannot be approved"):
+            runtime.approve_result(
+                failed, human_decision="approve", review_acknowledged=True)
+
     def test_executor_and_checker_context_are_trusted_contracts(self):
         with self.assertRaisesRegex(runtime.ProposalRuntimeError, "ExecutionResult"):
             runtime.run_submission(

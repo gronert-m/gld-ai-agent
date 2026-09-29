@@ -350,7 +350,7 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(finding(r, 'universe')['metrics']['affected_rows'], 1)
         self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 0)
 
-    def test_missing_equality_blocks_later_route_for_all_missing_scalars(self):
+    def test_missing_equality_expects_missing_instead_of_later_route(self):
         for missing_value in (None, pd.NA, 99):
             with self.subTest(missing_value=repr(missing_value)):
                 p = proposal('lstatus-routing')
@@ -370,7 +370,11 @@ class CommonTests(unittest.TestCase):
                 ]
                 r = result('lstatus', [3],
                            columns={'q1': [missing_value], 'q2': [2]}, p=p)
-                self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+                self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+                incomplete = finding(r, 'routing_incomplete')
+                self.assertEqual(incomplete['status'], 'review')
+                self.assertEqual(
+                    incomplete['metrics']['unresolved_condition_rows'], 1)
 
     def test_evidence_quote_match_and_missing_text(self):
         p = proposal(); p['evidence'][0]['quote'] = 'How old are you?'
@@ -378,9 +382,33 @@ class CommonTests(unittest.TestCase):
         r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'How old are you?'}})
         self.assertEqual(finding(r, 'evidence')['metrics']['checked_quotes'], 1)
         r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'Other text'}})
-        self.assertEqual(finding(r, 'evidence')['status'], 'fail')
+        evidence = finding(r, 'evidence')
+        self.assertEqual(evidence['status'], 'review')
+        self.assertEqual(evidence['metrics']['unmatched_evidence'], [{
+            'id': 'e1', 'reference': ref, 'page': None,
+        }])
         r = result('age', [20], p=p)
         self.assertEqual(finding(r, 'evidence')['status'], 'review')
+
+    def test_evidence_quote_normalizes_pdf_extraction_artifacts(self):
+        cases = [
+            ("worker's status", 'worker\u2019s status'),
+            ('office', 'of\ufb01ce'),
+            ('Caf\u00e9', 'Cafe\u0301'),
+            ('LAST BIRTHDAY?', 'last birthday?'),
+            ('self-employed', 'self\u2013employed'),
+            ('last birthday?', 'last birth-\n day?'),
+            ('cooperate', 'co\u00adoperate'),
+        ]
+        for quote, extracted in cases:
+            with self.subTest(quote=quote, extracted=extracted):
+                p = proposal(); p['evidence'][0]['quote'] = quote
+                ref = p['evidence'][0]['reference']
+                r = result('age', [20], p=p,
+                           ctx={'evidence_documents': {ref: extracted}})
+                evidence = finding(r, 'evidence')
+                self.assertEqual(evidence['status'], 'pass')
+                self.assertEqual(evidence['metrics']['checked_quotes'], 1)
 
     def test_provided_comparison_uses_reviewed_code_alignment(self):
         p = proposal()
@@ -410,7 +438,7 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(f['metrics']['disagreements'], 2)
         self.assertEqual(f['metrics']['missing_state_disagreements'], 2)
 
-    def test_ordered_routes_block_on_earlier_unknown_and_no_true_route(self):
+    def test_ordered_routes_expect_missing_on_unknown_or_no_true_route(self):
         p = proposal('lstatus-routing')
         evidence = p['construction']['routes'][0]['evidence_refs']
         p['construction']['routes'] = [
@@ -422,10 +450,22 @@ class CommonTests(unittest.TestCase):
              'evidence_refs': evidence, 'explanation': 'Later route.'},
         ]
         r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p)
-        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+        incomplete = finding(r, 'routing_incomplete')
+        self.assertEqual(incomplete['status'], 'review')
+        self.assertEqual(incomplete['metrics']['unresolved_condition_rows'], 1)
+        r = result('lstatus', [None], columns={
+            'q1': [None], 'q2': [2], 'age': [30], 'minlaborage': [15],
+        }, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
+        self.assertEqual(r['status'], 'review')
         p['construction']['routes'] = p['construction']['routes'][:1]
         r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
-        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        incomplete = finding(r, 'routing_incomplete')
+        self.assertEqual(incomplete['status'], 'review')
+        self.assertEqual(incomplete['metrics']['no_true_route_rows'], 1)
 
     def test_unmapped_question_code_blocks_later_true_route(self):
         p = proposal('lstatus-routing')
@@ -439,7 +479,49 @@ class CommonTests(unittest.TestCase):
              'evidence_refs': evidence, 'explanation': 'Later route.'},
         ]
         r = result('lstatus', [2], columns={'q1': [9], 'q2': [2]}, p=p)
-        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
+
+    def test_routes_outside_scope_remain_a_universe_check(self):
+        p = proposal('lstatus-routing')
+        p['scope']['applies_if'] = {
+            'input': {'source_id': 'q1'}, 'operator': 'eq', 'value': 1,
+        }
+        r = result('lstatus', [None], columns={'q1': [2], 'q2': [None]}, p=p)
+        self.assertEqual(finding(r, 'universe')['status'], 'pass')
+        self.assertFalse(any(
+            item['check'] == 'routing_incomplete' for item in r['findings']))
+        r = result('lstatus', [3], columns={'q1': [2], 'q2': [None]}, p=p)
+        self.assertEqual(finding(r, 'universe')['status'], 'fail')
+
+    def test_recode_preserve_uses_canonical_numeric_strings(self):
+        p = proposal()
+        p['variable'] = 'industry_orig'
+        p['construction'] = {
+            'strategy': 'recode_or_standardize',
+            'source_id': 'raw_value',
+            'mapping': [{
+                'source_codes': [1],
+                'target': '1',
+                'evidence_refs': ['e1'],
+            }],
+            'unmapped': 'preserve_nonmissing_source',
+            'evidence_refs': ['e1'],
+            'explanation': 'Repair documented codes and preserve all others.',
+        }
+        p['domain'] = {
+            'selected_source_id': 'raw_value',
+            'preserve_original_codes': True,
+            'zero_handling': {
+                'treatment': 'preserve_as_observed_code',
+                'evidence_refs': ['e1'],
+                'explanation': 'Zero is an observed classification code.',
+            },
+        }
+        source = [1, 1234, 1234.0, 12.5, None]
+        expected = ['1', '1234', '1234', '12.5', None]
+        r = result('industry_orig', expected, columns={'raw_value': source}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
 
     def test_pandas_missing_scalars_are_safe_and_null_equal(self):
         self.assertTrue(checks.missing(pd.NA))
@@ -497,7 +579,8 @@ class SpecializedTests(unittest.TestCase):
         r = result('lstatus', [1, None], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         r = result('lstatus', [1, 3], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
-        self.assertEqual(finding(r, 'mapping_unchecked')['status'], 'blocked')
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
+        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
 
     def test_potential_lf_requires_outside_labor_force_for_any_value(self):
         r = result('potential_lf', [0, 1, None],
