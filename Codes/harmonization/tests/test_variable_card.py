@@ -1,0 +1,311 @@
+"""The card and review of any variable (2026-09-30, GEO section run).
+
+Each attempt folder is variables/<variable>/attempts/<id> under an invented
+Work/harmonization folder. The result comes from the real executor and the
+real runtime, so the saved files are the ones a section run writes. All
+data here is invented.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import plan_fixtures as fx  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_executor as executor  # noqa: E402
+import proposal_review as review  # noqa: E402
+import proposal_runtime as runtime  # noqa: E402
+import geo_fixtures as geo  # noqa: E402
+from test_schema_catalog import unresolved  # noqa: E402
+from test_template_adapter import output_schema  # noqa: E402
+from test_variable_executor import (  # noqa: E402
+    SECRET_TEXT, TYPES, columns, copy_proposal, fixed_proposal,
+)
+
+
+def write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8")
+
+
+def pointer(path: Path, ref: str | None = None) -> dict[str, str]:
+    return {"ref": ref or path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def categories() -> dict:
+    """The invented categorical profile of the payload."""
+    def values(pairs):
+        return [{"raw_value": code, "effective_value_label": label}
+                for code, label in pairs]
+
+    return {"columns": [
+        {"variable": "Region", "kind": "numeric", "status": "enumerated",
+         "values": values((("1.0", "Alpha"), ("2.0", "Beta"),
+                           ("3.0", "Gamma"), ("99.0", "Other")))},
+        {"variable": "Urban_Rural", "kind": "numeric", "status": "enumerated",
+         "values": values((("1.0", "Urban"), ("2.0", "Rural")))},
+    ]}
+
+
+class VariableCardTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.harmonization = Path(self.temporary.name) / "Work" / "harmonization"
+        payload = self.harmonization / "payloads" / ("e" * 64)
+        write_json(payload / "categorical-profiles.json", categories())
+        write_json(payload / "shared-section.json", {
+            "survey": {"id": "SYNTHETIC_SCHEMA_EXAMPLE"},
+            "categorical_profiles": {"ref": "categorical-profiles.json"},
+            "questionnaires": {"documents": [], "files": []},
+        })
+        self.shared = payload / "shared-section.json"
+
+    def attempt(self, proposal, *, name="a-1", before=None) -> Path:
+        """One checked attempt, written by the real persistence step."""
+        variable = proposal["variable"]
+        root = self.harmonization / "variables" / variable / "attempts" / name
+        write_json(root / "task.json", {
+            "schema_version": "1.0", "variable": variable, "attempt_id": name,
+            "shared_payload": pointer(self.shared,
+                                      self.shared.relative_to(
+                                          self.harmonization).as_posix()),
+        })
+        write_json(root / "proposal.json", proposal)
+        write_json(root / "acceptance.json", {
+            "schema_version": "1.0", "status": "accepted", "variable": variable,
+            "proposal": pointer(root / "proposal.json"),
+            "validation": {"schema_valid": True},
+            "accepted_at_utc": "2026-09-30T12:00:00+00:00",
+        })
+        before = columns() if before is None else before
+        # Invented row keys, so the row stability check can pass.
+        before = {**before, "hhid": [1, 1, 2, 2, 3], "pid": [1, 2, 1, 2, 1]}
+        runtime_executor = executor.VariableRuntimeExecutor(
+            proposal, before, column_types=TYPES,
+            categorical_profiles=categories())
+        checked = runtime.run_submission(
+            {"variable": variable, "proposal": proposal},
+            expected_variable=variable, before=before,
+            available_columns=set(before),
+            expected_survey_id=proposal["survey_id"],
+            expected_row_unit="person",
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            proposal_schema=output_schema(variable),
+            approved_dependencies={}, questionnaire_documents={},
+            checker_context={
+                "actual_revision": copy.deepcopy(proposal["input_revision"]),
+                "row_keys": ["hhid", "pid"],
+                "row_key_receipt": {
+                    "input_revision": copy.deepcopy(proposal["input_revision"]),
+                    "row_keys": ["hhid", "pid"], "row_count": 5},
+            },
+            executor=runtime_executor, column_types=TYPES,
+        )
+        review.persist_checked_attempt(
+            root, checked,
+            execution_display=runtime_executor.last_execution.display)
+        return root
+
+    @staticmethod
+    def screen(*answers):
+        lines = []
+        held = list(answers)
+
+        def ask(prompt):
+            answer = held.pop(0) if held else None
+            lines.append(prompt + ("" if answer is None else answer))
+            return answer
+
+        return plan_page.Screen(say=lines.append, ask=ask), lines
+
+    def card(self, root) -> list[str]:
+        screen, lines = self.screen()
+        review.render_review(screen, root)
+        return lines
+
+    def test_the_card_has_the_blocks_in_order(self):
+        proposal = geo.subnatid1_recode()
+        proposal["status"] = "partial"
+        proposal["limitations"] = [{"affected_refs": [], "issue":
+                                    "Code 99 has no documented name.",
+                                    "needed_evidence": "A code list."}]
+        lines = self.card(self.attempt(proposal))
+        rule = next(index for index, line in enumerate(lines)
+                    if line.startswith("----"))
+        labels = [line.split()[0] for line in lines[:rule]
+                  if line[:1].isupper() and line.split()[0].isupper()]
+        self.assertEqual(["GLD", "WHAT", "SOURCE", "LOGIC", "NUMBERS",
+                          "CHECKER", "NOTES"], labels)
+        text = "\n".join(lines)
+        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - subnatid1", text)
+        self.assertIn("Subnational ID - first level (GLD: text)", text)
+        self.assertNotIn("UNIVERSE", text)
+        self.assertNotIn("labor", text.casefold())
+
+    def test_a_recode_shows_the_code_table_with_labels(self):
+        text = "\n".join(self.card(self.attempt(geo.subnatid1_recode())))
+        self.assertRegex(text, r'1 "Alpha"\s+-> "1 - Alpha"')
+        self.assertRegex(text, r'3 "Gamma"\s+-> "3 - Gamma"')
+        self.assertRegex(text, r"otherwise\s+-> missing")
+        urban = "\n".join(self.card(self.attempt(geo.urban_recode())))
+        self.assertIn("Binary - Individual in urban area (GLD: 0 Rural, 1 Urban)",
+                      urban)
+        self.assertRegex(urban, r'2 "Rural"\s+-> 0 \(Rural\)')
+
+    def test_a_copy_shows_one_line(self):
+        text = "\n".join(self.card(self.attempt(copy_proposal())))
+        self.assertIn("copy Region to subnatid1 (lossless string)", text)
+
+    def test_a_fixed_value_shows_its_basis(self):
+        text = "\n".join(self.card(self.attempt(fixed_proposal())))
+        self.assertIn('every row in scope gets "subnatid1"', text)
+        self.assertIn("basis: The invented design note names the first level.", text)
+
+    def test_an_unresolved_card_cannot_be_approved(self):
+        root = self.attempt(unresolved("urban"))
+        screen, lines = self.screen("a", "k")
+        decision = review.review_attempt(root, screen=screen)
+        text = "\n".join(lines)
+        self.assertIn("no construction (the proposal is unresolved)", text)
+        self.assertIn("A blocked result cannot be approved.", text)
+        self.assertNotIn("[a] approve", text)
+        self.assertEqual("skip", decision.decision)
+        self.assertTrue((root / review.SKIP_RECORD).is_file())
+        self.assertIn("urban skipped for now", text)
+        self.assertEqual("urban", json.loads(
+            (root / review.SKIP_RECORD).read_text())["variable"])
+
+    def test_the_numbers_follow_the_summary_form(self):
+        codes = "\n".join(self.card(self.attempt(geo.urban_recode())))
+        self.assertRegex(codes, r"0 Rural\s+2\s+40.0%")
+        self.assertRegex(codes, r"Missing\s+1\s+20.0%")
+        values = "\n".join(self.card(self.attempt(geo.subnatid1_recode())))
+        self.assertRegex(values, r"1 - Alpha\s+1\s+20.0%")
+        self.assertIn("Observed source code was not mapped: 1 rows", values)
+        counts = "\n".join(self.card(self.attempt(copy_proposal(), name="a-2")))
+        self.assertRegex(counts, r"distinct values\s+4")
+        self.assertRegex(counts, r"Missing\s+1\s+20.0%")
+
+    def test_a_bad_summary_is_refused_on_read(self):
+        root = self.attempt(geo.subnatid1_recode())
+        path = root / review.RESULT_RECORD
+        good = json.loads(path.read_text())
+        self.assertEqual("values", good["summary"]["form"])
+
+        def broken(change):
+            result = copy.deepcopy(good)
+            change(result)
+            return result
+
+        cases = {
+            "an extra key": broken(lambda r: r["summary"].update(extra=1)),
+            "a negative count": broken(
+                lambda r: r["summary"].update(missing_rows=-1)),
+            "a wrong form": broken(lambda r: r["summary"].update(form="codes")),
+            "a value that is not a target": broken(
+                lambda r: r["summary"]["distribution"][0].update(
+                    value=SECRET_TEXT)),
+            "counts that do not add up": broken(
+                lambda r: r["summary"].update(total_rows=99)),
+            "an extra diagnostic": broken(
+                lambda r: r["diagnostics"].update(route_counts=[])),
+        }
+        for name, result in cases.items():
+            with self.subTest(case=name):
+                write_json(path, result)
+                with self.assertRaises(review.ProposalReviewError) as caught:
+                    review.inspect_attempt(root)
+                self.assertNotIn(SECRET_TEXT, str(caught.exception))
+        write_json(path, good)
+        self.assertEqual("review", review.inspect_attempt(root).next_action)
+
+    def test_approve_saves_the_complete_result_scope(self):
+        root = self.attempt(geo.urban_recode())
+        self.assertEqual("review", json.loads(
+            (root / review.CHECKER_RECORD).read_text())["status"])
+        screen, lines = self.screen("a", "reviewed")
+        decision = review.review_attempt(root, screen=screen)
+        self.assertEqual("approve", decision.decision)
+        self.assertEqual(review.COMPLETE_RESULT, decision.approval_scope)
+        record = json.loads((root / review.APPROVAL_RECORD).read_text())
+        self.assertEqual(review.COMPLETE_RESULT, record["approval_scope"])
+        self.assertEqual("complete", record["identity"]["approval_scope"])
+        self.assertTrue(record["review_acknowledged"])
+        self.assertIn("urban approved", "\n".join(lines))
+        self.assertEqual("complete", review.inspect_attempt(root).next_action)
+
+    def test_c_prints_the_block_in_color(self):
+        root = self.attempt(geo.urban_recode())
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("GLD_PLAIN", "GLD_THEME")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            stream = fx.Capture(tty=True)
+            screen = plan_page.Screen(stream=stream,
+                                      ask=fx.answering(stream, "c", None))
+            review.review_attempt(root, screen=screen)
+        styled = stream.getvalue()
+        self.assertIn("\x1b[", styled)
+        self.assertIn("replace", styled)
+        self.assertIn("Urban_Rural", styled)
+        screen, lines = self.screen("c")
+        review.review_attempt(root, screen=screen)
+        plain = "\n".join(lines)
+        self.assertIn("replace urban = 0 if Urban_Rural == 2", plain)
+        self.assertNotIn("\x1b[", plain)
+        self.assertIn("urban > c", plain)
+
+    def test_a_proposal_of_another_variable_in_the_folder_is_refused(self):
+        root = self.attempt(geo.urban_recode())
+        wrong = self.harmonization / "variables" / "subnatid1" / "attempts" / "a-1"
+        wrong.parent.mkdir(parents=True)
+        root.rename(wrong)
+        with self.assertRaisesRegex(review.ProposalReviewError,
+                                    "another variable than its attempt folder"):
+            review.inspect_attempt(wrong)
+        # The same files in their own folder read as before.
+        wrong.rename(root)
+        self.assertEqual("review", review.inspect_attempt(root).next_action)
+
+    def test_the_failure_card_names_the_variable(self):
+        proposal = geo.urban_recode()
+        root = self.harmonization / "variables" / "urban" / "attempts" / "a-9"
+        write_json(root / "task.json", {"schema_version": "1.0",
+                                        "variable": "urban", "attempt_id": "a-9"})
+        write_json(root / "proposal.json", proposal)
+        write_json(root / "acceptance.json", {
+            "schema_version": "1.0", "status": "accepted", "variable": "urban",
+            "proposal": pointer(root / "proposal.json"),
+            "validation": {}, "accepted_at_utc": "2026-09-30T12:00:00+00:00"})
+        review.persist_failed_attempt(
+            root, stage="execution",
+            error=executor.ProposalExecutionError("invented"))
+        screen, lines = self.screen("k")
+        decision = review.review_failed_attempt(root, screen=screen)
+        text = "\n".join(lines)
+        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - urban", text)
+        self.assertIn("restricted interpreter", text)
+        self.assertNotIn("labor", text.casefold())
+        self.assertIn("urban > k", text)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual("urban", json.loads(
+            (root / review.LOCAL_FAILURE_RECORD).read_text())["variable"])
+
+
+if __name__ == "__main__":
+    unittest.main()

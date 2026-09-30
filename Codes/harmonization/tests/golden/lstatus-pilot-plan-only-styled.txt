@@ -1,0 +1,28 @@
+== exit code ==
+0
+== screen ==
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · GEO_2024_LFS · plan                         ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+[36m── planned labor-status run ────────────────────────────────────────[0m
+  [2mPlan-only mode: yes confirms the assembled dataset and stops. No payload or model session starts.[0m
+  [36m1[0m  use approved assembly       [2mfree[0m
+  [36m2[0m  build trusted payload       [2mfree, one Python profile pass[0m
+  [36m3[0m  propose lstatus             [33mbillable[0m
+    [2mOne questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.[0m
+  [36m4[0m  calculate/check routing     [2mfree, local Python[0m
+  [36m5[0m  show routing for review     [2mfree[0m
+  [2mThe labor-age rule waits for reviewed age and minimum labor age.[0m
+  [2mThe run stays within lstatus. Approval, skip, or a paused review ends it.[0m
+
+[36m── the assembled dataset ───────────────────────────────────────────[0m
+  The harmonization uses this assembled dataset:
+  70,816 rows [2m·[0m 141 columns [2m·[0m one row per person
+  master    LFS_Persons_2024.dta
+  merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
+  [2mPrep assembled it on <date>.[0m
+
+[1mType yes to confirm the assembled dataset and stop before labor status starts for GEO_2024_LFS; any other response spawns an agent. [0m
+  [2mNothing ran.[0m

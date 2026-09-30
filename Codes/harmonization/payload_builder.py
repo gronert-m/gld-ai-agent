@@ -5,8 +5,9 @@ by :func:`plan_choices.confirmed_dataset`, proves that the successful assembly
 run belongs to the current assembly plan, profiles that dataset once, and
 writes model-facing JSON with relative references only.
 
-No model or network call happens here.  Rejected inputs leave ``current.json``
-untouched.  A successful build is immutable and content addressed under::
+No model or network call happens here.  Rejected inputs leave the current
+pointer untouched.  A successful build is immutable and content addressed
+under::
 
     <Work>/harmonization/payloads/<revision>/
         shared-section.json
@@ -15,8 +16,13 @@ untouched.  A successful build is immutable and content addressed under::
         tasks/<variable>.json
         manifest.json
 
-``current.json`` is replaced only after the complete revision validates and
-lands on disk.
+The current pointer is replaced only after the complete revision validates
+and lands on disk.
+
+CHANGED (2026-09-30, GEO section run): each section has its own current
+pointer. The LAB section keeps ``payloads/current.json``. Another section
+uses ``payloads/current-<SECTION>.json``. A GEO build therefore does not
+replace the LAB pointer of the lstatus run.
 """
 from __future__ import annotations
 
@@ -67,6 +73,8 @@ CATEGORIES_NAME = "categorical-profiles.json"
 REVIEWED_LABELS_NAME = "reviewed-labels.json"
 MANIFEST_NAME = "manifest.json"
 CURRENT_NAME = "current.json"
+# The section whose pointer keeps the name CURRENT_NAME.
+POINTER_SECTION = "LAB"
 
 SCHEMAS = HERE / "payload_schemas"
 _SCHEMA_FILES = {
@@ -106,6 +114,19 @@ QUESTIONNAIRE_CAPTURES = (
 
 class PayloadBuildError(ValueError):
     """A trusted payload cannot be built from the current survey state."""
+
+
+def current_name(section: str) -> str:
+    """The file name of the current pointer of one section.
+
+    LAB keeps ``current.json``. Another section gets
+    ``current-<SECTION>.json``. A code that the section rule refuses raises,
+    so the name is always one safe file name.
+    """
+    code = str(section).upper()
+    if not _SECTION.fullmatch(code):
+        raise PayloadBuildError("The section code is invalid.")
+    return CURRENT_NAME if code == POINTER_SECTION else f"current-{code}.json"
 
 
 class InputRevision(TypedDict):
@@ -1396,7 +1417,7 @@ def _same_revision(folder: Path, artifacts: Mapping[str, bytes]) -> bool:
 
 def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
              manifest: Mapping[str, Any], manifest_bytes: bytes,
-             *, output_root: Path) -> Path:
+             *, output_root: Path, pointer: str = CURRENT_NAME) -> Path:
     revision = str(manifest["revision"])
     _assert_output_path(payload_root, output_root)
     payload_root.mkdir(parents=True, exist_ok=True)
@@ -1425,15 +1446,15 @@ def _publish(payload_root: Path, artifacts: Mapping[str, bytes],
             "manifest_sha256": _sha256(manifest_bytes),
         }
         current_bytes = _json_bytes(current)
-        _assert_output_path(payload_root / CURRENT_NAME, output_root)
+        _assert_output_path(payload_root / pointer, output_root)
         fd, temporary_name = tempfile.mkstemp(prefix=".current.tmp-", dir=payload_root)
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(current_bytes)
                 handle.flush()
                 os.fsync(handle.fileno())
-            _assert_output_path(payload_root / CURRENT_NAME, output_root)
-            file_retry.replace(temporary_name, payload_root / CURRENT_NAME)
+            _assert_output_path(payload_root / pointer, output_root)
+            file_retry.replace(temporary_name, payload_root / pointer)
         finally:
             file_retry.remove(temporary_name)
         return final
@@ -1616,7 +1637,7 @@ def build_and_persist_payload(
     payload_root = output_root / PAYLOAD_FOLDER
     root = _publish(
         payload_root, artifacts, manifest, manifest_bytes,
-        output_root=output_root,
+        output_root=output_root, pointer=current_name(section),
     )
     return _build_result(
         root, revision, shared,
@@ -1775,14 +1796,21 @@ def load_current_payload(
     survey_dir: Path | str,
     *,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    section: str = POINTER_SECTION,
 ) -> PayloadBuild:
-    """Load a complete current revision and reject a stale assembly binding."""
+    """Load a complete current revision and reject a stale assembly binding.
+
+    ``section`` names the pointer to read. A pointer whose shared
+    payload names another section is refused.
+    """
+    section = str(section).upper()
+    pointer = current_name(section)
     survey = Path(survey_dir).resolve()
     output_root = _harmonization_output_root(survey)
     payload_root = output_root / PAYLOAD_FOLDER
     _assert_output_path(payload_root, output_root)
-    _assert_output_path(payload_root / CURRENT_NAME, output_root)
-    current, _ = _load_json_bytes(payload_root / CURRENT_NAME)
+    _assert_output_path(payload_root / pointer, output_root)
+    current, _ = _load_json_bytes(payload_root / pointer)
     revision = current.get("revision")
     if not isinstance(revision, str) or not _SHA256.fullmatch(revision):
         raise PayloadBuildError("current.json has no valid payload revision.")
@@ -1817,6 +1845,9 @@ def load_current_payload(
     _validate("shared", shared)
     _validate("categories", categories)
     _validate("reviewed", reviewed)
+    if shared.get("section") != section:
+        raise PayloadBuildError(
+            f"The current {section} payload belongs to another section.")
 
     category_pointer = shared["categorical_profiles"]
     if category_pointer != {
@@ -1948,6 +1979,7 @@ __all__ = [
     "PayloadBuildError",
     "build_and_persist_lstatus_payload",
     "build_and_persist_payload",
+    "current_name",
     "load_verified_payload_records",
     "load_current_payload",
 ]

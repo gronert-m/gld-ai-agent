@@ -13,6 +13,12 @@ If local execution, checking, or persistence stops before that checked review
 exists, the module instead saves a value-free failure receipt.  That screen can
 request a new agent attempt or pause, but it can never approve the failed run.
 
+CHANGED (2026-09-30, GEO section run): an attempt of any active variable can
+be reviewed. The variable comes from ``proposal.json``, and it must match the
+folder ``variables/<variable>/attempts/<id>``. The lstatus files, texts and
+card stay as they were. Another variable gets its own summary form, its own
+card and the approval scope ``complete_result``.
+
 Every artifact is create-once.  Re-entering the workflow verifies the bytes
 already on disk rather than replacing them.  This makes interruption recovery
 safe and keeps a later retry in a new attempt directory.  ``result.json`` never
@@ -23,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 import copy
 import hashlib
 import json
@@ -35,11 +42,13 @@ from typing import Any, Mapping, Sequence
 
 try:
     from . import checker_layer, file_retry, plan_page, proposal_runtime
+    from . import schema_catalog
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
     import file_retry
     import plan_page
     import proposal_runtime
+    import schema_catalog
 
 
 VARIABLE = "lstatus"
@@ -142,6 +151,17 @@ class ReviewDecision:
 
 COMPLETE_LSTATUS_RESULT = "complete_lstatus_result"
 LSTATUS_ROUTING_PENDING_AGE = "lstatus_routing_pending_labor_age_rule"
+# CHANGED (2026-09-30, GEO section run): the approval scope of a variable
+# other than lstatus.
+COMPLETE_RESULT = "complete_result"
+# The diagnostics of a result of another variable, and its summary forms.
+_VARIABLE_DIAGNOSTICS = ("out_of_scope_rows", "scope_unknown_rows",
+                         "unmapped_rows")
+_SUMMARY_KEYS = {
+    "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
+    "values": {"form", "total_rows", "distribution", "missing_rows"},
+    "counts": {"form", "total_rows", "distinct_values", "missing_rows"},
+}
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -205,11 +225,16 @@ def _safe_error_type(error: BaseException) -> str:
     return name if _ERROR_TYPE.fullmatch(name) else "RunFailure"
 
 
-def _safe_failure_details(error: BaseException, stage: str) -> tuple[str, str]:
+def _safe_failure_details(error: BaseException, stage: str,
+                          variable: str = VARIABLE) -> tuple[str, str]:
     """Return locally authored feedback without retaining exception text."""
     error_type = _safe_error_type(error)
     if error_type in _SAFE_FAILURES:
-        return _SAFE_FAILURES[error_type]
+        code, text = _SAFE_FAILURES[error_type]
+        if variable != VARIABLE:
+            text = text.replace("restricted labor-status interpreter",
+                                "restricted interpreter")
+        return code, text
     return (
         f"local_{stage}_failed",
         "A local post-proposal step failed. Review the proposal structure and the "
@@ -345,6 +370,42 @@ def _verify_pointer(root: Path, pointer: Any, expected_name: str) -> Path:
     return path
 
 
+@lru_cache(maxsize=1)
+def _active_variables() -> frozenset[str]:
+    return frozenset(schema_catalog.catalog_scopes()["active"])
+
+
+def _folder_variable(root: Path) -> str | None:
+    """<name> of an attempt path .../variables/<name>/attempts/<id>, or None."""
+    if root.parent.name == "attempts" and root.parent.parent.parent.name == "variables":
+        return root.parent.parent.name
+    return None
+
+
+def _checked_variable(root: Path, variable: Any) -> str:
+    """The attempt's variable after two checks: it is an active catalog
+    variable, and the attempt folder names the same variable."""
+    if not isinstance(variable, str) or variable not in _active_variables():
+        raise ProposalReviewError("proposal.json names no active GLD variable")
+    folder = _folder_variable(root)
+    if folder is not None and folder != variable:
+        raise ProposalReviewError(
+            "proposal.json belongs to another variable than its attempt folder")
+    return variable
+
+
+def _attempt_variable(root: Path) -> str:
+    """The variable of one attempt, read from its proposal.json.
+
+    An attempt without proposal.json takes the variable of its folder, or
+    lstatus when the path has no variable folder.
+    """
+    path = _artifact_path(root, "proposal.json")
+    if path.exists():
+        return _checked_variable(root, _read_json(path).get("variable"))
+    return _checked_variable(root, _folder_variable(root) or VARIABLE)
+
+
 def _accepted_proposal(root: Path) -> dict[str, Any] | None:
     proposal_path = _artifact_path(root, "proposal.json")
     acceptance_path = _artifact_path(root, "acceptance.json")
@@ -353,15 +414,107 @@ def _accepted_proposal(root: Path) -> dict[str, Any] | None:
             raise ProposalReviewError("acceptance.json exists without proposal.json")
         return None
     proposal = _read_json(proposal_path)
+    variable = _checked_variable(root, proposal.get("variable"))
     if not acceptance_path.exists():
         return proposal
     acceptance = _read_json(acceptance_path)
-    if acceptance.get("status") != "accepted" or acceptance.get("variable") != VARIABLE:
-        raise ProposalReviewError("acceptance.json is not an accepted lstatus receipt")
+    if acceptance.get("status") != "accepted" or acceptance.get("variable") != variable:
+        raise ProposalReviewError(
+            f"acceptance.json is not an accepted {variable} receipt")
     _verify_pointer(root, acceptance.get("proposal"), "proposal.json")
-    if proposal.get("variable") != VARIABLE:
-        raise ProposalReviewError("proposal.json is not an lstatus proposal")
     return proposal
+
+
+def _summary_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _check_variable_summary(summary: Any, variable: str,
+                            proposal: Mapping[str, Any]) -> None:
+    """Refuse a result summary of another variable than lstatus that does
+    not have its exact form.
+
+    ``codes`` must list the contract codes and labels, ``values`` may list
+    only mapping targets of proposal.json, and every count must add up.
+    """
+    problem = ProposalReviewError(
+        f"result.json does not contain the {variable} aggregate summary")
+    knowledge = (checker_layer.contract(variable) or {}).get("x-gld") or {}
+    labels = knowledge.get("value_labels") if isinstance(knowledge, Mapping) else None
+    labels = labels if isinstance(labels, list) else []
+    if not isinstance(summary, Mapping):
+        raise problem
+    form = summary.get("form")
+    if form not in _SUMMARY_KEYS or set(summary) != _SUMMARY_KEYS[form] \
+            or (form == "codes") != bool(labels) \
+            or not _summary_count(summary.get("total_rows")):
+        raise problem
+    total = summary["total_rows"]
+    if form == "counts":
+        distinct, missing = summary.get("distinct_values"), summary.get("missing_rows")
+        if not _summary_count(distinct) or not _summary_count(missing) \
+                or missing > total or distinct > total - missing:
+            raise problem
+        return
+    distribution = summary.get("distribution")
+    if not isinstance(distribution, list):
+        raise problem
+    rows = 0
+    for item in distribution:
+        if not isinstance(item, Mapping) or not _summary_count(item.get("rows")) \
+                or isinstance(item.get("percent"), bool) \
+                or not isinstance(item.get("percent"), (int, float)):
+            raise problem
+        rows += item["rows"]
+    if form == "codes":
+        expected = [(item.get("value"), item.get("label")) for item in labels
+                    if isinstance(item, Mapping)] + [(None, "Missing")]
+        found = [(item.get("code"), item.get("label")) for item in distribution]
+        if any(set(item) != {"code", "label", "rows", "percent"}
+               for item in distribution) \
+                or len(found) != len(expected) \
+                or any(isinstance(code, bool) or code != want or label != text
+                       for (code, label), (want, text) in zip(found, expected)) \
+                or not _summary_count(summary.get("unexpected_rows")) \
+                or rows + summary["unexpected_rows"] != total:
+            raise problem
+        return
+    construction = proposal.get("construction")
+    mapping = construction.get("mapping") if isinstance(construction, Mapping) \
+        and construction.get("strategy") == "recode_or_standardize" else None
+    targets = {item.get("target") for item in mapping or []
+               if isinstance(item, Mapping) and isinstance(item.get("target"), str)}
+    values = [item.get("value") for item in distribution]
+    if any(set(item) != {"value", "rows", "percent"} for item in distribution) \
+            or any(not isinstance(value, str) or value not in targets
+                   for value in values) \
+            or len(set(values)) != len(values) \
+            or not _summary_count(summary.get("missing_rows")) \
+            or rows + summary["missing_rows"] != total:
+        raise problem
+
+
+def _read_variable_result(root: Path, result: Mapping[str, Any],
+                          variable: str) -> dict[str, Any]:
+    """Check the result summary of a variable other than lstatus."""
+    if result.get("schema_version") != "1.0" or result.get("variable") != variable:
+        raise ProposalReviewError(
+            f"result.json is not a supported {variable} result summary")
+    if not _SHA256.fullmatch(str(result.get("proposal_revision", ""))):
+        raise ProposalReviewError("result.json has an invalid proposal revision")
+    if not _SHA256.fullmatch(str(result.get("result_revision", ""))):
+        raise ProposalReviewError("result.json has an invalid result revision")
+    _verify_pointer(root, result.get("rendered_block"), RENDERED_BLOCK)
+    proposal = _read_json(_artifact_path(root, "proposal.json"))
+    _check_variable_summary(result.get("summary"), variable, proposal)
+    diagnostics = result.get("diagnostics")
+    if not isinstance(diagnostics, Mapping) \
+            or set(diagnostics) != set(_VARIABLE_DIAGNOSTICS) \
+            or not all(_summary_count(diagnostics[name])
+                       for name in _VARIABLE_DIAGNOSTICS):
+        raise ProposalReviewError(
+            "result.json does not contain aggregate execution diagnostics")
+    return dict(result)
 
 
 def _read_result(root: Path) -> dict[str, Any] | None:
@@ -369,6 +522,9 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     result = _read_json(path)
+    variable = _attempt_variable(root)
+    if variable != VARIABLE:
+        return _read_variable_result(root, result, variable)
     if result.get("schema_version") != "1.0" or result.get("variable") != VARIABLE:
         raise ProposalReviewError("result.json is not a supported lstatus result summary")
     if not _SHA256.fullmatch(str(result.get("proposal_revision", ""))):
@@ -457,7 +613,7 @@ def _read_local_failure(root: Path) -> dict[str, Any] | None:
     }
     if (set(failure) != expected
             or failure.get("schema_version") != "1.0"
-            or failure.get("variable") != VARIABLE
+            or failure.get("variable") != _attempt_variable(root)
             or failure.get("status") != "failed"
             or failure.get("stage") not in _FAILURE_STAGES
             or not isinstance(failure.get("error_type"), str)
@@ -480,8 +636,10 @@ def _read_checker(root: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     checker = _read_json(path)
-    if checker.get("schema_version") != "1.0" or checker.get("variable") != VARIABLE:
-        raise ProposalReviewError("checker.json is not a supported lstatus checker record")
+    variable = _attempt_variable(root)
+    if checker.get("schema_version") != "1.0" or checker.get("variable") != variable:
+        raise ProposalReviewError(
+            f"checker.json is not a supported {variable} checker record")
     result_path = _verify_pointer(root, checker.get("result"), RESULT_RECORD)
     result = _read_result(root)
     if result is None or checker.get("proposal_revision") != result.get("proposal_revision"):
@@ -512,13 +670,14 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
         return None
 
     failure = _read_local_failure(root)
+    variable = _attempt_variable(root)
     parsed: dict[str, tuple[Path, dict[str, Any]]] = {}
     for name, path in found:
         record = _read_json(path)
         decision = {APPROVAL_RECORD: "approve", RETRY_RECORD: "retry",
                     SKIP_RECORD: "skip"}[name]
         if (record.get("schema_version") != "1.0"
-                or record.get("variable") != VARIABLE
+                or record.get("variable") != variable
                 or record.get("decision") != decision
                 or not isinstance(record.get("decided_at_utc"), str)
                 or not record["decided_at_utc"]):
@@ -603,7 +762,8 @@ def persist_failed_attempt(
     if not isinstance(error, BaseException):
         raise ProposalReviewError("A local failure requires an exception")
     error_type = _safe_error_type(error)
-    error_code, safe_explanation = _safe_failure_details(error, stage)
+    variable = _attempt_variable(root)
+    error_code, safe_explanation = _safe_failure_details(error, stage, variable)
     timestamp = failed_at_utc or _utc_now()
     if not _valid_utc_timestamp(timestamp):
         raise ProposalReviewError("A local failure timestamp is invalid")
@@ -626,7 +786,7 @@ def persist_failed_attempt(
         )
     receipt = {
         "schema_version": "1.0",
-        "variable": VARIABLE,
+        "variable": variable,
         "status": "failed",
         "stage": stage,
         "error_type": error_type,
@@ -803,6 +963,13 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, int]:
+    """The aggregate executor counts of a variable other than lstatus."""
+    display = display if isinstance(display, Mapping) else {}
+    return {name: display[name] if _summary_count(display.get(name)) else 0
+            for name in _VARIABLE_DIAGNOSTICS}
+
+
 def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> None:
     if not isinstance(checked, proposal_runtime.CheckedProposal):
         raise ProposalReviewError("Only a checked proposal can enter human review")
@@ -817,8 +984,7 @@ def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> 
         raise ProposalReviewError("The checked proposal differs from proposal.json")
     if _canonical_revision(proposal) != checked.prepared.proposal_revision:
         raise ProposalReviewError("The checked proposal revision is invalid")
-    if checked.prepared.proposal.get("variable") != VARIABLE:
-        raise ProposalReviewError("The review screen currently accepts lstatus only")
+    variable = _checked_variable(root, checked.prepared.proposal.get("variable"))
     if checked.checker_status != checked.report.get("status"):
         raise ProposalReviewError("The checked status differs from its report")
     if checked.checker_report_revision != _canonical_revision(checked.report):
@@ -826,9 +992,10 @@ def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> 
     if checked.execution.result_revision != checked.result_revision \
             or not _SHA256.fullmatch(str(checked.result_revision)):
         raise ProposalReviewError("The checked result revision is invalid")
-    values = checked.execution.after.get(VARIABLE)
+    values = checked.execution.after.get(variable)
     if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
-        raise ProposalReviewError("The checked execution has no lstatus result column")
+        raise ProposalReviewError(
+            f"The checked execution has no {variable} result column")
 
 
 def persist_checked_attempt(
@@ -845,18 +1012,35 @@ def persist_checked_attempt(
     """
     root = _attempt_root(attempt_root)
     _validate_checked(root, checked)
+    variable = _attempt_variable(root)
+    if variable == VARIABLE:
+        summary = _result_summary(checked.execution.after[VARIABLE])
+        diagnostics = _execution_diagnostics(execution_display)
+    else:
+        # CHANGED (2026-09-30, GEO section run): the executor's display
+        # gives the summary. It is checked with the reader's rules and bound
+        # to this result before the first write.
+        display = execution_display if isinstance(execution_display, Mapping) else {}
+        summary = copy.deepcopy(display.get("summary"))
+        _check_variable_summary(summary, variable, checked.prepared.proposal)
+        if display.get("variable") != variable \
+                or display.get("result_revision") != checked.result_revision \
+                or summary["total_rows"] != len(checked.execution.after[variable]):
+            raise ProposalReviewError(
+                "The result summary belongs to another execution")
+        diagnostics = _variable_diagnostics(display)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
 
     result_path = _artifact_path(root, RESULT_RECORD)
     result = {
         "schema_version": "1.0",
-        "variable": VARIABLE,
+        "variable": variable,
         "proposal_revision": checked.prepared.proposal_revision,
         "result_revision": checked.result_revision,
         "rendered_block": _pointer(rendered_path),
-        "summary": _result_summary(checked.execution.after[VARIABLE]),
-        "diagnostics": _execution_diagnostics(execution_display),
+        "summary": summary,
+        "diagnostics": diagnostics,
     }
     # CHANGED (2026-09-29, check cleanup): the reason when the Stata
     # template cannot write the proposal. The card shows it as one note.
@@ -868,7 +1052,7 @@ def persist_checked_attempt(
     checker_path = _artifact_path(root, CHECKER_RECORD)
     checker = {
         "schema_version": "1.0",
-        "variable": VARIABLE,
+        "variable": variable,
         "proposal_revision": checked.prepared.proposal_revision,
         "result_revision": checked.result_revision,
         "checker_report_revision": checked.checker_report_revision,
@@ -968,7 +1152,8 @@ def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[s
     result = _read_result(root)
     checker = _read_checker(root)
     if proposal is None or result is None or checker is None:
-        raise ProposalReviewError("The lstatus result is not ready for human review")
+        raise ProposalReviewError(
+            f"The {_attempt_variable(root)} result is not ready for human review")
     if result.get("proposal_revision") != _canonical_revision(proposal):
         raise ProposalReviewError("The saved result belongs to another proposal")
     return proposal, result, checker
@@ -1017,8 +1202,8 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
                       for key, words in keys)
 
 
-def _key_prompt(screen: plan_page.Screen) -> str:
-    return f"{VARIABLE} {screen.marks.get('live') or '>'} "
+def _key_prompt(screen: plan_page.Screen, variable: str = VARIABLE) -> str:
+    return f"{variable} {screen.marks.get('live') or '>'} "
 
 
 def _cut(value: Any, width: int) -> str:
@@ -2101,9 +2286,202 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+# ---------------------------------------------------------------------------
+# the card of another variable (2026-09-30, GEO section run)
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-30, GEO section run): a variable other than lstatus gets
+# the blocks WHAT, SOURCE, LOGIC, MAP (when it has lines), NUMBERS, CHECKER
+# and NOTES, the rule and the verdict. The labels come from the contract and
+# from the categorical profile of the attempt's payload. The card holds
+# names, labels, codes and counts, never a respondent value.
+
+LOGIC_ROW_LIMIT = 40
+
+
+def _knowledge(variable: str) -> Mapping[str, Any]:
+    record = checker_layer.contract(variable) or {}
+    knowledge = record.get("x-gld") if isinstance(record, Mapping) else None
+    return knowledge if isinstance(knowledge, Mapping) else {}
+
+
+def _what_line(variable: str) -> str:
+    """The canonical label and the GLD values of the contract."""
+    knowledge = _knowledge(variable)
+    label = _terminal_text(knowledge.get("canonical_label") or variable).strip()
+    labels = knowledge.get("value_labels")
+    if isinstance(labels, list) and labels:
+        values = ", ".join(f"{_scalar_text(item.get('value'))} "
+                           f"{_terminal_text(item.get('label')).strip()}"
+                           for item in labels if isinstance(item, Mapping))
+    elif knowledge.get("data_type") == "string":
+        values = "text"
+    else:
+        values = _words(knowledge.get("data_type")) or "value"
+    return f"{label} (GLD: {values})"
+
+
+def _gld_value(variable: str, value: Any) -> str:
+    """One GLD value with its contract label: 1 (Urban), or a quoted text."""
+    if value is None:
+        return "missing"
+    for item in _knowledge(variable).get("value_labels") or []:
+        if isinstance(item, Mapping) and not isinstance(value, bool) \
+                and item.get("value") == value:
+            return f"{_scalar_text(value)} ({_terminal_text(item.get('label')).strip()})"
+    return _scalar_text(value)
+
+
+def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                          root: Path) -> list[str]:
+    """The construction of a variable other than lstatus, in plain lines.
+
+    A recode gets a table: each stored code with its dataset label, then the
+    GLD value with its contract label, then "otherwise -> missing". A copy,
+    a retained column and a fixed value get one line each."""
+    variable = _terminal_text(proposal.get("variable"))
+    lines: list[str] = []
+    scope = proposal.get("scope")
+    applies = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    if not (isinstance(applies, Mapping) and applies.get("always") is True):
+        lines += _fold("scope: " + _condition_text(applies))
+    construction = proposal.get("construction")
+    if not isinstance(construction, Mapping):
+        return lines + ["no construction (the proposal is unresolved)"]
+    strategy = construction.get("strategy")
+    source = construction.get("source_id")
+    shown = _terminal_text(source or "unknown")
+    if strategy == "direct_copy":
+        conversion = _words(construction.get("conversion") or "identity")
+        return lines + [f"copy {shown} to {variable} ({conversion})"]
+    if strategy == "verified_gld_variable_retained":
+        return lines + [f"keep the supplied column {shown} as {variable} "
+                        "(verified GLD variable)"]
+    if strategy == "fixed_value_or_metadata":
+        lines.append(f"every row in scope gets "
+                     f"{_gld_value(variable, construction.get('value'))}")
+        basis = _terminal_text(construction.get("context_basis")).strip()
+        return lines + (_fold("basis: " + basis)[:2] if basis else [])
+    if strategy != "recode_or_standardize":
+        words = _STRATEGIES.get(strategy) or _words(strategy) or "unknown"
+        return lines + [f"{words} (the local runtime does not run it)"]
+    labels = (_dataset_labels(root) or {}).get(str(source), {})
+    kind = _column_kinds(root).get(str(source))
+    pairs: list[tuple[str, str]] = []
+    for item in construction.get("mapping") or []:
+        if not isinstance(item, Mapping):
+            continue
+        for code in item.get("source_codes") or []:
+            key = _stored_key(code, kind)
+            label = labels.get(key)
+            stored = (f'{_cut(key, 12)} "{_cut(label, 30)}"' if label
+                      else f"{_cut(key, 12)} (no label)")
+            pairs.append((stored, _gld_value(variable, item.get("target"))))
+    # The stored column is as wide as its longest cell, so the GLD value
+    # keeps the rest of the line.
+    width = max([len("otherwise"), *(len(stored) for stored, _ in pairs)]) + 2
+    room = LINE_LIMIT - CARD_LABEL - 2 - width - 4
+    rows = [f"  {stored:<{width}}-> {_cut(value, room)}" for stored, value in pairs]
+    if len(rows) > LOGIC_ROW_LIMIT:
+        rows = rows[:LOGIC_ROW_LIMIT] + [
+            f"  ({len(rows) - LOGIC_ROW_LIMIT} more rows in proposal.json)"]
+    return lines + [f"recode {shown} to {variable}", *rows,
+                    f"  {'otherwise':<{width}}-> missing"]
+
+
+def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                           result: Mapping[str, Any]) -> list[str]:
+    """The NUMBERS block of a variable other than lstatus, in its form."""
+    variable = _terminal_text(proposal.get("variable"))
+    summary = result["summary"]
+    diagnostics = result.get("diagnostics")
+    diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+    total = summary["total_rows"]
+    lines = [f"{total:,} rows checked"]
+    form = summary.get("form")
+    if form == "counts":
+        lines.append(f"{'distinct values':<26}{summary['distinct_values']:>10,}")
+        missing = summary["missing_rows"]
+        percent = round(100 * missing / total, 1) if total else 0.0
+        lines.append(f"{'Missing':<26}{missing:>10,}  {percent:>5.1f}%")
+    else:
+        if form == "codes":
+            items = [("Missing" if item["code"] is None else
+                      f"{_scalar_text(item['code'])} "
+                      f"{_terminal_text(item['label']).strip()}",
+                      item["rows"], item["percent"])
+                     for item in summary["distribution"]]
+        else:
+            missing = summary["missing_rows"]
+            items = [(_terminal_text(item["value"]), item["rows"], item["percent"])
+                     for item in summary["distribution"]]
+            items.append(("Missing", missing,
+                          round(100 * missing / total, 1) if total else 0.0))
+        width = min(max([26, *(len(text) + 2 for text, _, _ in items)]), 46)
+        for text, rows, percent in items:
+            lines.append(f"{_cut(text, width - 2):<{width}}{rows:>10,}  "
+                         f"{percent:>5.1f}%")
+        if form == "codes" and summary["unexpected_rows"]:
+            lines.append(_flagged(screen, "fail",
+                                  f"Unexpected {variable} values: "
+                                  f"{summary['unexpected_rows']:,} rows"))
+    for name, label in _DIAGNOSTIC_FLAGS:
+        count = _count(diagnostics.get(name))
+        if count:
+            lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    if outside:
+        lines += _fold(f"{_people(outside, proposal)} "
+                       f"{'is' if outside == 1 else 'are'} outside the scope "
+                       f"of {variable}")
+    return lines
+
+
+def _verdict(screen: plan_page.Screen, checker: Mapping[str, Any]) -> None:
+    verdict = str(checker["status"])
+    if verdict == "pass":
+        screen.mark("done", "Ready for your decision", whole=True)
+    elif verdict == "review":
+        screen.mark("flag", "Review the findings before approving", whole=True)
+    else:
+        screen.mark("fail", "Approval is unavailable for this result", whole=True)
+
+
+def _render_variable_review(screen: plan_page.Screen, root: Path,
+                            variable: str) -> None:
+    """Print the review card of one checked result of another variable."""
+    proposal, result, checker = _display_records(root)
+    survey = _terminal_text(proposal.get("survey_id") or "survey")
+    screen.box(f"GLD HARMONIZATION · {survey} · {_terminal_text(variable)}")
+    status = _words(proposal.get("status")) or "unknown"
+    _block(screen, "WHAT", [_what_line(variable), f"proposal: {status}"])
+    _block(screen, "SOURCE", _source_lines(proposal, root))
+    _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root))
+    mapped = _map_lines(screen, proposal, root)
+    if mapped:
+        _block(screen, "MAP", mapped)
+    _block(screen, "NUMBERS", _variable_number_lines(screen, proposal, result))
+    _block(screen, "CHECKER", _checker_lines(screen, checker))
+    notes = _note_lines(proposal)
+    render_note = result.get("render_note")
+    if isinstance(render_note, str) and render_note.strip():
+        notes = _fold("Stata: " + _terminal_text(render_note).strip())[:2] + notes
+    if notes:
+        _block(screen, "NOTES", notes)
+    screen.rule("")
+    _verdict(screen, checker)
+
+
 def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
-    """Print the review card of one checked lstatus result."""
+    """Print the review card of one checked lstatus result.
+
+    CHANGED (2026-09-30, GEO section run): another variable gets its own
+    card (_render_variable_review). The lstatus card does not change."""
     root = _attempt_root(attempt_root)
+    variable = _attempt_variable(root)
+    if variable != VARIABLE:
+        _render_variable_review(screen, root, variable)
+        return
     proposal, result, checker = _display_records(root)
     survey = _terminal_text(proposal.get("survey_id") or "survey")
     screen.box(f"GLD HARMONIZATION · {survey} · labor status")
@@ -2228,8 +2606,10 @@ def _show_code(screen: plan_page.Screen, root: Path) -> None:
     try:
         rendered = _artifact_path(root, RENDERED_BLOCK).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
+        variable = _attempt_variable(root)
+        name = "labor-status" if variable == VARIABLE else variable
         raise ProposalReviewError(
-            "The rendered labor-status block is unreadable") from error
+            f"The rendered {name} block is unreadable") from error
     for line in rendered.rstrip("\n").splitlines():
         screen.line(_code_line(screen, line))
 
@@ -2281,16 +2661,22 @@ def _approval_record(root: Path, *, review_acknowledged: bool,
         checker_report_revision=str(checker["checker_report_revision"]),
         result_revision=str(result["result_revision"]),
     )
-    approval_scope = (
-        COMPLETE_LSTATUS_RESULT
-        if result["diagnostics"]["labor_age_gate"]["status"] == "applied"
-        else LSTATUS_ROUTING_PENDING_AGE
-    )
-    dependency_scope = (
-        proposal_runtime.COMPLETE_APPROVAL_SCOPE
-        if approval_scope == COMPLETE_LSTATUS_RESULT
-        else proposal_runtime.ROUTING_ONLY_APPROVAL_SCOPE
-    )
+    if proposal.get("variable") != VARIABLE:
+        # CHANGED (2026-09-30, GEO section run): another variable has no
+        # labor-age rule, so its approval is a complete result.
+        approval_scope = COMPLETE_RESULT
+        dependency_scope = proposal_runtime.COMPLETE_APPROVAL_SCOPE
+    else:
+        approval_scope = (
+            COMPLETE_LSTATUS_RESULT
+            if result["diagnostics"]["labor_age_gate"]["status"] == "applied"
+            else LSTATUS_ROUTING_PENDING_AGE
+        )
+        dependency_scope = (
+            proposal_runtime.COMPLETE_APPROVAL_SCOPE
+            if approval_scope == COMPLETE_LSTATUS_RESULT
+            else proposal_runtime.ROUTING_ONLY_APPROVAL_SCOPE
+        )
     try:
         promoted = proposal_runtime.approve_result(
             checked,
@@ -2366,7 +2752,7 @@ def save_retry(
         "schema_version": "1.0",
         "decision": "retry",
         "decided_at_utc": decided_at_utc or _utc_now(),
-        "variable": VARIABLE,
+        "variable": _attempt_variable(root),
         "instructions": instructions,
         **context,
     }
@@ -2415,7 +2801,7 @@ def save_skip(
         "schema_version": "1.0",
         "decision": "skip",
         "decided_at_utc": decided_at_utc or _utc_now(),
-        "variable": VARIABLE,
+        "variable": _attempt_variable(root),
         **context,
     }
     path = _artifact_path(root, SKIP_RECORD)
@@ -2434,7 +2820,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
             "The local failure is not ready for human review"
         )
     survey = _terminal_text(proposal.get("survey_id") or "survey")
-    screen.box(f"GLD HARMONIZATION · {survey} · labor status")
+    variable = _attempt_variable(root)
+    name = "labor status" if variable == VARIABLE else _terminal_text(variable)
+    screen.box(f"GLD HARMONIZATION · {survey} · {name}")
     screen.rule("local failure")
     screen.mark(
         "fail",
@@ -2478,10 +2866,11 @@ def review_failed_attempt(
     render_failed_review(screen, root)
 
     keys = _key_row(screen, approvable=False, code=False)
+    prompt = _key_prompt(screen, _attempt_variable(root))
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(_key_prompt(screen))
+        answer = screen.ask(prompt)
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
             if answer is not None and not answer.strip():
@@ -2542,18 +2931,20 @@ def review_attempt(
             return ReviewDecision(state.decision or "none", state.decision_path,
                                   instructions, approval_scope)
         raise ProposalReviewError(
-            f"The lstatus attempt is not ready for review; next action: {state.next_action}"
+            f"The {_attempt_variable(root)} attempt is not ready for review; "
+            f"next action: {state.next_action}"
         )
     render_review(screen, root)
     checker = _read_checker(root)
     assert checker is not None
     status = checker["status"]
+    variable = _attempt_variable(root)
 
     keys = _key_row(screen, approvable=status in {"pass", "review"})
     while True:
         screen.blank()
         screen.line(keys)
-        answer = screen.ask(_key_prompt(screen))
+        answer = screen.ask(_key_prompt(screen, variable))
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
             if answer is not None and not answer.strip():
@@ -2589,7 +2980,9 @@ def review_attempt(
                 acknowledged = True
             path = save_approval(root, review_acknowledged=acknowledged)
             approval_scope = _read_json(path).get("approval_scope")
-            if approval_scope == LSTATUS_ROUTING_PENDING_AGE:
+            if variable != VARIABLE:
+                screen.mark("done", f"{variable} approved", whole=True)
+            elif approval_scope == LSTATUS_ROUTING_PENDING_AGE:
                 screen.mark(
                     "done",
                     "Labor-status routing approved; the labor-age rule remains pending",
@@ -2602,7 +2995,8 @@ def review_attempt(
             )
         if folded in {"k", "skip", "skip for now"}:
             path = save_skip(root)
-            screen.mark("flag", "Labor status skipped for now", whole=True)
+            screen.mark("flag", "Labor status skipped for now" if variable == VARIABLE
+                        else f"{variable} skipped for now", whole=True)
             return ReviewDecision("skip", path)
         if folded == "s":
             try:

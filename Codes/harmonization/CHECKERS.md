@@ -187,7 +187,7 @@ overwrite a source or silently reconcile them.
 | ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result |
 | Weights | Finite positive weights, weight sum and documented population/normalization benchmark |
 | Identifiers/panel | Missingness and unique documented person/person-period keys |
-| Geography | Documented code lookup; `subnatidsurvey` claims exactly compared with trusted sampling-design context |
+| Geography | Documented code lookup; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted); `subnatidsurvey` claims exactly compared with trusted sampling-design context |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
 | Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review |
 

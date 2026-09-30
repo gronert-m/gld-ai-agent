@@ -3,6 +3,7 @@
     python3 Codes/harmonization/harmonize.py <survey folder>
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
     python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
+    python3 Codes/harmonization/harmonize.py <survey folder> --section GEO
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
@@ -41,6 +42,12 @@ yes to start <survey>, any other responses spawns an agent. ".
   exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
   and exit 1.
 
+CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
+after the same plan page and the same yes: the GEO payload, one find
+session, the trim, one fill session, then one card per GEO variable in
+catalog order (section_run.py). ``--section`` cannot be combined with
+``--plan-only``.
+
 --plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
 the same words with no color and no box glyph, and the clock time
 before each line.
@@ -59,6 +66,7 @@ network call unless a response other than yes opens the planning agent.
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import signal
 import subprocess
@@ -263,7 +271,8 @@ def opening(page: plan_page.PlanPage, answer: str) -> str:
     plan_page.PlanPage(plan_page.Screen(say=lines.append), page.tasks,
                        page.survey_name,
                        proposal_only=page.proposal_only,
-                       confirmation_only=page.confirmation_only).show()
+                       confirmation_only=page.confirmation_only,
+                       section=getattr(page, "section", None)).show()
     shown = "\n".join(lines).strip("\n")
     return (f"The person sees this plan page:\n{shown}\n\n"
             f"The person typed:\n{answer}")
@@ -329,6 +338,21 @@ def continue_with_lstatus(
     )
 
 
+def continue_with_section(
+    survey: Path,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation,
+    *,
+    section: str,
+) -> int:
+    """The section run (for example GEO) after one ``yes``."""
+    import section_run  # noqa: PLC0415
+
+    return section_run.run(
+        survey, section=section, screen=screen, confirmation=confirmation
+    )
+
+
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
@@ -338,7 +362,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ]
         | None = None,
         proposal_only: bool | None = None,
-        confirmation_only: bool = False) -> int:
+        confirmation_only: bool = False,
+        section: str | None = None) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -381,6 +406,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                 proposal_only=(after_confirmation is not None
                                if proposal_only is None else proposal_only),
                 confirmation_only=confirmation_only,
+                section=section,
             )
             page.show()
             screen.blank()
@@ -446,6 +472,11 @@ def main(argv: list[str] | None = None) -> None:
         "--plan-only", action="store_true",
         help="show and confirm the plan without starting labor status",
     )
+    parser.add_argument(
+        "--section", choices=["GEO"], default=None,
+        help="run one section after yes (GEO): find, fill and one card per "
+             "variable",
+    )
     # Keep the old switch as a harmless compatibility alias. Labor status is
     # now the default, so the switch no longer changes behavior.
     parser.add_argument("--lstatus-pilot", action="store_true",
@@ -459,13 +490,23 @@ def main(argv: list[str] | None = None) -> None:
             "uses the repository's pinned GLD contracts and output schemas"
         )
 
-    after_confirmation = None if args.plan_only else continue_with_lstatus
+    if args.section and args.plan_only:
+        parser.error("--section cannot be combined with --plan-only")
+
+    if args.plan_only:
+        after_confirmation = None
+    elif args.section:
+        after_confirmation = functools.partial(continue_with_section,
+                                               section=args.section)
+    else:
+        after_confirmation = continue_with_lstatus
 
     sys.exit(run(args.survey_dir, plain=args.plain,
                  gld_schema=args.gld_schema,
                  after_confirmation=after_confirmation,
                  proposal_only=True,
-                 confirmation_only=args.plan_only))
+                 confirmation_only=args.plan_only,
+                 section=args.section))
 
 
 if __name__ == "__main__":

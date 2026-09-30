@@ -1,0 +1,483 @@
+"""The lstatus snapshot: the lstatus texts of commit 757909d, byte for byte.
+
+Added (2026-09-30, GEO section run). The section run changes files that the
+lstatus path also uses. The files tests/golden/lstatus-*.txt hold the
+lstatus texts of commit 757909d. They were made once, before the first
+change to a production file. This test builds each text again from the
+same fixtures and compares it with its file.
+
+Never change a golden file to make a change pass. A difference means that
+the change touched the lstatus path.
+
+The texts are the reader session, the lstatus variable session, the cards
+with their keys, the labor-status plan page, and one complete front-door
+run with its saved files. Each temporary path, time stamp and hash becomes
+a fixed word before the save and before the comparison. The fixtures give
+no model call and no network call.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import harmonize  # noqa: E402
+import lstatus_pilot  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_fixtures as fx  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_review  # noqa: E402
+import questionnaire_extract as qx  # noqa: E402
+import section_session  # noqa: E402
+import test_front_door_lstatus_integration as front  # noqa: E402
+import test_payload_builder as payload_fixtures  # noqa: E402
+import test_proposal_review as review_tests  # noqa: E402
+import test_questionnaire_extract as reader_tests  # noqa: E402
+import test_section_session as session_tests  # noqa: E402
+
+GOLDEN = HERE / "golden"
+PREFIX = "lstatus-"
+
+_ISO_TIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\+00:00|Z)?")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ATTEMPT = re.compile(r"\d{8}-\d{6}-\d{6}-[A-Za-z0-9_]+-[0-9a-f]{8}")
+_SHA = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+# A short hash after a hyphen, as in questionnaire-read-<12 hex> and in a
+# crosswalk id. The fixture dataset holds its write time, so these vary.
+_SHORT = re.compile(r"(?<=-)[0-9a-f]{12}(?![0-9a-f])")
+
+
+def normalize(text: str, roots: list[Path]) -> str:
+    """Replace each temporary path, time stamp, attempt id and hash with a
+    fixed word. Equal hashes keep equal words, in the order of their first
+    appearance, so the text still shows which files agree."""
+    forms: list[str] = []
+    for root in roots:
+        for form in (str(Path(root).resolve()), str(Path(root))):
+            if form not in forms:
+                forms.append(form)
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "<root>")
+    text = _ISO_TIME.sub("<time>", text)
+    text = _SHORT.sub("<short>", text)
+    seen: dict[str, str] = {}
+    counts: dict[str, int] = {}
+
+    def number(prefix: str):
+        def replace(match: re.Match) -> str:
+            key = match.group(0)
+            if key not in seen:
+                counts[prefix] = counts.get(prefix, 0) + 1
+                seen[key] = f"<{prefix}-{counts[prefix]}>"
+            return seen[key]
+        return replace
+
+    text = _ATTEMPT.sub(number("attempt"), text)
+    text = _SHA.sub(number("sha"), text)
+    text = _DATE.sub("<date>", text)
+    return text
+
+
+def _json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
+
+
+def _section(title: str, body: str) -> str:
+    return f"== {title} ==\n{body.rstrip()}\n"
+
+
+def _theme_env() -> dict[str, str]:
+    held = {key: value for key, value in os.environ.items()
+            if key not in ("GLD_PLAIN", "GLD_THEME",
+                           "GLD_SKIPPED_QUESTIONNAIRES")}
+    held["GLD_GLYPHS"] = "unicode"
+    return held
+
+
+def _documents(documents) -> str:
+    return _json([{"filename": item.get("filename"),
+                   "sha256": hashlib.sha256(
+                       str(item.get("file_data")).encode()).hexdigest()}
+                  for item in documents])
+
+
+class _Recorder:
+    """A runner stand-in that records what a session sends before a request."""
+
+    def __init__(self, system, tools, dispatch, observer):
+        self.system = system
+        self.tools = tools
+        self.dispatch = dispatch
+        self.observer = observer
+        self.cache_key = None
+        self.max_requests = None
+        self.should_stop = None
+        self.documents = []
+
+    def set_prompt_cache_key(self, key):
+        self.cache_key = key
+
+    def configure_limits(self, *, max_requests, should_stop):
+        self.max_requests = max_requests
+        self.should_stop = should_stop
+
+    def queue_documents(self, documents):
+        self.documents.extend(dict(item) for item in documents)
+        return len(documents)
+
+    def header(self) -> str:
+        return "".join([
+            _section("system prompt", self.system),
+            _section("tools", _json(self.tools)),
+            _section("cache key", str(self.cache_key)),
+            _section("request limit", str(self.max_requests)),
+            _section("documents", _documents(self.documents)),
+        ])
+
+
+def _fixture_case(cls, method: str):
+    case = cls(methodName=method)
+    case.setUp()
+    return case
+
+
+def reader_text() -> str:
+    """The reader session: its opening, tools, cache key, log and file."""
+    case = _fixture_case(session_tests.SectionSessionCase,
+                         "test_questionnaire_search_and_exact_page_attachment")
+    try:
+        held: dict[str, _Recorder] = {}
+        texts: list[str] = []
+        told: list[dict] = []
+        submissions = [reader_tests.good_extract("other-form"),
+                       reader_tests.good_extract()]
+
+        class Runner(_Recorder):
+            def run_turn(self, text, *, retry_text=None):
+                texts.append(text)
+                replies = []
+                for number, extract in enumerate(submissions, start=1):
+                    if self.should_stop():
+                        break
+                    replies.append(self.dispatch(qx.TOOL_NAME, extract))
+                    self.observer({
+                        "request_no": number, "status": "completed",
+                        "input_tokens": 10, "output_tokens": 5,
+                        "cached_tokens": 4, "tool_calls": [qx.TOOL_NAME],
+                        "outcomes": ["dispatched"], "empty_reply": False,
+                        "elapsed_seconds": 0.1})
+                texts.append(retry_text())
+                self.replies = replies
+                return "done"
+
+            def usage(self):
+                return {"requests": len(self.replies)}
+
+        def factory(_provider, system, tools, dispatch, *, observer=None):
+            held["runner"] = Runner(system, tools, dispatch, observer)
+            return held["runner"]
+
+        work = case.root / "Work" / "harmonization"
+        folder = case.root / "payload"
+        folder.mkdir()
+        (folder / "shared.json").write_text(json.dumps(case.shared))
+        (folder / "task.json").write_text(json.dumps(case.task))
+        payload = SimpleNamespace(revision="a" * 64,
+                                  shared_path=folder / "shared.json",
+                                  task_paths={"lstatus": folder / "task.json"})
+        with mock.patch.object(qx, "_harmonization_root", return_value=work):
+            extract = qx.read_or_load(
+                case.root, payload, runner_factory=factory,
+                status=lambda **fields: told.append(fields))
+        runner = held["runner"]
+        saved = qx.extract_path(work, payload.revision)
+        logs = sorted((work / "request-log").glob("*.jsonl"))
+        body = "".join([
+            runner.header(),
+            _section("first message", texts[0]),
+            _section("rehydrate message", texts[1]),
+            _section("replies", "\n".join(runner.replies)),
+            _section("status", _json(told)),
+            _section("extract", _json(extract)),
+            _section("saved path", saved.relative_to(work).as_posix()),
+            _section("saved file", saved.read_text(encoding="utf-8")),
+            _section("request log", "".join(
+                path.read_text(encoding="utf-8") for path in logs)),
+        ])
+        return normalize(body, [case.root])
+    finally:
+        case.doCleanups()
+
+
+def session_text() -> str:
+    """The lstatus variable session: opening, tools, log and receipts."""
+    case = _fixture_case(session_tests.SectionSessionCase,
+                         "test_questionnaire_search_and_exact_page_attachment")
+    try:
+        parts: list[str] = []
+        for label, extract in (("full PDFs", None),
+                               ("extract", reader_tests.good_extract())):
+            held: dict[str, _Recorder] = {}
+            work = case.root / "Work" / "harmonization" / label.replace(" ", "-")
+
+            class Runner(_Recorder):
+                def run_turn(self, text, *, retry_text=None):
+                    self.opening = text
+                    self.observer({
+                        "request_no": 1, "status": "completed",
+                        "input_tokens": 200, "output_tokens": 50,
+                        "reasoning_tokens": 10,
+                        "tool_calls": ["submit_variable_proposal"],
+                        "outcomes": ["dispatched"], "empty_reply": False,
+                        "elapsed_seconds": 0.5})
+                    self.reply = self.dispatch(
+                        "submit_variable_proposal",
+                        {"variable": "lstatus",
+                         "proposal": {"status": "partial"}})
+                    self.after = retry_text()
+                    return "model text"
+
+                def usage(self):
+                    return {"requests": 1, "input_tokens": 200,
+                            "output_tokens": 50}
+
+            def factory(_provider, system, tools, dispatch, *, observer=None):
+                held["runner"] = Runner(system, tools, dispatch, observer)
+                return held["runner"]
+
+            built = section_session.LstatusSession(
+                shared_payload=case.shared, task_payload=case.task,
+                questionnaire_paths={"labor-form": case.pdf},
+                categorical_profiles=case.categories,
+                proposal_path=work / "proposal.json",
+                request_log_path=work / "requests.jsonl",
+                attempt_id="attempt-1", runner_factory=factory,
+                proposal_session_factory=lambda **_kwargs:
+                    session_tests.FakeDraft(),
+                output_root=work,
+                review_feedback="Check the search route.",
+                prior_attempt={"proposal": {"status": "partial"}},
+                questionnaire_extract=extract,
+            )
+            result = built.run()
+            runner = held["runner"]
+            parts.append(_section(f"variant: {label}", ""))
+            parts.append(runner.header())
+            parts += [
+                _section("first message", runner.opening),
+                _section("reply", runner.reply),
+                _section("rehydrate message", runner.after),
+                _section("result message", result.message),
+                _section("proposal file",
+                         (work / "proposal.json").read_text(encoding="utf-8")),
+                _section("acceptance file",
+                         (work / "acceptance.json").read_text(encoding="utf-8")),
+                _section("request log",
+                         (work / "requests.jsonl").read_text(encoding="utf-8")),
+            ]
+        return normalize("".join(parts), [case.root])
+    finally:
+        case.doCleanups()
+
+
+def _screen(form: str, *answers):
+    stream = fx.Capture(tty=form == "styled")
+    screen = plan_page.Screen(stream=stream, ask=fx.answering(stream, *answers),
+                              plain=form == "plain", clock=lambda: fx.CLOCK)
+    return screen, stream
+
+
+def _card_run(form: str, status: str, answers, *, failure: bool = False) -> str:
+    case = _fixture_case(review_tests.ProposalReviewTests,
+                         "test_end_of_input_leaves_the_review_resumable")
+    try:
+        with mock.patch.dict(os.environ, _theme_env(), clear=True):
+            if failure:
+                proposal_review.persist_failed_attempt(
+                    case.root, stage="execution",
+                    error=RuntimeError("SECRET respondent=42"),
+                    failed_at_utc="2026-09-29T12:04:00+00:00")
+                screen, stream = _screen(form, *answers)
+                decision = proposal_review.review_failed_attempt(
+                    case.root, screen=screen)
+            else:
+                proposal_review.persist_checked_attempt(
+                    case.root, case.checked(status))
+                screen, stream = _screen(form, *answers)
+                decision = proposal_review.review_attempt(
+                    case.root, screen=screen)
+        files = sorted(path.name for path in case.root.iterdir())
+        body = "".join([
+            _section("screen", stream.getvalue()),
+            _section("decision", _json({
+                "decision": decision.decision,
+                "instructions": decision.instructions,
+                "approval_scope": getattr(decision, "approval_scope", None),
+            })),
+            _section("files", "\n".join(files)),
+            *[_section(name, (case.root / name).read_text(encoding="utf-8"))
+              for name in files if name.endswith((".json", ".do"))],
+        ])
+        return normalize(body, [Path(case.temporary.name)])
+    finally:
+        case.tearDown()
+
+
+def card_texts() -> dict[str, str]:
+    """The lstatus cards, their keys, [c] and the failure card."""
+    texts: dict[str, str] = {}
+    runs = {
+        "card-pass": ("pass", ("c", "a"), False),
+        "card-review": ("review", ("a", "no", "k"), False),
+        "card-fail": ("fail", ("a", None), False),
+        "card-failure": (None, ("a", "s", "", "s", "revise the routing"), True),
+    }
+    for name, (status, answers, failure) in runs.items():
+        for form in ("plain", "styled"):
+            texts[f"{name}-{form}"] = _card_run(form, status, answers,
+                                                failure=failure)
+    return texts
+
+
+def pilot_texts() -> dict[str, str]:
+    """The labor-status plan page: fresh, resumed and plan-only."""
+    texts: dict[str, str] = {}
+    for variant in ("fresh", "resumed", "plan-only"):
+        for form in ("plain", "styled"):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                schema = fx.build_schema(root)
+                survey = fx.build_survey(root, "prepped")
+                if variant == "resumed":
+                    work = Path(plan_choices.plan_file(survey)).parent
+                    pointer = work / "variables" / "lstatus" / "current.json"
+                    pointer.parent.mkdir(parents=True, exist_ok=True)
+                    pointer.write_text("{}\n", encoding="utf-8")
+                stream = fx.Capture(tty=form == "styled")
+                with mock.patch.dict(os.environ, _theme_env(), clear=True), \
+                        fx.no_process():
+                    code = harmonize.run(
+                        survey, gld_schema=schema,
+                        ask=fx.answering(stream, None), stream=stream,
+                        plain=form == "plain", clock=lambda: fx.CLOCK,
+                        proposal_only=True,
+                        confirmation_only=variant == "plan-only")
+                texts[f"pilot-{variant}-{form}"] = normalize(
+                    _section("exit code", str(code))
+                    + _section("screen", stream.getvalue()), [root])
+    return texts
+
+
+def front_door_texts() -> dict[str, str]:
+    """One complete offline lstatus run and its saved files."""
+    texts: dict[str, str] = {}
+    for form in ("say", "plain"):
+        fixture = payload_fixtures.PayloadBuilderTests(
+            methodName="test_builds_stable_complete_relative_payload")
+        fixture.setUp()
+        try:
+            fixture.plant()
+            answers = iter(["yes", "approve", "reviewed"])
+            lines: list[str] = []
+            sessions: list[str] = []
+
+            def ask(prompt):
+                if form == "say":
+                    lines.append(prompt)
+                try:
+                    return next(answers)
+                except StopIteration:
+                    raise AssertionError("an unexpected extra prompt") from None
+
+            def runner_factory(_provider, system, tools, dispatch, *,
+                               observer=None):
+                runner = front._ScriptedRunner(dispatch, observer)
+                held_turn = runner.run_turn
+
+                def run_turn(text, *, retry_text=None):
+                    sessions.append("".join([
+                        _section("system prompt", system),
+                        _section("tool names",
+                                 "\n".join(tool["name"] for tool in tools)),
+                        _section("first message", text),
+                    ]))
+                    return held_turn(text, retry_text=retry_text)
+
+                runner.run_turn = run_turn
+                return runner
+
+            stream = fx.Capture(tty=False)
+            options = ({"say": lines.append} if form == "say" else
+                       {"stream": stream, "plain": True,
+                        "clock": lambda: fx.CLOCK})
+            with mock.patch.object(
+                    lstatus_pilot.section_session.readiness_chat,
+                    "build_runner", side_effect=runner_factory), \
+                    mock.patch.object(lstatus_pilot, "time", SimpleNamespace(
+                        monotonic=lambda: 100.0)):
+                code = harmonize.run(
+                    fixture.survey, gld_schema=plan_page.DEFAULT_SCHEMA,
+                    ask=ask if form == "say" else fx.answering(
+                        stream, "yes", "approve", "reviewed"),
+                    after_confirmation=harmonize.continue_with_lstatus,
+                    **options)
+            screen = "\n".join(lines) if form == "say" else stream.getvalue()
+            harmonization = fixture.work / "harmonization"
+            current = json.loads(
+                (harmonization / "variables" / "lstatus" / "current.json")
+                .read_text(encoding="utf-8"))
+            attempt = harmonization / current["attempt_ref"]
+            body = [_section("exit code", str(code)),
+                    _section("screen", screen)]
+            if form == "say":
+                body += [_section(f"session {number}", text)
+                         for number, text in enumerate(sessions, start=1)]
+                for name in (proposal_review.RENDERED_BLOCK,
+                             proposal_review.RESULT_RECORD,
+                             proposal_review.CHECKER_RECORD):
+                    body.append(_section(
+                        name, (attempt / name).read_text(encoding="utf-8")))
+            texts[f"front-door-{form}"] = normalize("".join(body),
+                                                    [fixture.root])
+        finally:
+            fixture.doCleanups()
+    return texts
+
+
+def build_texts() -> dict[str, str]:
+    """Every lstatus snapshot text, by its golden file name."""
+    texts = {"reader": reader_text(), "session": session_text()}
+    texts.update(card_texts())
+    texts.update(pilot_texts())
+    texts.update(front_door_texts())
+    return {f"{PREFIX}{name}.txt": text for name, text in texts.items()}
+
+
+class LstatusSnapshotTests(unittest.TestCase):
+    def test_every_lstatus_text_is_the_text_of_757909d(self):
+        texts = build_texts()
+        saved = sorted(path.name for path in GOLDEN.glob(f"{PREFIX}*.txt"))
+        self.assertEqual(sorted(texts), saved)
+        for name, text in texts.items():
+            with self.subTest(name=name):
+                golden = (GOLDEN / name).read_text(encoding="utf-8")
+                self.assertEqual(golden, text,
+                                 f"{name} differs from its golden file")
+
+
+if __name__ == "__main__":
+    unittest.main()

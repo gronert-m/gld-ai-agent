@@ -1,0 +1,16 @@
+== exit code ==
+0
+== screen ==
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · GEO_2024_LFS · plan                         ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+[36m── labor status ────────────────────────────────────────────────────[0m
+  A saved labor-status attempt exists. yes resumes it. A model request starts only when the attempt needs one.
+
+[36m── the assembled dataset ───────────────────────────────────────────[0m
+  70,816 rows [2m·[0m 141 columns [2m·[0m one row per person
+
+[1mType yes to build the payload, start one billable lstatus session when needed for the current attempt, and show its routing result for GEO_2024_LFS; any other response spawns an agent. [0m
+  [2mNothing ran.[0m

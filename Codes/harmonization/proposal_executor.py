@@ -1,14 +1,23 @@
-"""Execute a validated ``lstatus`` proposal without running model-written code.
+"""Execute a validated proposal without running model-written code.
 
 The model proposal is data: this module interprets only the small, frozen
-construction language accepted by ``output_lstatus.json``.  It never evaluates
+construction language accepted by the output schemas.  It never evaluates
 Python text, Stata text, or an expression supplied as source code.
 
-``execute_lstatus`` is the controller-facing API.  It returns the ordinary
-``proposal_runtime.ExecutionResult`` needed by the checker together with a
-JSON-safe display summary for the console.  ``LstatusRuntimeExecutor`` adapts
-that API to the current runtime callback while retaining the summary for the
-review screen.
+``execute_lstatus`` is the controller-facing API of the labor-status run.  It
+returns the ordinary ``proposal_runtime.ExecutionResult`` needed by the
+checker together with a JSON-safe display summary for the console.
+``LstatusRuntimeExecutor`` adapts that API to the current runtime callback
+while retaining the summary for the review screen.
+
+CHANGED (2026-09-30, GEO section run): ``execute_variable`` executes a
+proposal of any active variable. It sends ``lstatus`` to ``execute_lstatus``
+without a change. For another variable it runs a retained GLD column, a
+direct copy, a recode and a fixed value. Each copy follows the run-time rules
+of the Stata template, so the Stata block writes the same result. The
+labor-age gate runs for lstatus only. ``result_summary`` gives the
+aggregate summary of the result, and ``VariableRuntimeExecutor`` is the
+runtime adapter.
 """
 from __future__ import annotations
 
@@ -78,7 +87,7 @@ def _has(value: Any, options: Sequence[Any]) -> bool:
     return any(_equal(value, option) for option in options)
 
 
-def _json_scalar(value: Any) -> Any:
+def _json_scalar(value: Any, variable: str = "lstatus") -> Any:
     """Normalize a result scalar for stable JSON hashing and display."""
     if _missing(value):
         return None
@@ -87,22 +96,26 @@ def _json_scalar(value: Any) -> Any:
     if isinstance(value, Real):
         number = float(value)
         if not math.isfinite(number):
-            raise ProposalExecutionError("The lstatus result contains a non-finite number")
+            raise ProposalExecutionError(
+                f"The {variable} result contains a non-finite number")
         return int(number) if number.is_integer() else number
     if isinstance(value, str):
         return value
     raise ProposalExecutionError(
-        "The lstatus result contains a value that is not a JSON scalar"
+        f"The {variable} result contains a value that is not a JSON scalar"
     )
 
 
-def _result_revision(values: Sequence[Any]) -> str:
+def _result_revision(values: Sequence[Any], variable: str = "lstatus") -> str:
     """Fingerprint the result without building a second respondent-sized list.
 
     The byte stream deliberately matches the former canonical JSON document,
     ``{"values":[...],"variable":"lstatus"}``.  Existing revisions therefore
     keep their meaning while a large result now needs only one scalar-sized
     temporary allocation at a time.
+
+    CHANGED (2026-09-30, GEO section run): the stream ends with the name of
+    the result variable. For lstatus the bytes are the same as before.
     """
     digest = hashlib.sha256()
     digest.update(b'{"values":[')
@@ -110,13 +123,13 @@ def _result_revision(values: Sequence[Any]) -> str:
         if index:
             digest.update(b",")
         encoded = json.dumps(
-            _json_scalar(value),
+            _json_scalar(value, variable),
             ensure_ascii=False,
             allow_nan=False,
             separators=(",", ":"),
         ).encode("utf-8")
         digest.update(encoded)
-    digest.update(b'],"variable":"lstatus"}')
+    digest.update(b'],"variable":' + json.dumps(variable).encode("utf-8") + b'}')
     return digest.hexdigest()
 
 
@@ -166,18 +179,21 @@ def _row_count(*column_sets: Mapping[str, Sequence[Any]]) -> int:
     return next(iter(lengths), 0)
 
 
-def _lossless_numeric(value: Any) -> int | float:
+def _lossless_numeric(value: Any, target: str = "lstatus") -> int | float:
     if isinstance(value, bool):
-        raise ProposalExecutionError("Boolean source value cannot be converted to lstatus")
+        raise ProposalExecutionError(
+            f"Boolean source value cannot be converted to {target}")
     try:
         number = Decimal(str(value).strip())
     except (AttributeError, InvalidOperation):
         raise ProposalExecutionError(
-            "A nonmissing source value cannot be converted losslessly to numeric lstatus"
+            "A nonmissing source value cannot be converted losslessly to "
+            f"numeric {target}"
         ) from None
     if not number.is_finite():
         raise ProposalExecutionError(
-            "A nonmissing source value cannot be converted losslessly to numeric lstatus"
+            "A nonmissing source value cannot be converted losslessly to "
+            f"numeric {target}"
         )
     return int(number) if number == number.to_integral_value() else float(number)
 
@@ -694,5 +710,512 @@ class LstatusRuntimeExecutor:
             dependency_columns=self._dependency_columns,
             dependency_revisions=self._dependency_revisions,
             copy_inputs=False,
+        )
+        return self.last_execution.result
+
+
+# ---------------------------------------------------------------------------
+# any active variable
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-30, GEO section run): the section run executes the
+# proposal of any active variable. The strategies below are the ones that
+# the local runtime runs. Another strategy raises ProposalExecutionError,
+# and the run shows the failure card.
+
+_VARIABLE_STRATEGIES = frozenset({
+    "verified_gld_variable_retained",
+    "direct_copy",
+    "recode_or_standardize",
+    "fixed_value_or_metadata",
+})
+# A double holds each whole number below 2**53 exactly. Below that limit,
+# str(int(x)) in Python and strofreal(x, "%24.17g") in Stata write the same
+# text, so a text copy of a larger number is refused.
+_EXACT_WHOLE = 2 ** 53
+
+
+@dataclass(frozen=True)
+class VariableExecution:
+    """The controlled result and the aggregate display of one variable."""
+
+    result: proposal_runtime.ExecutionResult
+    display: Mapping[str, Any]
+
+
+def _knowledge(variable: str) -> Mapping[str, Any]:
+    """The x-gld part of the variable contract."""
+    record = checker_layer.contract(variable)
+    knowledge = record.get("x-gld") if isinstance(record, Mapping) else None
+    if not isinstance(knowledge, Mapping):
+        raise ProposalExecutionError(f"The {variable} contract is unavailable")
+    return knowledge
+
+
+def _target_kind(variable: str) -> str:
+    """The kind of the GLD value: string or numeric (the adapter's rule)."""
+    record = checker_layer.contract(variable)
+    value = (record or {}).get("$defs", {}).get("value", {})
+    enum = value.get("enum")
+    if value.get("type") == "string" or (
+            enum and all(isinstance(item, str) for item in enum)):
+        return "string"
+    return "numeric"
+
+
+def _stata_missing(value: Any) -> bool:
+    """Stata's missing() of one value: a numeric missing value or ""."""
+    if isinstance(value, str):
+        return value == ""
+    return _missing(value)
+
+
+def _whole_text(value: Any, variable: str) -> str:
+    """The text of a whole number, as strofreal(x, "%24.17g") writes it.
+
+    The message names the variable only, never the value."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ProposalExecutionError(
+            f"A source value of the {variable} text copy is not a number")
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer():
+        raise ProposalExecutionError(
+            f"A source number with a fraction cannot be copied to {variable} "
+            "as exact text")
+    if abs(number) >= _EXACT_WHOLE:
+        raise ProposalExecutionError(
+            f"A source number is too large to be copied to {variable} as "
+            "exact text")
+    return str(int(number))
+
+
+def _code_text(value: Any, kind: Any) -> str:
+    """One text per stored code: 1, 1.0 and "1.0" of a numeric column give 1."""
+    if kind == "numeric" and not isinstance(value, bool) and value is not None:
+        try:
+            number = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            number = None
+        if number is not None and number.is_finite():
+            if number == number.to_integral_value():
+                return str(int(number))
+            return format(number.normalize(), "f")
+    return str(value)
+
+
+def _folded(text: Any) -> str:
+    return " ".join(str(text).casefold().split())
+
+
+def _listed_targets(
+    proposal: Mapping[str, Any],
+    categorical_profiles: Mapping[str, Any] | None,
+) -> list[Any] | None:
+    """The mapping targets that the values summary may list, or None.
+
+    A string result of a recode lists its values only when the source column
+    is enumerated in the categorical profile and each target holds the
+    documented label of each of its source codes. The targets are the
+    documented category labels of the source, so no respondent value reaches
+    the summary.
+    """
+    variable = str(proposal.get("variable"))
+    construction = proposal.get("construction")
+    if (not isinstance(construction, Mapping)
+            or construction.get("strategy") != "recode_or_standardize"
+            or construction.get("unmapped") != "missing_and_flag"
+            or _knowledge(variable).get("data_type") != "string"
+            or not isinstance(categorical_profiles, Mapping)):
+        return None
+    source = construction.get("source_id")
+    column = next((item for item in categorical_profiles.get("columns") or []
+                   if isinstance(item, Mapping) and item.get("variable") == source),
+                  None)
+    if column is None or column.get("status") != "enumerated":
+        return None
+    kind = column.get("kind")
+    labels = {
+        _code_text(item.get("raw_value"), kind): str(
+            item.get("effective_value_label") or "").strip()
+        for item in column.get("values") or [] if isinstance(item, Mapping)
+    }
+    targets: list[Any] = []
+    for row in construction.get("mapping") or []:
+        target = row.get("target") if isinstance(row, Mapping) else None
+        if not isinstance(target, str) or not target:
+            return None
+        for code in row.get("source_codes") or []:
+            label = labels.get(_code_text(code, kind))
+            if not label or _folded(label) not in _folded(target):
+                return None
+        if target not in targets:
+            targets.append(target)
+    return sorted(targets)
+
+
+def _percent_of(count: int, total: int) -> float:
+    return round(100 * count / total, 1) if total else 0.0
+
+
+def _same_code(value: Any, code: Any) -> bool:
+    if isinstance(value, bool) or isinstance(code, bool) or _stata_missing(value):
+        return False
+    try:
+        return bool(value == code)
+    except (TypeError, ValueError):
+        return False
+
+
+def result_summary(
+    variable: str,
+    values: Sequence[Any],
+    *,
+    listed: Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    """The aggregate summary of one result, in one of three forms.
+
+    ``codes``: a variable with contract value labels. Each code with its
+    label and its rows, then Missing, then the rows outside the codes.
+    ``values``: ``listed`` holds the documented category labels that the
+    recode writes. Each of them with its rows, then the missing rows.
+    ``counts``: the distinct count and the missing count only.
+    """
+    total = len(values)
+    labels = _knowledge(variable).get("value_labels")
+    if isinstance(labels, list) and labels:
+        counts = [0] * len(labels)
+        missing = unexpected = 0
+        for value in values:
+            if _stata_missing(value):
+                missing += 1
+                continue
+            index = next((position for position, item in enumerate(labels)
+                          if _same_code(value, item.get("value"))), None)
+            if index is None:
+                unexpected += 1
+            else:
+                counts[index] += 1
+        distribution = [
+            {"code": item.get("value"), "label": item.get("label"),
+             "rows": count, "percent": _percent_of(count, total)}
+            for item, count in zip(labels, counts)
+        ]
+        distribution.append({"code": None, "label": "Missing", "rows": missing,
+                             "percent": _percent_of(missing, total)})
+        return {"form": "codes", "total_rows": total,
+                "distribution": distribution, "unexpected_rows": unexpected}
+    if listed is not None:
+        counts_by_value = {value: 0 for value in listed}
+        missing = 0
+        for value in values:
+            if _stata_missing(value):
+                missing += 1
+            elif isinstance(value, str) and value in counts_by_value:
+                counts_by_value[value] += 1
+            else:
+                raise ProposalExecutionError(
+                    f"The {variable} result holds a value outside its "
+                    "recode targets")
+        return {
+            "form": "values", "total_rows": total,
+            "distribution": [
+                {"value": value, "rows": count,
+                 "percent": _percent_of(count, total)}
+                for value, count in counts_by_value.items()
+            ],
+            "missing_rows": missing,
+        }
+    distinct: set[Any] = set()
+    missing = 0
+    for value in values:
+        if _stata_missing(value):
+            missing += 1
+        else:
+            distinct.add(_json_scalar(value, variable))
+    return {"form": "counts", "total_rows": total,
+            "distinct_values": len(distinct), "missing_rows": missing}
+
+
+def _source_kind(column_types: Mapping[str, str] | None, source: Any,
+                 variable: str) -> str:
+    kind = (column_types or {}).get(source) if isinstance(source, str) else None
+    if kind not in {"string", "numeric"}:
+        raise ProposalExecutionError(
+            f"The {variable} copy needs the trusted column type of its source")
+    return kind
+
+
+def _copy_source(value: Any, source: Mapping[str, Any], kind: str) -> Any:
+    """The value of a copy source, or None when it is missing.
+
+    A string source is missing only for "", as Stata's missing() reads it.
+    A declared missing code gives missing. A text code compares exactly.
+    """
+    codes = source.get("missing_codes") or []
+    if kind == "string":
+        if value is None or (not isinstance(value, str) and _missing(value)):
+            return None
+        if value == "" or any(isinstance(code, str) and value == code
+                              for code in codes):
+            return None
+        return value
+    if _missing(value) or _has(value, codes):
+        return None
+    return value
+
+
+def execute_variable(
+    proposal: Mapping[str, Any],
+    before: Mapping[str, Sequence[Any]],
+    *,
+    dependency_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+    dependency_revisions: Optional[Mapping[str, str]] = None,
+    copy_inputs: bool = True,
+    column_types: Optional[Mapping[str, str]] = None,
+    categorical_profiles: Optional[Mapping[str, Any]] = None,
+) -> LstatusExecution | VariableExecution:
+    """Execute one schema-valid proposal of any active variable.
+
+    ``lstatus`` goes to ``execute_lstatus`` without a change, so the
+    labor-age gate runs for lstatus only. ``column_types`` gives the kind of
+    each source column. ``categorical_profiles`` is the hash-checked profile
+    of the payload; it decides whether the summary may list the recode
+    targets. Each error message holds names and fixed text only.
+    """
+    if not isinstance(proposal, Mapping):
+        raise ProposalExecutionError("proposal must be a mapping")
+    if proposal.get("variable") == "lstatus":
+        return execute_lstatus(
+            proposal, before, dependency_columns=dependency_columns,
+            dependency_revisions=dependency_revisions, copy_inputs=copy_inputs,
+        )
+    proposal_copy = copy.deepcopy(dict(proposal))
+    variable = proposal_copy.get("variable")
+    if (not isinstance(variable, str)
+            or variable not in schema_catalog.catalog_scopes()["active"]):
+        raise ProposalExecutionError(
+            "The executor accepts an active catalog variable only")
+
+    base_columns = _prepare_columns(before, label="before", copy_inputs=copy_inputs)
+    dependency_values = _prepare_columns(
+        dependency_columns or {}, label="dependency_columns",
+        copy_inputs=copy_inputs,
+    )
+    overlap = set(base_columns) & set(dependency_values)
+    if overlap:
+        raise ProposalExecutionError(
+            "Dependency columns collide with assembled columns: "
+            + ", ".join(sorted(overlap))
+        )
+    row_count = _row_count(base_columns, dependency_values)
+    revisions = dict(dependency_revisions or {})
+    expected_dependencies = set(proposal_copy.get("dependencies", []))
+    if set(dependency_values) != expected_dependencies:
+        raise ProposalExecutionError(
+            "Materialized dependency columns must exactly match proposal dependencies"
+        )
+    if set(revisions) != expected_dependencies:
+        raise ProposalExecutionError(
+            "Dependency revisions must exactly match proposal dependencies"
+        )
+    for name, revision in revisions.items():
+        if not isinstance(revision, str) or len(revision) != 64 or any(
+            character not in "0123456789abcdef" for character in revision
+        ):
+            raise ProposalExecutionError(
+                f"Dependency revision for {name} is not a lowercase SHA-256"
+            )
+    try:
+        schema_catalog.validate_proposal(
+            proposal_copy, available_columns=set(base_columns)
+        )
+    except Exception as error:
+        raise ProposalExecutionError(
+            f"The {variable} proposal failed local validation ({type(error).__name__})"
+        ) from error
+
+    after = dict(base_columns)
+    after.update(dependency_values)
+    preserved = proposal_copy.get("preserve_and_compare", {}).get(
+        "preserved_names", [])
+    for item in preserved:
+        source_id, alias = item["source_id"], item["name"]
+        if source_id not in base_columns:
+            raise ProposalExecutionError(
+                f"Provided source {source_id} is unavailable for preservation"
+            )
+        if alias in after:
+            raise ProposalExecutionError(f"Preservation alias already exists: {alias}")
+        after[alias] = copy.deepcopy(list(base_columns[source_id]))
+
+    construction = proposal_copy.get("construction")
+    strategy = construction.get("strategy") if construction else None
+    if strategy is not None and strategy not in _VARIABLE_STRATEGIES:
+        raise ProposalExecutionError(
+            f"Unsupported {variable} construction strategy: {strategy}"
+        )
+    preserved_target = any(item["source_id"] == variable for item in preserved)
+    if (variable in base_columns
+            and strategy != "verified_gld_variable_retained"
+            and not preserved_target):
+        raise ProposalExecutionError(
+            f"An existing {variable} input must be preserved under an approved alias"
+        )
+
+    target_kind = _target_kind(variable)
+    sources = {item["id"]: item for item in proposal_copy.get("sources", [])}
+    source_id = construction.get("source_id") if construction else None
+    source = sources.get(source_id, {}) if source_id is not None else {}
+    conversion = None
+    source_kind = None
+    if strategy in {"verified_gld_variable_retained", "direct_copy"}:
+        if source_id not in base_columns:
+            raise ProposalExecutionError(f"The selected {variable} source is unavailable")
+        source_kind = _source_kind(column_types, source_id, variable)
+        conversion = (construction.get("conversion", "identity")
+                      if strategy == "direct_copy" else "identity")
+        if strategy == "verified_gld_variable_retained" and source_id != variable:
+            # The Stata block keeps a retained column under its own name only.
+            raise ProposalExecutionError(
+                f"A retained {variable} column must be the column {variable}")
+        if conversion == "identity" and source_kind != target_kind:
+            # The Stata block confirms the source kind and fails otherwise.
+            raise ProposalExecutionError(
+                f"The {variable} copy needs a {target_kind} source column")
+        if conversion == "lossless_numeric" and target_kind != "numeric":
+            raise ProposalExecutionError(
+                f"A numeric conversion cannot construct the text {variable}")
+        if conversion == "lossless_string" and target_kind != "string":
+            raise ProposalExecutionError(
+                f"A text conversion cannot construct the numeric {variable}")
+        if conversion not in {"identity", "lossless_numeric", "lossless_string"}:
+            raise ProposalExecutionError(
+                f"Unsupported {variable} copy conversion")
+    if strategy == "recode_or_standardize":
+        if source_id not in base_columns:
+            raise ProposalExecutionError(f"The selected {variable} source is unavailable")
+        if construction.get("unmapped") != "missing_and_flag":
+            raise ProposalExecutionError(
+                f"The {variable} recode must leave an unmapped code missing")
+        for row in construction.get("mapping") or []:
+            for code in row.get("source_codes") or []:
+                if isinstance(code, str) and not code.strip():
+                    # Stata compares a blank text exactly, and the checker
+                    # reads it as missing, so the two would differ.
+                    raise ProposalExecutionError(
+                        f"A {variable} recode row cannot map a blank text code")
+    if strategy == "fixed_value_or_metadata" and "value" not in construction:
+        raise ProposalExecutionError(f"The {variable} fixed value is missing")
+
+    interpreter = _Interpreter(proposal_copy, base_columns, dependency_values)
+    scope = proposal_copy.get("scope", {}).get("applies_if", {"always": True})
+    values: list[Any] = [None] * row_count
+    out_of_scope_rows = scope_unknown_rows = unmapped_rows = 0
+    for row in range(row_count):
+        applicable = interpreter.condition(scope, row)
+        if applicable is False or applicable is _NOT_APPLICABLE:
+            out_of_scope_rows += 1
+            continue
+        if applicable is None:
+            scope_unknown_rows += 1
+            continue
+        if strategy is None:
+            continue
+        if strategy == "fixed_value_or_metadata":
+            values[row] = copy.deepcopy(construction["value"])
+            continue
+        if strategy == "recode_or_standardize":
+            value = interpreter.source_value(source_id, row)
+            if value is _UNKNOWN:
+                raise ProposalExecutionError(
+                    f"The selected {variable} source is unavailable")
+            if _missing(value):
+                continue
+            matches = [item["target"] for item in construction["mapping"]
+                       if _has(value, item["source_codes"])]
+            if len(matches) > 1:
+                raise ProposalExecutionError(
+                    f"One source value matches more than one {variable} recode row"
+                )
+            if matches:
+                values[row] = copy.deepcopy(matches[0])
+            else:
+                unmapped_rows += 1
+            continue
+        value = _copy_source(base_columns[source_id][row], source, source_kind)
+        if value is None:
+            continue
+        if conversion == "lossless_numeric":
+            values[row] = _lossless_numeric(value, variable)
+        elif conversion == "lossless_string" and source_kind == "numeric":
+            values[row] = _whole_text(value, variable)
+        else:
+            values[row] = copy.deepcopy(value)
+
+    revision = _result_revision(values, variable)
+    after[variable] = values
+    result = proposal_runtime.ExecutionResult(
+        after=after,
+        result_revision=revision,
+        dependency_revisions=revisions,
+    )
+    display = {
+        "variable": variable,
+        "strategy": strategy,
+        "total_rows": row_count,
+        "summary": result_summary(
+            variable, values,
+            listed=_listed_targets(proposal_copy, categorical_profiles)),
+        "out_of_scope_rows": out_of_scope_rows,
+        "scope_unknown_rows": scope_unknown_rows,
+        "unmapped_rows": unmapped_rows,
+        "result_revision": revision,
+    }
+    return VariableExecution(result=result, display=display)
+
+
+class VariableRuntimeExecutor:
+    """Adapt ``execute_variable`` to ``proposal_runtime.run_submission``.
+
+    Like ``LstatusRuntimeExecutor``, it never interprets the rendered block.
+    It uses only the validated proposal captured at construction time.
+    """
+
+    def __init__(
+        self,
+        proposal: Mapping[str, Any],
+        before: Mapping[str, Sequence[Any]],
+        *,
+        dependency_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+        dependency_revisions: Optional[Mapping[str, str]] = None,
+        copy_inputs: bool = True,
+        column_types: Optional[Mapping[str, str]] = None,
+        categorical_profiles: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        self._proposal = copy.deepcopy(dict(proposal))
+        self._before = _prepare_columns(
+            before, label="before", copy_inputs=copy_inputs
+        )
+        self._dependency_columns = _prepare_columns(
+            dependency_columns or {}, label="dependency_columns",
+            copy_inputs=copy_inputs,
+        )
+        self._dependency_revisions = copy.deepcopy(dict(dependency_revisions or {}))
+        self._column_types = dict(column_types or {})
+        self._categorical = (copy.deepcopy(dict(categorical_profiles))
+                             if isinstance(categorical_profiles, Mapping) else None)
+        self.last_execution: Optional[LstatusExecution | VariableExecution] = None
+
+    def __call__(self, rendered_block: str) -> proposal_runtime.ExecutionResult:
+        if not isinstance(rendered_block, str):
+            raise ProposalExecutionError("The trusted rendered block must be text")
+        self.last_execution = execute_variable(
+            self._proposal,
+            self._before,
+            dependency_columns=self._dependency_columns,
+            dependency_revisions=self._dependency_revisions,
+            copy_inputs=False,
+            column_types=self._column_types,
+            categorical_profiles=self._categorical,
         )
         return self.last_execution.result

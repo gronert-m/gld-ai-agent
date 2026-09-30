@@ -88,7 +88,8 @@ class PayloadBuilderTests(unittest.TestCase):
         })
 
     def plant(self, *, duplicate_key: bool = False,
-              plan_status: str = "assembled", extra_columns=None) -> None:
+              plan_status: str = "assembled", extra_columns=None,
+              extra_labels=None, extra_value_labels=None) -> None:
         import assembly
 
         frame = self.frame(duplicate_key=duplicate_key)
@@ -104,6 +105,10 @@ class PayloadBuilderTests(unittest.TestCase):
             "weight": "Person weight",
         }
         value_labels = {"q_work": {1: "Yes", 2: "No"}}
+        # CHANGED (2026-09-30, GEO section run): the section run test needs
+        # labeled invented Region and Urban_Rural columns in this fixture.
+        labels.update(extra_labels or {})
+        value_labels.update(extra_value_labels or {})
         _write_dta(self.dataset, frame, labels=labels, value_labels=value_labels)
         _write_dta(self.stata / "persons.dta", frame, labels=labels,
                    value_labels=value_labels)

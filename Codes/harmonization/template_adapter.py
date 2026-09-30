@@ -1339,6 +1339,91 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
         return None
 
 
+# CHANGED (2026-09-30, GEO section run): the GEO variables get a readable
+# form too. B7 asks that the key [c] shows the Stata code in a readable form.
+_SECTION_READABLE = frozenset({"subnatid1", "subnatidsurvey", "urban"})
+
+
+def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
+    """The readable construction lines of a GEO variable, or None.
+
+    None keeps the compiled form. The readable form is used only when it is
+    safe: the scope is "always", the target is a new column, no name is
+    preserved, no mapped code is a declared missing code and no code is a
+    blank text. A recode gives one replace line per mapping row. A copy
+    gives one gen line with the conversion and the missing-value guard of
+    the compiled form. A fixed value gives one gen line. The compiler runs
+    first, so every validation and every refusal stays.
+    """
+    proposal = compiler.proposal
+    construction = proposal.get("construction") or {}
+    strategy = construction.get("strategy")
+    variable = compiler.variable
+    if (variable not in _SECTION_READABLE
+            or proposal.get("status") == "unresolved"
+            or compiler.target_exists
+            or proposal["scope"]["applies_if"] != {"always": True}
+            or proposal["preserve_and_compare"]["preserved_names"]):
+        return None
+    string = compiler.kind == "string"
+    kind = "strL" if string else "double"
+    new = f"confirm new variable {variable}"
+    try:
+        if strategy == "fixed_value_or_metadata":
+            return [new, *_wrap(f"gen {kind} {variable} = "
+                                f"{_literal(construction['value'])}")]
+        if strategy not in {"recode_or_standardize", "direct_copy"}:
+            return None
+        source = _name(construction["source_id"])
+        codes = [code for code in compiler.sources.get(source, {}).get(
+            "missing_codes", []) if code is not None]
+        if strategy == "recode_or_standardize":
+            if construction.get("unmapped") != "missing_and_flag":
+                return None
+            declared = {_stata_code_key(code) for code in codes}
+            empty = '""' if string else "."
+            lines = [f"* {variable} from {source}: a code with no row stays missing",
+                     new, f"gen {kind} {variable} = {empty}"]
+            for row in construction["mapping"]:
+                listed = row["source_codes"]
+                if any(code is None
+                       or (isinstance(code, str) and not code.strip())
+                       or _stata_code_key(code) in declared for code in listed):
+                    return None
+                test = " | ".join(f"{source} == {_literal(code)}" for code in listed)
+                _check_limits(test)
+                lines += _wrap(f"replace {variable} = {_literal(row['target'])} "
+                               f"if {test}")
+            return lines
+        conversion = construction.get("conversion", "identity")
+        source_kind = compiler.types.get(source)
+        if source_kind not in {"string", "numeric"}:
+            return None
+        guard = " & ".join([f"!missing({source})",
+                            *(f"{source} != {_literal(code)}" for code in codes)])
+        _check_limits(guard)
+        if conversion == "identity":
+            if source_kind != compiler.kind:
+                return None
+            return [new, *_wrap(f"gen {kind} {variable} = {source} if {guard}")]
+        if conversion == "lossless_numeric" and not string:
+            if source_kind == "numeric":
+                return [new, *_wrap(f"gen double {variable} = {source} if {guard}")]
+            return [new,
+                    *_wrap(f"assert !missing(real({source})) if {guard}"),
+                    *_wrap(f"gen double {variable} = real({source}) if {guard}")]
+        if conversion == "lossless_string" and string:
+            if source_kind == "string":
+                return [new, *_wrap(f"gen strL {variable} = {source} if {guard}")]
+            return [new,
+                    *_wrap(f"gen strL {variable} = "
+                           f'strtrim(strofreal({source}, "%24.17g")) if {guard}'),
+                    *_wrap(f"assert real({variable}) == {source} if {guard}")]
+        return None
+    except (_NotReadable, UnsupportedConstruction, KeyError, TypeError):
+        return None
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -1363,6 +1448,10 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     # decidable labor-status proposal gets the readable form.
     lines = compiler.compile()
     readable = _readable_lines(compiler)
+    if readable is None:
+        # CHANGED (2026-09-30, GEO section run): a GEO proposal gets its
+        # readable form when that form is safe.
+        readable = _section_readable_lines(compiler)
     return "\n".join(readable or lines) + "\n"
 
 

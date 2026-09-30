@@ -913,6 +913,59 @@ says done, pending, or blocked on which step. The first pending step
 prints the exact command that runs it. The benchmark step is
 optional, so "not fetched" never blocks the chain.
 
+## The section run
+
+> Added on 2026-09-30 (the GEO section run). The owner approved it with
+> the words "Ok i would rather build that now than use a variable
+> session". Only GEO can run in this build.
+
+**Section run.** The run of one GLD section after the yes of the **plan
+page**. You type `harmonization "<survey folder>" --section GEO`. The run
+builds the section payload, which has its own current pointer
+(`payloads/current-GEO.json`), so the labor-status payload stays. Then the
+**find session** runs, the evidence is trimmed to the **shortlist**, and
+the **fill session** runs. After that the run shows one card per variable
+in catalog order: `subnatid1`, `subnatidsurvey`, `urban`. `a` or `k` moves
+to the next variable. `s` asks for a note and starts one small fill
+session for that variable alone. A rerun makes no request for a saved step
+and starts at the first variable with no decision. The last line gives the
+decisions, the requests and the tokens of the run. The code is
+`section_run.py`.
+
+**Find session.** The first model session of a **section run**. It gets
+the section brief (the label, the data type, the value labels and the
+allowed strategies of each variable), the **column index** and the full
+questionnaire PDFs, attached once. It submits the questions of the section
+and a **shortlist** for each variable. It does not classify and does not
+code. Code checks each column name, question id, document and page. The
+session has at most 3 requests and stops after 3 requests with no
+progress. Its result is saved once per section and payload revision in
+`sections/<SECTION>/find/<revision>.json`, and a rerun reuses it.
+
+**Column index.** One line per column of the assembled dataset: the
+name, the variable label, the storage type, the count of distinct values
+and whether the column has value labels. It holds no data value, and no
+mean, minimum or maximum. The **find session** reads it in place of the
+full column profiles.
+
+**Shortlist.** The answer of the **find session** for one variable: up to
+5 candidate columns, best first, and the related question ids, or
+`no_source` with a short reason. Before the **fill session**, code keeps
+the full profiles of the shortlisted columns and the listed questions
+only. The first message then says "columns shown: k of N". The fill tools
+still accept every column name, so the agent can read a column that the
+shortlist missed. A `no_source` variable gets no model call. It gets an
+unresolved card with the reason.
+
+**Fill session.** The second model session of a **section run**. One
+conversation fills the variables of the section batch. The parts of the
+output schemas that are the same for every variable go once, with the
+rule to rebuild each schema. One submit call is one variable, and each
+variable has its own repair budget and its own attempt folder
+(`variables/<variable>/attempts/<id>`). The session has at most 4
+requests and stops after 3 requests with no progress. A variable with no
+accepted proposal gets an unresolved card with its last check message.
+
 ## The review loop and the simulator
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of

@@ -89,7 +89,16 @@ def _durable(text: object) -> str:
     return short_paths.durable_text(str(text))
 
 
-def _safe_error(error: BaseException) -> str:
+def _label(variable: str) -> str:
+    """The name of one variable in a message: labor-status for lstatus.
+
+    CHANGED (2026-09-30, GEO section run): the helpers below take the
+    variable as a keyword with the lstatus default, so the section run can
+    use them. The lstatus texts do not change."""
+    return "labor-status" if variable == "lstatus" else variable
+
+
+def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
     """Return a bounded failure line without model text or data values."""
     known = (
         LstatusPilotError,
@@ -107,7 +116,7 @@ def _safe_error(error: BaseException) -> str:
     name = type(error).__name__
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
         name = "RunFailure"
-    return f"The labor-status run failed safely ({name})."
+    return f"The {run} run failed safely ({name})."
 
 
 def _read_json(path: Path, label: str) -> dict[str, Any]:
@@ -175,32 +184,34 @@ def _reject_link_components(path: Path, root: Path) -> None:
             )
 
 
-def _current_attempt(survey: Path, payload: payload_builder.PayloadBuild) -> Path | None:
+def _current_attempt(survey: Path, payload: payload_builder.PayloadBuild, *,
+                     variable: str = "lstatus") -> Path | None:
     """Return the current same-payload attempt after checking its pointer."""
+    label = _label(variable)
     root = _harmonization_root(survey)
-    pointer_path = root / "variables" / "lstatus" / "current.json"
+    pointer_path = root / "variables" / variable / "current.json"
     _reject_link_components(pointer_path, root)
     if not pointer_path.exists():
         return None
     if _link_like(pointer_path):
-        raise LstatusPilotError("The labor-status current pointer cannot be a link.")
-    pointer = _read_json(pointer_path, "labor-status current pointer")
-    if pointer.get("variable") != "lstatus":
-        raise LstatusPilotError("The labor-status current pointer names another variable.")
+        raise LstatusPilotError(f"The {label} current pointer cannot be a link.")
+    pointer = _read_json(pointer_path, f"{label} current pointer")
+    if pointer.get("variable") != variable:
+        raise LstatusPilotError(f"The {label} current pointer names another variable.")
     if pointer.get("payload_revision") != payload.revision:
         return None
     attempt_id = pointer.get("attempt_id")
     attempt_ref = pointer.get("attempt_ref")
-    expected_ref = f"variables/lstatus/attempts/{attempt_id}"
+    expected_ref = f"variables/{variable}/attempts/{attempt_id}"
     if (not isinstance(attempt_id, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id)
             or ".." in attempt_id or attempt_ref != expected_ref):
-        raise LstatusPilotError("The labor-status current pointer is malformed.")
+        raise LstatusPilotError(f"The {label} current pointer is malformed.")
     attempt = (root / expected_ref).absolute()
-    expected_parent = (root / "variables" / "lstatus" / "attempts").absolute()
+    expected_parent = (root / "variables" / variable / "attempts").absolute()
     _reject_link_components(attempt, root)
     if attempt.parent != expected_parent or not attempt.is_dir() or _link_like(attempt):
-        raise LstatusPilotError("The labor-status current attempt is missing or unsafe.")
+        raise LstatusPilotError(f"The {label} current attempt is missing or unsafe.")
     task_pointer = pointer.get("task")
     task_path = attempt / "task.json"
     _reject_link_components(task_path, root)
@@ -211,21 +222,23 @@ def _current_attempt(survey: Path, payload: payload_builder.PayloadBuild) -> Pat
             or not _SHA256.fullmatch(task_pointer["sha256"])
             or not task_path.is_file()
             or _sha256(task_path) != task_pointer["sha256"]):
-        raise LstatusPilotError("The labor-status attempt task changed after it started.")
+        raise LstatusPilotError(f"The {label} attempt task changed after it started.")
     return attempt
 
 
 def _payload_records(
     payload: payload_builder.PayloadBuild,
+    *,
+    variable: str = "lstatus",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Load post-model inputs only after rechecking their manifest hashes."""
     try:
         shared, tasks = payload_builder.load_verified_payload_records(
-            payload, ("lstatus",)
+            payload, (variable,)
         )
     except payload_builder.PayloadBuildError as error:
         raise LstatusPilotError(str(error)) from None
-    return shared, tasks["lstatus"]
+    return shared, tasks[variable]
 
 
 def _load_or_build_payload(
@@ -457,8 +470,15 @@ def _validation_inputs(
     proposal: Mapping[str, Any],
     shared: Mapping[str, Any],
     task: Mapping[str, Any],
+    *,
+    variable: str = "lstatus",
 ) -> dict[str, Any]:
-    """Build the trusted, value-free inputs for proposal acceptance."""
+    """Build the trusted, value-free inputs for proposal acceptance.
+
+    The lstatus task needs the row unit person or person_period. Another
+    variable takes the four row units of the variable session."""
+    units = ({"person", "person_period"} if variable == "lstatus"
+             else {"person", "person_period", "household", "survey"})
     output = task.get("output")
     schema = output.get("schema") if isinstance(output, Mapping) else None
     shared_pointer = task.get("shared_payload")
@@ -472,15 +492,16 @@ def _validation_inputs(
     if (not isinstance(schema, Mapping)
             or not isinstance(shared_sha, str) or not _SHA256.fullmatch(shared_sha)
             or not isinstance(scope, Mapping)
-            or scope.get("row_unit") not in {"person", "person_period"}
+            or scope.get("row_unit") not in units
             or not isinstance(scope.get("row_key"), list)
             or isinstance(row_count, bool) or not isinstance(row_count, int)
             or row_count < 1
             or not isinstance(dependencies, Mapping)
             or not isinstance(survey_id, str) or not survey_id):
-        raise LstatusPilotError("The trusted labor-status runtime inputs are incomplete.")
+        raise LstatusPilotError(
+            f"The trusted {_label(variable)} runtime inputs are incomplete.")
     return {
-        "expected_variable": "lstatus",
+        "expected_variable": variable,
         "available_columns": payload.available_columns,
         "expected_survey_id": survey_id,
         "expected_row_unit": str(scope["row_unit"]),
@@ -538,13 +559,15 @@ def _recover_acceptance(
     validation: Mapping[str, Any],
     *,
     proposal_sha256: str,
+    variable: str = "lstatus",
 ) -> None:
     """Recreate a missing machine receipt after full local revalidation."""
     proposal_path = attempt / "proposal.json"
     if not _SHA256.fullmatch(proposal_sha256) \
             or _sha256(proposal_path) != proposal_sha256:
         raise LstatusPilotError(
-            "The saved labor-status proposal changed while acceptance was recovered."
+            f"The saved {_label(variable)} proposal changed while acceptance "
+            "was recovered."
         )
     acceptance_path = attempt / section_session.ACCEPTANCE_RECEIPT
     proposal_review._write_json_immutable(
@@ -552,7 +575,7 @@ def _recover_acceptance(
         {
             "schema_version": "1.0",
             "status": "accepted",
-            "variable": "lstatus",
+            "variable": variable,
             "proposal": {"ref": "proposal.json", "sha256": proposal_sha256},
             "validation": dict(validation),
             "accepted_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -560,23 +583,26 @@ def _recover_acceptance(
     )
     if _sha256(proposal_path) != proposal_sha256:
         raise LstatusPilotError(
-            "The saved labor-status proposal changed while acceptance was recovered."
+            f"The saved {_label(variable)} proposal changed while acceptance "
+            "was recovered."
         )
 
 
-def _verify_acceptance(attempt: Path, proposal_sha256: str) -> None:
+def _verify_acceptance(attempt: Path, proposal_sha256: str, *,
+                       variable: str = "lstatus") -> None:
     """Bind an existing acceptance receipt to the exact proposal snapshot."""
     receipt = _read_json(
         attempt / section_session.ACCEPTANCE_RECEIPT,
-        "labor-status acceptance receipt",
+        f"{_label(variable)} acceptance receipt",
     )
     if (receipt.get("status") != "accepted"
-            or receipt.get("variable") != "lstatus"
+            or receipt.get("variable") != variable
             or receipt.get("proposal") != {
                 "ref": "proposal.json", "sha256": proposal_sha256,
             }):
         raise LstatusPilotError(
-            "The labor-status acceptance receipt does not match the saved proposal."
+            f"The {_label(variable)} acceptance receipt does not match the "
+            "saved proposal."
         )
 
 
@@ -810,8 +836,13 @@ class _LiveLine:
     The line holds names and counts only, never a data value.
     """
 
-    def __init__(self, screen: plan_page.Screen) -> None:
+    def __init__(self, screen: plan_page.Screen, *,
+                 label: str = "labor status") -> None:
         self.screen = screen
+        # CHANGED (2026-09-30, GEO section run): the first part of the line
+        # and the words of the done line. The section run sets its own.
+        self.label = label
+        self.checked_words = "proposal checked"
         self.started = time.monotonic()
         self.step_name = ""
         self.action = ""
@@ -862,7 +893,7 @@ class _LiveLine:
 
     def parts(self) -> list[str]:
         clock = progress.task_clock(time.monotonic() - self.started)
-        return ["labor status", self.step_name, self.action, clock,
+        return [self.label, self.step_name, self.action, clock,
                 *([progress.tokens_text(self.tokens)] if self.tokens else []),
                 *([f"{self.cached:,} cached"] if self.cached > 0 else [])]
 
@@ -890,7 +921,7 @@ class _LiveLine:
         if self.checked and (self.screen.styled or self.log):
             clock = progress.task_clock(time.monotonic() - self.started)
             self.screen.mark("done", self.screen.sep.join([
-                "labor status", "proposal checked",
+                self.label, self.checked_words,
                 progress.count(self.requests, "request"), clock,
                 *([progress.tokens_text(self.tokens)] if self.tokens else [])]))
         self.checked = False

@@ -17,6 +17,39 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: the GEO section run finds, trims and fills (hash: pending)
+
+What changed: `harmonization "<survey folder>" --section GEO` runs the
+GEO section after the same plan page and the same yes. The run builds the
+GEO payload with its own current pointer, so the labor-status payload
+stays. A **find session** reads the questionnaires once and gives a
+**shortlist** of columns and questions for each GEO variable. Code trims
+the evidence to that shortlist. One **fill session** then proposes
+`subnatid1`, `subnatidsurvey` and `urban` in one conversation. The local
+executor now runs a proposal of any variable: a retained GLD column, a
+direct copy, a recode (also to text such as "1 - Alpha" and to the codes
+0 and 1) and a fixed value. Each copy follows the run-time rules of the
+Stata block, so Python and Stata give the same rows. A new check fails a
+`subnatid1` or `urban` recode that leaves a stored code unmapped. The card
+works for any variable. It reads the variable from `proposal.json`.
+
+Why: the owner chose GEO for the first section run and asked to include
+the find step and the trim ("Include find + trim"). One session per
+section costs less than one session per variable, and the shortlist keeps
+the long column list out of the fill.
+
+What you will see: the plan page names the find and the fill sessions and
+their request limits. Then one card per GEO variable shows WHAT, SOURCE,
+LOGIC (for a recode, a table of each stored code with its label and its
+GLD value), NUMBERS, CHECKER and NOTES. The numbers show each code with
+its label for `urban`, each region name for a `subnatid1` recode of a
+labeled column, and else only the distinct and missing counts. `c` shows
+the Stata block in a readable form. A variable with no source gets an
+unresolved card that you can skip. `subnatidsurvey` cannot be approved
+yet, because no trusted sampling-design record exists. The last line
+gives the decisions, the requests and the tokens of the run. The
+labor-status run and its card do not change.
+
 ## 2026-09-30: the questionnaire chain shows the route logic, and the comparison line keeps its color (hash: b730ae1)
 
 What changed: on the labor-status card, the "questionnaire" table of LOGIC now

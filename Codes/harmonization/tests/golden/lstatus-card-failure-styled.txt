@@ -1,0 +1,330 @@
+== screen ==
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · SYNTHETIC_SCHEMA_EXAMPLE · labor status     ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+[36m── local failure ───────────────────────────────────────────────────[0m
+  [31m✗ The accepted proposal stopped before checked review was completed[0m
+  Stage: execution
+  Exception type: RuntimeError
+  Reason code: local_execution_failed
+  A local post-proposal step failed. Review the proposal structure and the trusted inputs for this
+  stage before starting another model attempt.
+  [2mApproval is unavailable because there is no complete checked result.[0m
+
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+[1mlstatus ▶ [0ma
+  [31m✗ A failed local attempt cannot be approved.[0m
+
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+[1mlstatus ▶ [0ms
+[1mWhat should the agent change? [0m
+
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+[1mlstatus ▶ [0ms
+[1mWhat should the agent change? [0mrevise the routing
+  [33m⚑ Agent revision requested[0m
+== decision ==
+{
+  "approval_scope": null,
+  "decision": "retry",
+  "instructions": "Local validation feedback: A local post-proposal step failed. Review the proposal structure and the trusted inputs for this stage before starting another model attempt. Human review: revise the routing"
+}
+== files ==
+acceptance.json
+local-failure.json
+proposal.json
+retry.json
+task.json
+== acceptance.json ==
+{
+  "accepted_at_utc": "<time>",
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "schema_version": "1.0",
+  "status": "accepted",
+  "validation": {
+    "references_valid": true,
+    "schema_valid": true
+  },
+  "variable": "lstatus"
+}
+== local-failure.json ==
+{
+  "acceptance": {
+    "ref": "acceptance.json",
+    "sha256": "<sha-2>"
+  },
+  "error_code": "local_execution_failed",
+  "error_type": "RuntimeError",
+  "failed_at_utc": "<time>",
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "safe_explanation": "A local post-proposal step failed. Review the proposal structure and the trusted inputs for this stage before starting another model attempt.",
+  "schema_version": "1.0",
+  "stage": "execution",
+  "status": "failed",
+  "variable": "lstatus"
+}
+== proposal.json ==
+{
+  "bindings": [
+    {
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "q1",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "q1",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding.",
+      "question_id": "Q1",
+      "source_ids": [
+        "q1"
+      ],
+      "status": "matched"
+    },
+    {
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "q2",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "q2",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding.",
+      "question_id": "Q2",
+      "source_ids": [
+        "q2"
+      ],
+      "status": "matched"
+    }
+  ],
+  "construction": {
+    "assignment_policy": "first_conclusive_route",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Only the farm employment path is illustrated.",
+    "otherwise": "unresolved_missing",
+    "routes": [
+      {
+        "assign": {
+          "value": 1,
+          "variable": "lstatus"
+        },
+        "evidence_refs": [
+          "e1"
+        ],
+        "explanation": "One synthetic employment path requiring work and market orientation.",
+        "questionnaire_when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        },
+        "when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        }
+      }
+    ],
+    "strategy": "multi_question_construction",
+    "unknown_conditions": "preserve_unknown"
+  },
+  "dependencies": [],
+  "dependency_revisions": {},
+  "domain": {
+    "own_use_production": {
+      "treatment": "Own-use work alone does not establish this employment path."
+    }
+  },
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "page": null,
+      "quote": null,
+      "reference": "synthetic:profile"
+    }
+  ],
+  "input_revision": {
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "<sha-3>",
+      "size": 4096
+    },
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "<sha-4>"
+    }
+  },
+  "limitations": [
+    {
+      "affected_refs": [],
+      "issue": "Other employment and unemployment paths omitted from this example.",
+      "needed_evidence": "Remaining questionnaire and inputs."
+    }
+  ],
+  "preserve_and_compare": {
+    "comparison": "not_needed",
+    "preserved_names": [],
+    "provided_source_ids": [],
+    "reason": "No provided comparator in this fixture."
+  },
+  "questions": [
+    {
+      "applies_if": {
+        "always": true
+      },
+      "document_id": "synthetic-form",
+      "evidence_refs": [
+        "e1"
+      ],
+      "id": "Q1",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "page": 1,
+      "printed_id": "Q1",
+      "reference_period": "Last seven days",
+      "response_type": "single_choice",
+      "routing": null,
+      "text_en": "Did you work on your farm for at least one hour?",
+      "universe": "All working-age respondents",
+      "wording": "original_english"
+    },
+    {
+      "applies_if": {
+        "always": true
+      },
+      "document_id": "synthetic-form",
+      "evidence_refs": [
+        "e1"
+      ],
+      "id": "Q2",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "page": 1,
+      "printed_id": "Q2",
+      "reference_period": "Last seven days",
+      "response_type": "single_choice",
+      "routing": "Asked after Q1 = Yes",
+      "text_en": "Was production mainly for sale?",
+      "universe": "Respondents who reported farm work",
+      "wording": "original_english"
+    }
+  ],
+  "schema_version": "3.4",
+  "scope": {
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null,
+    "row_unit": "person"
+  },
+  "shared_payload_sha256": "<sha-5>",
+  "sources": [
+    {
+      "id": "q1",
+      "kind": "raw_answer",
+      "missing_codes": []
+    },
+    {
+      "id": "q2",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "status": "partial",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "variable": "lstatus"
+}
+== retry.json ==
+{
+  "automatic_feedback": "A local post-proposal step failed. Review the proposal structure and the trusted inputs for this stage before starting another model attempt.",
+  "decided_at_utc": "<time>",
+  "decision": "retry",
+  "failure": {
+    "ref": "local-failure.json",
+    "sha256": "<sha-6>"
+  },
+  "failure_stage": "execution",
+  "instructions": "revise the routing",
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}
+== task.json ==
+{
+  "attempt_id": "attempt-1",
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}

@@ -377,6 +377,38 @@ def _ids(run):
     run.count('person_key', incomplete + duplicates, 'Documented person/person-period key must be complete and unique.', duplicate_rows=duplicates, incomplete_rows=incomplete)
 
 
+def _geography_code_coverage(run):
+    """Fail a subnatid1 or urban recode that leaves a stored code unmapped.
+
+    CHANGED (2026-09-30, GEO section run): an unmapped Region code silently
+    makes a missing subnatid1, which is a wrong number. The finding holds
+    the row count and the column name only, never a value. A declared
+    missing code is not counted.
+    """
+    if run.variable not in ('subnatid1', 'urban') or run.scope_states is None:
+        return
+    construction = run.proposal.get('construction')
+    if not isinstance(construction, Mapping) \
+            or construction.get('strategy') != 'recode_or_standardize':
+        return
+    source = construction.get('source_id')
+    if source not in run.before:
+        return
+    codes = [code for row in construction.get('mapping') or []
+             if isinstance(row, Mapping) for code in row.get('source_codes') or []]
+    count = 0
+    for row in range(run.n):
+        if run.scope_states[row] is not True:
+            continue
+        value = run.source_value(source, row)
+        if not missing(value) and not _is(value, *codes):
+            count += 1
+    run.count('geography_code_coverage', count,
+              'In-scope rows hold a stored code that the recode does not map. '
+              'Map each stored code, or declare it a missing code.',
+              source=source)
+
+
 def _geography(run):
     if run.variable == 'subnatidsurvey':
         keys = ('representative_level', 'representative_dimensions',
@@ -424,6 +456,7 @@ def _geography(run):
             run.add('subnatidsurvey_design', 'pass' if equal(claimed, trusted) else 'fail',
                     'Proposal representativeness claims compared exactly with trusted sampling-design context.')
         return
+    _geography_code_coverage(run)
     lookup = run.context.get('geography_codes')
     if lookup is not None:
         run.count('geography_codes', sum(not missing(v) and v not in lookup for v in run.values), 'Geography codes checked against the documented survey-level lookup.')

@@ -1,0 +1,459 @@
+== screen ==
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · SYNTHETIC_SCHEMA_EXAMPLE · labor status     ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+  [36mWHAT       [0mLabor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+  [36m           [0mproposal: partial
+
+  [36mSOURCE     [0msource variable kind            question                            page
+  [36m           [0mq1              raw answer      Q1 "Did you work on your farm fo... 1
+  [36m           [0mq2              raw answer      Q2 "Was production mainly for sa... 1
+
+  [36mUNIVERSE   [0malways
+  [36m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
+
+  [36mLOGIC      [0m   questionnaire                                conclusion
+  [36m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
+  [36m           [0m     Yes  →  Q2 "Was production mainly for
+  [36m           [0m     sale?" = Yes
+  [36m           [0m
+  [36m           [0m   otherwise                                    no labor status
+  [36m           [0m
+  [36m           [0m   data                       interpretation                GLD map
+  [36m           [0m1  q1 == 1 & q2 == 1          One synthetic employment      lstatus == 1
+  [36m           [0m                                path requiring work and
+  [36m           [0m                                market orientation.
+  [36m           [0m
+  [36m           [0m   otherwise                  No route fits                 lstatus == .
+  [36m           [0m
+  [36m           [0mcodes used
+  [36m           [0m[36mq1[0m
+  [36m           [0m  1 = Yes (questionnaire)
+  [36m           [0m
+  [36m           [0m[36mq2[0m
+  [36m           [0m  1 = Yes (questionnaire)
+
+  [36mMAP        [0mThe dataset labels could not be read. The full map is in proposal.json.
+
+  [36mNUMBERS    [0m5 rows checked
+  [36m           [0mEmployed                           2   40.0%
+  [36m           [0mUnemployed                         1   20.0%
+  [36m           [0mOutside the labor force            1   20.0%
+  [36m           [0mMissing                            1   20.0%
+  [36m           [0m
+  [36m           [0mroute  result         people
+  [36m           [0m-      no route fits       0
+  [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
+  [36m           [0mA person must review a partial result. It is never approved automatically.
+
+  [36mCHECKER    [0m[33m⚑[0m eligible coverage: One route still needs a person to review it.
+  [36m           [0m1 passed [2m·[0m 1 need review
+
+  [36mNOTES      [0mlimit: Other employment and unemployment paths omitted from this example.
+  [36m           [0mOwn-use production: Own-use work alone does not establish this employment path.
+
+[36m────────────────────────────────────────────────────────────────────[0m
+  [33m⚑ Review the findings before approving[0m
+
+  [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
+[1mlstatus ▶ [0ma
+[1mType reviewed to confirm you read the flagged findings: [0mno
+  [33m⚑ Approval was not saved; the findings were not acknowledged.[0m
+
+  [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
+[1mlstatus ▶ [0mk
+  [33m⚑ Labor status skipped for now[0m
+== decision ==
+{
+  "approval_scope": null,
+  "decision": "skip",
+  "instructions": null
+}
+== files ==
+acceptance.json
+checker.json
+proposal.json
+rendered-block.do
+result.json
+skip.json
+task.json
+== acceptance.json ==
+{
+  "accepted_at_utc": "<time>",
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "schema_version": "1.0",
+  "status": "accepted",
+  "validation": {
+    "references_valid": true,
+    "schema_valid": true
+  },
+  "variable": "lstatus"
+}
+== checker.json ==
+{
+  "checker_report_revision": "<sha-2>",
+  "proposal_revision": "<sha-3>",
+  "report": {
+    "approved": false,
+    "checker_version": 1,
+    "findings": [
+      {
+        "check": "mapping",
+        "message": "The saved result matches the declared routes.",
+        "metrics": {
+          "affected_rows": 0
+        },
+        "status": "pass"
+      },
+      {
+        "check": "eligible_coverage",
+        "message": "One route still needs a person to review it.",
+        "metrics": {
+          "affected_rows": 1
+        },
+        "status": "review"
+      }
+    ],
+    "limits": "Synthetic aggregate report.",
+    "rows": 5,
+    "scope": "active",
+    "status": "review",
+    "summary": {
+      "pass": 1,
+      "review": 1
+    },
+    "variable": "lstatus"
+  },
+  "result": {
+    "ref": "result.json",
+    "sha256": "<sha-4>"
+  },
+  "result_revision": "<sha-5>",
+  "schema_version": "1.0",
+  "status": "review",
+  "variable": "lstatus"
+}
+== proposal.json ==
+{
+  "bindings": [
+    {
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "q1",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "q1",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding.",
+      "question_id": "Q1",
+      "source_ids": [
+        "q1"
+      ],
+      "status": "matched"
+    },
+    {
+      "code_map": [
+        {
+          "question_code": 1,
+          "source_id": "q2",
+          "stored_codes": [
+            1
+          ]
+        },
+        {
+          "question_code": 2,
+          "source_id": "q2",
+          "stored_codes": [
+            2
+          ]
+        }
+      ],
+      "explanation": "Synthetic direct response binding.",
+      "question_id": "Q2",
+      "source_ids": [
+        "q2"
+      ],
+      "status": "matched"
+    }
+  ],
+  "construction": {
+    "assignment_policy": "first_conclusive_route",
+    "evidence_refs": [
+      "e1"
+    ],
+    "explanation": "Only the farm employment path is illustrated.",
+    "otherwise": "unresolved_missing",
+    "routes": [
+      {
+        "assign": {
+          "value": 1,
+          "variable": "lstatus"
+        },
+        "evidence_refs": [
+          "e1"
+        ],
+        "explanation": "One synthetic employment path requiring work and market orientation.",
+        "questionnaire_when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        },
+        "when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        }
+      }
+    ],
+    "strategy": "multi_question_construction",
+    "unknown_conditions": "preserve_unknown"
+  },
+  "dependencies": [],
+  "dependency_revisions": {},
+  "domain": {
+    "own_use_production": {
+      "treatment": "Own-use work alone does not establish this employment path."
+    }
+  },
+  "evidence": [
+    {
+      "id": "e1",
+      "kind": "profile",
+      "page": null,
+      "quote": null,
+      "reference": "synthetic:profile"
+    }
+  ],
+  "input_revision": {
+    "assembled_dataset": {
+      "ref": "assembled.dta",
+      "sha256": "<sha-6>",
+      "size": 4096
+    },
+    "assembly_manifest": {
+      "ref": "assembly-plan.json",
+      "sha256": "<sha-7>"
+    }
+  },
+  "limitations": [
+    {
+      "affected_refs": [],
+      "issue": "Other employment and unemployment paths omitted from this example.",
+      "needed_evidence": "Remaining questionnaire and inputs."
+    }
+  ],
+  "preserve_and_compare": {
+    "comparison": "not_needed",
+    "preserved_names": [],
+    "provided_source_ids": [],
+    "reason": "No provided comparator in this fixture."
+  },
+  "questions": [
+    {
+      "applies_if": {
+        "always": true
+      },
+      "document_id": "synthetic-form",
+      "evidence_refs": [
+        "e1"
+      ],
+      "id": "Q1",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "page": 1,
+      "printed_id": "Q1",
+      "reference_period": "Last seven days",
+      "response_type": "single_choice",
+      "routing": null,
+      "text_en": "Did you work on your farm for at least one hour?",
+      "universe": "All working-age respondents",
+      "wording": "original_english"
+    },
+    {
+      "applies_if": {
+        "always": true
+      },
+      "document_id": "synthetic-form",
+      "evidence_refs": [
+        "e1"
+      ],
+      "id": "Q2",
+      "options": [
+        {
+          "code": 1,
+          "text_en": "Yes"
+        },
+        {
+          "code": 2,
+          "text_en": "No"
+        }
+      ],
+      "page": 1,
+      "printed_id": "Q2",
+      "reference_period": "Last seven days",
+      "response_type": "single_choice",
+      "routing": "Asked after Q1 = Yes",
+      "text_en": "Was production mainly for sale?",
+      "universe": "Respondents who reported farm work",
+      "wording": "original_english"
+    }
+  ],
+  "schema_version": "3.4",
+  "scope": {
+    "applies_if": {
+      "always": true
+    },
+    "reference_period": null,
+    "row_unit": "person"
+  },
+  "shared_payload_sha256": "<sha-8>",
+  "sources": [
+    {
+      "id": "q1",
+      "kind": "raw_answer",
+      "missing_codes": []
+    },
+    {
+      "id": "q2",
+      "kind": "raw_answer",
+      "missing_codes": []
+    }
+  ],
+  "status": "partial",
+  "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE",
+  "variable": "lstatus"
+}
+== rendered-block.do ==
+*<_lstatus_>
+gen byte lstatus = .
+*</_lstatus_>
+== result.json ==
+{
+  "diagnostics": {
+    "labor_age_gate": {
+      "rows_set_missing": 0,
+      "status": "pending_dependencies"
+    },
+    "no_true_route_rows": 0,
+    "out_of_scope_rows": 0,
+    "route_counts": [],
+    "scope_unknown_rows": 0,
+    "unmapped_rows": 0,
+    "unresolved_route_rows": 0
+  },
+  "proposal_revision": "<sha-3>",
+  "rendered_block": {
+    "ref": "rendered-block.do",
+    "sha256": "<sha-9>"
+  },
+  "result_revision": "<sha-5>",
+  "schema_version": "1.0",
+  "summary": {
+    "distribution": [
+      {
+        "code": 1,
+        "label": "Employed",
+        "percent": 40.0,
+        "rows": 2
+      },
+      {
+        "code": 2,
+        "label": "Unemployed",
+        "percent": 20.0,
+        "rows": 1
+      },
+      {
+        "code": 3,
+        "label": "Outside the labor force",
+        "percent": 20.0,
+        "rows": 1
+      },
+      {
+        "code": null,
+        "label": "Missing",
+        "percent": 20.0,
+        "rows": 1
+      }
+    ],
+    "total_rows": 5,
+    "unexpected_rows": 0
+  },
+  "variable": "lstatus"
+}
+== skip.json ==
+{
+  "checker": {
+    "ref": "checker.json",
+    "sha256": "<sha-10>"
+  },
+  "decided_at_utc": "<time>",
+  "decision": "skip",
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "rendered_block": {
+    "ref": "rendered-block.do",
+    "sha256": "<sha-9>"
+  },
+  "result": {
+    "ref": "result.json",
+    "sha256": "<sha-4>"
+  },
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}
+== task.json ==
+{
+  "attempt_id": "attempt-1",
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}

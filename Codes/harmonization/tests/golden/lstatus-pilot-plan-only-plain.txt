@@ -1,0 +1,26 @@
+== exit code ==
+0
+== screen ==
+
+11:23:45 GLD HARMONIZATION - GEO_2024_LFS - plan
+
+-- planned labor-status run ----------------------------------------
+11:23:45 Plan-only mode: yes confirms the assembled dataset and stops. No payload or model session starts.
+11:23:45 1  use approved assembly       free
+11:23:45 2  build trusted payload       free, one Python profile pass
+11:23:45 3  propose lstatus             billable
+11:23:45   One questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
+11:23:45 4  calculate/check routing     free, local Python
+11:23:45 5  show routing for review     free
+11:23:45 The labor-age rule waits for reviewed age and minimum labor age.
+11:23:45 The run stays within lstatus. Approval, skip, or a paused review ends it.
+
+-- the assembled dataset -------------------------------------------
+11:23:45 The harmonization uses this assembled dataset:
+11:23:45 70,816 rows, 141 columns, one row per person
+11:23:45 master    LFS_Persons_2024.dta
+11:23:45 merged    LFS_Work_2024.dta, 1:1 on HouseholdID LineNo Quarter
+11:23:45 Prep assembled it on <date>.
+
+Type yes to confirm the assembled dataset and stop before labor status starts for GEO_2024_LFS; any other response spawns an agent. 
+11:23:45 Nothing ran.

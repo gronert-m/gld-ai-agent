@@ -81,6 +81,25 @@ def catalog_scopes():
     return scopes
 
 
+def section_variables(section):
+    """Return the active variables of one GLD section, in catalog order.
+
+    CHANGED (2026-09-30, GEO section run): a variable belongs to the section
+    whose code its contract names in ``x-gld.module`` (``MOD-GEO`` for GEO).
+    The order is the order of ``catalog_scopes()['active']``.
+    """
+    module = 'MOD-' + str(section).upper()
+    found = []
+    for variable in catalog_scopes()['active']:
+        path = ROOT / 'contract schema' / f'contract_{variable}.json'
+        if not path.is_file():
+            continue
+        contract = json.loads(path.read_text())
+        if (contract.get('x-gld') or {}).get('module') == module:
+            found.append(variable)
+    return tuple(found)
+
+
 def obj(properties, required=None, **extra):
     return {'type': 'object', 'properties': properties,
             'required': list(properties) if required is None else required,

@@ -1,0 +1,481 @@
+"""The executor for any active variable (2026-09-30, GEO section run).
+
+Every survey, column, label and value in here is invented. The tests run
+the Python executor, the runtime adapter and the readable Stata form. The
+Stata runs are in test_geo_stata_parity.py.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import proposal_executor as executor  # noqa: E402
+import proposal_runtime  # noqa: E402
+import template_adapter  # noqa: E402
+import geo_fixtures as geo  # noqa: E402
+from test_schema_catalog import base, source, unresolved  # noqa: E402
+from test_template_adapter import output_schema, render  # noqa: E402
+
+NAN = float("nan")
+# A respondent value of a text column. It must never reach a display, a
+# summary or an error message.
+SECRET_TEXT = "SECRET_PLACE_58213"
+SECRET_NUMBER = 7_430_019.5
+TYPES = {"Region": "numeric", "Urban_Rural": "numeric",
+         "Region_name": "string", "urban": "numeric"}
+LABELS = (("1", "Alpha"), ("2", "Beta"), ("3", "Gamma"))
+
+
+def profile(labels=LABELS, *, status="enumerated", column="Region",
+            kind="numeric") -> dict:
+    """An invented categorical profile of one column."""
+    return {"columns": [{
+        "variable": column, "kind": kind, "status": status,
+        "values": [{"raw_value": code, "effective_value_label": label}
+                   for code, label in labels],
+    }]}
+
+
+def columns() -> dict:
+    """Invented GEO-like columns, in the form that the dataset read gives."""
+    return {
+        "Region": [1.0, 2.0, 3.0, 99.0, NAN],
+        "Urban_Rural": [1.0, 2.0, 1.0, NAN, 2.0],
+        "Region_name": ["Alpha", "", " ", "Beta", "Gamma"],
+    }
+
+
+def evidence(column):
+    return [{"id": "e1", "kind": "profile", "reference": column,
+             "page": None, "quote": None}]
+
+
+def copy_proposal(variable="subnatid1", column="Region",
+                  conversion="lossless_string") -> dict:
+    proposal = base(variable)
+    proposal["sources"] = [source(column)]
+    proposal["evidence"] = evidence(column)
+    proposal["construction"] = {
+        "strategy": "direct_copy", "source_id": column,
+        "conversion": conversion, "evidence_refs": ["e1"],
+        "explanation": "Copy the invented column.",
+    }
+    return proposal
+
+
+def retained_proposal(variable="urban") -> dict:
+    proposal = base(variable)
+    proposal["sources"] = [source(variable, "provided_classification")]
+    proposal["evidence"] = evidence(variable)
+    proposal["construction"] = {
+        "strategy": "verified_gld_variable_retained", "source_id": variable,
+        "alignment": {name: {"evidence_refs": ["e1"], "finding": "Aligned."}
+                      for name in ("definition", "universe",
+                                   "reference_period", "codes_and_units")},
+        "evidence_refs": ["e1"],
+        "explanation": "The invented data holds the GLD column.",
+    }
+    return proposal
+
+
+def survey_domain() -> dict:
+    return {
+        "representative_level": "subnatid1",
+        "representative_dimensions": ["subnatid1"],
+        "design_evidence_refs": ["e1"],
+        "component_source_ids": [],
+        "identifiable_level_not_assumed_representative": True,
+        "intersection": {"used": False, "supported_by_design": False,
+                         "dimensions": [], "evidence_refs": []},
+        "explanation": "Invented design note.",
+    }
+
+
+def fixed_proposal(value="subnatid1") -> dict:
+    """An invented fixed value of subnatidsurvey.
+
+    The schema needs a full domain object for a proposal that is not
+    unresolved, so domain None or {} is refused (plan fix C-9 said None)."""
+    proposal = base("subnatidsurvey")
+    proposal["sources"] = []
+    proposal["evidence"] = [{"id": "e1", "kind": "survey_document",
+                             "reference": "invented:design", "page": None,
+                             "quote": None}]
+    proposal["domain"] = survey_domain()
+    proposal["construction"] = {
+        "strategy": "fixed_value_or_metadata", "value": value,
+        "context_basis": "The invented design note names the first level.",
+        "evidence_refs": ["e1"], "explanation": "One value for every row.",
+    }
+    return proposal
+
+
+def name_recode() -> dict:
+    """A recode of the text column Region_name (invented names)."""
+    proposal = base("subnatid1")
+    proposal["sources"] = [source("Region_name")]
+    proposal["evidence"] = evidence("Region_name")
+    proposal["construction"] = {
+        "strategy": "recode_or_standardize", "source_id": "Region_name",
+        "mapping": [{"source_codes": ["Alpha"], "target": "1 - Alpha",
+                     "evidence_refs": ["e1"]},
+                    {"source_codes": ["Beta"], "target": "2 - Beta",
+                     "evidence_refs": ["e1"]}],
+        "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
+        "explanation": "Each invented name maps to its code.",
+    }
+    return proposal
+
+
+def run(proposal, before=None, **options):
+    options.setdefault("column_types", TYPES)
+    return executor.execute_variable(
+        proposal, columns() if before is None else before, **options)
+
+
+class VariableExecutorTests(unittest.TestCase):
+    def test_a_string_recode_gives_the_targets_and_counts_unmapped_rows(self):
+        proposal = geo.subnatid1_recode(("1 - Alpha", "2 - Beta"))
+        result = run(proposal, categorical_profiles=profile())
+        self.assertEqual(["1 - Alpha", "2 - Beta", None, None, None],
+                         result.result.after["subnatid1"])
+        # Code 3 has no row; code 99 is not declared missing, so it counts.
+        self.assertEqual(2, result.display["unmapped_rows"])
+
+    def test_a_recode_to_zero_and_one(self):
+        result = run(geo.urban_recode())
+        self.assertEqual([1, 0, 1, None, 0], result.result.after["urban"])
+        self.assertEqual(0, result.display["unmapped_rows"])
+
+    def test_a_lossless_string_copy_of_whole_codes(self):
+        result = run(copy_proposal())
+        self.assertEqual(["1", "2", "3", "99", None],
+                         result.result.after["subnatid1"])
+
+    def test_a_lossless_string_copy_refuses_a_fraction(self):
+        before = columns()
+        before["Region"] = [1.0, 2.5, 3.0, 4.0, NAN]
+        with self.assertRaisesRegex(executor.ProposalExecutionError, "fraction"):
+            run(copy_proposal(), before)
+
+    def test_an_identity_copy_of_a_string_column(self):
+        result = run(copy_proposal(column="Region_name", conversion="identity"))
+        # Only "" is missing, as Stata's missing() reads a text.
+        self.assertEqual(["Alpha", None, " ", "Beta", "Gamma"],
+                         result.result.after["subnatid1"])
+
+    def test_a_retained_gld_column_is_kept(self):
+        before = columns()
+        before["urban"] = [1.0, 0.0, NAN, 1.0, 0.0]
+        result = run(retained_proposal(), before)
+        self.assertEqual([1.0, 0.0, None, 1.0, 0.0],
+                         result.result.after["urban"])
+        self.assertEqual("verified_gld_variable_retained",
+                         result.display["strategy"])
+
+    def test_an_existing_target_needs_retention_or_an_alias(self):
+        before = columns()
+        before["urban"] = [1.0, 0.0, NAN, 1.0, 0.0]
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "existing urban input"):
+            run(geo.urban_recode(), before)
+        proposal = geo.urban_recode()
+        proposal["preserve_and_compare"]["preserved_names"] = [
+            {"source_id": "urban", "name": "urban_supplied"}]
+        proposal["sources"].append(source("urban", "provided_classification"))
+        result = run(proposal, before)
+        self.assertEqual([1, 0, 1, None, 0], result.result.after["urban"])
+        self.assertEqual(before["urban"], result.result.after["urban_supplied"])
+
+    def test_a_fixed_value_fills_the_scope_only(self):
+        proposal = fixed_proposal()
+        proposal["sources"] = [source("Urban_Rural")]
+        proposal["scope"]["applies_if"] = {
+            "input": {"source_id": "Urban_Rural"}, "operator": "eq", "value": 1}
+        result = run(proposal)
+        self.assertEqual(["subnatid1", None, "subnatid1", None, None],
+                         result.result.after["subnatidsurvey"])
+        self.assertEqual(3, result.display["out_of_scope_rows"])
+
+    def test_an_unresolved_proposal_gives_missing_rows(self):
+        result = run(unresolved("urban"))
+        self.assertEqual([None] * 5, result.result.after["urban"])
+        self.assertIsNone(result.display["strategy"])
+
+    def test_an_unsupported_strategy_is_refused(self):
+        proposal = base("subnatid1")
+        proposal["sources"] = [source("Region")]
+        proposal["evidence"] = evidence("Region")
+        proposal["construction"] = {
+            "strategy": "calculation_or_derivation",
+            "expression": {"operator": "add", "arguments": [
+                {"input": {"source_id": "Region"}}, {"literal": 1}],
+                "parameters": []},
+            "input_units": [{"input": {"source_id": "Region"},
+                             "unit_or_format": "code"}],
+            "evidence_refs": ["e1"], "explanation": "Invented.",
+        }
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "Unsupported subnatid1 construction"):
+            run(proposal)
+        # The supported strategies run.
+        self.assertTrue(run(geo.urban_recode()).result.after["urban"])
+
+    def test_declared_missing_codes_stay_missing(self):
+        proposal = copy_proposal()
+        proposal["sources"][0]["missing_codes"] = [99]
+        result = run(proposal)
+        self.assertEqual(["1", "2", "3", None, None],
+                         result.result.after["subnatid1"])
+        recode = geo.subnatid1_recode()
+        recode["sources"][0]["missing_codes"] = [99]
+        result = run(recode)
+        self.assertEqual(0, result.display["unmapped_rows"])
+
+    def test_no_labor_age_gate_outside_lstatus(self):
+        result = run(geo.urban_recode())
+        self.assertNotIn("labor_age_gate", result.display)
+        self.assertEqual(
+            {"variable", "strategy", "total_rows", "summary",
+             "out_of_scope_rows", "scope_unknown_rows", "unmapped_rows",
+             "result_revision"}, set(result.display))
+
+    def test_lstatus_goes_to_the_lstatus_executor(self):
+        import test_proposal_executor as lstatus_tests
+
+        proposal = lstatus_tests.recode_proposal()
+        before = {"provided_status": [1, 2, 3]}
+        via_any = executor.execute_variable(proposal, before)
+        direct = executor.execute_lstatus(proposal, before)
+        self.assertEqual(direct.display, via_any.display)
+        self.assertEqual(direct.result.result_revision,
+                         via_any.result.result_revision)
+
+    def test_the_codes_summary_counts_each_code_with_its_label(self):
+        summary = run(geo.urban_recode()).display["summary"]
+        self.assertEqual("codes", summary["form"])
+        self.assertEqual(
+            [(0, "Rural", 2), (1, "Urban", 2), (None, "Missing", 1)],
+            [(item["code"], item["label"], item["rows"])
+             for item in summary["distribution"]])
+        self.assertEqual(0, summary["unexpected_rows"])
+        # A copy of a code outside 0 and 1 counts as unexpected.
+        copied = run(copy_proposal("urban", "Urban_Rural", "identity"))
+        self.assertEqual(2, copied.display["summary"]["unexpected_rows"])
+
+    def test_the_values_summary_needs_an_enumerated_recode_source(self):
+        listed = run(geo.subnatid1_recode(), categorical_profiles=profile())
+        summary = listed.display["summary"]
+        self.assertEqual("values", summary["form"])
+        self.assertEqual(
+            [("1 - Alpha", 1), ("2 - Beta", 1), ("3 - Gamma", 1)],
+            [(item["value"], item["rows"]) for item in summary["distribution"]])
+        self.assertEqual(2, summary["missing_rows"])
+        copied = run(copy_proposal(), categorical_profiles=profile())
+        self.assertEqual("counts", copied.display["summary"]["form"])
+        withheld = run(geo.subnatid1_recode(),
+                       categorical_profiles=profile(status="withheld"))
+        self.assertEqual("counts", withheld.display["summary"]["form"])
+        self.assertEqual("counts", run(geo.subnatid1_recode())
+                         .display["summary"]["form"])
+
+    def test_the_values_summary_needs_the_documented_labels(self):
+        held = run(geo.subnatid1_recode(("01 alpha", "Beta (2)", "3 GAMMA")),
+                   categorical_profiles=profile())
+        self.assertEqual("values", held.display["summary"]["form"])
+        # A target without the label of its code gives the counts form.
+        other = run(geo.subnatid1_recode(("1 - Alpha", "2 - Delta", "3 - Gamma")),
+                    categorical_profiles=profile())
+        self.assertEqual("counts", other.display["summary"]["form"])
+        # A code with an empty label gives the counts form.
+        empty = run(geo.subnatid1_recode(),
+                    categorical_profiles=profile((("1", "Alpha"), ("2", ""),
+                                                  ("3", "Gamma"))))
+        self.assertEqual("counts", empty.display["summary"]["form"])
+
+    def test_the_counts_summary_holds_no_value(self):
+        before = columns()
+        before["Region_name"] = [SECRET_TEXT, "", "Other", SECRET_TEXT, "x"]
+        result = run(copy_proposal(column="Region_name", conversion="identity"),
+                     before)
+        summary = result.display["summary"]
+        self.assertEqual({"form": "counts", "total_rows": 5,
+                          "distinct_values": 3, "missing_rows": 1}, summary)
+        self.assertNotIn(SECRET_TEXT, json.dumps(result.display))
+
+    def test_the_revision_names_the_variable(self):
+        values = ["1 - Alpha", None]
+        self.assertNotEqual(executor._result_revision(values, "subnatid1"),
+                            executor._result_revision(values, "subnatidsurvey"))
+        # The lstatus stream keeps its old bytes.
+        self.assertEqual(executor._result_revision([1, None]),
+                         executor._result_revision([1, None], "lstatus"))
+        result = run(geo.urban_recode())
+        self.assertEqual(executor._result_revision([1, 0, 1, None, 0], "urban"),
+                         result.result.result_revision)
+
+    def test_the_runtime_adapter_passes_the_mapping_check(self):
+        for proposal in (geo.urban_recode(), geo.subnatid1_recode(),
+                         copy_proposal(), fixed_proposal()):
+            with self.subTest(variable=proposal["variable"],
+                              strategy=proposal["construction"]["strategy"]):
+                checked = self.checked(proposal)
+                findings = {item["check"]: item for item in checked.report["findings"]}
+                self.assertEqual("pass", findings["mapping"]["status"])
+
+    def checked(self, proposal, *, before=None, render_required=True):
+        before = columns() if before is None else before
+        runtime_executor = executor.VariableRuntimeExecutor(
+            proposal, before, column_types=TYPES,
+            categorical_profiles=profile())
+        return proposal_runtime.run_submission(
+            {"variable": proposal["variable"], "proposal": proposal},
+            expected_variable=proposal["variable"],
+            before=before,
+            available_columns=set(before),
+            expected_survey_id=proposal["survey_id"],
+            expected_row_unit="person",
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            proposal_schema=output_schema(proposal["variable"]),
+            approved_dependencies={},
+            questionnaire_documents={},
+            checker_context={"actual_revision": copy.deepcopy(
+                proposal["input_revision"])},
+            executor=runtime_executor,
+            column_types=TYPES,
+            render_required=render_required,
+        )
+
+    def test_a_section_variable_renders_with_render_required(self):
+        # A numeric source code for the text column cannot be written in
+        # Stata, so the render refuses it before any number exists.
+        proposal = name_recode()
+        proposal["construction"]["mapping"][0]["source_codes"] = [1]
+        with self.assertRaises(proposal_runtime.ProposalConstructionError):
+            self.checked(proposal)
+        # The same proposal with a text code renders and runs.
+        self.assertEqual("pass", {item["check"]: item["status"] for item in
+                                  self.checked(name_recode()).report["findings"]
+                                  }["mapping"])
+
+    def test_an_identity_copy_needs_the_target_kind(self):
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "needs a string source column"):
+            run(copy_proposal(conversion="identity"))
+        result = run(copy_proposal(column="Region_name", conversion="identity"))
+        self.assertEqual("Alpha", result.result.after["subnatid1"][0])
+
+    def test_a_retained_column_needs_its_own_name(self):
+        before = columns()
+        before["urban"] = [1.0, 0.0, NAN, 1.0, 0.0]
+        proposal = retained_proposal()
+        proposal["sources"].append(source("Urban_Rural"))
+        proposal["construction"]["source_id"] = "Urban_Rural"
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "must be the column urban"):
+            run(proposal, before)
+        self.assertEqual(1.0, run(retained_proposal(), before)
+                         .result.after["urban"][0])
+
+    def test_a_whitespace_value_of_a_string_source_copies_as_stata_does(self):
+        result = run(copy_proposal(column="Region_name"))
+        self.assertEqual(" ", result.result.after["subnatid1"][2])
+        self.assertIsNone(result.result.after["subnatid1"][1])
+        summary = result.display["summary"]
+        # " " is not missing in Stata, so it counts as a distinct value.
+        self.assertEqual(1, summary["missing_rows"])
+        self.assertEqual(4, summary["distinct_values"])
+
+    def test_a_whole_number_from_2_53_is_refused_for_a_string_copy(self):
+        before = columns()
+        before["Region"] = [float(2 ** 53 - 1), 1.0, 2.0, 3.0, NAN]
+        result = run(copy_proposal(), before)
+        self.assertEqual(str(2 ** 53 - 1), result.result.after["subnatid1"][0])
+        before["Region"] = [float(2 ** 53), 1.0, 2.0, 3.0, NAN]
+        with self.assertRaisesRegex(executor.ProposalExecutionError, "too large"):
+            run(copy_proposal(), before)
+
+    def test_a_blank_text_code_of_a_recode_is_refused(self):
+        proposal = name_recode()
+        proposal["construction"]["mapping"][0]["source_codes"] = [" "]
+        with self.assertRaisesRegex(executor.ProposalExecutionError, "blank text"):
+            run(proposal)
+        self.assertEqual(["1 - Alpha", None, None, "2 - Beta", None],
+                         run(name_recode()).result.after["subnatid1"])
+
+    def test_the_new_error_messages_hold_no_value(self):
+        numbers = columns()
+        numbers["Region"] = [SECRET_NUMBER, 1.0, 2.0, 3.0, NAN]
+        big = columns()
+        big["Region"] = [float(2 ** 60) + 4096.0, 1.0, 2.0, 3.0, NAN]
+        texts = columns()
+        texts["Region_name"] = [SECRET_TEXT, "", " ", "Beta", "Gamma"]
+        cases = [
+            (copy_proposal(), numbers),
+            (copy_proposal(), big),
+            (copy_proposal(conversion="identity"), numbers),
+            (copy_proposal("urban", "Region_name", "lossless_numeric"), texts),
+        ]
+        for proposal, before in cases:
+            with self.subTest(conversion=proposal["construction"]["conversion"]):
+                with self.assertRaises(executor.ProposalExecutionError) as caught:
+                    run(proposal, before)
+                message = str(caught.exception)
+                self.assertNotIn(SECRET_TEXT, message)
+                self.assertNotIn(str(SECRET_NUMBER), message)
+                self.assertNotIn("7430019", message)
+                self.assertNotIn(str(int(2 ** 60)), message)
+
+    def test_the_readable_block_is_used_only_when_safe(self):
+        readable = [
+            (geo.subnatid1_recode(), "replace subnatid1 = \"1 - Alpha\" if Region == 1"),
+            (geo.urban_recode(), "replace urban = 0 if Urban_Rural == 2"),
+            (copy_proposal(), 'strtrim(strofreal(Region, "%24.17g"))'),
+            (copy_proposal(column="Region_name", conversion="identity"),
+             "gen strL subnatid1 = Region_name if !missing(Region_name)"),
+            (fixed_proposal(), 'gen strL subnatidsurvey = "subnatid1"'),
+        ]
+        for proposal, line in readable:
+            with self.subTest(case=line):
+                block = render(proposal, column_types=TYPES)
+                self.assertIn(line, block)
+                self.assertNotIn("tempvar", block)
+        scoped = geo.urban_recode()
+        scoped["scope"]["applies_if"] = {
+            "input": {"source_id": "Urban_Rural"}, "operator": "ne", "value": 9}
+        preserved = geo.urban_recode()
+        preserved["sources"].append(source("urban", "provided_classification"))
+        preserved["preserve_and_compare"]["preserved_names"] = [
+            {"source_id": "urban", "name": "urban_supplied"}]
+        missing_code = geo.urban_recode()
+        missing_code["sources"][0]["missing_codes"] = [2]
+        compiled = [
+            (scoped, None),
+            (preserved, {"Urban_Rural", "urban"}),
+            (missing_code, None),
+            (retained_proposal(), {"urban"}),
+        ]
+        for proposal, available in compiled:
+            with self.subTest(compiled=proposal["construction"]["strategy"]):
+                block = render(proposal, column_types=TYPES,
+                               available_columns=available)
+                self.assertIn("tempvar", block)
+
+    def test_the_geo_form_never_answers_for_another_variable(self):
+        for variable in ("lstatus", "male", "age"):
+            fake = SimpleNamespace(proposal=geo.urban_recode(), variable=variable)
+            self.assertIsNone(template_adapter._section_readable_lines(fake))
+
+if __name__ == "__main__":
+    unittest.main()

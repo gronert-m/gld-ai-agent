@@ -10,6 +10,16 @@ and its revision then get the extract as text and not the full PDFs.
 The extract uses the question shape of the lstatus output schema, so there is
 no second format. The saved file holds the extract and the payload revision
 only. The payload revision already covers every questionnaire file.
+
+CHANGED (2026-09-30, GEO section run): the same session class also runs the
+find session of a section. One short model session reads the full
+questionnaires once, with a brief of the section variables and a column
+index of the assembled dataset. It submits the section questions and a
+shortlist of up to five columns for each variable, or no_source with a
+reason. It does not classify or code anything. Code checks each column
+name, question id, document id and page, and saves the result once per
+section and payload revision. The lstatus reader keeps every text and every
+file name.
 """
 from __future__ import annotations
 
@@ -37,14 +47,28 @@ TOOL_NAME = "submit_questionnaire_extract"
 MAX_READ_REQUESTS = 3
 FOLDER = "questionnaire-extracts"
 MAX_LOCATIONS = 40
+# The find session of a section (2026-09-30, GEO section run).
+FIND_AGENT = "section-find"
+FIND_PROMPT = HERE / "prompts" / "section-find.md"
+FIND_TOOL = "submit_section_find"
+FIND_FOLDER = "find"
+SECTIONS_FOLDER = "sections"
+MAX_FIND_COLUMNS = 5
+MAX_REASON_CHARS = 300
 
 
 class SavedExtractError(SectionSessionError):
     """A saved extract exists for this payload revision, but it is not valid."""
 
 
-def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
-    """The object-root schema of one extract, from the output schema.
+def _original_text() -> dict[str, Any]:
+    return {"type": ["string", "null"], "description": (
+        "The text as printed when it is not in English. Null when the "
+        "questionnaire prints it in English.")}
+
+
+def question_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The question shape of the extract and the find, from the output schema.
 
     A question keeps the output-schema shape without ``applies_if`` and
     ``evidence_refs``, which describe the data, and adds ``text_original``.
@@ -59,9 +83,7 @@ def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
         ) from error
     for name in ("applies_if", "evidence_refs"):
         properties.pop(name, None)
-    original = {"type": ["string", "null"], "description": (
-        "The text as printed when it is not in English. Null when the "
-        "questionnaire prints it in English.")}
+    original = _original_text()
     properties["text_original"] = dict(original)
     properties["universe"] = {"type": ["string", "null"], "description": (
         "Who is asked this question, in questionnaire terms (the printed "
@@ -76,6 +98,13 @@ def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
     option["required"] = [*option.get("required", []), "text_original"]
     if "$ref" in json.dumps(question):
         raise SectionSessionError("The extract question shape has a reference")
+    return question
+
+
+def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The object-root schema of one extract, from the output schema."""
+    question = question_schema(output_schema)
+    original = _original_text()
     universe = {
         "type": "object",
         "description": (
@@ -147,23 +176,35 @@ def validate_extract(
             found.append(text)
     if found:
         return found[:MAX_LOCATIONS]
+    found = _question_errors(extract["questions"], page_counts)
+    if extract["labor_universe"] is not None:
+        found += _place_errors("/labor_universe", extract["labor_universe"],
+                               page_counts)
+    return found[:MAX_LOCATIONS]
+
+
+def _place_errors(prefix: str, item: Mapping[str, Any],
+                  page_counts: Mapping[str, int]) -> list[str]:
+    """The document and page errors of one cited item."""
+    document_id = item.get("document_id")
+    if document_id not in page_counts:
+        return [f"{prefix}/document_id (unknown document id)"]
+    if item.get("page", 0) > page_counts[document_id]:
+        return [f"{prefix}/page (page outside 1-{page_counts[document_id]})"]
+    return []
+
+
+def _question_errors(questions: Sequence[Mapping[str, Any]],
+                     page_counts: Mapping[str, int]) -> list[str]:
+    """The repeated ids, unknown documents and outside pages of questions."""
+    found: list[str] = []
     seen: set[str] = set()
-
-    def place(prefix: str, item: Mapping[str, Any]) -> None:
-        document_id = item.get("document_id")
-        if document_id not in page_counts:
-            found.append(f"{prefix}/document_id (unknown document id)")
-        elif item.get("page", 0) > page_counts[document_id]:
-            found.append(f"{prefix}/page (page outside 1-{page_counts[document_id]})")
-
-    for index, question in enumerate(extract["questions"]):
+    for index, question in enumerate(questions):
         if question["id"] in seen:
             found.append(f"/questions/{index}/id (repeated id)")
         seen.add(question["id"])
-        place(f"/questions/{index}", question)
-    if extract["labor_universe"] is not None:
-        place("/labor_universe", extract["labor_universe"])
-    return found[:MAX_LOCATIONS]
+        found += _place_errors(f"/questions/{index}", question, page_counts)
+    return found
 
 
 def page_texts(extract: Mapping[str, Any] | None, document_id: str,
@@ -207,7 +248,34 @@ class QuestionnaireReadSession:
     no page tool, because the PDFs are attached whole. A bad extract gets a
     repair reply, and the model sends the full extract again under the
     MAX_REPAIRS rule of the variable sessions.
+
+    CHANGED (2026-09-30, GEO section run): the names, texts and checks are
+    class attributes and hooks, so SectionFindSession uses the same
+    machinery. The values below are the lstatus values of 757909d.
     """
+
+    AGENT = AGENT_NAME
+    PROMPT_PATH = PROMPT
+    TOOL = TOOL_NAME
+    MAX_REQUESTS = MAX_READ_REQUESTS
+    # The name in the prompt cache key and in the request log. The find
+    # session sets them per section before this __init__ runs.
+    cache_name = VARIABLE
+    log_variable = VARIABLE
+    TEXTS = {
+        "ended": "The read has ended; no further tool call was executed.",
+        "no_submission": "No extract submission is left.",
+        "checking": "checking the questionnaire extract",
+        "repair": "Send the complete corrected extract again with {tool}.",
+        "repair_failed": "The allowed extract repairs did not pass the check.",
+        "accepted": ("A valid questionnaire extract is already accepted. Do not "
+                     "call any tool again; end this turn now."),
+        "limit": "The questionnaire read exceeded its three-request limit.",
+        "audit": ("The value-free request audit of the questionnaire read is "
+                  "incomplete."),
+        "no_result": "The questionnaire read gave no valid extract.",
+        "unknown_tool": "Unknown questionnaire read tool",
+    }
 
     def __init__(
         self,
@@ -226,22 +294,19 @@ class QuestionnaireReadSession:
             shared_payload, questionnaire_paths)
         self.page_counts = section_session.questionnaire_page_counts(
             shared_payload)
-        output = task_payload.get("output")
-        output_schema = output.get("schema") if isinstance(output, Mapping) else None
-        if not isinstance(output_schema, Mapping):
-            raise SectionSessionError("The variable task has no exact output schema")
-        self.schema = extract_schema(output_schema)
+        self.schema = self._result_schema(task_payload)
         self.tools = [
             *([section_session._file_tool_schema(self.provider.file_ids)]
               if self.provider.file_ids else []),
-            tool_schema(self.schema),
+            self._tool(),
         ]
         readiness_chat.assert_no_gated_tools(self.tools)
         survey = shared_payload.get("survey")
         survey_id = survey.get("id") if isinstance(survey, Mapping) else None
         self.request_logger = section_session.ValueFreeRequestLog(
-            request_log_path, agent=AGENT_NAME,
-            section=str(shared_payload.get("section")), variable=VARIABLE,
+            request_log_path, agent=self.AGENT,
+            section=str(shared_payload.get("section")),
+            variable=self.log_variable,
             attempt_id=attempt_id, output_root=output_root,
         )
         self.extract: dict[str, Any] | None = None
@@ -256,16 +321,17 @@ class QuestionnaireReadSession:
         self.request_audit_failed = False
         build = runner_factory or readiness_chat.build_runner
         self.runner = build(
-            "company", PROMPT.read_text(encoding="utf-8"), self.tools,
+            "company", self.PROMPT_PATH.read_text(encoding="utf-8"), self.tools,
             self.dispatch, observer=self._observe_request,
         )
         section_session.set_prompt_cache_key(
-            self.runner, section_session.prompt_cache_key(survey_id, VARIABLE))
+            self.runner,
+            section_session.prompt_cache_key(survey_id, self.cache_name))
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
                 "The model runner does not expose the required request limit.")
-        configure_limits(max_requests=MAX_READ_REQUESTS,
+        configure_limits(max_requests=self.MAX_REQUESTS,
                          should_stop=self.should_stop)
         self._queue_questionnaires()
         contract = task_payload.get("contract")
@@ -275,7 +341,28 @@ class QuestionnaireReadSession:
              **({"pages": item["pages"]} if "pages" in item else {})}
             for item in [*self.provider.manifest, *self.provider.file_manifest]
         ]
-        self._initial_text = section_session._canonical_json({
+        self._initial_text = self._opening(contract, documents, survey_id)
+
+    # -- the hooks of a subclass ---------------------------------------
+
+    def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
+        """The object-root schema of the one submission."""
+        output = task_payload.get("output")
+        output_schema = output.get("schema") if isinstance(output, Mapping) else None
+        if not isinstance(output_schema, Mapping):
+            raise SectionSessionError("The variable task has no exact output schema")
+        return extract_schema(output_schema)
+
+    def _tool(self) -> dict[str, Any]:
+        return tool_schema(self.schema)
+
+    def _check(self, arguments: Mapping[str, Any]) -> list[str]:
+        """The value-free error locations of one submission."""
+        return validate_extract(arguments, self.schema, self.page_counts)
+
+    def _opening(self, contract: Any, documents: list[dict[str, Any]],
+                 survey_id: Any) -> str:
+        return section_session._canonical_json({
             "message_type": "questionnaire_read_task",
             "agent": AGENT_NAME,
             "variable": VARIABLE,
@@ -284,6 +371,8 @@ class QuestionnaireReadSession:
                          if isinstance(contract, Mapping) else None),
             "questionnaires": documents,
         })
+
+    # -- the machinery -------------------------------------------------
 
     def _queue_questionnaires(self) -> None:
         attachments = self.provider.full_attachments()
@@ -315,7 +404,7 @@ class QuestionnaireReadSession:
                 or self.request_audit_failed
                 or self.consecutive_no_progress
                 >= section_session.MAX_CONSECUTIVE_NO_PROGRESS
-                or self.observed_requests >= MAX_READ_REQUESTS)
+                or self.observed_requests >= self.MAX_REQUESTS)
 
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Log one value-free record and update the no-progress count."""
@@ -349,7 +438,7 @@ class QuestionnaireReadSession:
         if self.should_stop():
             return section_session._canonical_json({
                 "status": "stopped",
-                "reason": "The read has ended; no further tool call was executed.",
+                "reason": self.TEXTS["ended"],
             })
         if name == section_session.FILE_TOOL and self.provider.handles(name):
             self._tell(action="reading a questionnaire file")
@@ -361,20 +450,20 @@ class QuestionnaireReadSession:
                 self._file_reads.add(document_id)
                 self._progress = True
             return result
-        if name == TOOL_NAME:
+        if name == self.TOOL:
             return self._submit(arguments)
-        raise SectionSessionError("Unknown questionnaire read tool")
+        raise SectionSessionError(self.TEXTS["unknown_tool"])
 
     def _submit(self, arguments: Mapping[str, Any]) -> str:
         if not self._submit_allowed():
             self._stalled = True
             return section_session._canonical_json({
                 "status": "refused",
-                "reason": "No extract submission is left.",
+                "reason": self.TEXTS["no_submission"],
             })
         self.submissions += 1
-        self._tell(action="checking the questionnaire extract")
-        errors = validate_extract(arguments, self.schema, self.page_counts)
+        self._tell(action=self.TEXTS["checking"])
+        errors = self._check(arguments)
         if not errors:
             self.extract = copy.deepcopy(dict(arguments))
             self._progress = True
@@ -389,22 +478,20 @@ class QuestionnaireReadSession:
             self._progress = True
             return section_session._canonical_json({
                 "status": "repair_required",
-                "detail": ("Send the complete corrected extract again with "
-                           f"{TOOL_NAME}."),
+                "detail": self.TEXTS["repair"].format(tool=self.TOOL),
                 "error_count": len(errors),
                 "locations": errors,
             })
         self._stalled = True
         return section_session._canonical_json({
             "status": "repair_failed",
-            "reason": "The allowed extract repairs did not pass the check.",
+            "reason": self.TEXTS["repair_failed"],
             "locations": errors,
         })
 
     def _rehydrate(self) -> str:
         if self.extract is not None:
-            return ("A valid questionnaire extract is already accepted. Do not "
-                    "call any tool again; end this turn now.")
+            return self.TEXTS["accepted"]
         self._queue_questionnaires()
         return self._initial_text
 
@@ -414,20 +501,326 @@ class QuestionnaireReadSession:
             requests = int(dict(self.runner.usage()).get("requests", 0))
         except (TypeError, ValueError):
             requests = -1
-        if requests > MAX_READ_REQUESTS:
-            raise SectionSessionError(
-                "The questionnaire read exceeded its three-request limit.")
+        if requests > self.MAX_REQUESTS:
+            raise SectionSessionError(self.TEXTS["limit"])
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
-            raise SectionSessionError(
-                "The value-free request audit of the questionnaire read is "
-                "incomplete.")
+            raise SectionSessionError(self.TEXTS["audit"])
         if self.extract is None:
             reason = (f" The last check found {self.last_check_message}."
                       if self.last_check_message else "")
-            raise SectionSessionError(
-                "The questionnaire read gave no valid extract." + reason)
+            raise SectionSessionError(self.TEXTS["no_result"] + reason)
         return copy.deepcopy(self.extract)
+
+
+# ---------------------------------------------------------------------------
+# the find session of a section (2026-09-30, GEO section run)
+# ---------------------------------------------------------------------------
+
+
+class SavedFindError(SectionSessionError):
+    """A saved find exists for this payload revision, but it is not valid."""
+
+
+def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
+                variables: Sequence[str]) -> dict[str, Any]:
+    """The object-root schema of one find submission.
+
+    ``questions`` uses the question shape of the lstatus extract.
+    ``shortlist`` has one entry for each assigned variable: up to five
+    column names with the related question ids, or no_source with a reason.
+    The section is refused when its output schemas differ in their question
+    shape, because the find has one question list.
+    """
+    names = list(dict.fromkeys(str(item) for item in variables))
+    if not names:
+        raise SectionSessionError("The section find has no assigned variable")
+    shapes = set()
+    for name in names:
+        schema = output_schemas.get(name)
+        defs = schema.get("$defs") if isinstance(schema, Mapping) else None
+        if not isinstance(defs, Mapping) or "question" not in defs:
+            raise SectionSessionError(
+                f"The {name} output schema has no question shape")
+        shapes.add(json.dumps(defs["question"], sort_keys=True))
+    if len(shapes) != 1:
+        raise SectionSessionError(
+            "The section output schemas differ in their question shape")
+    question = question_schema(output_schemas[names[0]])
+    columns = {
+        "type": "object",
+        "description": (
+            "The best index columns for the variable, best first, and the "
+            "ids of the related questions."),
+        "properties": {
+            "columns": {"type": "array", "minItems": 1,
+                        "maxItems": MAX_FIND_COLUMNS, "uniqueItems": True,
+                        "items": {"type": "string", "minLength": 1}},
+            "question_ids": {"type": "array", "uniqueItems": True,
+                             "items": {"type": "string", "minLength": 1}},
+        },
+        "required": ["columns", "question_ids"],
+        "additionalProperties": False,
+    }
+    no_source = {
+        "type": "object",
+        "description": "No column of the index can give the variable.",
+        "properties": {
+            "no_source": {"type": "boolean", "enum": [True]},
+            "reason": {"type": "string", "minLength": 1,
+                       "maxLength": MAX_REASON_CHARS},
+        },
+        "required": ["no_source", "reason"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "questions": {"type": "array", "items": question, "minItems": 0},
+            "shortlist": {
+                "type": "object",
+                "properties": {name: {"oneOf": [copy.deepcopy(columns),
+                                                copy.deepcopy(no_source)]}
+                               for name in names},
+                "required": names,
+                "additionalProperties": False,
+            },
+        },
+        "required": ["questions", "shortlist"],
+        "additionalProperties": False,
+    }
+
+
+def _branch_errors(error: Any) -> list[Any]:
+    """The errors of the shortlist branch that the entry means.
+
+    A oneOf error names only the entry. An entry with no_source means the
+    second branch, any other object the first. The branch errors then name
+    the exact field.
+    """
+    if error.validator != "oneOf" or not error.context:
+        return [error]
+    instance = error.instance
+    branch = 1 if isinstance(instance, Mapping) and "no_source" in instance \
+        else 0
+    chosen = [item for item in error.context
+              if list(item.relative_schema_path)[:1] == [branch]]
+    return chosen or [error]
+
+
+def validate_find(
+    find: Any,
+    schema: Mapping[str, Any],
+    page_counts: Mapping[str, int],
+    column_names: Sequence[str],
+    variables: Sequence[str],
+) -> list[str]:
+    """The value-free error locations of one find. Empty means valid.
+
+    A location names schema properties (the variable names are properties)
+    and array indexes only, with the check that failed. It never holds a
+    submitted value.
+    """
+    from jsonschema import Draft7Validator  # noqa: PLC0415
+
+    names = _schema_names(schema)
+    found: list[str] = []
+    for error in Draft7Validator(schema).iter_errors(find):
+        for item in _branch_errors(error):
+            text = f"{_location(list(item.absolute_path), names)} ({item.validator})"
+            if text not in found:
+                found.append(text)
+    if found:
+        return found[:MAX_LOCATIONS]
+    found = _question_errors(find["questions"], page_counts)
+    known = set(column_names)
+    ids = {question["id"] for question in find["questions"]}
+    for variable in variables:
+        entry = find["shortlist"][variable]
+        if entry.get("no_source"):
+            continue
+        for index, name in enumerate(entry["columns"]):
+            if name not in known:
+                found.append(
+                    f"/shortlist/{variable}/columns/{index} (unknown column)")
+        for index, question_id in enumerate(entry["question_ids"]):
+            if question_id not in ids:
+                found.append(f"/shortlist/{variable}/question_ids/{index} "
+                             "(unknown question id)")
+    return found[:MAX_LOCATIONS]
+
+
+def _column_names(shared_payload: Mapping[str, Any]) -> list[str]:
+    columns = shared_payload.get("columns")
+    if not isinstance(columns, list):
+        raise SectionSessionError(
+            "The shared payload has no assembled column inventory")
+    names = [str(row.get("variable") or row.get("name") or "")
+             for row in columns if isinstance(row, Mapping)]
+    if len(names) != len(columns) or not all(names) \
+            or len(set(names)) != len(names):
+        raise SectionSessionError("The assembled column inventory is malformed")
+    return names
+
+
+def column_index(shared_payload: Mapping[str, Any],
+                 categorical_profiles: Any) -> dict[str, Any]:
+    """One line per assembled column: name, label, storage type, distinct
+    count, and whether the column has value labels.
+
+    The index holds no data value: no category value, no mean, no minimum
+    and no maximum. The label is the effective label, which is the reviewed
+    label when one exists.
+    """
+    categories = section_session.ColumnProfileStore._group_categories(
+        categorical_profiles)
+    rows: list[list[Any]] = []
+    names = _column_names(shared_payload)
+    for name, column in zip(names, shared_payload["columns"]):
+        profile = categories.get(name)
+        values = profile.get("values") if isinstance(profile, Mapping) else None
+        labeled = bool(column.get("value_label_name")) or any(
+            isinstance(value, Mapping) and value.get("effective_value_label")
+            for value in values or [])
+        label = column.get("effective_variable_label")
+        if label is None:
+            label = column.get("variable_label")
+        distinct = column.get("distinct_nonmissing")
+        rows.append([
+            name,
+            label if isinstance(label, str) else "",
+            str(column.get("storage_type") or ""),
+            distinct if isinstance(distinct, int)
+            and not isinstance(distinct, bool) else None,
+            labeled,
+        ])
+    return {"columns_total": len(rows),
+            "fields": ["name", "label", "storage", "distinct", "value_labels"],
+            "rows": rows}
+
+
+def section_brief(task_payloads: Mapping[str, Mapping[str, Any]],
+                  variables: Sequence[str]) -> list[dict[str, Any]]:
+    """For each variable: its label, data type, value labels and allowed
+    strategies, from the contract knowledge of its task."""
+    brief = []
+    for variable in variables:
+        contract = task_payloads[variable].get("contract")
+        knowledge = contract.get("knowledge") if isinstance(contract, Mapping) \
+            else None
+        knowledge = knowledge if isinstance(knowledge, Mapping) else {}
+        brief.append({
+            "variable": variable,
+            "canonical_label": knowledge.get("canonical_label"),
+            "data_type": knowledge.get("data_type"),
+            "value_labels": knowledge.get("value_labels"),
+            "allowed_strategies": knowledge.get("allowed_strategies"),
+        })
+    return brief
+
+
+class SectionFindSession(QuestionnaireReadSession):
+    """The find session of one section and payload revision.
+
+    It attaches the full questionnaires once and opens with the section
+    brief and the column index. Its one submission holds the section
+    questions and the shortlist. The limits are those of the reader: at most
+    three requests, and the stop after three requests with no progress.
+    """
+
+    AGENT = FIND_AGENT
+    PROMPT_PATH = FIND_PROMPT
+    TOOL = FIND_TOOL
+    MAX_REQUESTS = MAX_READ_REQUESTS
+    TEXTS = {
+        "ended": "The find has ended; no further tool call was executed.",
+        "no_submission": "No find submission is left.",
+        "checking": "checking the find result",
+        "repair": "Send the complete corrected find result again with {tool}.",
+        "repair_failed": "The allowed find repairs did not pass the check.",
+        "accepted": ("A valid find result is already accepted. Do not call any "
+                     "tool again; end this turn now."),
+        "limit": "The find exceeded its three-request limit.",
+        "audit": "The value-free request audit of the find is incomplete.",
+        "no_result": "The find gave no valid result.",
+        "unknown_tool": "Unknown find tool",
+    }
+
+    def __init__(
+        self,
+        *,
+        shared_payload: Mapping[str, Any],
+        task_payloads: Mapping[str, Mapping[str, Any]],
+        categorical_profiles: Any,
+        questionnaire_paths: Mapping[str, Path | str],
+        request_log_path: Path | str,
+        output_root: Path | str,
+        attempt_id: str,
+        variables: Sequence[str],
+        runner_factory: Callable[..., Any] | None = None,
+        status: Callable[..., None] | None = None,
+    ) -> None:
+        self.section = str(shared_payload.get("section"))
+        self.variables = list(dict.fromkeys(str(item) for item in variables))
+        if not self.variables or any(item not in task_payloads
+                                     for item in self.variables):
+            raise SectionSessionError("The section find has no task for a variable")
+        self.task_payloads = {name: dict(task_payloads[name])
+                              for name in self.variables}
+        self.categorical_profiles = categorical_profiles
+        self.column_names = _column_names(shared_payload)
+        self.index = column_index(shared_payload, categorical_profiles)
+        self.cache_name = f"{self.section}-find"
+        self.log_variable = self.section
+        super().__init__(
+            shared_payload=shared_payload,
+            task_payload=self.task_payloads[self.variables[0]],
+            questionnaire_paths=questionnaire_paths,
+            request_log_path=request_log_path,
+            output_root=output_root,
+            attempt_id=attempt_id,
+            runner_factory=runner_factory,
+            status=status,
+        )
+
+    def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
+        schemas = {}
+        for name, task in self.task_payloads.items():
+            output = task.get("output")
+            schema = output.get("schema") if isinstance(output, Mapping) else None
+            if not isinstance(schema, Mapping):
+                raise SectionSessionError(
+                    "The variable task has no exact output schema")
+            schemas[name] = schema
+        return find_schema(schemas, self.variables)
+
+    def _tool(self) -> dict[str, Any]:
+        return {
+            "name": FIND_TOOL,
+            "description": (
+                "Submit the section find: the section questions and, for each "
+                "assigned variable, up to five columns with the related "
+                "question ids, or no_source with a reason. The runtime checks "
+                "the column names, question ids, document ids and pages."
+            ),
+            "input_schema": dict(self.schema),
+        }
+
+    def _check(self, arguments: Mapping[str, Any]) -> list[str]:
+        return validate_find(arguments, self.schema, self.page_counts,
+                             self.column_names, self.variables)
+
+    def _opening(self, contract: Any, documents: list[dict[str, Any]],
+                 survey_id: Any) -> str:
+        return section_session._canonical_json({
+            "message_type": "section_find_task",
+            "agent": FIND_AGENT,
+            "section": self.section,
+            "survey_id": survey_id,
+            "section_brief": section_brief(self.task_payloads, self.variables),
+            "column_index": self.index,
+            "questionnaires": documents,
+        })
 
 
 def _harmonization_root(survey: Path) -> Path:
@@ -541,3 +934,197 @@ def read_or_load(
         "extract": extract,
     }, root=root)
     return extract
+
+
+# ---------------------------------------------------------------------------
+# the saved find (2026-09-30, GEO section run)
+# ---------------------------------------------------------------------------
+
+
+def find_path(harmonization_root: Path, section: str, revision: str) -> Path:
+    """The saved find of one section and payload revision."""
+    if not re.fullmatch(r"[0-9a-f]{64}", str(revision)):
+        raise SectionSessionError("The trusted payload revision is invalid")
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", str(section)):
+        raise SectionSessionError("The section code is invalid")
+    return (harmonization_root / SECTIONS_FOLDER / section / FIND_FOLDER
+            / f"{revision}.json")
+
+
+def _verified_find_inputs(
+    payload: Any, section: str,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, Any], list[str]]:
+    """The shared payload, every task and the categorical profiles, after
+    the manifest check and the categorical profile hash check.
+
+    The find never opens a payload file without these checks, so a changed
+    file stops the find before a request.
+    """
+    import payload_builder  # noqa: PLC0415
+
+    if not isinstance(payload, payload_builder.PayloadBuild):
+        raise SectionSessionError("The find needs a trusted payload build")
+    try:
+        shared, tasks = payload_builder.load_verified_payload_records(
+            payload, list(payload.task_paths))
+    except payload_builder.PayloadBuildError as error:
+        raise SectionSessionError(str(error)) from None
+    assigned = shared.get("assigned_variables")
+    if (not isinstance(assigned, list) or not assigned
+            or list(payload.task_paths) != assigned):
+        raise SectionSessionError(
+            "The payload tasks do not match the assigned variables")
+    if shared.get("section") != section:
+        raise SectionSessionError(
+            f"The trusted payload belongs to another section than {section}")
+    expected = (Path(payload.root) / payload_builder.CATEGORIES_NAME).absolute()
+    if Path(payload.categorical_profiles_path).absolute() != expected:
+        raise SectionSessionError(
+            "The categorical profile path is not the payload's own")
+    categorical = section_session._load_json(expected)
+    pointer = shared.get("categorical_profiles")
+    survey = shared.get("survey")
+    survey_id = survey.get("id") if isinstance(survey, Mapping) else None
+    if (not isinstance(categorical, Mapping)
+            or not isinstance(pointer, Mapping)
+            or pointer.get("ref") != payload_builder.CATEGORIES_NAME
+            or section_session._payload_artifact_sha256(
+                categorical, "categorical profile cache") != pointer.get("sha256")):
+        raise SectionSessionError(
+            "The categorical profile cache does not match the shared payload")
+    if categorical.get("survey_id") != survey_id \
+            or categorical.get("input_revision") != shared.get("input_revision"):
+        raise SectionSessionError(
+            "The categorical profile cache belongs to another survey or "
+            "input revision")
+    return shared, tasks, dict(categorical), [str(item) for item in assigned]
+
+
+def _find_schema_of(tasks: Mapping[str, Mapping[str, Any]],
+                    variables: Sequence[str]) -> dict[str, Any]:
+    schemas = {}
+    for name in variables:
+        output = tasks[name].get("output")
+        schema = output.get("schema") if isinstance(output, Mapping) else None
+        if not isinstance(schema, Mapping):
+            raise SectionSessionError("The variable task has no exact output schema")
+        schemas[name] = schema
+    return find_schema(schemas, variables)
+
+
+def saved_find(
+    survey: Path | str,
+    payload: Any,
+    section: str,
+    variables: Sequence[str],
+    shared: Mapping[str, Any],
+    tasks: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """The saved find of this section and payload revision, or None.
+
+    A saved file that does not validate raises SavedFindError, so a run
+    never spends a second find without the person knowing.
+    """
+    root = _harmonization_root(Path(survey).resolve())
+    path = find_path(root, section, payload.revision)
+    section_session._assert_confined_output(path, root)
+    if not path.exists():
+        return None
+    relative = path.relative_to(root).as_posix()
+    problem = SavedFindError(
+        f"The saved section find is not valid: Work/harmonization/"
+        f"{relative}. Delete it to run the find again.")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise problem from None
+    if (not isinstance(record, Mapping)
+            or record.get("schema_version") != "1.0"
+            or record.get("section") != section
+            or record.get("agent") != FIND_AGENT
+            or record.get("payload_revision") != payload.revision):
+        raise problem
+    find = record.get("find")
+    try:
+        schema = _find_schema_of(tasks, variables)
+    except SectionSessionError:
+        raise problem from None
+    if validate_find(find, schema,
+                     section_session.questionnaire_page_counts(shared),
+                     _column_names(shared), variables):
+        raise problem
+    return copy.deepcopy(dict(find))
+
+
+def load_saved_find(survey: Path | str, payload: Any, *,
+                    section: str) -> dict[str, Any] | None:
+    """The saved find after the payload checks, or None when none exists.
+
+    It never starts a model request.
+    """
+    shared, tasks, _categorical, assigned = _verified_find_inputs(
+        payload, section)
+    return saved_find(survey, payload, section, assigned, shared, tasks)
+
+
+def find_or_load(
+    survey: Path | str,
+    payload: Any,
+    *,
+    section: str,
+    variables: Sequence[str] | None = None,
+    runner_factory: Callable[..., Any] | None = None,
+    status: Callable[..., None] | None = None,
+    before_find: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Return the find of this section and payload revision, running it once.
+
+    The find always covers every assigned variable of the payload, also when
+    ``variables`` names fewer. Each name in ``variables`` must be assigned.
+    A saved find is reused without a model request. The find also runs when
+    the payload lists no questionnaire: then no file is attached and the
+    question list may be empty. ``before_find`` runs just before a model
+    request.
+    """
+    survey = Path(survey).resolve()
+    section = str(section).upper()
+    shared, tasks, categorical, assigned = _verified_find_inputs(
+        payload, section)
+    if variables is not None and any(str(item) not in assigned
+                                     for item in variables):
+        raise SectionSessionError(
+            "The find was asked for a variable that the payload does not assign")
+    saved = saved_find(survey, payload, section, assigned, shared, tasks)
+    if saved is not None:
+        return saved
+    root = _harmonization_root(survey)
+    path = find_path(root, section, payload.revision)
+    log_path = root / "request-log" / (
+        datetime.now(timezone.utc).date().isoformat() + ".jsonl")
+    section_session._assert_confined_output(path, root)
+    section_session._assert_confined_output(log_path, root)
+    session = SectionFindSession(
+        shared_payload=shared,
+        task_payloads=tasks,
+        categorical_profiles=categorical,
+        questionnaire_paths=section_session.resolve_questionnaire_paths(
+            survey, shared),
+        request_log_path=log_path,
+        output_root=root,
+        attempt_id=f"section-find-{section}-{payload.revision[:12]}",
+        variables=assigned,
+        runner_factory=runner_factory,
+        status=status,
+    )
+    if before_find is not None:
+        before_find()
+    find = session.run()
+    section_session._atomic_json(path, {
+        "schema_version": "1.0",
+        "section": section,
+        "agent": FIND_AGENT,
+        "payload_revision": payload.revision,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "find": find,
+    }, root=root)
+    return find

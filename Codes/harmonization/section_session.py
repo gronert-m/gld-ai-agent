@@ -9,10 +9,19 @@ No questionnaire index is read or built here.  Questionnaire access is by a
 document id from the payload manifest, and page retrieval returns both the
 text layer (when one exists) and a native PDF containing exactly the requested
 pages.  Rejected proposal bodies stay inside ``ProposalDraftSession`` memory.
+
+CHANGED (2026-09-30, GEO section run): ``SectionFillSession`` fills the
+variables of one section in one conversation. It opens with the trimmed
+evidence of the find (``trim_evidence``) and the packed output schemas
+(``pack_output_schemas``). Each variable keeps its own
+``VariableAgentSession`` slot with its own hash checks, draft, repair budget
+and acceptance files. ``VariableAgentSession`` and ``LstatusSession`` do not
+change.
 """
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import io
 import json
@@ -21,7 +30,7 @@ import re
 import sys
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -53,6 +62,17 @@ MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
 # allowed only when the first repair left fewer errors than the submission.
 MAX_REPAIRS = 2
 ACCEPTANCE_RECEIPT = "acceptance.json"
+# The fill session of a section (2026-09-30, GEO section run).
+FILL_PROMPT = HERE / "prompts" / "section-fill.md"
+FILL_AGENT_NAME = "section-fill"
+MAX_FILL_REQUESTS = 4
+# The strategies that the local runtime runs for a section variable.
+EXECUTABLE_STRATEGIES = (
+    "verified_gld_variable_retained",
+    "direct_copy",
+    "recode_or_standardize",
+    "fixed_value_or_metadata",
+)
 SAVED_MESSAGE = (
     "Proposal saved; it has not been executed, checked, or approved."
 )
@@ -1658,6 +1678,479 @@ class LstatusSession(VariableAgentSession):
         )
 
 
+# ---------------------------------------------------------------------------
+# the trim and the fill session of a section (2026-09-30, GEO section run)
+# ---------------------------------------------------------------------------
+
+
+def trim_evidence(
+    shared_payload: Mapping[str, Any],
+    categorical_profiles: Any,
+    find: Mapping[str, Any],
+    variables: Sequence[str],
+) -> dict[str, Any]:
+    """The evidence of the fill: the shortlisted columns and questions only.
+
+    A shortlisted column keeps its full profile entry and its categorical
+    profile. A no_source variable adds no column. The questions are the
+    listed ids of ``variables``, in the order of the find. The count line
+    says how many of the assembled columns the evidence shows.
+    """
+    columns = shared_payload.get("columns")
+    if not isinstance(columns, list):
+        raise SectionSessionError("The shared payload has no assembled column inventory")
+    store = ColumnProfileStore(columns, categorical_profiles)
+    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+    if not isinstance(shortlist, Mapping):
+        raise SectionSessionError("The find has no shortlist")
+    names: list[str] = []
+    listed: list[str] = []
+    entries: dict[str, Any] = {}
+    for variable in variables:
+        entry = shortlist.get(variable)
+        if not isinstance(entry, Mapping):
+            raise SectionSessionError(f"The find has no entry for {variable}")
+        entries[variable] = copy.deepcopy(dict(entry))
+        if entry.get("no_source"):
+            continue
+        for name in entry.get("columns") or []:
+            if name not in names:
+                names.append(name)
+        for question_id in entry.get("question_ids") or []:
+            if question_id not in listed:
+                listed.append(question_id)
+    shown: list[Any] = []
+    categories: dict[str, Any] = {}
+    # ColumnProfileStore.read takes 1 to 50 distinct names.
+    for start in range(0, len(names), 50):
+        part = store.read(names[start:start + 50])
+        shown += part["columns"]
+        categories.update(part["categories"])
+    questions = [copy.deepcopy(dict(question))
+                 for question in find.get("questions") or []
+                 if isinstance(question, Mapping)
+                 and question.get("id") in listed]
+    return {
+        "columns_shown": f"columns shown: {len(names)} of {len(store.names)}",
+        "columns": shown,
+        "categories": categories,
+        "questions": questions,
+        "shortlist": entries,
+    }
+
+
+PACKING_RULE = (
+    "output_schemas has two parts. shared holds each part that is the same "
+    "in the output schema of every variable. own holds the other parts of "
+    "each variable. To rebuild the full output schema of a variable, copy "
+    "shared. Then add each entry of own[variable].properties to properties, "
+    "and add each entry of own[variable].$defs to $defs. Each other key of "
+    "own[variable] replaces the key of the same name. Each $ref resolves "
+    "inside the rebuilt schema. The runtime checks each proposal against "
+    "the full output schema of its variable."
+)
+_MERGED_KEYS = ("properties", "$defs")
+_ABSENT = object()
+
+
+def pack_output_schemas(schemas: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Pack the output schemas of a batch: the equal parts go once.
+
+    Top-level keys, ``properties`` entries and ``$defs`` entries that are
+    equal in every schema go in ``shared``. The rest goes in
+    ``own[<variable>]``. ``unpack_output_schema`` rebuilds each schema.
+    """
+    variables = list(schemas)
+    if not variables:
+        raise SectionSessionError("There is no output schema to pack")
+    shared: dict[str, Any] = {}
+    own: dict[str, dict[str, Any]] = {variable: {} for variable in variables}
+    keys = list(dict.fromkeys(key for variable in variables
+                              for key in schemas[variable]))
+    for key in keys:
+        values = [schemas[variable].get(key, _ABSENT) for variable in variables]
+        if key in _MERGED_KEYS and all(isinstance(value, Mapping)
+                                       for value in values):
+            common: dict[str, Any] = {}
+            names = list(dict.fromkeys(name for value in values for name in value))
+            for name in names:
+                entries = [value.get(name, _ABSENT) for value in values]
+                if all(entry is not _ABSENT for entry in entries) and all(
+                        entry == entries[0] for entry in entries):
+                    common[name] = copy.deepcopy(entries[0])
+                    continue
+                for variable, entry in zip(variables, entries):
+                    if entry is not _ABSENT:
+                        own[variable].setdefault(key, {})[name] = \
+                            copy.deepcopy(entry)
+            shared[key] = common
+            continue
+        if all(value is not _ABSENT for value in values) and all(
+                value == values[0] for value in values):
+            shared[key] = copy.deepcopy(values[0])
+            continue
+        for variable, value in zip(variables, values):
+            if value is not _ABSENT:
+                own[variable][key] = copy.deepcopy(value)
+    return {"shared": shared, "own": own}
+
+
+def unpack_output_schema(packed: Mapping[str, Any], variable: str) -> dict[str, Any]:
+    """Rebuild the full output schema of one variable from the packed form."""
+    own = packed["own"][variable]
+    result = copy.deepcopy(dict(packed["shared"]))
+    for key, value in own.items():
+        if key in _MERGED_KEYS and isinstance(value, Mapping):
+            merged = dict(result.get(key) or {})
+            merged.update(copy.deepcopy(dict(value)))
+            result[key] = merged
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+class _SlotRunner:
+    """The runner of one fill slot. It never sends a request.
+
+    The section session owns the only real runner of the batch. A slot uses
+    the VariableAgentSession checks and files only.
+    """
+
+    def configure_limits(self, *, max_requests: int, should_stop: Any) -> None:
+        return None
+
+    def queue_documents(self, documents: Sequence[Any]) -> int:
+        return 0
+
+    def run_turn(self, text: str, *, retry_text: Any = None) -> str:
+        raise SectionSessionError("A fill slot never sends a model request")
+
+    def usage(self) -> dict[str, int]:
+        return {"requests": 0}
+
+
+@dataclass(frozen=True)
+class SectionFillResult:
+    """The accepted proposals and the failed variables of one fill batch."""
+
+    accepted: dict[str, SessionResult]
+    failed: dict[str, str]
+    usage: dict[str, Any]
+    attempts: dict[str, Path] = field(default_factory=dict)
+
+
+class SectionFillSession(VariableAgentSession):
+    """One model conversation that fills the variables of one section batch.
+
+    Each variable has its own VariableAgentSession slot, with a runner that
+    never sends a request. The slot runs every task and hash check, and it
+    keeps its own draft, repair budget and acceptance files. One submit call
+    is one variable, and a reply may hold several calls. The batch stops when
+    every slot is closed, at four requests, or after three requests with no
+    progress.
+
+    The class does not call the VariableAgentSession ``__init__``. It sets
+    the attributes that the inherited evidence, stall and request-log
+    methods read.
+    """
+
+    def __init__(
+        self,
+        *,
+        shared_payload: Mapping[str, Any],
+        task_payloads: Mapping[str, Mapping[str, Any]],
+        questionnaire_paths: Mapping[str, Path | str],
+        categorical_profiles: Any,
+        find: Mapping[str, Any],
+        variables: Sequence[str],
+        attempt_roots: Mapping[str, Path | str],
+        request_log_path: Path | str,
+        batch_id: str,
+        output_root: Path | str,
+        runner_factory: Callable[..., Any] | None = None,
+        proposal_session_factory: Callable[..., Any] | None = None,
+        review_feedback: str | None = None,
+        column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
+        status: Callable[..., None] | None = None,
+    ) -> None:
+        self.status = status
+        names = list(dict.fromkeys(str(item) for item in variables))
+        if not names:
+            raise SectionSessionError("The fill batch has no variable")
+        if review_feedback is not None:
+            review_feedback = str(review_feedback).strip()
+            if not review_feedback or len(review_feedback) > 4000:
+                raise SectionSessionError(
+                    "Review feedback must contain 1 to 4,000 characters"
+                )
+        self.review_feedback = review_feedback
+        self.variables = names
+        self.batch_id = batch_id
+        self.output_root = Path(output_root)
+        self.agent_name = FILL_AGENT_NAME
+        # One slot per variable. Each slot runs the task and hash checks.
+        self.slots: dict[str, VariableAgentSession] = {}
+        for variable in names:
+            if variable not in task_payloads or variable not in attempt_roots:
+                raise SectionSessionError(
+                    f"The fill batch has no task for {variable}")
+            self.slots[variable] = VariableAgentSession(
+                shared_payload=shared_payload,
+                task_payload=task_payloads[variable],
+                questionnaire_paths=questionnaire_paths,
+                categorical_profiles=categorical_profiles,
+                proposal_path=Path(attempt_roots[variable]) / "proposal.json",
+                request_log_path=request_log_path,
+                attempt_id=f"{batch_id}-{variable}",
+                runner_factory=lambda *_args, **_kwargs: _SlotRunner(),
+                proposal_session_factory=proposal_session_factory,
+                output_root=self.output_root,
+                agent_name=FILL_AGENT_NAME,
+                status=self._tell,
+            )
+        first = self.slots[names[0]]
+        self.shared_payload = first.shared_payload
+        self.section = str(self.shared_payload.get("section"))
+        self.task_payloads = {name: self.slots[name].task_payload
+                              for name in names}
+        self.profiles = first.profiles
+        self.questionnaire_tools = first.questionnaire_tools
+        self.questionnaires = first.questionnaires
+        self._document_names = first._document_names
+        scope = self.shared_payload.get("scope")
+        scope_keys = scope.get("row_key") if isinstance(scope, Mapping) else None
+        self.crosstab = (
+            CrossTabulator(self.profiles, column_loader,
+                           [str(name) for name in scope_keys or []])
+            if column_loader is not None else None
+        )
+        # The trim reads the objects that passed the slot hash checks.
+        self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
+                                      find, names)
+        self.observed_requests = 0
+        self.consecutive_no_progress = 0
+        self._request_made_progress = False
+        self._request_stalled = False
+        self._evidence_reads: set[tuple[Any, ...]] = set()
+        self.no_valid_path_remaining = False
+        self.request_audit_failed = False
+        self.accepted_persisted = False
+        self.proposal_persisted = False
+        self.tools = [
+            _read_profile_schema(self.profiles.names),
+            *self.questionnaire_tools.tool_schemas(),
+            *([_crosstab_schema(self.profiles.names)]
+              if self.crosstab is not None else []),
+            proposal_transport.section_tool_schema(names),
+            proposal_transport.repair_tool_schema(names),
+        ]
+        readiness_chat.assert_no_gated_tools(self.tools)
+        self.request_logger = ValueFreeRequestLog(
+            request_log_path, agent=FILL_AGENT_NAME, section=self.section,
+            variable=self.section, attempt_id=batch_id,
+            output_root=self.output_root,
+        )
+        survey = self.shared_payload.get("survey")
+        survey_id = survey.get("id") if isinstance(survey, Mapping) else None
+        build = runner_factory or readiness_chat.build_runner
+        self.runner = build(
+            "company", FILL_PROMPT.read_text(encoding="utf-8"), self.tools,
+            self.dispatch, observer=self._observe_request,
+        )
+        set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
+        configure_limits = getattr(self.runner, "configure_limits", None)
+        if not callable(configure_limits):
+            raise SectionSessionError(
+                "The model runner does not expose the required request limit."
+            )
+        try:
+            configure_limits(max_requests=MAX_FILL_REQUESTS,
+                             should_stop=self.should_stop)
+        except (TypeError, ValueError) as error:
+            raise SectionSessionError(
+                "The model runner refused the required request limit."
+            ) from error
+        # No PDF is attached. The find questions are in the evidence, and the
+        # page tools read a page when the agent needs it.
+        self._initial_text = self._opening_text()
+
+    def _queue_questionnaires(self) -> None:
+        return None
+
+    def _opening_text(self) -> str:
+        """The opening message. The parts that do not change come first."""
+        shared = {key: value for key, value in self.shared_payload.items()
+                  if key != "columns"}
+        schemas = {}
+        tasks = []
+        for name in self.variables:
+            task = self.task_payloads[name]
+            output = task.get("output")
+            schemas[name] = output.get("schema") if isinstance(output, Mapping) \
+                else None
+            contract = task.get("contract")
+            tasks.append({
+                "variable": name,
+                "contract": (contract.get("knowledge")
+                             if isinstance(contract, Mapping) else None),
+                "questionnaire_requirements": task.get(
+                    "questionnaire_requirements"),
+                "instructions": task.get("instructions"),
+            })
+        parts: list[tuple[str, Any]] = [
+            ("message_type", "section_fill_task"),
+            ("agent", FILL_AGENT_NAME),
+            ("section", self.section),
+            ("shared_payload", shared),
+            ("tasks", {
+                "packing_rule": PACKING_RULE,
+                "output_schemas": pack_output_schemas(schemas),
+                "variables": tasks,
+            }),
+            ("runtime", {
+                "executable_strategies": list(EXECUTABLE_STRATEGIES),
+                "request_limit": MAX_FILL_REQUESTS,
+                "rules": [
+                    "One submit call is one variable. A reply may hold "
+                    "several calls.",
+                    "Each variable gets one submission and up to two repairs.",
+                    "The profile and cross-tab tools accept every column name "
+                    "of the assembled dataset.",
+                ],
+            }),
+            ("evidence", self.evidence),
+        ]
+        if self.review_feedback is not None:
+            parts.append(("human_review_feedback", self.review_feedback))
+        return "{" + ",".join(
+            json.dumps(key) + ":" + _canonical_json(value)
+            for key, value in parts) + "}"
+
+    def _slot_open(self, slot: VariableAgentSession) -> bool:
+        return not (slot.accepted_persisted or slot.proposal_persisted
+                    or slot.no_valid_path_remaining)
+
+    def should_stop(self) -> bool:
+        """Stop when every slot is closed, at the audit failure, after three
+        stalled requests, or at the four-request limit."""
+        return (
+            not any(self._slot_open(slot) for slot in self.slots.values())
+            or self.request_audit_failed
+            or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
+            or self.observed_requests >= MAX_FILL_REQUESTS
+        )
+
+    def _refused(self, reason: str) -> str:
+        self._made_no_progress()
+        return _canonical_json({"status": "refused", "reason": reason})
+
+    def dispatch(self, name: str, arguments: Mapping[str, Any]) -> str | ToolResult:
+        if self.should_stop():
+            return self._stopped_reply()
+        if name == "read_column_profiles":
+            self._tell(action=self._action_words(name, arguments))
+            result = _canonical_json(self.profiles.read(arguments.get("columns")))
+            self._record_evidence_read(name, arguments)
+            return result
+        if name == CROSSTAB_TOOL and self.crosstab is not None:
+            self._tell(action=self._action_words(name, arguments))
+            try:
+                result = _canonical_json(self.crosstab.table(arguments.get("columns")))
+            except CrossTabRefused as refusal:
+                self._made_no_progress()
+                return _canonical_json({"status": "refused",
+                                        "reason": str(refusal)})
+            self._record_evidence_read(name, arguments)
+            return result
+        if self.questionnaire_tools.handles(name):
+            self._tell(action=self._action_words(name, arguments))
+            result = self.questionnaire_tools.dispatch(name, arguments)
+            self._record_evidence_read(name, arguments)
+            return result
+        if name in {proposal_transport.TOOL_NAME,
+                    getattr(proposal_transport, "REPAIR_TOOL_NAME",
+                            "repair_variable_proposal")}:
+            variable = arguments.get("variable") \
+                if isinstance(arguments, Mapping) else None
+            slot = self.slots.get(variable) if isinstance(variable, str) else None
+            if slot is None:
+                return self._refused("This variable is not in this batch.")
+            if slot.accepted_persisted or slot.proposal_persisted:
+                return self._refused("This variable is already accepted.")
+            if slot.no_valid_path_remaining:
+                return self._refused(
+                    "This variable has no submission or repair left.")
+            slot._request_made_progress = False
+            slot._request_stalled = False
+            try:
+                return slot.dispatch(name, arguments)
+            finally:
+                # A slot that raises has already refreshed its own state.
+                if slot._request_made_progress:
+                    self._request_made_progress = True
+                if slot._request_stalled:
+                    self._request_stalled = True
+        raise SectionSessionError("Unknown specialist tool")
+
+    def _rehydrate(self) -> str:
+        for slot in self.slots.values():
+            if bool(getattr(slot.draft, "has_draft", False)) and not bool(
+                    getattr(slot.draft, "is_valid", False)):
+                raise StateRecoveryBlocked(
+                    "The gateway lost this session while an invalid proposal "
+                    "draft was held in memory; the accepted proposals were "
+                    "kept. Start the fill again."
+                )
+        if not any(self._slot_open(slot) for slot in self.slots.values()):
+            return ("Every variable of this batch has an accepted proposal or "
+                    "no submission left. Do not call any tool again; end this "
+                    "turn now.")
+        return self._initial_text
+
+    @staticmethod
+    def _failure_reason(slot: VariableAgentSession) -> str:
+        if slot.proposal_persisted and not slot.accepted_persisted:
+            return (f"The {slot.variable} proposal was saved, but its "
+                    "acceptance receipt could not be completed.")
+        if slot.last_check_message:
+            return slot.last_check_message
+        if slot.submission_attempted:
+            return "The agent sent no valid proposal for this variable."
+        return "The agent sent no proposal for this variable."
+
+    def run(self) -> SectionFillResult:
+        """Run the batch turn. Each accepted proposal is already saved."""
+        self.runner.run_turn(self._initial_text, retry_text=self._rehydrate)
+        usage = dict(self.runner.usage())
+        try:
+            requests = int(usage.get("requests", 0))
+        except (TypeError, ValueError):
+            requests = -1
+        if requests > MAX_FILL_REQUESTS:
+            raise SectionSessionError(
+                "The model runner exceeded the four-request batch limit."
+            )
+        if (self.request_audit_failed or requests < 1
+                or self.request_logger.records != requests):
+            raise SectionSessionError(
+                "The value-free request audit is incomplete."
+            )
+        accepted: dict[str, SessionResult] = {}
+        failed: dict[str, str] = {}
+        for name, slot in self.slots.items():
+            if (slot.accepted_persisted and slot._accepted_proposal is not None
+                    and slot._accepted_validation is not None):
+                accepted[name] = SessionResult(
+                    proposal_path=slot.proposal_path,
+                    proposal=dict(slot._accepted_proposal),
+                    validation=dict(slot._accepted_validation),
+                    usage=usage,
+                )
+            else:
+                failed[name] = self._failure_reason(slot)
+        return SectionFillResult(accepted=accepted, failed=failed, usage=usage)
+
+
 def _load_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -1972,6 +2465,272 @@ def run_lstatus_pilot(
         status=status,
         questionnaire_extract=questionnaire_extract,
     )
+
+
+_SAFE_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def _section_output_root(survey: Path, payload_build: Any,
+                         expected_revision: str) -> Path:
+    """The survey's Work/harmonization folder, with the checks of
+    run_variable_agent: no link, inside the survey, and the payload inside
+    it under its own revision."""
+    try:
+        import plan_choices  # noqa: PLC0415
+
+        harmonization_root = Path(plan_choices.plan_file(survey)).parent.absolute()
+        relative_output_root = harmonization_root.relative_to(survey)
+    except (ImportError, ValueError):
+        raise SectionSessionError(
+            "The survey's Work/harmonization folder could not be resolved safely"
+        ) from None
+    component = survey
+    for part in relative_output_root.parts:
+        component = component / part
+        if component.exists() and _link_like(component):
+            raise SectionSessionError(
+                "Work/harmonization cannot use a symlink or junction"
+            )
+    if not _within(harmonization_root.resolve(strict=False), survey):
+        raise SectionSessionError(
+            "The survey's Work/harmonization folder leaves the survey"
+        )
+    if Path(payload_build.root).resolve().parent.parent \
+            != harmonization_root.resolve():
+        raise SectionSessionError(
+            "The trusted payload is outside this survey's Work/harmonization folder"
+        )
+    if Path(payload_build.root).name != expected_revision:
+        raise SectionSessionError(
+            "The trusted payload folder does not match its revision"
+        )
+    return harmonization_root
+
+
+def _section_failure(attempt_root: Path, harmonization_root: Path, *,
+                     attempt_id: str, variable: str, status: str,
+                     error_type: str, reason: str | None) -> None:
+    """The value-free failure receipt of one variable of a batch.
+
+    It has the fields of the run_variable_agent receipt. ``reason`` is
+    runtime text only: a check message or a SectionSessionError text.
+    """
+    proposal_path = attempt_root / "proposal.json"
+    acceptance_path = attempt_root / ACCEPTANCE_RECEIPT
+    proposal_saved = proposal_path.is_file()
+    failure: dict[str, Any] = {
+        "schema_version": "1.0",
+        "attempt_id": attempt_id,
+        "agent": FILL_AGENT_NAME,
+        "variable": variable,
+        "status": status,
+        "error_type": error_type,
+        "proposal_saved": proposal_saved,
+        **({"reason": " ".join(reason.split())[:500]} if reason else {}),
+        "failed_at_utc": datetime.now(timezone.utc).isoformat(),
+        "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
+    }
+    if proposal_saved:
+        failure["proposal"] = {"ref": "proposal.json",
+                               "sha256": _sha256(proposal_path)}
+    if acceptance_path.is_file():
+        failure["acceptance"] = {"ref": ACCEPTANCE_RECEIPT,
+                                 "sha256": _sha256(acceptance_path)}
+    _atomic_json(attempt_root / "failure.json", failure, root=harmonization_root)
+
+
+def run_section_fill(
+    survey_root: Path | str,
+    payload_build: Any,
+    *,
+    section: str,
+    variables: Sequence[str],
+    find: Mapping[str, Any],
+    batch_id: str | None = None,
+    runner_factory: Callable[..., Any] | None = None,
+    proposal_session_factory: Callable[..., Any] | None = None,
+    column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
+    review_feedback: str | None = None,
+    status: Callable[..., None] | None = None,
+) -> SectionFillResult:
+    """Run one fill batch of a section from a ``payload_builder.PayloadBuild``.
+
+    Each variable gets its attempt folder ``variables/<variable>/attempts/
+    <batch>-<variable>`` with ``task.json``, and its ``current.json`` moves
+    there before the paid request. A variable with no accepted proposal gets
+    ``failure.json`` with its last check message. ``review_feedback`` (the
+    [s] note) needs exactly one variable. There is no automatic revision.
+    """
+    section = str(section).upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
+        raise SectionSessionError("The section code is invalid")
+    names = list(dict.fromkeys(str(item) for item in variables))
+    if not names:
+        raise SectionSessionError("The fill batch has no variable")
+    for name in names:
+        proposal_transport.tool_schema(name)
+    if review_feedback is not None:
+        review_feedback = str(review_feedback).strip()
+        if not review_feedback or len(review_feedback) > 4000:
+            raise SectionSessionError(
+                "Review feedback must contain 1 to 4,000 characters"
+            )
+        if len(names) != 1:
+            raise SectionSessionError(
+                "Review feedback belongs to exactly one variable")
+    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+    if (not isinstance(shortlist, Mapping)
+            or not isinstance(find.get("questions"), list)
+            or any(not isinstance(shortlist.get(name), Mapping)
+                   for name in names)):
+        raise SectionSessionError(
+            "The find has no shortlist entry for a variable of the batch")
+    survey = Path(survey_root).resolve()
+    batch = batch_id or (
+        datetime.now(timezone.utc).strftime(f"%Y%m%d-%H%M%S-%f-{section}-")
+        + uuid.uuid4().hex[:8]
+    )
+    if (not isinstance(batch, str) or not _SAFE_SEGMENT.fullmatch(batch)
+            or ".." in batch
+            or any(not _SAFE_SEGMENT.fullmatch(f"{batch}-{name}")
+                   for name in names)):
+        raise SectionSessionError("batch_id must be one safe path segment")
+    expected_revision = str(getattr(payload_build, "revision", ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
+        raise SectionSessionError("The trusted payload revision is invalid")
+    import payload_builder  # noqa: PLC0415
+
+    # The manifest check: a changed payload file stops the batch before any
+    # folder or request.
+    try:
+        shared, tasks = payload_builder.load_verified_payload_records(
+            payload_build, names)
+    except payload_builder.PayloadBuildError as error:
+        raise SectionSessionError(str(error)) from None
+    if shared.get("section") != section:
+        raise SectionSessionError(
+            f"The trusted payload belongs to another section than {section}")
+    categorical_path = Path(payload_build.categorical_profiles_path)
+    if categorical_path.absolute() != (
+            Path(payload_build.root) / payload_builder.CATEGORIES_NAME).absolute():
+        raise SectionSessionError(
+            "The categorical profile path is not the payload's own")
+    categorical = _load_json(categorical_path)
+    pointer = shared.get("categorical_profiles")
+    if (not isinstance(categorical, Mapping) or not isinstance(pointer, Mapping)
+            or _payload_artifact_sha256(categorical, "categorical profile cache")
+            != pointer.get("sha256")):
+        # The slots check it again. This check stops the batch before any
+        # attempt folder exists.
+        raise SectionSessionError(
+            "The categorical profile cache does not match the shared payload"
+        )
+    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
+    harmonization_root = _section_output_root(survey, payload_build,
+                                              expected_revision)
+    log_path = harmonization_root / "request-log" / (
+        datetime.now(timezone.utc).date().isoformat() + ".jsonl"
+    )
+    _assert_confined_output(log_path, harmonization_root)
+    roots: dict[str, Path] = {}
+    for name in names:
+        attempt_root = (harmonization_root / "variables" / name / "attempts"
+                        / f"{batch}-{name}")
+        _assert_confined_output(attempt_root, harmonization_root)
+        roots[name] = attempt_root
+    for name, attempt_root in roots.items():
+        attempt_root.parent.mkdir(parents=True, exist_ok=True)
+        _assert_confined_output(attempt_root, harmonization_root)
+        try:
+            attempt_root.mkdir(exist_ok=False)
+        except FileExistsError:
+            raise SectionSessionError(
+                f"This {name} attempt id already exists; "
+                "no existing result was changed."
+            ) from None
+    started_at = datetime.now(timezone.utc).isoformat()
+    for name, attempt_root in roots.items():
+        attempt = attempt_root.name
+        task_record = {
+            "schema_version": "1.0",
+            "attempt_id": attempt,
+            "agent": FILL_AGENT_NAME,
+            "variable": name,
+            "payload_revision": expected_revision,
+            "shared_payload": _artifact_pointer(Path(payload_build.shared_path),
+                                                harmonization_root),
+            "variable_task": _artifact_pointer(
+                Path(payload_build.task_paths[name]), harmonization_root),
+            "started_at_utc": started_at,
+            "section": section,
+            "section_batch": batch,
+        }
+        if review_feedback is not None:
+            task_record["human_review_feedback"] = review_feedback
+        _atomic_json(attempt_root / "task.json", task_record,
+                     root=harmonization_root)
+        # Move the variable's current pointer before a billable request.
+        _atomic_json(
+            attempt_root.parent.parent / "current.json",
+            {
+                "schema_version": "1.0",
+                "variable": name,
+                "attempt_id": attempt,
+                "attempt_ref": attempt_root.relative_to(
+                    harmonization_root).as_posix(),
+                "payload_revision": expected_revision,
+                "task": {
+                    "ref": (attempt_root / "task.json").relative_to(
+                        harmonization_root).as_posix(),
+                    "sha256": _sha256(attempt_root / "task.json"),
+                },
+                "started_at_utc": started_at,
+            },
+            root=harmonization_root,
+        )
+    session: SectionFillSession | None = None
+    try:
+        session = SectionFillSession(
+            shared_payload=shared,
+            task_payloads=tasks,
+            questionnaire_paths=questionnaire_paths,
+            categorical_profiles=categorical,
+            find=find,
+            variables=names,
+            attempt_roots=roots,
+            request_log_path=log_path,
+            batch_id=batch,
+            output_root=harmonization_root,
+            runner_factory=runner_factory,
+            proposal_session_factory=proposal_session_factory,
+            review_feedback=review_feedback,
+            column_loader=column_loader,
+            status=status,
+        )
+        result = session.run()
+    except BaseException as error:
+        # Every variable gets a value-free receipt, as run_variable_agent
+        # writes for its one variable. It excludes model text and drafts.
+        for name, attempt_root in roots.items():
+            slot = session.slots.get(name) if session is not None else None
+            reason = (slot.last_check_message if slot is not None
+                      and slot.last_check_message else None)
+            if reason is None and isinstance(error, SectionSessionError):
+                reason = str(error)
+            _section_failure(
+                attempt_root, harmonization_root, attempt_id=attempt_root.name,
+                variable=name,
+                status="interrupted" if isinstance(error, KeyboardInterrupt)
+                else "failed",
+                error_type=_safe_error_type(error), reason=reason)
+        raise
+    for name, reason in result.failed.items():
+        _section_failure(
+            roots[name], harmonization_root, attempt_id=roots[name].name,
+            variable=name, status="failed",
+            error_type="SectionSessionError", reason=reason)
+    return SectionFillResult(accepted=result.accepted, failed=result.failed,
+                             usage=result.usage, attempts=dict(roots))
 
 
 def restore_current_attempt(

@@ -553,12 +553,22 @@ class PlanPage:
 
     def __init__(self, screen: Screen, tasks: PlanTasks,
                  survey_name: str, *, proposal_only: bool = False,
-                 confirmation_only: bool = False) -> None:
+                 confirmation_only: bool = False,
+                 section: str | None = None) -> None:
         self.screen = screen
         self.tasks = tasks
         self.survey_name = survey_name
         self.proposal_only = proposal_only
         self.confirmation_only = confirmation_only
+        # CHANGED (2026-09-30, GEO section run): a page for one section run
+        # (--section GEO). Without a section the page does not change.
+        self.section = section.upper() if section else None
+        self.section_variables: tuple[str, ...] = ()
+        if self.section:
+            import schema_catalog  # noqa: PLC0415
+
+            self.section_variables = tuple(
+                schema_catalog.section_variables(self.section))
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
         self.facts: dict[str, Any] | None = None
@@ -566,18 +576,53 @@ class PlanPage:
     def show(self) -> None:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
-        self.pilot() if self.proposal_only else self.fresh()
+        if self.section:
+            self.section_pilot()
+        else:
+            self.pilot() if self.proposal_only else self.fresh()
         self.assembled()
 
     def resuming(self) -> bool:
-        """Whether a saved labor-status attempt exists for this survey."""
+        """Whether a saved labor-status attempt exists for this survey.
+
+        For a section run: whether a saved attempt of one of its variables
+        exists."""
         try:
             import plan_choices  # noqa: PLC0415
 
             folder = Path(plan_choices.plan_file(self.tasks.survey)).parent
         except Exception:  # noqa: BLE001 - no Work folder means a first run
             return False
+        if self.section:
+            return any((folder / "variables" / name / "current.json").is_file()
+                       for name in self.section_variables)
         return (folder / "variables" / "lstatus" / "current.json").is_file()
+
+    def section_pilot(self) -> None:
+        """The scope and consent screen of one section run (GEO).
+
+        CHANGED (2026-09-30, GEO section run): the rows name the two billable
+        sessions and their request limits. A resumed run prints one line."""
+        s = self.screen
+        name = self.section
+        if not self.confirmation_only and self.resuming():
+            s.rule(name)
+            s.line(f"A saved {name} attempt exists. yes resumes it. A model "
+                   "request starts only when a variable needs one.")
+            return
+        s.rule("what this run does")
+        self.row(1, "use approved assembly", s.c("dim", "free"))
+        self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
+        self.row(3, f"find the {name} sources", s.c("y", "billable"))
+        s.dim("One session, at most 3 requests, the PDFs attached once.", 4)
+        self.row(4, f"fill the {name} variables", s.c("y", "billable"))
+        s.dim("One session, at most 4 requests. [s] on a card starts one "
+              "small fill.", 4)
+        self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
+        self.row(6, "show one card per variable", s.c("dim", "free"))
+        s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")
+        s.dim(f"The run stays within {name}. Approve or skip moves to the next "
+              "variable.")
 
     def pilot(self) -> None:
         """Truthful scope and consent screen for the first lstatus run.
@@ -749,6 +794,11 @@ class PlanPage:
 
     def prompt(self) -> str:
         """The owner's prompt. It is the same in every state."""
+        if self.section and not self.confirmation_only:
+            return (f"Type yes to build the {self.section} payload, start the "
+                    "billable find and fill sessions when needed, and show the "
+                    f"{self.section} cards for {self.survey_name}; any other "
+                    "response spawns an agent. ")
         if self.proposal_only:
             if self.confirmation_only:
                 return ("Type yes to confirm the assembled dataset and stop before "
