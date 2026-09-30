@@ -17,11 +17,11 @@ gld variables and show in the console."
 
 ## 2. The scope
 
-- 54 variables are coded, by a model or by code.
+- 51 variables are coded, by a model or by code.
 - 4 automatic variables are computed by code from their approved parent:
   educat4 and educat5 from educat7, industrycat4 from industrycat10, and
   occup_skill from occup.
-- 15 variables are deferred and stay missing:
+- 18 variables are deferred and stay missing:
   - educat_isced and isced_version (earlier ruling);
   - subnatidsurvey: "that requires looking into the official report to
     determine how they disaggregated the results" (2026-09-30);
@@ -30,7 +30,9 @@ gld variables and show in the console."
     (2026-09-30). These are empstat_2, ocusec_2, industry_orig_2,
     industrycat_isic_2, industrycat10_2, occup_orig_2, occup_isco_2,
     occup_2 and whours_2, and the automatic industrycat4_2 and
-    occup_skill_2.
+    occup_skill_2;
+  - t_hours_total, t_hours_others and njobs: "can we remove t_hours_total
+    and t_hours-others here and njobs?" (2026-09-30).
 - The catalog total stays 73.
 
 ## 3. The agents, in run order
@@ -42,7 +44,7 @@ gld variables and show in the console."
 | 3 | DEM | age, hsize, male, marital, relationcs, relationharm |
 | 4 | EDU | ed_mod_age, educat7, educat_orig, literacy, school |
 | 5 | Labor status | minlaborage, icls_v, lstatus |
-| 6 | LAB main job | empstat, ocusec, contract, firmsize_l, firmsize_u, njobs, whours, t_hours_total, t_hours_others, unempldur_l, unempldur_u, nlfreason, potential_lf, underemployment |
+| 6 | LAB main job | empstat, ocusec, contract, firmsize_l, firmsize_u, whours, unempldur_l, unempldur_u, nlfreason, potential_lf, underemployment |
 | 7 | Industry agent | isic_version, industry_orig, industrycat_isic, industrycat10 |
 | 8 | Occupation agent | isco_version, occup_orig, occup_isco, occup |
 | 9 | Wage agent | wage_no_compen, then unitwage |
@@ -134,7 +136,7 @@ CARD-RULES.md when the household-fill build lands:
 |---|---|---|
 | A. Household fill | Running (branch feat/hh-fill) | The household fill for subnatid1 and urban; the universe rule on every card; subnatidsurvey deferred |
 | B. The whole-survey run | Next | All 9 agents in order, each with a find and a fill; approved results feed later sections (for example lstatus sets the LAB universe); every variable gets a card, and a variable that cannot be run yet gets an unresolved card with the reason; the automatic variables; SUR by code (constants, hhid, pid), the ID join and date strategies, the weight card; the deferrals above; the two-digit rule and the code lists for the industry and occupation agents |
-| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment); calculations (hsize per household, hours per year); the band and summary-statistics cards; the version pairs on one card; the crosswalk step; the weighted column |
+| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment); calculations (hsize per household); the band and summary-statistics cards; the version pairs on one card; the crosswalk step; the weighted column |
 
 Each build is one planner, one plan check, one builder and one verifier, and
 it ends on the verifier. After B and after D, a free simulation runs the
