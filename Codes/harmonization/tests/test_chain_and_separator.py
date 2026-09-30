@@ -1,0 +1,215 @@
+"""The questionnaire chain shows the logic that the model wrote, and a
+styled separator keeps its escape byte.
+
+Added (2026-09-30, fix 5). The owner asked for "the chain of questions that
+lead to a conclusion" (2026-09-29). On the GEO simulation of 2026-09-30 the
+card added the skip rule of every question to each chain: a chain had about
+40 lines and contradictions such as "A1 = No -> A1 = Yes or ...". Route 1
+showed "not stated", because an any held a nested group. The comparison line
+of NUMBERS showed "[2m· [0m", because the fold cleaned the escape byte of a
+dim separator. The G1 and G10 records below come from the GEO proposal. The
+other values are invented synthetic cases, not survey data.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+import proposal_review as review  # noqa: E402
+import test_proposal_review as review_tests  # noqa: E402
+from test_route_table_and_code import CardFixture  # noqa: E402
+
+# A color code that lost its escape byte, for example "[2m".
+ORPHAN = re.compile(r"(?<!\x1b)\[\d+m")
+ESCAPE = re.compile(r"\x1b\[\d+m")
+DIM_SEP = "\x1b[2m·\x1b[0m"
+
+G1 = {"id": "G1", "printed_id": "G1", "page": 15, "text_en": (
+    "Did you try to find any paid job or start your own business during the "
+    "last 4 weeks? For Interviewer! Read all answers."),
+    "options": [{"code": 1, "text_en": "Yes"},
+                {"code": 2, "text_en": "No, because I have already found a job"},
+                {"code": 3, "text_en": "No"}],
+    "applies_if": {"any": [
+        {"input": {"question_id": "A5"}, "operator": "eq", "value": 2},
+        {"input": {"question_id": "A6"}, "operator": "eq", "value": 12},
+        {"input": {"question_id": "A7"}, "operator": "eq", "value": 2},
+        {"input": {"question_id": "A9"}, "operator": "eq", "value": 2}]}}
+G10 = {"id": "G10", "printed_id": "G10", "page": 16, "text_en": (
+    "If it depends on you, can you start working within the next two weeks?"),
+    "options": [{"code": 1, "text_en": "Yes"}, {"code": 2, "text_en": "No"}],
+    "applies_if": {"input": {"question_id": "G1"}, "operator": "in",
+                   "value": [1, 2, 3]}}
+# A synthetic A5 with a rule, so that the old card had a rule to follow.
+A5 = {"id": "A5", "printed_id": "A5", "page": 3, "text_en": (
+    "Did you have any job or own business from which you were absent?"),
+    "options": [{"code": 1, "text_en": "Yes"}, {"code": 2, "text_en": "No"}],
+    "applies_if": {"always": True}}
+Q3 = {"id": "Q3", "printed_id": "Q3", "page": 2,
+      "text_en": "Did you look for work in the last four weeks?",
+      "options": [{"code": 1, "text_en": "Yes"}, {"code": 2, "text_en": "No"}],
+      "applies_if": {"input": {"question_id": "Q1"}, "operator": "eq", "value": 2}}
+HEADER = "   questionnaire" + " " * 32 + "conclusion"
+
+
+def eq(question, value):
+    return {"input": {"question_id": question}, "operator": "eq", "value": value}
+
+
+def chains(lines):
+    """The chain of each route as one text, with its spaces joined."""
+    rows: list[list[str]] = []
+    for line in lines[1:]:
+        if line[:1].isdigit():
+            rows.append([])
+        if rows and line.strip() and not line.startswith("   otherwise"):
+            rows[-1].append(line[3:48])
+    return [" ".join(" ".join(row).split()) for row in rows]
+
+
+class ChainTests(unittest.TestCase):
+    """Fix A: the chain is the route's questionnaire_when."""
+
+    def setUp(self):
+        self.proposal = json.loads(review_tests.FIXTURE.read_text(encoding="utf-8"))
+        self.screen, _ = review_tests.ProposalReviewTests.screen()
+
+    def lines(self, *logic, value=1):
+        routes = self.proposal["construction"]["routes"]
+        self.proposal["construction"]["routes"] = [
+            {**routes[0], "questionnaire_when": when, "assign": {
+                "variable": "lstatus", "value": value}} for when in logic]
+        return review._question_lines(self.screen, self.proposal["construction"],
+                                      self.proposal)
+
+    def test_the_geo_route_2_gives_one_short_chain(self):
+        self.proposal["questions"] += [A5, G1, G10]
+        lines = self.lines({"all": [eq("G1", 1), eq("G10", 1)]}, value=2)
+        self.assertEqual([
+            HEADER,
+            '1  G1 "Did you try to find any paid job or..."  unemployed (2)',
+            '     = Yes  ->  G10 "If it depends on you, can',
+            '     you start..." = Yes',
+            "",
+            "   otherwise" + " " * 36 + "no labor status",
+        ], lines)
+
+    def test_no_chain_repeats_a_question_rule(self):
+        # G10 is asked after G1, and G1 after A5. Q3 is asked after Q1 = No.
+        self.proposal["questions"] += [A5, G1, G10, Q3]
+        self.proposal["questions"][1]["applies_if"] = eq("Q1", 1)
+        text = "\n".join(self.lines({"all": [eq("G10", 2)]}, eq("Q3", 1),
+                                    eq("Q2", 2)))
+        self.assertNotIn("G1 ", text)
+        self.assertNotIn("A5", text)
+        self.assertNotIn("Q1", text)
+        self.assertNotIn("->", text)
+
+    def test_a_nested_group_prints_with_parentheses(self):
+        self.proposal["questions"].append(Q3)
+        lines = self.lines(
+            {"any": [{"all": [eq("Q2", 1), {"any": [eq("Q1", 1), eq("Q3", 1)]}]},
+                     eq("Q3", 2)]},
+            {"all": [{"all": [eq("Q2", 2)]}, {"any": [eq("Q1", 1), eq("Q1", 2)]}]})
+        self.assertEqual([
+            '((Q1 "Did you work on your farm for at..." = Yes or Q3 "Did you '
+            'look for work in the last..." = Yes) -> Q2 "Was production '
+            'mainly for sale?" = Yes) or Q3 = No',
+            # An all inside an all joins its parent. One question with two
+            # answers is one group: "Q1 = Yes or No".
+            "(Q1 = Yes or No) -> Q2 = No"], chains(lines))
+
+    def test_a_long_chain_is_cut_at_four_lines(self):
+        long_options = [{"code": code, "text_en": f"A long printed answer number {code}"}
+                        for code in range(1, 9)]
+        self.proposal["questions"].append({**Q3, "options": long_options})
+        lines = self.lines({"all": [
+            eq("Q1", 1), eq("Q2", 1),
+            {"input": {"question_id": "Q3"}, "operator": "in",
+             "value": list(range(1, 9))}]}, eq("Q1", 2))
+        row = lines[1:lines.index("")]
+        self.assertEqual(review.CHAIN_LINE_LIMIT, len(row))
+        self.assertTrue(row[-1].endswith(" ..."), row[-1])
+        self.assertTrue(row[0].endswith("employed (1)"), row[0])
+        self.assertFalse(any("employed" in line for line in row[1:]))
+        # The card adds 13 columns before a table line: 88 in all.
+        self.assertTrue(all(len(line) <= 75 for line in lines))
+        self.assertIn("2  Q1 = No", "\n".join(lines))
+
+    def test_an_unresolved_logic_is_not_stated(self):
+        unresolved = {"unresolved": True, "reason": "The form is unreadable."}
+        lines = self.lines(unresolved, {"all": [eq("Q1", 1), unresolved]},
+                           eq("Q1", 1))
+        text = "\n".join(lines)
+        self.assertEqual(2, text.count("flag not stated"))
+        # A route that is not stated does not use the first mention of Q1.
+        self.assertIn('3  Q1 "Did you work on your farm', text)
+
+
+class SeparatorTests(CardFixture, unittest.TestCase):
+    """Fix B: a styled line is folded and cleaned first, then colored."""
+
+    RESULT = {"summary": {"total_rows": 70816, "distribution": [],
+                          "unexpected_rows": 0}, "diagnostics": {}}
+
+    comparison_checker = review_tests.ProposalReviewTests.comparison_checker
+
+    def numbers(self, styled, checker):
+        screen, _ = self.screen()
+        screen.styled = styled
+        return review._number_lines(screen, self.proposal, self.RESULT, checker)
+
+    def test_the_comparison_line_keeps_its_escape_bytes(self):
+        for employed in (0, 11):
+            with self.subTest(employed=employed):
+                lines = self.numbers(True, self.comparison_checker(employed))
+                text = "\n".join(lines)
+                self.assertFalse(ORPHAN.search(text), text)
+                self.assertEqual(3, text.count(DIM_SEP))
+                shown = " ".join(ESCAPE.sub("", text).split())
+                self.assertIn(f"(employed {employed} · unemployed 0 · outside 0 · "
+                              "missing 0)", shown)
+                # The color codes do not count in the fold width.
+                self.assertTrue(all(len(ESCAPE.sub("", line)) <= 88 for line in lines))
+                plain = "\n".join(self.numbers(False, self.comparison_checker(employed)))
+                self.assertNotIn("\x1b", plain)
+                self.assertIn(f"(employed {employed}, unemployed 0,", " ".join(plain.split()))
+
+    def test_a_separator_glyph_in_a_column_name_keeps_its_form(self):
+        checker = self.comparison_checker()
+        checker["report"]["findings"][0]["metrics"]["sources"] = ["emp·a", "unemp"]
+        text = "\n".join(self.numbers(True, checker))
+        self.assertIn("emp·a, unemp", text)
+        self.assertEqual(3, text.count(DIM_SEP))
+
+    def test_no_card_line_loses_an_escape_byte(self):
+        result = self.checked("review")
+        report = dict(result.report)
+        report["findings"] = [*report["findings"],
+                              *self.comparison_checker()["report"]["findings"]]
+        result = dataclasses.replace(
+            result, report=report,
+            checker_report_revision=review_tests.canonical_revision(report))
+        review.persist_checked_attempt(self.root, result)
+        styled, lines = self.screen()
+        styled.styled = True
+        review.render_review(styled, self.root)
+        text = "\n".join(lines)
+        self.assertIn("compared with", text)
+        self.assertIn(DIM_SEP, text)
+        self.assertFalse(ORPHAN.search(text), text)
+        plain, lines = self.screen()
+        review.render_review(plain, self.root)
+        self.assertNotIn("\x1b", "\n".join(lines))
+
+
+if __name__ == "__main__":
+    unittest.main()

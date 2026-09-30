@@ -1316,23 +1316,29 @@ def _stata_text(condition: Any, codes: Mapping, columns: Mapping,
 
 
 def _table(header: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]],
-           widths: Sequence[int]) -> list[str]:
+           widths: Sequence[int], max_lines: int | None = None) -> list[str]:
     """A LOGIC table: the heading, then the numbered rows with one blank
     line between two rows."""
     lines = _table_lines(header, widths)
     for index, (number, cells) in enumerate(rows):
-        lines += ([""] if index else []) + _table_lines(cells, widths, number)
+        lines += ([""] if index else []) + _table_lines(cells, widths, number,
+                                                        max_lines)
     return lines
 
 
 def _table_lines(cells: Sequence[str], widths: Sequence[int],
-                 number: str = "") -> list[str]:
+                 number: str = "", max_lines: int | None = None) -> list[str]:
     """One table row in fixed columns after a route number column of 3.
     Each cell but the last wraps inside its column, and its next lines
     indent by two spaces. The last cell is short: it never wraps and stays
-    on the first line."""
+    on the first line.
+
+    CHANGED (2026-09-30, fix 5): with max_lines, a cell gets at most that
+    many lines, and its last line ends with "...".
+    """
     held = [textwrap.wrap(_terminal_text(cell), width - 2, subsequent_indent="  ",
-                          break_on_hyphens=False) or [""]
+                          break_on_hyphens=False, max_lines=max_lines,
+                          placeholder=" ...") or [""]
             for cell, width in zip(cells[:-1], widths)]
     held.append([_terminal_text(cells[-1])])
     lines = []
@@ -1545,37 +1551,56 @@ def _answer_step(condition: Any, questions: Mapping) -> tuple[Any, str] | None:
     return question.get("id"), ("= " if operator in {"eq", "in"} else "is not ") + answers
 
 
-def _when_steps(condition: Any, questions: Mapping) -> list[list] | None:
-    """The condition as chain steps. A step is a list of (question id,
-    answer words) joined by "and" or "or": [joiner, pieces]. None when a
-    part cannot be written in questionnaire terms."""
+def _chain_tree(condition: Any, questions: Mapping) -> tuple | None:
+    """The questionnaire logic as a tree: ("all", parts), ("any", parts) or
+    ("step", (question id, answer words)). A group inside a group of the
+    same kind joins its parent. An "always" part of an all adds no step.
+    None when a part cannot be written in questionnaire terms.
+
+    CHANGED (2026-09-30, fix 5): the tree keeps every nesting. Before, an
+    any could hold comparisons only, so a nested group gave "not stated"."""
     if isinstance(condition, Mapping) and condition.get("always") is True:
-        return []
-    if isinstance(condition, Mapping) and isinstance(condition.get("all"), list):
-        steps: list[list] = []
-        for child in condition["all"]:
-            held = _when_steps(child, questions)
-            if held is None:
+        return ("all", [])
+    for kind in ("all", "any"):
+        children = condition.get(kind) if isinstance(condition, Mapping) else None
+        if not isinstance(children, list):
+            continue
+        parts: list[tuple] = []
+        for child in children:
+            held = _chain_tree(child, questions)
+            if held is None or (kind == "any" and held == ("all", [])):
                 return None
-            steps += held
-        return steps
-    if isinstance(condition, Mapping) and isinstance(condition.get("any"), list):
-        pieces = [_answer_step(child, questions) for child in condition["any"]]
-        return None if None in pieces else [["or", pieces]]
+            parts += held[1] if held[0] == kind else [held]
+        if kind == "any" and not parts:
+            return None
+        return parts[0] if len(parts) == 1 else (kind, parts)
     piece = _answer_step(condition, questions)
-    return None if piece is None else [["and", [piece]]]
+    return None if piece is None else ("step", piece)
+
+
+# CHANGED (2026-09-30, fix 5): a route's chain gets at most 4 lines on the
+# card. The whole questionnaire logic stays in proposal.json.
+CHAIN_LINE_LIMIT = 4
 
 
 def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                     proposal: Mapping[str, Any]) -> list[str]:
     """The questionnaire table: for each route, the chain of questions and
-    answers that leads to its conclusion, in questionnaire order.
+    answers that leads to its conclusion.
 
     CHANGED (2026-09-29, data logic): the chain is the route's
     questionnaire_when (the questionnaire logic), or its when for a proposal
-    without it, plus the rule of each question that it uses, followed back
-    to a question with no rule. Only question numbers, question text and
-    answer labels; never a source variable, a stored code or a data value."""
+    without it. Only question numbers, question text and answer labels;
+    never a source variable, a stored code or a data value.
+
+    CHANGED (2026-09-30, fix 5): the chain shows the route's logic only. It
+    does not add the skip rule (applies_if) of each question that it names.
+    On GEO the skip rules gave route 2 a chain of 40 lines that repeated
+    the whole A module. An all joins its parts with the arrow in
+    questionnaire order, an any joins them with "or", and a nested group
+    gets parentheses. A chain gets at most CHAIN_LINE_LIMIT lines and then
+    ends with "...".
+    """
     listed = [item for item in proposal.get("questions") or []
               if isinstance(item, Mapping)]
     questions = {item.get("id"): item for item in listed}
@@ -1599,42 +1624,36 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         seen.add(key)
         return f'{number} "{textwrap.shorten(wording, 40, placeholder="...")}"'
 
+    def first(tree: tuple) -> tuple[int, int]:
+        """The questionnaire place of the first question in a part."""
+        if tree[0] == "step":
+            return place.get(tree[1][0], (-1, -1))
+        return min((first(part) for part in tree[1]), default=(-1, -1))
+
+    def written(tree: tuple, nested: bool = False) -> str:
+        kind, parts = tree
+        if kind == "step":
+            return f"{name(parts[0])} {parts[1]}"
+        if kind == "all":
+            text = arrow.join(written(part, True)
+                              for part in sorted(parts, key=first))
+        elif all(part[0] == "step" for part in parts) \
+                and len({part[1][0] for part in parts}) == 1:
+            # One question with several answers: "G1 = Yes or No".
+            answers = [part[1][1] for part in parts]
+            tail = [words[2:] if words.startswith("= ")
+                    and answers[0].startswith("= ") else words
+                    for words in answers[1:]]
+            text = f"{name(parts[0][1][0])} " + " or ".join([answers[0], *tail])
+        else:
+            text = " or ".join(written(part, True) for part in parts)
+        return f"({text})" if nested and len(parts) > 1 else text
+
     def chain(condition: Any) -> str | None:
-        steps = _when_steps(condition, questions)
-        if steps is None:
+        tree = _chain_tree(condition, questions)
+        if tree is None:
             return None
-        asked: set[Any] = set()
-        index = 0
-        while index < len(steps):
-            for key, _ in steps[index][1]:
-                if key in questions and key not in asked:
-                    asked.add(key)
-                    rule = questions[key].get("applies_if")
-                    held = [] if rule is None else _when_steps(rule, questions)
-                    if held is None:
-                        return None
-                    steps += held
-            index += 1
-        unique: list[list] = []
-        for step in steps:
-            if step not in unique:
-                unique.append(step)
-        unique.sort(key=lambda step: min(place.get(key, (-1, -1))
-                                         for key, _ in step[1]))
-        texts = []
-        for joiner, pieces in unique:
-            keys = {key for key, _ in pieces}
-            if len(keys) == 1:
-                answers = [words for _, words in pieces]
-                tail = [words[2:] if words.startswith("= ")
-                        and answers[0].startswith("= ") else words
-                        for words in answers[1:]]
-                texts.append(f"{name(pieces[0][0])} "
-                             + f" {joiner} ".join([answers[0], *tail]))
-            else:
-                texts.append(f" {joiner} ".join(f"{name(key)} {words}"
-                                                for key, words in pieces))
-        return arrow.join(texts) or "everyone in the universe"
+        return written(tree) or "everyone in the universe"
 
     def conclusion(value: Any) -> str:
         if value is None:
@@ -1655,7 +1674,8 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     # A rule that cannot be written in questionnaire terms gets the yellow
     # flag. The color codes do not change the width of the line.
     return [line.replace(unstated, _flagged(screen, "flag", "not stated"), 1)
-            for line in _table(("questionnaire", "conclusion"), rows, widths)]
+            for line in _table(("questionnaire", "conclusion"), rows, widths,
+                               max_lines=CHAIN_LINE_LIMIT)]
 
 
 def _map_row(screen: plan_page.Screen, name: str, key: str, label: str | None,
@@ -1810,12 +1830,16 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) \
         else checker_layer.PROVIDED_GROUP_MAX_DISAGREEMENTS
     names = ", ".join(_terminal_text(name) for name in metrics.get("sources") or [])
-    text = (f"compared with {names}: {_count(metrics.get('agree_rows')):,} agree, "
-            f"{_count(metrics.get('disagree_rows')):,} disagree ("
-            + screen.sep.join(f"{group} {_count(groups.get(group)):,}"
-                              for group in ("employed", "unemployed", "outside",
-                                            "missing"))
-            + ")")
+    head = (f"compared with {names}: {_count(metrics.get('agree_rows')):,} agree, "
+            f"{_count(metrics.get('disagree_rows')):,} disagree (")
+    # CHANGED (2026-09-30, fix 5): the line joins the groups with the plain
+    # separator. _fold cleans the text, and the cleaner turned the escape
+    # byte of a dim separator into a space, so the screen showed "[2m· [0m".
+    # _dimmed paints the separators after the fold.
+    text = (head + (f" {_SEP_GLYPH} " if screen.styled else ", ").join(
+        f"{group} {_count(groups.get(group)):,}"
+        for group in ("employed", "unemployed", "outside", "missing")) + ")")
+    skip = _terminal_text(head).count(_SEP_GLYPH)
     provided = {item.get("id") for item in proposal.get("sources") or []
                 if isinstance(item, Mapping)
                 and item.get("kind") == "provided_classification"}
@@ -1830,9 +1854,34 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     if by_construction:
         text += " (routes that use a provided variable agree by construction)"
     if not any(_count(groups.get(group)) > limit for group in groups):
-        return _fold(text)
-    pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        return _dimmed(screen, _fold(text), skip)
+    pieces = _dimmed(screen, _fold(text, LINE_LIMIT - CARD_LABEL - 8), skip)
     return [_flagged(screen, "fail", pieces[0])] + ["  " + piece for piece in pieces[1:]]
+
+
+# The separator glyph of Screen.sep on a styled screen.
+_SEP_GLYPH = "·"
+
+
+def _dimmed(screen: plan_page.Screen, lines: Sequence[str],
+            skip: int = 0) -> list[str]:
+    """Folded lines with each separator glyph dim on a styled screen.
+
+    The lines are folded and cleaned first, so a color code never passes
+    through the cleaner and never counts in the width. The first ``skip``
+    glyphs belong to the text, for example a column name, and keep their
+    form. A plain screen gets the lines as they are."""
+    if not screen.styled:
+        return list(lines)
+    painted: list[str] = []
+    for line in lines:
+        pieces = line.split(_SEP_GLYPH)
+        text = pieces[0]
+        for piece in pieces[1:]:
+            text += (_SEP_GLYPH if skip > 0 else screen.c("dim", _SEP_GLYPH)) + piece
+            skip -= 1
+        painted.append(text)
+    return painted
 
 
 def _people(count: int, proposal: Mapping[str, Any]) -> str:

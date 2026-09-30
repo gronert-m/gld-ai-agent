@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: the questionnaire chain shows the route logic, and the comparison line keeps its color (hash: pending)
+
+What changed: on the labor-status card, the "questionnaire" table of LOGIC now
+shows the questionnaire logic of each route (`questionnaire_when`) as the
+model wrote it. It no longer adds the skip rule (`applies_if`) of each
+question that the route names. An "all" joins its steps with the arrow in
+questionnaire order, as before. An "any" joins its parts with "or". A group
+inside another group gets parentheses. A chain gets at most 4 lines on the
+card, and a longer chain ends with "...". The whole logic stays in
+proposal.json. A logic that the card cannot write in questionnaire terms
+still shows "not stated".
+
+The comparison line of NUMBERS now folds the plain text first and colors the
+separators after the fold. The other card lines already did this.
+
+Why: the owner asked for "the chain of questions that lead to a conclusion"
+and said to start simple. On the GEO simulation of 2026-09-30, the card
+followed the skip rules through the whole A module. The 7 chains had 161
+lines, and they held contradictions such as "A1 = No -> A1 = Yes or ...".
+Route 1 showed "not stated", because its logic has an "any" inside an "all"
+inside an "any", which the card could not write. On a styled screen, the
+comparison line showed "[2m· [0m" between the group counts. The fold
+cleaned the text, and the cleaner changed the escape byte of the dim
+separator to a space.
+
+What you will see:
+
+- On the GEO card, the 7 chains have 18 lines. Route 2 reads
+  `G1 "Did you try to find any paid job or..." = Yes -> G10 "If it depends
+  on you, can you start..." = Yes`. Route 1 shows its logic with
+  parentheses and ends with "..." after 4 lines. This was measured on a
+  render of the saved GEO attempt, with no model call.
+- The comparison line reads "(employed 0 · unemployed 0 · outside 0 ·
+  missing 0)" with a dim "·" on a styled screen. A plain screen shows
+  "(employed 0, unemployed 0, outside 0, missing 0)", as before.
+
 ## 2026-09-30: a rule error names the item and the place to repair (hash: 22a31cf)
 
 What changed: a rule error of a proposal now names the rule, the item and the
