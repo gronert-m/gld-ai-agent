@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: a rule error names the item and the place to repair (hash: pending)
+## 2026-09-30: a rule error names the item and the place to repair (hash: 22a31cf)
 
 What changed: a rule error of a proposal now names the rule, the item and the
 exact place to repair. The message names the item by its id, for example the
