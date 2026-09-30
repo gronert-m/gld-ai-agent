@@ -243,8 +243,15 @@ class _Interpreter:
             return _UNKNOWN
         self.question_stack.add(question_id)
         try:
+            # CHANGED (2026-09-29, data logic): a printed skip rule that names
+            # a question without a matched binding is questionnaire logic
+            # only. The data logic then treats the question as asked.
             applicable = self.condition(
-                question.get("applies_if"), row, applicability=True
+                checker_layer.usable_applies_if(
+                    question, self.proposal.get("bindings", [])
+                ),
+                row,
+                applicability=True,
             )
         finally:
             self.question_stack.remove(question_id)
@@ -272,15 +279,17 @@ class _Interpreter:
                 return _UNKNOWN
             if _missing(value):
                 continue
-            saw_nonmissing = True
             matches = [
                 item["question_code"]
                 for item in code_map
                 if item["source_id"] == source_id
                 and _has(value, item["stored_codes"])
             ]
+            # CHANGED (2026-09-29, data logic): a stored code outside the code
+            # map reads as blank, as the owner's blank reading says.
             if not matches:
-                return _UNKNOWN
+                continue
+            saw_nonmissing = True
             found.extend(matches)
         if question.get("response_type") == "multiple_choice":
             return found if saw_nonmissing else None
@@ -301,6 +310,11 @@ class _Interpreter:
         When ``applicability`` is true, the condition is a question's
         ``applies_if``.  There, a skipped question has no answer, and
         ``checker_layer.absent_answer`` gives the value of the test.
+
+        CHANGED (2026-09-29, data logic): a blank is its own value (the
+        owner's blank reading). ``checker_layer.compare`` gives the value of
+        each leaf test. Only an unresolved condition or an unknown column
+        makes a condition unknown.
         """
         if not isinstance(condition, Mapping):
             return None
@@ -349,34 +363,10 @@ class _Interpreter:
             if applicability:
                 return checker_layer.absent_answer(condition)
             return _NOT_APPLICABLE
-        operator = condition.get("operator")
         literal_null = "value" in condition and condition["value"] is None
-        if operator in {"eq", "ne"}:
-            if literal_null:
-                state = _missing(left)
-                return state if operator == "eq" else not state
-            if _missing(left) or _missing(right):
-                return None
-            state = _equal(left, right)
-            return state if operator == "eq" else not state
-        if _missing(left) or _missing(right):
-            return None
-        if operator in {"in", "not_in"}:
-            state = _has(left, right)
-            return state if operator == "in" else not state
-        if operator in {"contains_any", "contains_all"}:
-            if not isinstance(left, (list, tuple, set)):
-                return None
-            hits = [_has(value, left) for value in right]
-            return any(hits) if operator == "contains_any" else all(hits)
-        if not checker_layer.numeric(left) or not checker_layer.numeric(right):
-            return None
-        return {
-            "lt": left < right,
-            "le": left <= right,
-            "gt": left > right,
-            "ge": left >= right,
-        }.get(operator)
+        return checker_layer.compare(
+            condition.get("operator"), left, right, literal_null
+        )
 
 
 def _build_display(

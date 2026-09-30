@@ -175,6 +175,24 @@
             }
           ]
         },
+        "questionnaire_when": {
+          "all": [
+            {
+              "input": {
+                "question_id": "Q1"
+              },
+              "operator": "eq",
+              "value": 1
+            },
+            {
+              "input": {
+                "question_id": "Q2"
+              },
+              "operator": "eq",
+              "value": 1
+            }
+          ]
+        },
         "assign": {
           "variable": "lstatus",
           "value": 1

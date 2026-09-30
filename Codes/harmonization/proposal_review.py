@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import copy
 import hashlib
 import json
@@ -1063,6 +1064,46 @@ def _code_key(value: Any) -> str:
     return _scalar_text(value)
 
 
+def _stored_key(value: Any, kind: Any = None) -> str:
+    """One text per stored code on both sides of a comparison.
+
+    CHANGED (2026-09-29, data logic): the profile of a numeric column can
+    hold the stored code 1 as the text "1.0". A numeric column, or a number
+    in a column without a profile, gets its code as a plain decimal without
+    an exponent, so 1, 1.0 and "1.0" all give "1". Other codes keep
+    ``_code_key``.
+    """
+    numeric = kind == "numeric" or (
+        kind is None and isinstance(value, (int, float))
+        and not isinstance(value, bool))
+    if numeric and not isinstance(value, bool) and value is not None:
+        try:
+            number = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            number = None
+        if number is not None and number.is_finite():
+            if number == number.to_integral_value():
+                return str(int(number))
+            return format(number.normalize(), "f")
+    return _code_key(value)
+
+
+def _key_order(key: str) -> tuple:
+    """Sort numeric code keys by value and the other keys as text."""
+    try:
+        number = Decimal(key)
+    except (InvalidOperation, ValueError):
+        return (1, Decimal(0), key)
+    return (0, number, "") if number.is_finite() else (1, Decimal(0), key)
+
+
+def _column_kinds(root: Path | None) -> dict[str, Any]:
+    """The profile kind of each profiled column. No data row is read."""
+    columns = _profile_columns(root) if root is not None else None
+    return {str(column.get("variable")): column.get("kind")
+            for column in columns or []}
+
+
 def _profile_columns(root: Path) -> list[Mapping[str, Any]] | None:
     """The columns of the categorical profile of the attempt's payload,
     or None when the profile cannot be read. No data row is read."""
@@ -1093,7 +1134,8 @@ def _dataset_labels(root: Path) -> dict[str, dict[str, str]] | None:
         codes = labels.setdefault(str(column.get("variable")), {})
         for value in column.get("values") or []:
             if isinstance(value, Mapping):
-                codes[_code_key(value.get("raw_value"))] = _terminal_text(
+                key = _stored_key(value.get("raw_value"), column.get("kind"))
+                codes[key] = _terminal_text(
                     value.get("effective_value_label")).strip()
     return labels
 
@@ -1334,17 +1376,45 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
             continue
         assignment = route.get("assign")
         assignment = assignment if isinstance(assignment, Mapping) else {}
+        # CHANGED (2026-09-29, data logic): the interpretation names each
+        # step that the data logic replaces, before the explanation. The
+        # labels print in full, and the explanation gets at most 2 lines.
+        labels = _substitution_labels(route, proposal)
         meaning = textwrap.wrap(_terminal_text(route.get("explanation")),
-                                widths[1] - 2, max_lines=3, placeholder=" ...")
+                                widths[1] - 2, max_lines=2 if labels else 3,
+                                placeholder=" ...")
         rows.append((str(number), (
             _stata_text(route.get("when"), codes, columns, used)[0],
-            " ".join(meaning), gld(assignment.get("value")))))
+            " ".join([*(label + "." for label in labels), *meaning]),
+            gld(assignment.get("value")))))
     fallback = ("No route fits" if construction.get("routes")
                 else "No mapping fits")
     rows.append(("", ("otherwise", fallback, gld(None))))
     lines += _table(("data", "interpretation", "GLD map"), rows, widths)
     return lines + ([""] + _codes_lines(screen, proposal, used, root)
                     if used else [])
+
+
+def _substitution_labels(route: Mapping[str, Any],
+                         proposal: Mapping[str, Any]) -> list[str]:
+    """One label per substitution of a route: "proxy for A1, A2: Status" or
+    "provided: Employed". The reason stays in proposal.json."""
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    labels: list[str] = []
+    for item in route.get("substitutes") or []:
+        if not isinstance(item, Mapping):
+            continue
+        sources = ", ".join(_terminal_text(source).strip()
+                            for source in item.get("source_ids") or [])
+        if item.get("kind") == "provided":
+            labels.append(f"provided: {sources}")
+            continue
+        printed = ", ".join(
+            _terminal_text((questions.get(key) or {}).get("printed_id") or key).strip()
+            for key in item.get("questions") or [])
+        labels.append(f"proxy for {printed}: {sources}")
+    return labels
 
 
 # The privacy gate's reasons for a column whose codes it withheld.
@@ -1376,6 +1446,9 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     never a data value."""
     profile = {str(column.get("variable")): column for column in
                (_profile_columns(root) if root is not None else None) or []}
+    # CHANGED (2026-09-29, data logic): both sides key a stored code with
+    # _stored_key and the profile kind of its column, so 1 and "1.0" match.
+    kinds = {name: column.get("kind") for name, column in profile.items()}
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
     answers: dict[tuple[str, str], str | None] = {}
@@ -1385,15 +1458,16 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         question = questions.get(binding.get("question_id"), {})
         for link in binding.get("code_map") or []:
             if isinstance(link, Mapping):
+                source = _terminal_text(link.get("source_id"))
                 for code in link.get("stored_codes") or []:
                     answers.setdefault(
-                        (_terminal_text(link.get("source_id")), _code_key(code)),
+                        (source, _stored_key(code, kinds.get(source))),
                         _option_label(question, link.get("question_code")))
     groups: dict[str, dict[str, Any]] = {}
     for name, code in used:
         held = groups.setdefault(name, {})
         if code is not _COMPARED:
-            held[_code_key(code)] = code
+            held[_stored_key(code, kinds.get(name))] = code
     lines = ["codes used"]
     for index, (name, held) in enumerate(groups.items()):
         lines += ([""] if index else []) + [screen.c("c", _cut(name, 70))]
@@ -1407,16 +1481,15 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         if column is not None:
             values = [value for value in column.get("values") or []
                       if isinstance(value, Mapping)]
-            held = {_code_key(value.get("raw_value")): value.get("raw_value")
+            kind = column.get("kind")
+            held = {_stored_key(value.get("raw_value"), kind): value.get("raw_value")
                     for value in values}
-            labels = {_code_key(value.get("raw_value")): _terminal_text(
+            labels = {_stored_key(value.get("raw_value"), kind): _terminal_text(
                 value.get("effective_value_label")).strip() for value in values}
         if not held:
             lines.append("  values not listed (used in a comparison such as >= or <)")
             continue
-        order = sorted(held, key=lambda key: (
-            (0, held[key], "") if isinstance(held[key], (int, float))
-            and not isinstance(held[key], bool) else (1, 0, key)))
+        order = sorted(held, key=_key_order)
         for key in order[:LEGEND_CODE_LIMIT]:
             answer = answers.get((name, key))
             label = labels.get(key) or (f"{answer} (questionnaire)" if answer
@@ -1493,10 +1566,11 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     """The questionnaire table: for each route, the chain of questions and
     answers that leads to its conclusion, in questionnaire order.
 
-    The chain is the route's condition plus the rule of each question that
-    it uses, followed back to a question with no rule. Only question
-    numbers, question text and answer labels; never a source variable, a
-    stored code or a data value."""
+    CHANGED (2026-09-29, data logic): the chain is the route's
+    questionnaire_when (the questionnaire logic), or its when for a proposal
+    without it, plus the rule of each question that it uses, followed back
+    to a question with no rule. Only question numbers, question text and
+    answer labels; never a source variable, a stored code or a data value."""
     listed = [item for item in proposal.get("questions") or []
               if isinstance(item, Mapping)]
     questions = {item.get("id"): item for item in listed}
@@ -1569,7 +1643,7 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
             continue
         assignment = route.get("assign")
         assignment = assignment if isinstance(assignment, Mapping) else {}
-        text = chain(route.get("when"))
+        text = chain(route.get("questionnaire_when", route.get("when")))
         rows.append((str(number), (unstated if text is None else text,
                                    conclusion(assignment.get("value")))))
     rows.append(("", ("otherwise", "no labor status")))
@@ -1615,6 +1689,7 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     if labels is None:
         return ["The dataset labels could not be read. The full map is in "
                 "proposal.json."]
+    kinds = _column_kinds(root)
     questions = {item.get("id"): item for item in proposal.get("questions") or []
                  if isinstance(item, Mapping)}
     sources = {item.get("id"): item for item in proposal.get("sources") or []
@@ -1635,7 +1710,7 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             column = str(link.get("source_id"))
             code = link.get("question_code")
             for stored_code in link.get("stored_codes") or []:
-                key = _code_key(stored_code)
+                key = _stored_key(stored_code, kinds.get(column))
                 mapped.setdefault(column, set()).add(key)
                 label = labels.get(column, {}).get(key)
                 if _labels_differ(label, _option_label(question, code)):
@@ -1643,7 +1718,7 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                          _question_option_text(question, code),
                                          differ=True))
         for column, keys in mapped.items():
-            declared = {_code_key(code) for code in
+            declared = {_stored_key(code, kinds.get(column)) for code in
                         (sources.get(column) or {}).get("missing_codes") or []}
             for key, label in labels.get(column, {}).items():
                 if key not in keys:
@@ -1660,7 +1735,8 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
 
 def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                  result: Mapping[str, Any]) -> list[str]:
+                  result: Mapping[str, Any],
+                  checker: Mapping[str, Any] | None = None) -> list[str]:
     summary = result["summary"]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
@@ -1686,7 +1762,69 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+    lines += _comparison_lines(screen, proposal, checker)
     return lines + _route_lines(screen, proposal, diagnostics)
+
+
+def _condition_sources(condition: Any) -> set[str]:
+    """The source ids that one condition reads."""
+    found: set[str] = set()
+    stack = [condition]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            if isinstance(node.get("source_id"), str) and len(node) == 1:
+                found.add(node["source_id"])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                      checker: Mapping[str, Any] | None) -> list[str]:
+    """One line: the result compared by code with the provided variables.
+
+    CHANGED (2026-09-29, data logic): the checker computes the comparison.
+    The line holds counts and column names only."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    findings = report.get("findings") if isinstance(report, Mapping) else None
+    metrics = next((finding.get("metrics") for finding in findings or []
+                    if isinstance(finding, Mapping)
+                    and finding.get("check") == "provided_comparison"
+                    and isinstance(finding.get("metrics"), Mapping)
+                    and "agree_rows" in finding["metrics"]), None)
+    if metrics is None:
+        return []
+    groups = metrics.get("disagreements_by_group")
+    groups = groups if isinstance(groups, Mapping) else {}
+    limit = metrics.get("maximum_disagreements_per_group")
+    limit = limit if isinstance(limit, int) and not isinstance(limit, bool) \
+        else checker_layer.PROVIDED_GROUP_MAX_DISAGREEMENTS
+    names = ", ".join(_terminal_text(name) for name in metrics.get("sources") or [])
+    text = (f"compared with {names}: {_count(metrics.get('agree_rows')):,} agree, "
+            f"{_count(metrics.get('disagree_rows')):,} disagree ("
+            + screen.sep.join(f"{group} {_count(groups.get(group)):,}"
+                              for group in ("employed", "unemployed", "outside",
+                                            "missing"))
+            + ")")
+    provided = {item.get("id") for item in proposal.get("sources") or []
+                if isinstance(item, Mapping)
+                and item.get("kind") == "provided_classification"}
+    construction = proposal.get("construction")
+    routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    by_construction = any(
+        isinstance(route, Mapping) and (
+            _condition_sources(route.get("when")) & provided
+            or any(isinstance(item, Mapping) and item.get("kind") == "provided"
+                   for item in route.get("substitutes") or []))
+        for route in routes or [])
+    if by_construction:
+        text += " (routes that use a provided variable agree by construction)"
+    if not any(_count(groups.get(group)) > limit for group in groups):
+        return _fold(text)
+    pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+    return [_flagged(screen, "fail", pieces[0])] + ["  " + piece for piece in pieces[1:]]
 
 
 def _people(count: int, proposal: Mapping[str, Any]) -> str:
@@ -1728,15 +1866,19 @@ def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         flag(who(blank, "has", "have") + " a blank answer to a question they "
              "should have been asked")
     if unknown:
-        flag(who(unknown, "lacks", "lack") + " the answers needed to know if "
-             "they were asked a question")
+        # CHANGED (2026-09-29, data logic): under the blank reading only an
+        # unresolved rule or an unknown column leaves a skip rule undecided.
+        flag(who(unknown, "could not be placed", "could not be placed")
+             + " by a skip rule, because the rule is unresolved or reads an "
+             "unknown column")
     if no_route and no_route == blank == unknown:
         flag(f"These are probably the same {_people(no_route, proposal)}, for "
              "example people the labor questions were never asked of. Check "
              "that UNIVERSE states who was asked (for example an age filter).")
     if undecided:
         flag(who(undecided, "got", "got") + " no labor status: a route could "
-             "not be decided, because an answer is blank")
+             "not be decided, because a condition is unresolved or reads an "
+             "unknown column")
     if skipped:
         lines += _fold(who(skipped, "skipped", "skipped")
                        + " a question, as the questionnaire says they should")
@@ -1796,8 +1938,8 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
             for item in comparison.get("preserved_names") or []
             if isinstance(item, Mapping)]
     if kept:
-        lines += _fold("compare: keeps " + ", ".join(kept)
-                       + "; the agreement is not calculated yet")
+        # CHANGED (2026-09-29, data logic): NUMBERS shows the comparison.
+        lines += _fold("compare: keeps " + ", ".join(kept))
     domain = proposal.get("domain")
     own_use = domain.get("own_use_production") if isinstance(domain, Mapping) else None
     if isinstance(own_use, Mapping):
@@ -1828,7 +1970,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)
-    _block(screen, "NUMBERS", _number_lines(screen, proposal, result))
+    _block(screen, "NUMBERS", _number_lines(screen, proposal, result, checker))
     _block(screen, "CHECKER", _checker_lines(screen, checker))
     notes = _note_lines(proposal)
     if notes:
@@ -1850,8 +1992,13 @@ def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
     partial. A result that only needs review gets no revision, because a
     routing-only lstatus always needs review for the pending labor-age rule,
     and a revision is one more billable session. The context holds the
-    earlier proposal, the aggregate result, the route counts and the checker
-    findings. It holds no respondent value.
+    earlier proposal, the aggregate result, the route counts, the checker
+    findings and the comparison with the provided variables. It holds no
+    respondent value.
+
+    CHANGED (2026-09-29, data logic): ``provided_comparison`` holds the
+    status and the metrics of every provided_comparison finding, also a
+    pass. The metrics hold counts and column names only.
     """
     root = _attempt_root(attempt_root)
     proposal, result, checker = _display_records(root)
@@ -1867,12 +2014,19 @@ def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
         for finding in checker["report"].get("findings") or []
         if isinstance(finding, Mapping) and finding.get("status") != "pass"
     ]
+    comparison = [
+        {"status": finding.get("status"), "metrics": finding.get("metrics")}
+        for finding in checker["report"].get("findings") or []
+        if isinstance(finding, Mapping)
+        and finding.get("check") == "provided_comparison"
+    ]
     return {
         "proposal": proposal,
         "result_summary": result["summary"],
         "diagnostics": result["diagnostics"],
         "checker_status": checker["status"],
         "checker_findings": findings,
+        "provided_comparison": comparison,
     }
 
 

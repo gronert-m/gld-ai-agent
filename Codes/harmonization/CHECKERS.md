@@ -76,10 +76,13 @@ execution prerequisites. A `derived_source` must be named in the proposal's
 
 Direct copy, retention, recoding, fixed values and literal questionnaire routes
 have local independent checks. Complex calculations require `expected_values`
-from an independent implementation. Equality and inequality with a non-null
-operand remain unknown when either side is missing. Only a literal-null `eq` or
-`ne` condition is a conclusive missingness test. Ordered routes still remain
-unknown when an input cannot be resolved.
+from an independent implementation. The data logic uses the owner's blank
+reading (2026-09-29). A blank is its own value and equals only a blank. A test
+for a listed answer (`eq`, `in`), a range or `contains` is false on a blank. A
+`ne` or `not_in` test is true on a blank. A literal-null `eq` or `ne` condition
+tests the blank. A stored code outside the reviewed code map reads as blank.
+Only an unresolved condition or an unknown column, for example a question
+without a matched binding, stays unknown.
 Under first-conclusive routing, an earlier unknown blocks a later true route. An
 earlier unknown or an all-false route list invokes the proposal's declared
 `unresolved_missing` fallback. The checker expects a missing output for that row
@@ -95,10 +98,13 @@ A question in a route has one of four states for a row. It is answered, asked
 but not answered, skipped by its verified `applies_if` condition, or of unknown
 applicability. A route that tests only a skipped question is not applicable. It
 does not stop the walk, so a later route can classify the row. An asked
-question without an answer stays unknown, and so does a question of unknown
-applicability. Such a question stops the walk and never becomes a negative
+question without an answer has a blank answer. A test for a listed answer is
+then false, so a later route can classify the row. A question of unknown
+applicability stays unknown. It stops the walk and never becomes a negative
 answer. The walk does not evaluate a question in a route after the deciding
-route.
+route. The data logic uses a question's `applies_if` only when every question
+that the rule names has a matched binding. Otherwise it treats the question as
+asked.
 
 Inside an `applies_if` condition, a skipped earlier question has no answer. A
 test for a listed answer or a range is false there. A `ne`, `not_in` or
@@ -128,9 +134,17 @@ independently observed result revision is also required. A missing approval or
 current revision blocks the check; an invalid identity or any compatibility or
 result-revision mismatch fails it.
 
-A supplied comparator needs an explicit `comparison_maps` entry, even when its
-codes appear to resemble GLD codes. The report calculates disagreements; it does
-not assume equivalent definitions, overwrite a source or silently reconcile them.
+For labor status, the checker compares every provided classification with the
+result by code in each run. The code alignment comes from the proposal's
+`preserve_and_compare.code_alignment`. A reviewed `comparison_maps` entry in the
+trusted context overrides the alignment of its source. The `provided_comparison`
+finding groups the disagreements by the lstatus result: employed, unemployed,
+outside and missing. More than 10 disagreements in a group fails the check, so
+the automatic revision runs. A provided source without an alignment gets one
+review finding. For the other variables, a supplied comparator needs an explicit
+`comparison_maps` entry, even when its codes appear to resemble GLD codes. The
+report calculates disagreements; it does not assume equivalent definitions,
+overwrite a source or silently reconcile them.
 
 ## Specialized coverage
 
@@ -169,7 +183,9 @@ Eligible rows are the in-scope rows. When approved `age` and `minlaborage`
 columns exist, rows below the labor age are not eligible. The ambiguous-row and
 route limits apply only to ordered routes. The check groups a supplied status
 through its reviewed `comparison_maps` entry. Codes without a reviewed
-alignment form one group. The limit of 10 comes from the lstatus contract. The three percent
+alignment form one group. The `provided_comparison` finding instead uses the
+proposal's code alignment, and it fails above 10 disagreements in a group. The
+limit of 10 comes from the lstatus contract. The three percent
 limits are defaults that the owner can change.
 
 A `partial` proposal always adds a `limitations` review finding. A partial
@@ -193,6 +209,8 @@ result therefore goes to a person, also when every limit passes.
   is a review finding identified by evidence ID, reference and page; quote matching
   does not prove interpretation or translation accuracy.
 - `comparison_maps`: comparator column to reviewed `source_codes`/`target` records.
+  For labor status, an entry overrides the proposal's `code_alignment` of that
+  source.
 - `period_keys`, `person_keys`, `complete_roster`, `reported_relation_values`:
   household, panel and head-preservation evidence.
 - `marital_review_age`, `attainment_minimum_ages`, `second_job_mask`:

@@ -86,6 +86,22 @@ def unresolved(variable):
     return result
 
 
+def questionnaire_logic(condition):
+    """D1: every lstatus route carries its questionnaire logic.
+
+    The shape-only test helpers use a copy of the data condition when it
+    reads questions only, else "always"."""
+    def question_only(node):
+        if isinstance(node, list):
+            return all(question_only(child) for child in node)
+        if isinstance(node, dict):
+            if 'source_id' in node or 'gld_variable' in node:
+                return False
+            return all(question_only(child) for child in node.values())
+        return True
+    return copy.deepcopy(condition) if question_only(condition) else {'always': True}
+
+
 def lstatus_routing():
     result=base('lstatus')
     result['sources']=[source('q1'),source('q2')]
@@ -99,8 +115,10 @@ def lstatus_routing():
         'code_map':[{'question_code':code,'source_id':sid,'stored_codes':[code]} for code in [1,2]],
         'explanation':'Synthetic direct response binding.'} for qid,sid in [('Q1','q1'),('Q2','q2')]]
     result['status']='partial'
+    # D1: every lstatus route carries its questionnaire logic.
     result['construction']={'strategy':'multi_question_construction','routes':[{
         'when':{'all':[{'input':{'question_id':qid},'operator':'eq','value':1} for qid in ['Q1','Q2']]},
+        'questionnaire_when':{'all':[{'input':{'question_id':qid},'operator':'eq','value':1} for qid in ['Q1','Q2']]},
         'assign':{'variable':'lstatus','value':1},'evidence_refs':['e1'],
         'explanation':'One synthetic employment path requiring work and market orientation.'}],
         'assignment_policy':'first_conclusive_route','otherwise':'unresolved_missing','unknown_conditions':'preserve_unknown',

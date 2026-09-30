@@ -480,8 +480,11 @@ def _repair_draft(
     arguments: str | Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Process a repair in a disposable frame containing private values."""
-    if session._draft is None or session._validation is not None \
-            or not session._repair_locations:
+    # CHANGED (2026-09-29, data logic): a repair may change any part of the
+    # draft. The complete draft is validated again after each patch, so a
+    # rule that limits a patch to the reported locations guards nothing. An
+    # error without a mapped location can also be repaired.
+    if session._draft is None or session._validation is not None:
         raise _SafeProposalTransportError(
             "The current proposal draft does not require a repair"
         )
@@ -493,7 +496,6 @@ def _repair_draft(
         max_json_depth=session._max_json_depth,
         max_patch_operations=session._max_patch_operations,
         max_patch_bytes=session._max_patch_bytes,
-        allowed_locations=session._repair_locations,
     )
     candidate = _apply_patch(session._draft, envelope["patch"])
     _assert_bound_proposal(
@@ -841,20 +843,28 @@ def _validate_candidate(
                 f"questionnaire evidence (QuestionnaireBindingError at proposal:{pointer})",
                 locations=(pointer,),
             )
-        if not any(binding.get("status") == "matched"
-                   for binding in proposal["bindings"]):
-            pointer = "/bindings"
+        # CHANGED (2026-09-29, data logic): a question that is missing from
+        # the data never blocks the proposal. Only a data condition (a route
+        # when, the scope or another executed condition) needs a matched
+        # binding. The message names the questions and the locations of
+        # their conditions, so that the repair can bind the question or use
+        # a proxy or a provided variable for that step.
+        unbound = result.get("question_inputs_without_confirmed_bindings")
+        if unbound:
+            locations = ["/bindings"]
+            for location in _safe_pointer_list(
+                    result.get("unbound_question_locations") or (),
+                    proposal.get("variable")):
+                if location not in locations:
+                    locations.append(location)
+            locations = locations[:MAX_REPORTED_LOCATIONS]
             raise _CandidateValidationError(
-                "The variable task requires at least one verified questionnaire "
-                f"binding to an assembled source (QuestionnaireBindingError at proposal:{pointer})",
-                locations=(pointer,),
-            )
-        if result.get("question_inputs_without_confirmed_bindings"):
-            pointer = "/bindings"
-            raise _CandidateValidationError(
-                "An executable questionnaire condition lacks a verified assembled-"
-                f"source binding (QuestionnaireBindingError at proposal:{pointer})",
-                locations=(pointer,),
+                "A data condition uses questions without a matched binding: "
+                + _shown_question_ids(unbound)
+                + ". Bind the question, or use a proxy or a provided variable "
+                "for that step and name it in substitutes "
+                f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
+                locations=locations,
             )
     if questionnaire_documents is not None:
         for index, question in enumerate(proposal.get("questions") or []):
@@ -934,7 +944,6 @@ def _load_repair_envelope(
     max_json_depth: int,
     max_patch_operations: int,
     max_patch_bytes: int,
-    allowed_locations: Iterable[str],
 ) -> dict[str, Any]:
     envelope = _load_object(arguments, "repair arguments", max_proposal_bytes)
     _check_json_shape(envelope, max_depth=max_json_depth)
@@ -989,10 +998,6 @@ def _load_repair_envelope(
             )
         tokens = _parse_pointer(operation.get("path"), operation_index=index)
         _assert_mutable_path(tokens, operation_index=index)
-        _assert_repair_location(
-            tokens, allowed_locations=allowed_locations,
-            operation_index=index,
-        )
         for previous in normalized_paths:
             common = min(len(previous), len(tokens))
             if previous[:common] == tokens[:common]:
@@ -1001,22 +1006,6 @@ def _load_repair_envelope(
                 )
         normalized_paths.append(tokens)
     return envelope
-
-
-def _assert_repair_location(
-    tokens: tuple[str, ...], *, allowed_locations: Iterable[str],
-    operation_index: int,
-) -> None:
-    """Limit a repair to an exact rejected location or its descendants."""
-    for location in allowed_locations:
-        if location == "/":
-            continue
-        allowed = _parse_pointer(location, operation_index=operation_index)
-        if len(tokens) >= len(allowed) and tokens[:len(allowed)] == allowed:
-            return
-    raise _SafeProposalTransportError(
-        f"Patch operation {operation_index} is outside the reported repair locations"
-    )
 
 
 def _parse_pointer(path: Any, *, operation_index: int) -> tuple[str, ...]:
@@ -1237,6 +1226,47 @@ def _pointer(parts: Iterable[Any], trusted_names: set[str]) -> str:
     return "/" + "/".join(safe) if safe else "/"
 
 
+_SHOWN_QUESTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}\Z")
+MAX_SHOWN_QUESTION_IDS = 12
+
+
+def _shown_question_ids(question_ids: Iterable[Any]) -> str:
+    """Name model-written question ids only when they have a safe short form.
+
+    An id with a space or another character outside the pattern is counted,
+    not shown. At most MAX_SHOWN_QUESTION_IDS ids are shown.
+    """
+    items = list(question_ids)
+    shown = [item for item in items if isinstance(item, str)
+             and _SHOWN_QUESTION_ID.fullmatch(item)][:MAX_SHOWN_QUESTION_IDS]
+    rest = len(items) - len(shown)
+    text = ", ".join(shown)
+    if rest:
+        text += (" and " if text else "") + f"{rest} more"
+    return text
+
+
+def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
+    """Rebuild each pointer from trusted schema names and array indexes."""
+    trusted_names = _schema_property_names(variable)
+    result: list[str] = []
+    if not trusted_names:
+        return result
+    for location in pointers:
+        if not isinstance(location, str) or not location.startswith("/"):
+            continue
+        tokens: list[Any] = []
+        for raw in location[1:].split("/"):
+            token = raw.replace("~1", "/").replace("~0", "~")
+            tokens.append(int(token) if token.isdigit() else token)
+        pointer = _pointer(tokens, trusted_names)
+        if pointer != "/" and pointer not in result:
+            result.append(pointer)
+        if len(result) >= 12:
+            break
+    return result
+
+
 def _semantic_location(error: BaseException) -> tuple[str, ...]:
     """Map known local semantic checks to machine-owned repair locations."""
     message = str(error)
@@ -1256,6 +1286,10 @@ def _semantic_location(error: BaseException) -> tuple[str, ...]:
         ("Alias is outside provided-source list", "/preserve_and_compare"),
         ("Duplicate preserved name", "/preserve_and_compare"),
         ("Provided source alias collides", "/preserve_and_compare"),
+        ("Questionnaire condition", "/construction/routes"),
+        ("Substitution", "/construction/routes"),
+        ("A provided substitution", "/construction/routes"),
+        ("Code alignment", "/preserve_and_compare"),
     )
     return tuple(pointer for prefix, pointer in mappings
                  if message.startswith(prefix))[:1]
@@ -1263,9 +1297,19 @@ def _semantic_location(error: BaseException) -> tuple[str, ...]:
 
 def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, ...]:
     """Return bounded instance pointers suitable for one JSON Patch repair."""
+    # CHANGED (2026-09-29, data logic): a reference error of the catalog
+    # carries its exact locations. Another semantic error, which is not a
+    # jsonschema error, uses the table of _semantic_location.
+    explicit = getattr(error, "locations", None)
+    if isinstance(explicit, (tuple, list)):
+        found = _safe_pointer_list(explicit, variable)
+        if found:
+            return tuple(found)
     trusted_names = _schema_property_names(variable)
     if not trusted_names:
         return _semantic_location(error)
+    if not hasattr(error, "absolute_path"):
+        return _semantic_location(error) or ("/",)
     candidates = list(getattr(error, "context", None) or []) or [error]
     locations: list[str] = []
     for candidate in candidates:

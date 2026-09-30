@@ -756,7 +756,26 @@ proposal again.
 because a printed skip sent the person past it. The proposal states the skip in
 the question's `applies_if` condition. A route that tests only a skipped
 question does not stop a later route. An asked question without an answer is
-not a skipped question. It stays unknown, and the row stays missing.
+not a skipped question. It has a blank answer, and a later route can classify
+the row.
+
+**Questionnaire logic.** The printed chain of questions and answers that leads
+to one labor-status conclusion, for example "A2 = 1, then module B, then B8".
+It always comes from the questionnaire, also for questions that the assembled
+data does not hold. A route writes it in `questionnaire_when`, with question
+ids only. The code checks it but never runs it. The card shows it in the
+"questionnaire" table of LOGIC.
+
+**Data logic.** The condition that runs on the data for one labor-status route,
+in the route's `when`. For each step of the questionnaire logic it uses the
+question's own column. It uses a proxy (another column) only when that column is
+missing, and a provided variable (an NSO classification) only when neither
+exists. The route names each such step in `substitutes`. In the data logic a
+blank is its own value (the blank reading): a test for a listed answer is false
+on a blank, and a test that the answer differs is true. Only an unresolved
+condition or an unknown column leaves a route undecided. Each provided variable
+is also compared by code with the result, through the proposal's code
+alignment.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as

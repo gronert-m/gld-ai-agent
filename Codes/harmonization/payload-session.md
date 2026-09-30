@@ -212,8 +212,9 @@ manifest. It also binds the proposal to the task's exact shared-payload hash and
 embedded output schema. Every GLD dependency is reduced from its structured
 identity to the exact approved-result revision only after its survey, assembly,
 and shared-payload identities match. A second complete submission is refused. A repair is
-allowed only for the first invalid draft, only at the reported invalid JSON
-locations, with at most 128 operations and 64 KiB. A failed repair ends the
+allowed only for the first invalid draft, with at most 128 operations and 64 KiB.
+It may change any part of the draft, because the complete draft is validated
+again after the patch. A failed repair ends the
 attempt, unless it left fewer errors and it was the first repair. A failed
 attempt records a plain reason in `failure.json`. Every attempt also has an absolute ceiling of eight billable model
 requests. Three consecutive no-progress responses stop it sooner:

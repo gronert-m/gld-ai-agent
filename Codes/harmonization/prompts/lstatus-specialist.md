@@ -68,10 +68,39 @@ which a later step applies.
 Build the employment routes first, then unemployment routes for people not
 classified as employed. Consider own-use production only as the GLD contract
 directs. Classify someone outside the labor force only after every applicable
-employment and unemployment route is conclusively false. Preserve unknowns
-when missing answers or unresolved routing prevent a conclusion. A compatible
-provided status variable may support comparison or a documented fallback, but
-it does not silently replace a defensible multi-question construction.
+employment and unemployment route is conclusively false.
+
+Each route has two logics. `questionnaire_when` is the questionnaire logic:
+the printed chain of questions and answers that leads to the conclusion.
+Write it with question ids only, also for questions that the data does not
+hold. It is never executed. `when` is the data logic: the condition that runs
+on the data.
+
+For each step of the chain, the data logic uses the question's own column
+first. Use a proxy column only when that column is missing. Use a provided
+variable (an NSO classification) only when neither exists. Name each
+replaced step in the route's `substitutes`, with the kind `proxy` or
+`provided`, the question ids, the source ids and a short reason. A question
+that is missing from the data never blocks the proposal.
+
+Write each question's printed skip rule in `applies_if`, also when it names
+a question that the data does not hold. The data logic ignores a rule that
+names a question without a matched binding.
+
+Keep every provided classification under a preserved name, for example
+`lstatus_src_employed`. Give the code alignment of each provided
+classification to 1, 2 and 3 in `preserve_and_compare.code_alignment`. The
+checker compares it with the result by code, including missing. When the two
+disagree, the questionnaire variables decide `lstatus`. More than 10
+disagreements in any `lstatus` group fails the check.
+
+In the data logic a blank is its own value. A test for a listed answer, a
+range or contains is false on a blank. `ne` and `not_in` are true on a blank.
+`eq null` and `ne null` test the blank. A stored code outside the code map
+reads as blank. Only an unresolved condition or an unknown column leaves a
+route undecided. A route with `always`, or with only negative tests, also
+takes people with blank answers. Guard it with an answered test when the
+questionnaire supports it.
 
 A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
@@ -81,7 +110,7 @@ Submit the complete proposal once with `submit_variable_proposal`. The runtime
 checks the complete local schema, the approved assembly revision, and every
 source-column reference. If it returns repair locations, use
 `repair_variable_proposal` with the stated base revision and only the small
-JSON Patch needed to correct those locations. Do not repeat the full proposal
+JSON Patch that corrects the reported errors. Do not repeat the full proposal
 or the shared payload in a repair. You may send up to two
 repairs. The runtime allows the second repair only when the first one left
 fewer errors.

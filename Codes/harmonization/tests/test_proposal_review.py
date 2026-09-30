@@ -244,8 +244,12 @@ class ProposalReviewTests(unittest.TestCase):
         # counts, in people for a person row unit.
         self.assertIn("1 person has a blank answer to a question they should "
                       "have been asked", rendered)
-        self.assertIn("1 person lacks the answers needed to know if they were "
-                      "asked a question", rendered)
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so only an
+        # unresolved rule or an unknown column leaves a skip rule undecided.
+        self.assertIn("1 person could not be placed by a skip rule, because "
+                      "the rule is unresolved or reads an unknown column",
+                      " ".join(rendered.split()))
         self.assertIn("3 people skipped a question, as the questionnaire says "
                       "they should", rendered)
         self.assertIn("2 people got their status from a later route after a "
@@ -329,6 +333,133 @@ class ProposalReviewTests(unittest.TestCase):
         ], lines)
         # The card adds 13 columns before a table line: 88 in all.
         self.assertTrue(all(len(line) <= 75 for line in lines))
+
+    # Added (2026-09-29, data logic): the card follows the owner's split of
+    # the questionnaire logic and the data logic.
+
+    @staticmethod
+    def numeric_profile():
+        return [{"variable": name, "kind": "numeric", "status": "enumerated",
+                 "withheld_reason": None,
+                 "values": [{"raw_value": "1.0", "effective_value_label": "Yes"},
+                            {"raw_value": "2.0", "effective_value_label": "No"}]}
+                for name in ("q1", "q2")]
+
+    def test_a_numeric_profile_code_matches_its_binding_code(self):
+        screen, _ = self.screen()
+        with mock.patch.object(review, "_profile_columns",
+                               return_value=self.numeric_profile()):
+            rows = review._map_lines(screen, self.proposal, self.root)
+            legend = review._codes_lines(screen, self.proposal, [("q1", 1)],
+                                         self.root)
+        self.assertEqual(["Every stored label agrees with the questionnaire."], rows)
+        self.assertEqual(["codes used", "q1", "  1 = Yes", "  2 = No"], legend)
+        self.assertEqual("1", review._stored_key("1.0", "numeric"))
+        self.assertEqual("97", review._stored_key(97.0))
+        self.assertEqual("1.5", review._stored_key("1.50", "numeric"))
+        self.assertEqual('"1.0"', review._stored_key("1.0", "string"))
+
+    def test_the_chain_shows_the_questionnaire_logic(self):
+        screen, _ = self.screen()
+        route = self.proposal["construction"]["routes"][0]
+        route["when"] = {"input": {"source_id": "q1"}, "operator": "eq", "value": 1}
+        text = "\n".join(review._question_lines(
+            screen, self.proposal["construction"], self.proposal))
+        self.assertIn('Q1 "Did you work on your farm', text)
+        self.assertNotIn("not stated", text)
+        # A proposal without the questionnaire logic falls back to the data
+        # logic, which cannot be written in questionnaire terms here.
+        del route["questionnaire_when"]
+        text = "\n".join(review._question_lines(
+            screen, self.proposal["construction"], self.proposal))
+        self.assertIn("not stated", text)
+
+    def test_the_data_table_names_each_substitution(self):
+        screen, _ = self.screen()
+        self.proposal["sources"].append(
+            {"id": "emp", "kind": "provided_classification", "missing_codes": []})
+        route = self.proposal["construction"]["routes"][0]
+        route["substitutes"] = [
+            {"questions": ["Q2"], "kind": "proxy", "source_ids": ["q2"],
+             "reason": "SECRET REASON TEXT"},
+            {"questions": ["Q1"], "kind": "provided", "source_ids": ["emp"],
+             "reason": "SECRET REASON TEXT"},
+        ]
+        lines = review._logic_lines(screen, self.proposal["construction"],
+                                    self.proposal)
+        self.assertNotIn("SECRET REASON TEXT", "\n".join(lines))
+        self.assertTrue(all(len(line) <= 75 for line in lines))
+        # The interpretation column of the data table: after the route
+        # number (3) and the data column (27), 30 wide.
+        start = next(index for index, line in enumerate(lines)
+                     if line.split()[:1] == ["data"])
+        column = " ".join(" ".join(line[30:60] for line in lines[start:]).split())
+        self.assertTrue(column.startswith(
+            "interpretation proxy for Q2: q2. provided: emp. One synthetic"),
+            column)
+
+    def comparison_checker(self, employed=0):
+        metrics = {
+            "sources": ["emp", "unemp", "olf"],
+            "alignment_origin": {"emp": "proposal", "unemp": "proposal",
+                                 "olf": "proposal"},
+            "compared_rows": 70816, "agree_rows": 70816 - employed,
+            "disagree_rows": employed,
+            "disagreements_by_group": {"employed": employed, "unemployed": 0,
+                                       "outside": 0, "missing": 0},
+            "conflict_rows": 0, "crosstab": [],
+            "maximum_disagreements_per_group": 10,
+        }
+        return {"report": {"findings": [{
+            "check": "provided_comparison",
+            "status": "fail" if employed > 10 else "pass",
+            "message": "Compared by code.", "metrics": metrics}]}}
+
+    def test_numbers_show_the_comparison_with_the_provided_variables(self):
+        screen, _ = self.screen()
+        result = {"summary": {"total_rows": 70816, "distribution": [],
+                              "unexpected_rows": 0}, "diagnostics": {}}
+        lines = review._number_lines(screen, self.proposal, result,
+                                     self.comparison_checker())
+        text = " ".join(" ".join(lines).split())
+        self.assertIn("compared with emp, unemp, olf: 70,816 agree, 0 disagree "
+                      "(employed 0, unemployed 0, outside 0, missing 0)", text)
+        self.assertNotIn("agree by construction", text)
+        self.assertFalse(any(line.startswith(screen.marks["fail"]) for line in lines))
+
+        self.proposal["sources"].append(
+            {"id": "emp", "kind": "provided_classification", "missing_codes": []})
+        self.proposal["construction"]["routes"][0]["when"] = {
+            "input": {"source_id": "emp"}, "operator": "eq", "value": 1}
+        lines = review._number_lines(screen, self.proposal, result,
+                                     self.comparison_checker(11))
+        text = " ".join(" ".join(lines).split())
+        self.assertIn("70,805 agree, 11 disagree (employed 11,", text)
+        self.assertIn("(routes that use a provided variable agree by construction)",
+                      text)
+        self.assertTrue(any(line.startswith(screen.marks["fail"]) for line in lines))
+        self.assertTrue(all(len(line) <= 88 for line in lines))
+
+    def test_the_notes_no_longer_say_the_agreement_is_not_calculated(self):
+        self.proposal["preserve_and_compare"]["preserved_names"] = [
+            {"source_id": "emp", "name": "lstatus_src_emp"}]
+        text = " ".join(review._note_lines(self.proposal))
+        self.assertIn("compare: keeps emp as lstatus_src_emp", text)
+        self.assertNotIn("not calculated", text)
+
+    def test_a_failing_comparison_reaches_the_revision_context(self):
+        checked = self.checked("fail")
+        finding = self.comparison_checker(11)["report"]["findings"][0]
+        report = dict(checked.report)
+        report["findings"] = [*report["findings"], finding]
+        report["summary"] = {"pass": 1, "fail": 2}
+        checked = replace(checked, report=report,
+                          checker_report_revision=canonical_revision(report))
+        review.persist_checked_attempt(self.root, checked)
+        context = review.revision_context(self.root)
+        self.assertEqual([{"status": "fail", "metrics": finding["metrics"]}],
+                         context["provided_comparison"])
+        self.assertNotIn("SECRET", json.dumps(context))
 
     def test_three_equal_route_counts_get_one_universe_flag(self):
         display = {"no_true_route_rows": 4, "applicable_missing_rows": 4,

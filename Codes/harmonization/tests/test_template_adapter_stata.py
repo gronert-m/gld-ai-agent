@@ -25,6 +25,8 @@ class StataConstructionTests(unittest.TestCase):
         routing = lstatus_routing()
         fallback = copy.deepcopy(routing['construction']['routes'][0])
         fallback['when'] = {'always': True}
+        # D1: every lstatus route carries its questionnaire logic.
+        fallback['questionnaire_when'] = {'always': True}
         fallback['assign']['value'] = 3
         routing['construction']['routes'].append(fallback)
         cases = [
@@ -39,9 +41,14 @@ class StataConstructionTests(unittest.TestCase):
              'assert age == 2 in 1\nassert age == 85 in 2\nassert missing(age) in 3/4'),
             ('clear\ninput raw_value\n0\n8610\n.\nend\n', industry_original(),
              'assert industry_orig == "0" in 1\nassert industry_orig == "8610" in 2\nassert missing(industry_orig) in 3'),
+            # CHANGED (2026-09-29, data logic): the owner ruled that in the
+            # data logic a blank is its own value (the Stata reading), and a
+            # stored code outside the code map reads as blank. Row 2 (q1
+            # blank), row 4 (q2 blank) and row 5 (unmapped code 7) make route
+            # 1 false, so they reach the always route and get 3. Before, they
+            # stayed missing.
             ('clear\ninput q1 q2\n1 1\n. 1\n2 1\n1 .\n7 1\nend\ngenerate age = 30\ngenerate minlaborage = 15\n',
-             routing, ('assert lstatus == 1 in 1\nassert missing(lstatus) in 2\n'
-                       'assert lstatus == 3 in 3\nassert missing(lstatus) in 4/5')),
+             routing, 'assert lstatus == 1 in 1\nassert lstatus == 3 in 2/5'),
         ]
         numeric = age_exact(); numeric['construction']['conversion'] = 'lossless_numeric'
         cases.append(('clear\ninput str8 raw_value\n"18"\n"045"\n""\nend\n', numeric,

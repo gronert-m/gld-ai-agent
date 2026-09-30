@@ -600,8 +600,9 @@ class PlanPage:
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, "propose lstatus", s.c("y", "billable"))
-        s.dim("One model session, at most 8 requests, up to two schema repairs, "
-              "and one revision when the checker does not pass.", 4)
+        s.dim("One questionnaire read, then one model session: at most 8 "
+              "requests, up to two schema repairs, and one revision when the "
+              "checker fails or the proposal is partial.", 4)
         self.row(4, "calculate/check routing", s.c("dim", "free, local Python"))
         self.row(5, "show routing for review", s.c("dim", "free"))
         s.dim("The labor-age rule waits for reviewed age and minimum labor age.")

@@ -990,6 +990,10 @@ class LstatusPilotEntryTests(unittest.TestCase):
             # CHANGED (2026-09-29, lstatus MVP): the request limits are one
             # line, and the payload policy lines left the page.
             self.assertIn("at most 8 requests, up to two schema repairs", page)
+            # Added (2026-09-29, data logic): the line names the
+            # questionnaire read and when the revision runs.
+            self.assertIn("questionnaire read", page)
+            self.assertIn("the checker fails or the proposal is partial", page)
             self.assertIn("labor-age rule waits", page)
             self.assertIn("Approval, skip, or a paused review ends it", page)
 

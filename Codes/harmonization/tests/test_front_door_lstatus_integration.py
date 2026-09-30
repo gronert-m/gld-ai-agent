@@ -94,9 +94,15 @@ def _proposal(opening: dict) -> dict:
         }],
         "construction": {
             "strategy": "multi_question_construction",
+            # D1: every lstatus route carries its questionnaire logic.
             "routes": [
                 {
                     "when": {
+                        "input": {"question_id": "Q1"},
+                        "operator": "eq",
+                        "value": 1,
+                    },
+                    "questionnaire_when": {
                         "input": {"question_id": "Q1"},
                         "operator": "eq",
                         "value": 1,
@@ -107,6 +113,7 @@ def _proposal(opening: dict) -> dict:
                 },
                 {
                     "when": {"always": True},
+                    "questionnaire_when": {"always": True},
                     "assign": {"variable": "lstatus", "value": 3},
                     "evidence_refs": ["question-work", "profile-work"],
                     "explanation": (

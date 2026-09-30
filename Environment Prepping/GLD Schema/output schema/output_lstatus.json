@@ -575,6 +575,14 @@
         "reason": {
           "type": "string",
           "minLength": 1
+        },
+        "code_alignment": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/code_alignment"
+          },
+          "minItems": 0,
+          "description": "For each provided classification, the stored codes that mean lstatus 1, 2 or 3. A code that is not listed means no status."
         }
       },
       "required": [
@@ -1396,11 +1404,336 @@
       ],
       "description": "Advisory finding for later human review. It does not create a prep queue, edit labels, or change the current proposal or assembled data."
     },
+    "questionnaire_condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/questionnaire_condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/questionnaire_condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/questionnaire_condition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "always": {
+              "const": true
+            }
+          },
+          "required": [
+            "always"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "unresolved": {
+              "const": true
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "unresolved",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "question_id"
+              ],
+              "additionalProperties": false
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "ne"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "question_id"
+              ],
+              "additionalProperties": false
+            },
+            "operator": {
+              "enum": [
+                "lt",
+                "le",
+                "gt",
+                "ge"
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "question_id"
+              ],
+              "additionalProperties": false
+            },
+            "operator": {
+              "enum": [
+                "in",
+                "not_in",
+                "contains_any",
+                "contains_all"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "question_id"
+              ],
+              "additionalProperties": false
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "le",
+                "gt",
+                "ge"
+              ]
+            },
+            "right": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "question_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "left",
+            "operator",
+            "right"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "substitute": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "kind": {
+          "enum": [
+            "proxy",
+            "provided"
+          ]
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "questions",
+        "kind",
+        "source_ids",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "code_alignment": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_codes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "target": {
+          "$ref": "#/$defs/value"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_codes",
+        "target"
+      ],
+      "additionalProperties": false
+    },
     "route": {
       "type": "object",
       "properties": {
         "when": {
           "$ref": "#/$defs/condition"
+        },
+        "questionnaire_when": {
+          "$ref": "#/$defs/questionnaire_condition",
+          "description": "The questionnaire logic: the printed chain of questions and answers that leads to this conclusion. Use question ids only. It may name a question without a matched binding. It is never executed."
+        },
+        "substitutes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/substitute"
+          },
+          "minItems": 0,
+          "description": "Each chain step that the data logic replaces, because the question's own column is missing. proxy: another column stands for the question. provided: an NSO classification stands for it."
         },
         "assign": {
           "type": "object",
@@ -1434,6 +1767,7 @@
       },
       "required": [
         "when",
+        "questionnaire_when",
         "assign",
         "evidence_refs",
         "explanation"

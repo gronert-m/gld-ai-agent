@@ -90,12 +90,16 @@ Supported constructions:
 - Single-choice question-to-column bindings, Boolean conditions and ordered routes.
 - Closed/open-top interval imputation and explicit approved crosswalk rows.
 
-Numeric missing values and declared source missing codes remain unknown in
-ordinary condition tests. AND/OR use three-valued logic. An earlier unknown route
-prevents a later route from supplying a default classification.
+Numeric missing values and declared source missing codes are blank in ordinary
+condition tests, as in the executor. A test for a listed value or a range is 0 on
+a blank, and a `ne` or `not_in` test is 1. A null item in an `in` list matches
+only a blank. AND/OR use three-valued logic. An earlier unknown route, from an
+unresolved condition or a question without a matched binding, prevents a later
+route from supplying a default classification.
 A compiled condition has four states: 1 true, 0 false, `.` unknown and -1 not
 applicable. The adapter computes each question's `applies_if` state once, into
-a temporary variable named `gld_asked<n>`. Inside `applies_if`, a skipped
+a temporary variable named `gld_asked<n>`. It uses the rule only when every
+question that the rule names has a matched binding, as the executor does. Inside `applies_if`, a skipped
 earlier question has no answer. There, an `eq` or `in` test is 0, and an `ne`,
 `not_in` or literal-null `eq` test is 1. In a route, a skipped question stays -1.
 The adapter tests an unknown state with `>= .`, because Stata refuses
@@ -105,8 +109,8 @@ needs `column_types` to identify string columns; arithmetic requires numeric
 inputs, and result types must match their targets. Source literals, recode codes,
 crosswalk codes and questionnaire stored-code maps are checked against the same
 trusted types. It does not guess ID widths. A nonmissing questionnaire value
-outside the complete reviewed stored-code map stays unknown, and overlapping
-single-choice mappings are rejected.
+outside the complete reviewed stored-code map reads as blank, as in the executor,
+and overlapping single-choice mappings are rejected.
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`

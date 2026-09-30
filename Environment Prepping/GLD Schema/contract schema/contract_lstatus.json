@@ -161,8 +161,8 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "unknown_not_residual",
-        "statement": "An unanswered or unavailable component is not a negative answer. Keep unresolved cases missing unless a documented provided-source fallback can classify them.",
+        "id": "blank_reading",
+        "statement": "In the data logic a blank is its own value. A test for a listed answer, a range or contains is false on a blank. ne and not_in are true. eq null and ne null test the blank. A stored code outside the code map reads as blank. Only an unresolved condition or an unknown column leaves a route undecided.",
         "source_heading": "User decision"
       },
       {
@@ -197,18 +197,18 @@
       },
       {
         "id": "preserve_provided",
-        "statement": "If a supplied column named lstatus or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
+        "statement": "Keep every provided classification under a preserved name, for example lstatus_src_employed. When it disagrees with the questionnaire variables, the questionnaire variables decide lstatus.",
         "source_heading": "User decision"
       },
       {
-        "id": "fallback_when_components_missing",
-        "statement": "When required components are unavailable, use the best supported provided classification and record exactly which components are missing; mark independent reconstruction or comparison unavailable instead of inventing one or blocking every fallback.",
+        "id": "data_logic_order",
+        "statement": "Each route has two logics. questionnaire_when is the printed chain, also for questions that the data does not hold. when is the data logic. For each step, use the question's own column. Use a proxy only when that column is missing. Use a provided variable only when neither exists. Name each replaced step in substitutes. A missing question never blocks the proposal.",
         "source_heading": "User decision"
       },
       {
-        "id": "comparison_when_possible",
-        "statement": "When both routes are available, cross-tabulate component construction against the independently mapped provided classification, including missing values, and investigate disagreement. The current VAR review threshold is more than 10 disagreements in any harmonized group.",
-        "source_heading": "Consistency checks"
+        "id": "provided_comparison",
+        "statement": "Give the code alignment of each provided classification to 1, 2 and 3 in preserve_and_compare.code_alignment. The checker compares it with the result by code, including missing. More than 10 disagreements in any lstatus group fails the check.",
+        "source_heading": "User decision"
       },
       {
         "id": "eligible_universe",
@@ -226,7 +226,7 @@
     "cautions": [
       "Provided-source fallback does not verify the producer algorithm.",
       "A printed skip alone does not establish a GLD category.",
-      "The user-authorized fallback policy supersedes the older prose demand for a component comparison when components do not exist."
+      "A provided variable is compared by code with the result in every run."
     ],
     "historical_observations": {
       "gld_variable": "lstatus",

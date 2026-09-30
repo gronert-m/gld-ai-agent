@@ -1230,9 +1230,11 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
             "unemployment route and record unsupported gaps.",
             "Resolve employment before unemployment and unemployment "
             "before outside the labor force.",
-            "Preserve and compare a supplied status when component "
-            "reconstruction is possible; otherwise document any "
-            "supported fallback.",
+            "Compare each provided status with the result by code. Give "
+            "its code alignment to 1, 2 and 3 in "
+            "preserve_and_compare.code_alignment.",
+            "When a question's column is missing, use a proxy, then a "
+            "provided variable. Name the step in the route's substitutes.",
         ]
     return {
         "schema_version": TASK_SCHEMA_VERSION,

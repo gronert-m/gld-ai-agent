@@ -13,7 +13,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import proposal_executor as executor  # noqa: E402
 import proposal_runtime  # noqa: E402
-from test_schema_catalog import lstatus_routing, source  # noqa: E402
+from test_schema_catalog import (  # noqa: E402
+    lstatus_routing, questionnaire_logic, source,
+)
 
 
 def direct_proposal():
@@ -89,6 +91,8 @@ def full_routes_proposal():
     def route(condition, value, explanation):
         item = copy.deepcopy(original)
         item["when"] = condition
+        # D1: every lstatus route carries its questionnaire logic.
+        item["questionnaire_when"] = questionnaire_logic(condition)
         item["assign"]["value"] = value
         item["explanation"] = explanation
         return item
@@ -165,6 +169,9 @@ def alternate_forms_proposal():
             "explanation": "All applicable questions were conclusively negative.",
         },
     ]
+    # D1: every lstatus route carries its questionnaire logic.
+    for item in proposal["construction"]["routes"]:
+        item["questionnaire_when"] = questionnaire_logic(item["when"])
     return proposal
 
 
@@ -204,7 +211,7 @@ class LstatusExecutorTests(unittest.TestCase):
         self.assertEqual(run.display["unmapped_rows"], 1)
         self.assertEqual(run.display["categories"][3]["count"], 2)
 
-    def test_ordered_routes_stop_at_an_unknown_earlier_route(self):
+    def test_a_blank_or_unmapped_answer_lets_the_later_route_fire(self):
         proposal = full_routes_proposal()
         before = {
             "q1": [1, 2, 2, None, 99, 1],
@@ -213,11 +220,16 @@ class LstatusExecutorTests(unittest.TestCase):
 
         run = executor.execute_lstatus(proposal, before)
 
-        self.assertEqual(run.result.after["lstatus"], [1, 2, 3, None, None, 1])
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank q1 (row 4)
+        # makes route 1 false, and the stored code 99 outside the code map
+        # (row 5) reads as blank. Route 2 then gives both rows 2. Before, both
+        # rows stopped at route 1 as unknown.
+        self.assertEqual(run.result.after["lstatus"], [1, 2, 3, 2, 2, 1])
         self.assertEqual(
-            [item["count"] for item in run.display["route_counts"]], [2, 1, 1]
+            [item["count"] for item in run.display["route_counts"]], [2, 3, 1]
         )
-        self.assertEqual(run.display["unresolved_route_rows"], 2)
+        self.assertEqual(run.display["unresolved_route_rows"], 0)
         self.assertEqual(run.display["no_true_route_rows"], 0)
 
     def test_question_bindings_translate_stored_codes_before_routing(self):
@@ -264,6 +276,9 @@ class LstatusExecutorTests(unittest.TestCase):
                 "explanation": "All applicable routes were negative.",
             },
         ]
+        # D1: every lstatus route carries its questionnaire logic.
+        for item in proposal["construction"]["routes"]:
+            item["questionnaire_when"] = questionnaire_logic(item["when"])
 
         run = executor.execute_lstatus(proposal, {"q1": [2], "q2": [None]})
 
@@ -284,12 +299,16 @@ class LstatusExecutorTests(unittest.TestCase):
 
         # Form-one comparisons, their negation, and a null comparison are all
         # inapplicable. They neither classify the row nor block form two.
-        self.assertEqual(run.result.after["lstatus"], [2, 3, None])
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so the blank q2 of row 3
+        # makes route 4 false, and the always route gives 3. Before, route 4
+        # was unknown and the row stayed missing.
+        self.assertEqual(run.result.after["lstatus"], [2, 3, 3])
         self.assertEqual(
             [item["count"] for item in run.display["route_counts"]],
-            [0, 0, 0, 1, 1],
+            [0, 0, 0, 1, 2],
         )
-        self.assertEqual(run.display["unresolved_route_rows"], 1)
+        self.assertEqual(run.display["unresolved_route_rows"], 0)
 
     def test_every_admitted_direct_copy_conversion_executes_and_renders(self):
         cases = {
@@ -346,9 +365,25 @@ class LstatusExecutorTests(unittest.TestCase):
             {"provided_status": [10, 20, 30], "eligible": [1, 0, None]},
         )
 
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank eligible makes
+        # the scope false: the row is out of scope, not scope-unknown.
         self.assertEqual(run.result.after["lstatus"], [1, None, None])
-        self.assertEqual(run.display["out_of_scope_rows"], 1)
-        self.assertEqual(run.display["scope_unknown_rows"], 1)
+        self.assertEqual(run.display["out_of_scope_rows"], 2)
+        self.assertEqual(run.display["scope_unknown_rows"], 0)
+
+        # An unresolved scope condition still leaves the scope unknown.
+        proposal["scope"]["applies_if"] = {"any": [
+            {"input": {"source_id": "eligible"}, "operator": "eq", "value": 1},
+            {"unresolved": True, "reason": "The universe rule is not printed."},
+        ]}
+        run = executor.execute_lstatus(
+            proposal,
+            {"provided_status": [10, 20, 30], "eligible": [1, 0, None]},
+        )
+        self.assertEqual(run.result.after["lstatus"], [1, None, None])
+        self.assertEqual(run.display["out_of_scope_rows"], 0)
+        self.assertEqual(run.display["scope_unknown_rows"], 2)
 
     def test_revision_pinned_dependency_can_define_the_labor_age_scope(self):
         proposal = full_routes_proposal()
@@ -370,8 +405,11 @@ class LstatusExecutorTests(unittest.TestCase):
         self.assertEqual(run.result.after["lstatus"], [1, None, None])
         self.assertEqual(run.result.after["age"], [30, 10, None])
         self.assertEqual(run.result.dependency_revisions, {"age": "d" * 64})
-        self.assertEqual(run.display["out_of_scope_rows"], 1)
-        self.assertEqual(run.display["scope_unknown_rows"], 1)
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank age makes
+        # "age ge 15" false: the row is out of scope, not scope-unknown.
+        self.assertEqual(run.display["out_of_scope_rows"], 2)
+        self.assertEqual(run.display["scope_unknown_rows"], 0)
 
     def test_existing_provided_lstatus_is_preserved_under_its_approved_alias(self):
         proposal = lstatus_routing()
@@ -445,8 +483,13 @@ class LstatusExecutorTests(unittest.TestCase):
             proposal, {"q1": [None], "q2": [None], "provided_status": [1]}
         )
 
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so blank answers make the
+        # only route false. The row reaches no true route. The comparator is
+        # still no fallback, so the result stays missing.
         self.assertEqual(run.result.after["lstatus"], [None])
-        self.assertEqual(run.display["unresolved_route_rows"], 1)
+        self.assertEqual(run.display["no_true_route_rows"], 1)
+        self.assertEqual(run.display["unresolved_route_rows"], 0)
 
     def test_result_fingerprint_is_stable_and_changes_with_the_result(self):
         proposal = direct_proposal()

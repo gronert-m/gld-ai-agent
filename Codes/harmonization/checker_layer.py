@@ -77,6 +77,14 @@ ROUTE_STATE_COUNTS = (
 )
 
 
+# CHANGED (2026-09-29, data logic): the owner ruled that a provided
+# classification is always compared by code with the labor-status result.
+# More than this number of disagreements in any lstatus group fails the
+# check, as the lstatus contract says, so the automatic revision runs.
+PROVIDED_GROUP_MAX_DISAGREEMENTS = 10
+_PROVIDED_GROUPS = ((1, 'employed'), (2, 'unemployed'), (3, 'outside'))
+
+
 def registry() -> dict:
     """Return JSON-safe coverage; unknown variables never silently get generic QA."""
     return json.loads(json.dumps(REGISTRY))
@@ -165,6 +173,61 @@ def absent_answer(condition) -> bool:
     return operator in ('ne', 'not_in')
 
 
+def compare(operator, left, right, literal_null=False):
+    """Return the value of one leaf test under the blank reading.
+
+    CHANGED (2026-09-29, data logic): the owner ruled that in the data logic
+    a blank is its own value and equals only a blank (the Stata reading). A
+    test for a listed answer (eq, in), a range (lt, le, gt, ge) or contains
+    is false on a blank. ne and not_in are true on a blank. eq null and ne
+    null test the blank. A blank never makes the test unknown. The result is
+    a Python bool, or None for a type fault: a range on a value that is not
+    a number, or contains on a value that is not a list. A numpy bool never
+    leaves this function, because the callers test ``is True`` and
+    ``is False``.
+    """
+    if operator in ('eq', 'ne'):
+        if literal_null:
+            state = missing(left)
+        else:
+            state = equal(left, right)
+        return state if operator == 'eq' else not state
+    if operator in ('in', 'not_in'):
+        found = _has(left, right)
+        return found if operator == 'in' else not found
+    if operator in ('contains_any', 'contains_all'):
+        if missing(left):
+            return False
+        if not isinstance(left, (list, tuple, set)):
+            return None
+        hits = [_has(value, left) for value in right]
+        return any(hits) if operator == 'contains_any' else all(hits)
+    if operator not in ('lt', 'le', 'gt', 'ge'):
+        return None
+    if missing(left) or missing(right):
+        return False
+    if not numeric(left) or not numeric(right):
+        return None
+    return bool({'lt': left < right, 'le': left <= right,
+                 'gt': left > right, 'ge': left >= right}[operator])
+
+
+def usable_applies_if(question, bindings):
+    """Return the applies_if rule that the data logic can use.
+
+    A question's printed skip rule may name a question that the data does
+    not hold. The data logic uses the rule only when every question that it
+    names directly has a matched binding. Otherwise the data logic ignores
+    the rule and treats the question as asked.
+    """
+    rule = question.get('applies_if') if isinstance(question, Mapping) else None
+    matched = {binding.get('question_id') for binding in bindings or []
+               if isinstance(binding, Mapping) and binding.get('status') == 'matched'}
+    if set(route_question_ids(rule)) <= matched:
+        return rule
+    return {'always': True}
+
+
 def route_question_ids(condition) -> tuple:
     """Return the question ids that one route condition reads, in order."""
     found = []
@@ -203,8 +266,9 @@ def question_state(evaluator, question, row) -> str:
         return 'applicable_missing' if missing(value) else 'answered'
     # An unknown answer has two causes. Only this case evaluates the
     # applies_if condition a second time.
-    applies = evaluator.condition(question.get('applies_if'), row,
-                                  applicability=True)
+    applies = evaluator.condition(
+        usable_applies_if(question, evaluator.proposal.get('bindings', [])), row,
+        applicability=True)
     if applies is None:
         return 'unresolved_applicability'
     return 'unknown_answer' if applies is True else 'structural_skip'
@@ -421,8 +485,9 @@ class Run:
             return _UNKNOWN
         self._question_stack.add(qid)
         try:
-            applicable = self.condition(question.get('applies_if'), row,
-                                        applicability=True)
+            applicable = self.condition(
+                usable_applies_if(question, self.proposal.get('bindings', [])),
+                row, applicability=True)
         finally:
             self._question_stack.remove(qid)
         if applicable is None:
@@ -448,12 +513,14 @@ class Run:
             value = self.source_value(source_id, row)
             if missing(value):
                 continue
-            saw_nonmissing = True
             matches = [entry['question_code'] for entry in binding['code_map']
                        if entry['source_id'] == source_id and
                        _has(value, entry['stored_codes'])]
+            # CHANGED (2026-09-29, data logic): a stored code outside the
+            # code map reads as blank, as the owner's blank reading says.
             if not matches:
-                return _UNKNOWN
+                continue
+            saw_nonmissing = True
             found.extend(matches)
         question = next((q for q in self.proposal.get('questions', []) if q['id'] == ref['question_id']), {})
         if question.get('response_type') == 'multiple_choice':
@@ -502,31 +569,11 @@ class Run:
             return None
         if left is _NOT_APPLICABLE or right is _NOT_APPLICABLE:
             return absent_answer(condition) if applicability else _NOT_APPLICABLE
-        op = condition.get('operator')
-        # Literal null is an explicit missingness test. For every other equality
-        # comparison, a missing operand is unknown: it cannot make a negative
-        # route conclusive or allow a later route to overwrite uncertainty.
+        # CHANGED (2026-09-29, data logic): the blank reading. A blank is its
+        # own value, so it never makes a leaf test unknown. Only an
+        # unresolved condition or an unknown column stays unknown (above).
         literal_null = 'value' in condition and condition['value'] is None
-        if op in ('eq', 'ne'):
-            if literal_null:
-                state = missing(left)
-                return state if op == 'eq' else not state
-            if missing(left) or missing(right):
-                return None
-            state = equal(left, right)
-            return state if op == 'eq' else not state
-        if missing(left) or missing(right):
-            return None
-        if op in ('in', 'not_in'):
-            found = _has(left, right)
-            return found if op == 'in' else not found
-        if op in ('contains_any', 'contains_all'):
-            if not isinstance(left, (list, tuple, set)): return None
-            hits = [_has(v, left) for v in right]
-            return any(hits) if op == 'contains_any' else all(hits)
-        if not numeric(left) or not numeric(right): return None
-        return {'lt': left < right, 'le': left <= right,
-                'gt': left > right, 'ge': left >= right}.get(op)
+        return compare(condition.get('operator'), left, right, literal_null)
 
     def route_trace(self):
         """Walk the ordered routes once for each in-scope row.
@@ -729,7 +776,7 @@ def _common(run):
         bad = unknown = 0
         for i in range(run.n):
             answered = any(not missing(run.source_value(sid, i)) for b in bindings for sid in b.get('source_ids', []))
-            applies = run.condition(question.get('applies_if'), i,
+            applies = run.condition(usable_applies_if(question, p.get('bindings', [])), i,
                                     applicability=True)
             bad += answered and (applies is False or applies is _NOT_APPLICABLE)
             unknown += answered and applies is None
@@ -861,11 +908,132 @@ def _mapping(run, states):
     if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
 
 
+def comparison_maps(run):
+    """Return the code map of each provided source and where it comes from.
+
+    A reviewed map in the trusted context (``comparison_maps``) wins. Else
+    the proposal's ``preserve_and_compare.code_alignment`` rows of that
+    source give the map. A source without either has no map.
+    """
+    comparison = run.proposal.get('preserve_and_compare')
+    comparison = comparison if isinstance(comparison, Mapping) else {}
+    reviewed = run.context.get('comparison_maps')
+    reviewed = reviewed if isinstance(reviewed, Mapping) else {}
+    aligned = {}
+    for row in comparison.get('code_alignment') or []:
+        if isinstance(row, Mapping) and isinstance(row.get('source_id'), str):
+            aligned.setdefault(row['source_id'], []).append({
+                'source_codes': list(row.get('source_codes') or []),
+                'target': row.get('target')})
+    maps, origins = {}, {}
+    for source in comparison.get('provided_source_ids') or []:
+        if reviewed.get(source) is not None:
+            maps[source], origins[source] = reviewed[source], 'reviewed'
+        elif source in aligned:
+            maps[source], origins[source] = aligned[source], 'proposal'
+    return maps, origins
+
+
+def _status_group(value):
+    return next((name for code, name in _PROVIDED_GROUPS if equal(value, code)),
+                'missing')
+
+
+def provided_status_comparison(values, provided, maps, origins=None):
+    """Compare the result with the aligned provided status, row by row.
+
+    ``provided`` holds the values of each provided source after its missing
+    codes. ``maps`` holds the code map of each source. For one row, the
+    aligned status is the one target of the provided sources whose value
+    matches. No match means missing. Two different targets are a conflict,
+    and a conflict counts as a disagreement. The disagreements are grouped
+    by the lstatus result: employed, unemployed, outside and missing. A
+    result outside 1, 2 and 3 counts as missing. The return value holds
+    counts, source names and group names only, never a data value.
+    """
+    sources = list(provided)
+    groups = [name for _, name in _PROVIDED_GROUPS] + ['missing']
+    disagreements = dict.fromkeys(groups, 0)
+    cells = Counter()
+    agree = conflicts = 0
+    for row, value in enumerate(values):
+        targets = []
+        for source in sources:
+            raw = provided[source][row]
+            if missing(raw):
+                continue
+            for item in maps.get(source) or []:
+                if not isinstance(item, Mapping):
+                    continue
+                if _has(raw, item.get('source_codes') or []) and not any(
+                        equal(item.get('target'), seen) for seen in targets):
+                    targets.append(item.get('target'))
+        group = _status_group(value)
+        if len(targets) > 1:
+            aligned = 'conflict'
+            conflicts += 1
+        else:
+            aligned = _status_group(targets[0]) if targets else 'missing'
+        cells[(group, aligned)] += 1
+        if aligned == group:
+            agree += 1
+        else:
+            disagreements[group] += 1
+    crosstab = [{'result': group, 'provided': aligned, 'rows': cells[(group, aligned)]}
+                for group in groups for aligned in groups + ['conflict']
+                if cells[(group, aligned)]]
+    return {
+        'sources': sources,
+        'alignment_origin': dict(origins or {}),
+        'compared_rows': len(values),
+        'agree_rows': agree,
+        'disagree_rows': len(values) - agree,
+        'disagreements_by_group': disagreements,
+        'conflict_rows': conflicts,
+        'crosstab': crosstab,
+        'maximum_disagreements_per_group': PROVIDED_GROUP_MAX_DISAGREEMENTS,
+    }
+
+
+def _compare_lstatus(run, provided):
+    """Compare the labor-status result with every provided classification."""
+    present = []
+    for source in provided:
+        if source not in run.before:
+            run.add('provided_comparison', 'blocked', 'Provided comparison source is unavailable.', source=source)
+        else:
+            present.append(source)
+    if not present:
+        return
+    maps, origins = comparison_maps(run)
+    unaligned = [source for source in present if source not in maps]
+    if unaligned:
+        run.add('provided_comparison', 'review',
+                'The comparison with the provided variables needs a code alignment.',
+                sources=unaligned)
+        return
+    columns = {source: [run.source_value(source, row) for row in range(run.n)]
+               for source in present}
+    metrics = provided_status_comparison(
+        run.values, columns, {source: maps[source] for source in present},
+        {source: origins[source] for source in present})
+    over = any(count > PROVIDED_GROUP_MAX_DISAGREEMENTS
+               for count in metrics['disagreements_by_group'].values())
+    run.add('provided_comparison', 'fail' if over else 'pass',
+            'The result was compared by code with the provided classifications. '
+            f'More than {PROVIDED_GROUP_MAX_DISAGREEMENTS} disagreements in a '
+            'labor-status group fails.',
+            **metrics)
+
+
 def _compare(run):
     comparison = run.proposal.get('preserve_and_compare', {})
     provided = comparison.get('provided_source_ids', [])
     if not provided:
         run.add('provided_comparison', 'pass', 'No provided comparator was declared.')
+        return
+    if run.variable == 'lstatus':
+        _compare_lstatus(run, provided)
         return
     maps = run.context.get('comparison_maps', {})
     for source in provided:

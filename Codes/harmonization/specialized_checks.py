@@ -114,7 +114,7 @@ def _lstatus_thresholds(run, age_columns):
                    ROUTE_BLOCKED_MAX_PERCENT * item['reached_rows'] for item in routes)
         run.add('route_missingness', 'review' if over else 'pass',
                 'This counts the rows that each route could not decide, because '
-                'an applicable answer is unknown.',
+                'a condition is unresolved or reads an unknown column.',
                 routes=routes, maximum_percent=ROUTE_BLOCKED_MAX_PERCENT)
 
     comparison = run.proposal.get('preserve_and_compare') or {}

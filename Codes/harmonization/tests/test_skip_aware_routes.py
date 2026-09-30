@@ -26,6 +26,7 @@ import specialized_checks  # noqa: E402
 from test_checker_layer import (  # noqa: E402
     SURVEY_ID, approved_dependency, context, finding, proposal,
 )
+from test_schema_catalog import questionnaire_logic  # noqa: E402
 from test_template_adapter import render  # noqa: E402
 import template_adapter as adapter  # noqa: E402
 
@@ -50,14 +51,19 @@ TABLE = [
      {'structural_skip_rows', 'later_route_rows'}),
     ('availability not asked after no search', (2, 1, 2, 2, N), 3,
      {'structural_skip_rows'}),
-    ('asked about absence, no answer', (2, 1, N, 1, 1), N,
-     {'applicable_missing_rows', 'unresolved_route_rows'}),
-    ('asked about availability, no answer', (2, 2, N, 1, N), N,
-     {'structural_skip_rows', 'applicable_missing_rows',
-      'unresolved_route_rows'}),
-    ('no answer to the work question', (N, N, N, N, N), N,
-     {'applicable_missing_rows', 'unresolved_applicability_rows',
-      'unresolved_route_rows'}),
+    # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+    # logic a blank is its own value (the Stata reading), so a blank answer
+    # makes a test for a listed answer false and never stops the route walk.
+    # The last three rows changed. Before, each stayed missing with an
+    # unresolved route. A blank absence answer now lets route 2 give 2. A
+    # blank availability answer makes route 2 false, and route 3 gives 3.
+    # A blank work answer skips the follow-up questions, and route 3 gives 3.
+    ('asked about absence, no answer', (2, 1, N, 1, 1), 2,
+     {'applicable_missing_rows'}),
+    ('asked about availability, no answer', (2, 2, N, 1, N), 3,
+     {'structural_skip_rows', 'applicable_missing_rows', 'later_route_rows'}),
+    ('no answer to the work question', (N, N, N, N, N), 3,
+     {'applicable_missing_rows', 'structural_skip_rows', 'later_route_rows'}),
 ]
 
 
@@ -87,7 +93,9 @@ def question(question_id, applies_if):
 
 
 def route(condition, value, explanation):
-    return {'when': condition, 'assign': {'variable': 'lstatus', 'value': value},
+    # D1: every lstatus route carries its questionnaire logic.
+    return {'when': condition, 'questionnaire_when': questionnaire_logic(condition),
+            'assign': {'variable': 'lstatus', 'value': value},
             'evidence_refs': ['e1'], 'explanation': explanation}
 
 
@@ -138,6 +146,9 @@ def partial_proposal():
         eq('SEARCH', 1),
         {'unresolved': True, 'reason': 'Availability is not in the dataset.'},
     ]}
+    # D1: every lstatus route carries its questionnaire logic.
+    p['construction']['routes'][1]['questionnaire_when'] = questionnaire_logic(
+        p['construction']['routes'][1]['when'])
     return p
 
 
@@ -427,14 +438,20 @@ class ApplicabilityTests(unittest.TestCase):
             if item['id'] == 'SEARCH':
                 item['applies_if'] = {'always': True}
         employed = ('employed, search not answered', (1, N, N, N, N), 1, set())
-        searching = ('did not work, search not answered', (2, 2, N, N, N), N, set())
+        searching = ('did not work, search not answered', (2, 2, N, N, N), 3, set())
         before = table_columns([employed, searching])
         run = executor.execute_lstatus(p, before)
         # The employed row is decided by route 1. Its missing search answer
         # neither blocks it nor counts as an asked question without an answer.
-        self.assertEqual([1, None], run.result.after['lstatus'])
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so the blank
+        # search answer makes route 2 false, and route 3 gives 3. Before, the
+        # row stayed missing with an unresolved route.
+        self.assertEqual([1, 3], run.result.after['lstatus'])
         self.assertEqual(1, run.display['applicable_missing_rows'])
-        self.assertEqual(1, run.display['unresolved_route_rows'])
+        self.assertEqual(2, run.display['structural_skip_rows'])
+        self.assertEqual(1, run.display['later_route_rows'])
+        self.assertEqual(0, run.display['unresolved_route_rows'])
         report = check(p, before, run.result.after['lstatus'])
         self.assertEqual('pass', finding(report, 'mapping')['status'])
         self.assertEqual(1, finding(report, 'route_states')['metrics'][
@@ -447,7 +464,11 @@ class PartialConstructionTests(unittest.TestCase):
         ('temporarily absent', (2, 1, 1, N, N), 1),
         ('searched, availability unknown', (2, 2, N, 1, N), N),
         ('did not search', (2, 2, N, 2, N), 3),
-        ('absent answer missing', (2, 1, N, 2, N), N),
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank
+        # absence answer makes route 1 false. Search is 2, so route 2 is false
+        # and route 3 gives 3. Before, the row stayed missing.
+        ('absent answer missing', (2, 1, N, 2, N), 3),
     ]
 
     def columns(self):
@@ -461,7 +482,9 @@ class PartialConstructionTests(unittest.TestCase):
         self.assertEqual(3, block.count('replace `gld_result'))
         run = executor.execute_lstatus(p, self.columns())
         self.assertEqual([row[2] for row in self.ROWS], run.result.after['lstatus'])
-        self.assertEqual(2, run.display['unresolved_route_rows'])
+        # CHANGED (2026-09-29, data logic): the blank reading of the owner
+        # classifies the row "absent answer missing", so 1 row stays unresolved.
+        self.assertEqual(1, run.display['unresolved_route_rows'])
 
     def test_only_a_null_construction_gets_the_missing_placeholder(self):
         p = partial_proposal()
@@ -483,16 +506,20 @@ class PartialConstructionTests(unittest.TestCase):
         self.assertEqual('review', finding(report, 'limitations')['status'])
         coverage = finding(report, 'eligible_coverage')
         self.assertEqual('review', coverage['status'])
-        self.assertEqual({'eligible_rows': 5, 'classified_rows': 3,
-                          'unclassified_rows': 2, 'coverage_percent': 60.0,
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so the row
+        # "absent answer missing" gets 3. Route 1 no longer stops it as
+        # unknown. One searcher stays unresolved at route 2.
+        self.assertEqual({'eligible_rows': 5, 'classified_rows': 4,
+                          'unclassified_rows': 1, 'coverage_percent': 80.0,
                           'minimum_percent': 95.0}, coverage['metrics'])
         ambiguous = finding(report, 'ambiguous_rows')['metrics']
-        self.assertEqual((2, 2, 0), (ambiguous['ambiguous_rows'],
+        self.assertEqual((1, 1, 0), (ambiguous['ambiguous_rows'],
                                      ambiguous['unresolved_condition_rows'],
                                      ambiguous['no_true_route_rows']))
         routes = finding(report, 'route_missingness')
         self.assertEqual('review', routes['status'])
-        self.assertEqual([(1, 5, 1), (2, 2, 1), (3, 1, 0)],
+        self.assertEqual([(1, 5, 0), (2, 3, 1), (3, 2, 0)],
                          [(item['route'], item['reached_rows'], item['blocked_rows'])
                           for item in routes['metrics']['routes']])
 
@@ -528,8 +555,16 @@ class ReviewLimitTests(unittest.TestCase):
 
     def routes_result(self, work, values, **extra):
         p = self.routes_proposal()
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank work
+        # answer no longer stops route 1. An unresolved condition now makes
+        # the unknown rows that these limits count. The limits and the
+        # numbers below stay as they were.
         p['construction']['routes'] = [
-            route(eq('WORK', 1), 1, 'Worked.'),
+            route({'any': [eq('WORK', 1),
+                           {'unresolved': True,
+                            'reason': 'The work answer needs a reviewed rule.'}]},
+                  1, 'Worked.'),
             route({'always': True}, 3, 'Did not work.'),
         ]
         before = {'work': work}

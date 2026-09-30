@@ -39,6 +39,23 @@ SCALAR = {'type': ['string', 'number', 'boolean', 'null']}
 SHA256 = {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}
 
 
+class ProposalReferenceError(ValueError):
+    """A reference fault with the exact proposal locations to repair.
+
+    ``locations`` holds JSON pointers. A pointer holds array indexes and
+    schema property names only, so it never copies a model-written value.
+    """
+
+    def __init__(self, message, locations=()):
+        super().__init__(message)
+        self.locations = tuple(locations)
+
+
+def _json_pointer(path):
+    return '/' + '/'.join(str(part).replace('~', '~0').replace('/', '~1')
+                          for part in path)
+
+
 def catalog_scopes():
     """Return the deterministic, disjoint 73-variable catalog scopes."""
     policies = json.loads((ROOT / 'schema-policies.json').read_text())
@@ -133,19 +150,29 @@ def target_value(metadata):
     return schema
 
 
+def condition_forms(input_schema, child):
+    """Return the forms of one condition language.
+
+    The data logic and the questionnaire logic use the same forms. Only the
+    input and the reference to a child condition differ.
+    """
+    forms = [obj({key: arr(child, 1)}) for key in ('all', 'any')]
+    forms += [obj({'not': child}), obj({'always': {'const': True}}),
+              obj({'unresolved': {'const': True}, 'reason': TEXT})]
+    for operators, rhs in [(['eq','ne'], SCALAR), (['lt','le','gt','ge'], {'type':'number'}),
+                           (['in','not_in','contains_any','contains_all'], arr(SCALAR, 1, uniqueItems=True))]:
+        forms.append(obj({'input': input_schema, 'operator': {'enum': operators}, 'value': rhs}))
+    forms.append(obj({'left': input_schema, 'operator': {'enum':['eq','ne','lt','le','gt','ge']}, 'right': input_schema}))
+    return forms
+
+
 def definitions(variable, value):
     has_structured_routes = variable in STRUCTURED_ROUTE_VARIABLES
     input_kinds = ['source_id', 'gld_variable']
     if has_structured_routes:
         input_kinds.insert(1, 'question_id')
     input_ref = {'oneOf': [obj({key: TEXT}) for key in input_kinds]}
-    conditions = [obj({key: arr(ref('condition'), 1)}) for key in ('all', 'any')]
-    conditions += [obj({'not': ref('condition')}), obj({'always': {'const': True}}),
-                   obj({'unresolved': {'const': True}, 'reason': TEXT})]
-    for operators, rhs in [(['eq','ne'], SCALAR), (['lt','le','gt','ge'], {'type':'number'}),
-                           (['in','not_in','contains_any','contains_all'], arr(SCALAR, 1, uniqueItems=True))]:
-        conditions.append(obj({'input': ref('input'), 'operator': {'enum': operators}, 'value': rhs}))
-    conditions.append(obj({'left': ref('input'), 'operator': {'enum':['eq','ne','lt','le','gt','ge']}, 'right': ref('input')}))
+    conditions = condition_forms(ref('input'), ref('condition'))
     evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata']
     evidence = obj({'id': TEXT, 'kind': {'enum':evidence_kinds},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
@@ -230,6 +257,32 @@ def definitions(variable, value):
     result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
               'evidence':evidence, 'source':source, 'question':question,
               'binding':binding, 'label_review_request':label_review_request}
+    if variable == 'lstatus':
+        # CHANGED (2026-09-29, data logic): each labor-status route keeps two
+        # logics. questionnaire_when is the printed chain of questions and
+        # answers. when is the data logic that runs. substitutes names each
+        # chain step that the data logic replaces.
+        result['questionnaire_condition'] = {'oneOf': condition_forms(
+            obj({'question_id': TEXT}), ref('questionnaire_condition'))}
+        result['substitute'] = obj({'questions': arr(TEXT, 1, uniqueItems=True),
+                                    'kind': {'enum': ['proxy', 'provided']},
+                                    'source_ids': refs(1), 'reason': TEXT})
+        result['code_alignment'] = obj({'source_id': TEXT,
+                                        'source_codes': arr(SCALAR, 1, uniqueItems=True),
+                                        'target': ref('value')})
+        route = obj({
+            'when': ref('condition'),
+            'questionnaire_when': {**ref('questionnaire_condition'), 'description': (
+                'The questionnaire logic: the printed chain of questions and '
+                'answers that leads to this conclusion. Use question ids only. '
+                'It may name a question without a matched binding. It is never '
+                'executed.')},
+            'substitutes': {**arr(ref('substitute')), 'description': (
+                "Each chain step that the data logic replaces, because the "
+                "question's own column is missing. proxy: another column stands "
+                "for the question. provided: an NSO classification stands for it.")},
+            'assign': assignment, 'evidence_refs': refs(1), 'explanation': TEXT,
+        }, required=['when', 'questionnaire_when', 'assign', 'evidence_refs', 'explanation'])
     result.update(route=route, interval=interval)
     return result
 
@@ -539,6 +592,18 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'size': {'type': 'integer', 'minimum': 0},
         }),
     })
+    compare_properties = {'provided_source_ids':refs(),
+        'preserved_names':arr(obj({'source_id':TEXT,'name':TEXT})),
+        'comparison':{'enum':['requested','not_possible','not_needed']},'reason':TEXT}
+    preserve_and_compare = obj(compare_properties)
+    if variable == 'lstatus':
+        # CHANGED (2026-09-29, data logic): the checker compares each provided
+        # classification with the result by code. The field is optional.
+        preserve_and_compare = obj({**compare_properties, 'code_alignment': {
+            **arr(ref('code_alignment')), 'description': (
+                'For each provided classification, the stored codes that mean '
+                'lstatus 1, 2 or 3. A code that is not listed means no status.')}},
+            required=list(compare_properties))
     output_properties = {
         'schema_version':{'const':PROPOSAL_SCHEMA_VERSION},'variable':{'const':variable},'survey_id':TEXT,
         'input_revision': input_revision,
@@ -573,9 +638,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         },
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
         'domain':{'oneOf':[{'type':'null'},domain]},
-        'preserve_and_compare':obj({'provided_source_ids':refs(),
-            'preserved_names':arr(obj({'source_id':TEXT,'name':TEXT})),
-            'comparison':{'enum':['requested','not_possible','not_needed']},'reason':TEXT}),
+        'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
     }
     output=obj(output_properties)
@@ -767,9 +830,16 @@ def validate_proposal(proposal, available_columns=None,
     }
     if variable in referenced_gld_variables:
         raise ValueError('Variable depends on itself')
-    def walk(node):
+    unbound_locations=set()
+    # CHANGED (2026-09-29, data logic): only the data logic needs matched
+    # bindings. A question's applies_if and a route's questionnaire_when are
+    # questionnaire logic. They may name a question that the data does not
+    # hold. A data condition that uses a question without a matched binding
+    # does not raise here. The walk records the question and the location of
+    # its condition, and the caller decides.
+    def walk(node, path=(), data=True, anchor=None):
         if isinstance(node,list):
-            for child in node:walk(child)
+            for index,child in enumerate(node):walk(child, path+(index,), data, anchor)
         elif isinstance(node,dict):
             operand=node.get('input',{})
             if 'operator' in node and 'value' in node and 'question_id' in operand:
@@ -792,21 +862,47 @@ def validate_proposal(proposal, available_columns=None,
                 elif key.endswith('source_ids'):
                     if not set(value)<=sources.keys():raise ValueError('Unknown source list')
                 elif key=='question_id' and set(node)=={'question_id'}:
-                    if value not in questions or value not in bindings:raise ValueError('Question input lacks evidence or binding')
-                    if bindings[value]['status']!='matched':missing_bindings.add(value)
+                    location=_json_pointer(anchor if anchor is not None else path)
+                    if value not in questions:
+                        raise ProposalReferenceError(
+                            'Question input lacks evidence or binding' if data else
+                            'Questionnaire condition names an unknown question',
+                            (location, '/questions'))
+                    if data and (value not in bindings or bindings[value]['status']!='matched'):
+                        missing_bindings.add(value)
+                        unbound_locations.add(location)
                 elif key=='gld_variable':
                     referenced_gld_variables.add(value)
                     if value not in proposal['dependencies']:raise ValueError('Undeclared GLD dependency')
                     if value==variable:raise ValueError('Variable depends on itself')
                 elif key=='evidence_refs':
                     if not set(value)<=evidence.keys():raise ValueError('Unknown evidence reference')
-                walk(value)
+                questionnaire_logic = (
+                    (len(path)==2 and path[0]=='questions' and key=='applies_if') or
+                    (len(path)==3 and path[:2]==('construction','routes')
+                     and key=='questionnaire_when'))
+                child_anchor = (path+(key,) if key in ('when','questionnaire_when','applies_if')
+                                else anchor)
+                walk(value, path+(key,), data and not questionnaire_logic, child_anchor)
     walk(proposal)
     if declared_dependencies != referenced_gld_variables:
         unused=sorted(declared_dependencies-referenced_gld_variables)
         raise ValueError('Proposal dependencies must be exactly the referenced GLD outputs'
                          + (': '+', '.join(unused) if unused else ''))
     construction=proposal['construction']
+    routes=construction.get('routes') if isinstance(construction,dict) else None
+    for route_index,route in enumerate(routes or []):
+        for substitute_index,substitute in enumerate(route.get('substitutes',[])):
+            location=f'/construction/routes/{route_index}/substitutes/{substitute_index}'
+            if not set(substitute['questions'])<=questions.keys():
+                raise ProposalReferenceError('Substitution names an unknown question',
+                                             (location, '/questions'))
+            if substitute['kind']=='provided' and not any(
+                    sources[source_id]['kind']=='provided_classification'
+                    for source_id in substitute['source_ids']):
+                raise ProposalReferenceError(
+                    'A provided substitution needs a provided-classification source',
+                    (location, '/sources'))
     if construction and construction['strategy']=='imputation':
         intervals=construction['intervals']
         codes=[]
@@ -943,6 +1039,21 @@ def validate_proposal(proposal, available_columns=None,
             elif treatment=='not_observed' and zero_mappings:
                 raise ValueError('Zero mapping contradicts not-observed declaration')
     comparison=proposal['preserve_and_compare']
+    aligned_codes={}
+    for alignment in comparison.get('code_alignment',[]):
+        source_id=alignment['source_id']
+        if source_id not in comparison['provided_source_ids']:
+            raise ProposalReferenceError(
+                'Code alignment names a source outside the provided-source list',
+                ('/preserve_and_compare',))
+        seen=aligned_codes.setdefault(source_id,set())
+        for code in alignment['source_codes']:
+            identity=_scalar_identity(code)
+            if identity in seen:
+                raise ProposalReferenceError(
+                    'Code alignment gives one stored code twice for one source',
+                    ('/preserve_and_compare',))
+            seen.add(identity)
     preserved=unique(comparison['preserved_names'],'source_id')
     if not set(preserved)<=set(comparison['provided_source_ids']):raise ValueError('Alias is outside provided-source list')
     names=[p['name'] for p in preserved.values()]
@@ -959,7 +1070,8 @@ def validate_proposal(proposal, available_columns=None,
     return {'schema_valid':True,'references_valid':True,
             'assembly_columns_checked':available_columns is not None,
             'semantic_review_required':True,'executed':False,
-            'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings)}
+            'local_data_checked':False,'question_inputs_without_confirmed_bindings':sorted(missing_bindings),
+            'unbound_question_locations':sorted(unbound_locations)}
 
 
 def main():

@@ -470,8 +470,10 @@ A condition is restricted logic interpreted by software. It can be:
 - an input tested with in, not_in, contains_any, or contains_all; or
 - one input compared with another using eq, ne, lt, le, gt, or ge.
 
-Unknown or unanswered input is not automatically false. Multi-question routes
-explicitly require unknown conditions to remain unknown.
+In the data logic a blank input is its own value. A test for a listed value, a
+range or contains is false on a blank, and ne and not_in are true. Only an
+unresolved condition or an unknown column stays unknown, and multi-question
+routes keep such a condition unknown.
 
 ### Expression
 
@@ -906,8 +908,10 @@ proposal_transport checks the proposal against the active task, including the
 exact variable, survey_id, input_revision, shared-payload hash, row unit, and
 approved dependency revision values. It also limits questionnaire document IDs
 and pages to the task manifest. For an available structured-routing
-questionnaire, question inputs must have confirmed matched bindings before the
-session accepts the proposal.
+questionnaire, the question inputs of a data condition (a route when, the scope
+or another executed condition) must have matched bindings before the session
+accepts the proposal. A question's applies_if and a labor-status route's
+questionnaire_when may name a question without a binding.
 
 The session separately limits submissions and repairs, rejects a second complete
 submission, and saves an accepted proposal immediately.

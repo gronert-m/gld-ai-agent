@@ -95,6 +95,28 @@ def alternate_forms_proposal():
          'evidence_refs': evidence,
          'explanation': 'All applicable questions were conclusively negative.'},
     ]
+    return with_questionnaire_logic(p)
+
+
+def with_questionnaire_logic(p):
+    """D1: every lstatus route carries its questionnaire logic.
+
+    A route without it gets a copy of its data condition when that reads
+    questions only, else "always". This is a shape change, not a rule
+    change."""
+    def question_only(node):
+        if isinstance(node, list):
+            return all(question_only(child) for child in node)
+        if isinstance(node, dict):
+            if 'source_id' in node or 'gld_variable' in node:
+                return False
+            return all(question_only(child) for child in node.values())
+        return True
+    for item in (p.get('construction') or {}).get('routes') or []:
+        if 'questionnaire_when' not in item:
+            item['questionnaire_when'] = (copy.deepcopy(item['when'])
+                                          if question_only(item['when'])
+                                          else {'always': True})
     return p
 
 
@@ -452,13 +474,16 @@ class CommonTests(unittest.TestCase):
         p['scope']['applies_if'] = {'input': {'source_id': sid}, 'operator': 'ne', 'value': 1}
         r = result('age', [30, 30], columns={sid: [1, None]}, p=p)
         self.assertEqual(finding(r, 'universe')['metrics']['affected_rows'], 1)
-        self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 1)
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank is not 1: the
+        # blank row is in scope for "ne 1", and no row has an unknown scope.
+        self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 0)
         p['scope']['applies_if'] = {'input': {'source_id': sid}, 'operator': 'eq', 'value': None}
         r = result('age', [None, 30], columns={sid: [None, 1]}, p=p)
         self.assertEqual(finding(r, 'universe')['metrics']['affected_rows'], 1)
         self.assertEqual(finding(r, 'universe_unknown')['metrics']['affected_rows'], 0)
 
-    def test_missing_equality_expects_missing_instead_of_later_route(self):
+    def test_a_blank_answer_lets_the_later_route_fire(self):
         for missing_value in (None, pd.NA, 99):
             with self.subTest(missing_value=repr(missing_value)):
                 p = proposal('lstatus-routing')
@@ -476,13 +501,20 @@ class CommonTests(unittest.TestCase):
                      'evidence_refs': evidence,
                      'explanation': 'Later fallback route.'},
                 ]
+                with_questionnaire_logic(p)
+                # CHANGED (2026-09-29, data logic): the owner ruled that in the
+                # data logic a blank is its own value (the Stata reading), so
+                # a blank q1 (None, pd.NA or the declared
+                # missing code 99) makes route 1 false. The later route then
+                # gives 3. Before, route 1 was unknown and expected missing.
                 r = result('lstatus', [3],
                            columns={'q1': [missing_value], 'q2': [2]}, p=p)
+                self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+                self.assertFalse(any(item['check'] == 'routing_incomplete'
+                                     for item in r['findings']))
+                r = result('lstatus', [None],
+                           columns={'q1': [missing_value], 'q2': [2]}, p=p)
                 self.assertEqual(finding(r, 'mapping')['status'], 'fail')
-                incomplete = finding(r, 'routing_incomplete')
-                self.assertEqual(incomplete['status'], 'review')
-                self.assertEqual(
-                    incomplete['metrics']['unresolved_condition_rows'], 1)
 
     def test_not_applicable_question_cannot_satisfy_missing_answer_route(self):
         p = proposal('lstatus-routing')
@@ -508,6 +540,7 @@ class CommonTests(unittest.TestCase):
                 'explanation': 'All applicable routes were negative.',
             },
         ]
+        with_questionnaire_logic(p)
 
         correct = result('lstatus', [3],
                          columns={'q1': [2], 'q2': [None]}, p=p)
@@ -527,12 +560,15 @@ class CommonTests(unittest.TestCase):
             'q2': [1, 2, None],
         }
 
-        checked = result('lstatus', [2, 3, None], columns=columns, p=p)
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so the blank q2 of row 3
+        # makes route 4 false, and the always route gives 3. Before, route 4
+        # was unknown and the row was expected missing.
+        checked = result('lstatus', [2, 3, 3], columns=columns, p=p)
 
         self.assertEqual(finding(checked, 'mapping')['status'], 'pass')
-        incomplete = finding(checked, 'routing_incomplete')
-        self.assertEqual(incomplete['metrics']['unresolved_condition_rows'], 1)
-        self.assertEqual(incomplete['metrics']['no_true_route_rows'], 0)
+        self.assertFalse(any(item['check'] == 'routing_incomplete'
+                             for item in checked['findings']))
 
     def test_evidence_quote_match_and_missing_text(self):
         p = proposal(); p['evidence'][0]['quote'] = 'How old are you?'
@@ -599,14 +635,25 @@ class CommonTests(unittest.TestCase):
     def test_ordered_routes_expect_missing_on_unknown_or_no_true_route(self):
         p = proposal('lstatus-routing')
         evidence = p['construction']['routes'][0]['evidence_refs']
+        first = {'when': {'input': {'source_id': 'q1'}, 'operator': 'gt', 'value': 0},
+                 'assign': {'variable': 'lstatus', 'value': 1},
+                 'evidence_refs': evidence, 'explanation': 'First route.'}
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so a blank "q1 gt 0" is
+        # false and no longer stops the walk. An unresolved condition keeps
+        # the unknown case of this test.
+        unknown_first = copy.deepcopy(first)
+        unknown_first['when'] = {'any': [
+            copy.deepcopy(first['when']),
+            {'unresolved': True, 'reason': 'The work question is not bound.'},
+        ]}
         p['construction']['routes'] = [
-            {'when': {'input': {'source_id': 'q1'}, 'operator': 'gt', 'value': 0},
-             'assign': {'variable': 'lstatus', 'value': 1},
-             'evidence_refs': evidence, 'explanation': 'First route.'},
+            unknown_first,
             {'when': {'always': True},
              'assign': {'variable': 'lstatus', 'value': 2},
              'evidence_refs': evidence, 'explanation': 'Later route.'},
         ]
+        with_questionnaire_logic(p)
         r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
         incomplete = finding(r, 'routing_incomplete')
@@ -620,7 +667,8 @@ class CommonTests(unittest.TestCase):
         self.assertNotIn('evidence_revision',
                          {item['check'] for item in r['findings']})
         self.assertEqual(r['status'], 'review')
-        p['construction']['routes'] = p['construction']['routes'][:1]
+        p['construction']['routes'] = [first]
+        with_questionnaire_logic(p)
         r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         incomplete = finding(r, 'routing_incomplete')
@@ -655,7 +703,7 @@ class CommonTests(unittest.TestCase):
         )
         self.assertNotEqual('fail', age_check['status'])
 
-    def test_unmapped_question_code_blocks_later_true_route(self):
+    def test_an_unmapped_question_code_reads_as_blank(self):
         p = proposal('lstatus-routing')
         evidence = p['construction']['routes'][0]['evidence_refs']
         p['construction']['routes'] = [
@@ -666,9 +714,17 @@ class CommonTests(unittest.TestCase):
              'assign': {'variable': 'lstatus', 'value': 2},
              'evidence_refs': evidence, 'explanation': 'Later route.'},
         ]
+        with_questionnaire_logic(p)
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), so the stored code 9,
+        # which is outside the code map, reads as blank. Route 1 is false and
+        # route 2 gives 2. Before, the code blocked the later route.
         r = result('lstatus', [2], columns={'q1': [9], 'q2': [2]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        self.assertFalse(any(item['check'] == 'routing_incomplete'
+                             for item in r['findings']))
+        r = result('lstatus', [None], columns={'q1': [9], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
-        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
 
     def test_routes_outside_scope_remain_a_universe_check(self):
         p = proposal('lstatus-routing')

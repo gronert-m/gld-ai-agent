@@ -550,19 +550,24 @@ class ProposalDraftSessionTests(unittest.TestCase):
         self.assertEqual(age_exact(), proposal)
         self.assertTrue(validation["schema_valid"])
 
-    def test_repair_cannot_change_an_unreported_part_of_the_proposal(self):
+    def test_a_repair_anywhere_is_validated_again(self):
+        # CHANGED (2026-09-29, data logic): the owner approved the spec
+        # addendum that removes the rule that a patch may change only the
+        # reported locations, because the full proposal is validated again
+        # after each patch. A patch outside the reported location is applied,
+        # and the complete draft is checked again. The draft still lacks
+        # /domain, so the repair asks for another repair.
         session = self.session()
         invalid = age_exact()
         invalid.pop("domain")
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             session.submit(self.envelope(invalid))
-        with self.assertRaisesRegex(transport.ProposalTransportError,
-                                    "outside the reported repair locations"):
+        with self.assertRaises(transport.ProposalRepairRequired):
             session.repair(self.repair(
                 caught.exception.base_revision,
                 [{"op": "replace", "path": "/status", "value": "partial"}],
             ))
-        self.assertEqual(1, session.revision)
+        self.assertEqual(2, session.revision)
         self.assertFalse(session.is_valid)
 
     def test_repair_has_its_own_small_byte_limit(self):

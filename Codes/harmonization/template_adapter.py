@@ -501,8 +501,13 @@ class _Compiler:
             return self.asked_vars[qid]
         self.question_stack.add(qid)
         try:
-            state = self.condition(self.questions[qid]["applies_if"],
-                                   applicability=True)
+            # CHANGED (2026-09-29, data logic): the executor uses a printed
+            # skip rule only when every question that it names has a matched
+            # binding. The Stata block uses the same rule.
+            state = self.condition(
+                checker_layer.usable_applies_if(
+                    self.questions[qid], list(self.bindings.values())),
+                applicability=True)
         finally:
             self.question_stack.remove(qid)
         if state not in {"1", "."}:
@@ -570,8 +575,8 @@ class _Compiler:
             qid = value["question_id"]
             if qid in self.question_stack:
                 raise UnsupportedConstruction("Cyclic questionnaire routing: " + qid)
-            binding = self.bindings[qid]
-            if binding["status"] != "matched":
+            binding = self.bindings.get(qid)
+            if binding is None or binding["status"] != "matched":
                 return "."
             question = self.questions[qid]
             if question["response_type"] != "single_choice" or len(binding["source_ids"]) != 1:
@@ -588,7 +593,14 @@ class _Compiler:
                 else "0"
             ) if applicability else "-1"
             if wanted is None and operator in {"eq", "ne"}:
+                # A stored code outside the reviewed code map reads as blank
+                # in the executor, so the blank test uses the code map too.
                 known = self.known(source)
+                mapped = [code for link in binding["code_map"]
+                          for code in link["stored_codes"] if code is not None]
+                if binding["code_map"]:
+                    known = (f"(({self.test({'source_id': source}, 'in', mapped)})"
+                             " == 1)")
                 positive = f"!({known})" if operator == "eq" else known
                 return (
                     f"cond(({asked}) == 1, {positive}, "
@@ -598,16 +610,22 @@ class _Compiler:
             matching = [link for link in binding["code_map"] if link["question_code"] in codes]
             if not matching:
                 raise UnsupportedConstruction("Question response has no stored-code mapping: " + qid)
-            stored = [code for link in matching for code in link["stored_codes"]]
-            all_stored = [code for link in binding["code_map"] for code in link["stored_codes"]]
+            # The executor skips a blank stored value before it reads the
+            # code map, so a null stored code never matches.
+            stored = [code for link in matching for code in link["stored_codes"]
+                      if code is not None]
+            all_stored = [code for link in binding["code_map"]
+                          for code in link["stored_codes"] if code is not None]
             positive = self.test({"source_id": source}, "in", stored)
             if operator in {"ne", "not_in"}:
-                positive = f"cond(missing({positive}), ., !({positive}))"
-            # A nonmissing value that is absent from the complete reviewed
-            # code map is unknown, not a conclusive negative. This prevents an
-            # undocumented stored code from reaching a later default route.
+                positive = f"!({positive})"
+            # CHANGED (2026-09-29, data logic): a blank answer, and a stored
+            # code outside the complete reviewed code map, read as blank. A
+            # test for a listed answer is then false, and ne and not_in are
+            # true, as in the executor.
+            blank = "1" if operator in {"ne", "not_in"} else "0"
             represented = self.test({"source_id": source}, "in", all_stored)
-            positive = f"cond(({represented}) == 1, {positive}, .)"
+            positive = f"cond(({represented}) == 1, {positive}, {blank})"
             return (
                 f"cond(({asked}) == 1, {positive}, "
                 f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
@@ -618,18 +636,27 @@ class _Compiler:
             return f"!({known})" if operator == "eq" else known
         if operator in {"contains_any", "contains_all"}:
             raise UnsupportedConstruction("Multi-response storage must be explicitly resolved before rendering")
+        # CHANGED (2026-09-29, data logic): the blank reading. On a blank
+        # value the test takes the value ``blank``: false for a listed value
+        # or a range, true for ne and not_in, as in the executor.
+        blank = "1" if operator in {"ne", "not_in"} else "0"
         if operator in {"in", "not_in"}:
             for item in wanted:
                 self.validate_input_literal(value, item)
-            comparisons = [f"({name} == {_literal(x)})" for x in wanted]
-            inner = "(" + " | ".join(comparisons) + ")"
+            # A null item matches only a blank. It goes into ``blank``, so no
+            # ``== .`` term reaches a string column.
+            listed = [x for x in wanted if x is not None]
+            if len(listed) != len(wanted):
+                blank = "1" if operator == "in" else "0"
+            comparisons = [f"({name} == {_literal(x)})" for x in listed]
+            inner = "(" + " | ".join(comparisons) + ")" if comparisons else "0"
             if operator == "not_in":
                 inner = f"!({inner})"
         else:
             self.validate_input_literal(value, wanted)
             sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
             inner = f"({name} {sign} {_literal(wanted)})"
-        return f"cond({known}, {inner}, .)"
+        return f"cond({known}, {inner}, {blank})"
 
     def condition(self, node: dict, applicability: bool = False) -> str:
         if "always" in node:
@@ -649,9 +676,15 @@ class _Compiler:
         left, right = self.input(node["left"]), self.input(node["right"])
         if self.input_kind(node["left"]) != self.input_kind(node["right"]):
             raise UnsupportedConstruction("Compared inputs must have the same trusted type")
-        known = self.input_known(node["left"]) + " & " + self.input_known(node["right"])
+        left_known = self.input_known(node["left"])
+        right_known = self.input_known(node["right"])
+        known = left_known + " & " + right_known
         sign = {"eq": "==", "ne": "!=", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}[node["operator"]]
-        return f"cond({known}, {left} {sign} {right}, .)"
+        # CHANGED (2026-09-29, data logic): a blank equals only a blank. A
+        # range with a blank side is false.
+        both_blank = f"(!({left_known}) & !({right_known}))"
+        blank = {"eq": both_blank, "ne": f"!{both_blank}"}.get(node["operator"], "0")
+        return f"cond({known}, {left} {sign} {right}, {blank})"
 
     def expression(self, node: dict) -> tuple[str, str, str]:
         """Return (Stata expression, known-values guard, result kind)."""

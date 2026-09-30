@@ -15,12 +15,14 @@ import template_adapter as adapter
 try:
     from .test_schema_catalog import (
         age_bands, age_dates, age_exact, base, classification,
-        industry_original, lstatus_routing, source, unresolved, wage_brackets,
+        industry_original, lstatus_routing, questionnaire_logic, source,
+        unresolved, wage_brackets,
     )
 except ImportError:
     from test_schema_catalog import (
         age_bands, age_dates, age_exact, base, classification,
-        industry_original, lstatus_routing, source, unresolved, wage_brackets,
+        industry_original, lstatus_routing, questionnaire_logic, source,
+        unresolved, wage_brackets,
     )
 
 
@@ -67,6 +69,9 @@ def alternate_forms_proposal():
          'evidence_refs': evidence,
          'explanation': 'All applicable questions were conclusively negative.'},
     ]
+    # D1: every lstatus route carries its questionnaire logic.
+    for item in p['construction']['routes']:
+        item['questionnaire_when'] = questionnaire_logic(item['when'])
     return p
 
 
@@ -288,7 +293,7 @@ class TemplateAdapterTests(unittest.TestCase):
         self.assertIn('== 0 | `gld_route', rendered)
         self.assertIn('== -1', rendered)
 
-    def test_unmapped_questionnaire_codes_are_unknown_and_maps_cannot_overlap(self):
+    def test_unmapped_questionnaire_codes_read_as_blank_and_maps_cannot_overlap(self):
         p = lstatus_routing()
         result = render(p, column_types={'q1': 'numeric', 'q2': 'numeric'})
         # The route tests only code 1. Code 2 appears because the generated
@@ -296,6 +301,11 @@ class TemplateAdapterTests(unittest.TestCase):
         self.assertIn('(q1 == 2)', result)
         self.assertIn('(q2 == 2)', result)
         self.assertRegex(result, r"cond\(\(cond\(.+q1 == 2.+\)\) == 1, cond\(")
+        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
+        # logic a blank is its own value (the Stata reading), and a stored
+        # code outside the code map reads as blank. After the represented
+        # guard, the fallback of "eq 1" is 0 (false), not . (unknown).
+        self.assertIn('cond((!missing(q1)), ((q1 == 1)), 0), 0)', result)
 
         overlap = lstatus_routing()
         overlap['bindings'][0]['code_map'][1]['stored_codes'] = [1.0]

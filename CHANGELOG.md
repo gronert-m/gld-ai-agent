@@ -17,6 +17,66 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: labor status separates the questionnaire logic from the data logic (hash: pending)
+
+What changed: each labor-status route now has two logics. The
+**questionnaire logic** (`questionnaire_when`) is the printed chain of
+questions and answers, also for questions that the data does not hold. The
+**data logic** (`when`) is the condition that runs. For each step it uses the
+question's own column, then a proxy, then a provided variable, and the route
+names each replaced step in `substitutes`.
+
+A question that is missing from the data no longer stops the proposal. Only a
+data condition needs a matched binding. A printed skip rule that names a
+missing question is kept, and the data logic ignores it. When a data condition
+uses a question without a matched binding, the message names the questions and
+the routes to repair. A repair may now change any part of the proposal, because
+the code checks the complete proposal again after each repair.
+
+In the data logic a blank is now its own value (the blank reading). A test for
+a listed answer or a range is false on a blank, and a test that the answer
+differs is true. A stored code outside the code map reads as blank. Only an
+unresolved condition or an unknown column leaves a route undecided. The
+executor, the checker and the Stata block use the same rule.
+
+The checker now compares each provided variable, for example the NSO flag
+"Employed", with the result by code in every run. The proposal gives the code
+alignment in `preserve_and_compare.code_alignment`. More than 10 disagreements
+in any labor-status group fails the check, so the one automatic revision runs.
+The revision gets the comparison counts. The contract, the task text and the
+agent prompt state these rules.
+
+Why: the owner ruled on 2026-09-29 that the questionnaire logic codes the
+variable, and that proxies and provided variables go into the data logic. On
+GEO 2024 the old rules stopped the first run on 21 skip rules that name
+questions the data does not hold. In the second run a blank answer blocked
+every later route. The card showed 27,351 employed, 0 unemployed, 0 outside
+and 43,465 missing.
+
+What you will see: with the new rules the same GEO proposal gives 27,351
+employed, 4,190 unemployed, 26,005 outside and 13,270 missing (measured on a
+scratch copy). The comparison with the three NSO flags gives 70,816 agree and
+0 disagree.
+
+- A later route now classifies a person with a blank answer.
+- A person with no answers reaches an `always` route.
+- People outside the printed age filter now count as outside the labor
+  universe (GEO: 11,838 people).
+- A stored answer to a bound question after a blank filter question fails
+  the question-universe check.
+- NUMBERS has one line "compared with ...: N agree, M disagree", with the
+  disagreements by group. NOTES no longer says "the agreement is not
+  calculated yet".
+- The data table names each substitution ("proxy for ...", "provided: ..."),
+  and the questionnaire table shows the questionnaire logic.
+- MAP compares stored codes such as 1 and "1.0" as one code, and the codes
+  legend shows 1, not "1.0".
+- The plan page names the questionnaire read and says that the revision runs
+  when the checker fails or the proposal is partial.
+- Every saved labor-status payload is stale after this change. The next run
+  of a survey builds a new payload, starts a new attempt and reads the
+  questionnaire again (billable, at most 3 requests).
+
 ## 2026-09-29: labor status reads the questionnaire once (hash: cf32588)
 
 What changed: the labor-status run now starts with a short read of the
