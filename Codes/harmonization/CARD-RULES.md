@@ -65,6 +65,11 @@ count. Before the approval, the card says that it is not weighted yet.
   of its classification variable (industrycat_isic, occup_isco, lstatus),
   and [c] shows the code of both. Owner: "so when we show the code, we
   show the code for isic_version, industrycat_isic as well."
+- A detailed classification (industrycat_isic, occup_isco): LOGIC gives
+  the rule in one line, then the version with its match share, then only
+  the codes that match no list. The card does not list every stored code.
+  Owner, 2026-09-30: "Why do we need to see the codes for industry and
+  occupation?" and then "Yes".
 - A constant of the survey (year, int_year, minlaborage, ed_mod_age): the
   value itself, because it is a setting of the survey and not an answer.
 
@@ -78,8 +83,12 @@ count. Before the approval, the card says that it is not weighted yet.
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
 | unempldur_l and unempldur_u (months), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
 | firmsize_l and firmsize_u (workers), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
-| weight, weight_q | positive, zero, blank | below 0; the sum of the weights next to the WDI population |
+| weight, weight_q | positive, zero, blank | below 0; the sum of the weights for the whole file and for each period of a pooled file, next to the WDI total population (SP.POP.TOTL), with the ratio |
 | wage_no_compen | no bands: the summary statistics, per pay period in unitwage | below 0; the pay period in unitwage |
+
+The weight rule is from the owner, 2026-09-30: "Yes lets add that
+population" and "Yes agree with the sum for each period". A blank weight
+is not an error by itself: people outside the weight universe stay blank.
 
 A pair of bracket variables (a lower and an upper bound) has no
 predefined bands. The survey's own pairs are the bands, in one table.
