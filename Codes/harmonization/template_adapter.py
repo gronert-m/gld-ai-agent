@@ -891,6 +891,454 @@ class _Compiler:
         return self.lines
 
 
+# ---------------------------------------------------------------------------
+# the readable Stata form of the labor-status routes
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-29, card): the owner asked for "the exact do file code"
+# in a readable form. When every labor-status route can be decided, the
+# block has one comment for the universe, one gen for lstatus, and for each
+# route a comment with its label and one replace command. The block gives
+# the executor's result under the blank reading of the data logic. A
+# proposal with an undecided part keeps the four-state form of _Compiler.
+# The limits below were measured on Stata 19.0 MP (2026-09-29 and
+# 2026-09-30).
+
+# A construction line has at most 80 columns. The template indent is one tab
+# of 8 columns, so a line fits 88 columns.
+_READABLE_WIDTH = 80
+# One inlist() takes 249 numbers in Stata, and 250 fail. The chunk stays
+# inside the documented limit of 254.
+_INLIST_NUMBERS = 200
+# One inlist() takes 9 strings in Stata, and 10 fail.
+_INLIST_STRINGS = 9
+# One expression takes 300 distinct numbers, and 301 fail with "too many
+# numeric literals".
+_CONDITION_NUMBERS = 250
+# One expression takes 512 distinct strings, and 513 fail with "too many
+# string literals".
+_CONDITION_STRINGS = 500
+# An expression of about 1,200 tokens fails with "expression too long".
+_CONDITION_TOKENS = 1000
+# A skip chain can double the text at each step. A text of 1,000 tokens of
+# at most 77 columns each stays below this limit.
+_TEXT_LIMIT = 100_000
+# The GLD words of a route value, for a route without a usable label.
+_ROUTE_WORDS = {1: "employed", 2: "unemployed", 3: "outside the labor force"}
+# A label goes into a Stata comment line. These characters cannot open a
+# comment, a string, a macro or a line continuation.
+_SAFE_LABEL = re.compile(r"[A-Za-z0-9 ,.;:()<>=+%'-]{1,40}\Z")
+# The tokens of an if condition, for the Stata limits above: string
+# literals, locals, names, numbers, operators and the missing value.
+_STATA_TOKEN = re.compile(r'"[^"]*"|`[^\']*\'|[A-Za-z_][A-Za-z0-9_]*'
+                          r'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|==|!=|<=|>=|[<>&|!=]|\.')
+# An expression is (text, kind, members). The kind is "atom", "and", "or",
+# "true" or "false".
+_TRUE = ("1", "true", ())
+_FALSE = ("0", "false", ())
+
+
+class _NotReadable(Exception):
+    """The proposal keeps the four-state form of _Compiler."""
+
+
+def _join(parts: Iterable[tuple], op: str) -> tuple:
+    """Join tests with & or |.
+
+    A part of the same kind is flattened. A repeated test is kept once
+    (a & a is a), so the result stays exact. A true part in & and a false
+    part in | are dropped. An or inside & (and an and inside |) gets
+    parentheses.
+    """
+    neutral = "true" if op == "&" else "false"
+    kind = "and" if op == "&" else "or"
+    members: list[tuple] = []
+    seen: set[str] = set()
+    for part in parts:
+        for member in (part[2] if part[1] == kind else (part,)):
+            if member[1] == neutral or member[0] in seen:
+                continue
+            seen.add(member[0])
+            members.append(member)
+    if not members:
+        return _TRUE if op == "&" else _FALSE
+    if len(members) == 1:
+        return members[0]
+    text = f" {op} ".join(f"({text})" if held in ("and", "or") else text
+                          for text, held, _ in members)
+    if len(text) > _TEXT_LIMIT:
+        raise _NotReadable("text too long")
+    return text, kind, tuple(members)
+
+
+def _negate(expression: tuple) -> tuple:
+    if len(expression[0]) > _TEXT_LIMIT:
+        raise _NotReadable("text too long")
+    return f"!({expression[0]})", "atom", ()
+
+
+def _blank_value(value: Any) -> bool:
+    """True for a value that the executor reads as blank ("" and null too)."""
+    return checker_layer.missing(value)
+
+
+class _Readable:
+    """The Stata test that one condition is true or false.
+
+    The executor reading (build 1): a blank equals only a blank. A test for
+    a listed value or a range is false on a blank. ne and not_in are true on
+    a blank. A test on a skipped question is not applicable: it is neither
+    true nor false. The walk takes the first true route. A decidable proposal
+    has no unknown state, and every route assigns 1, 2 or 3. So
+    "lstatus == ." is the same as "no earlier route is true".
+    """
+
+    def __init__(self, compiler: "_Compiler"):
+        self.compiler = compiler
+        self.stack: set[str] = set()
+        self.memo: dict[tuple[str, bool], tuple] = {}
+
+    # -- columns -------------------------------------------------------
+
+    def kind(self, reference: dict) -> str:
+        return self.compiler.input_kind(reference)
+
+    def missing_codes(self, reference: dict) -> list:
+        """The declared missing codes of a source. A blank code adds no test,
+        because the executor reads a blank as blank already."""
+        if "source_id" not in reference:
+            return []
+        source = self.compiler.sources.get(reference["source_id"], {})
+        return self.distinct(source.get("missing_codes", []))
+
+    @staticmethod
+    def distinct(values: Iterable[Any], removed: Iterable[Any] = ()) -> list:
+        """The values without blanks, without the removed values and with
+        each Stata code key once."""
+        drop = {_stata_code_key(value) for value in removed
+                if not _blank_value(value)}
+        kept, seen = [], set()
+        for value in values:
+            if _blank_value(value):
+                continue
+            key = _stata_code_key(value)
+            if key in drop or key in seen:
+                continue
+            seen.add(key)
+            kept.append(value)
+        return kept
+
+    def inlist(self, name: str, values: list, kind: str, negate: bool) -> tuple:
+        """name is one of the values (negate: none of them). A long list is
+        split into several inlist() within the Stata limits."""
+        if not values:
+            return _TRUE if negate else _FALSE
+        if len(values) == 1:
+            return (f"{name} {'!=' if negate else '=='} {_literal(values[0])}",
+                    "atom", ())
+        size = _INLIST_STRINGS if kind == "string" else _INLIST_NUMBERS
+        parts = [(("!" if negate else "") + f"inlist({name}, "
+                  + ", ".join(_literal(value) for value in values[start:start + size])
+                  + ")", "atom", ())
+                 for start in range(0, len(values), size)]
+        return _join(parts, "&" if negate else "|")
+
+    def blank(self, reference: dict, want: bool) -> tuple:
+        """want: the input reads as blank. Not want: it holds a value.
+        missing() is true for . and .a to .z, and for "" in a string."""
+        name = self.compiler.input(reference)
+        test = (f"missing({name})" if want else f"!missing({name})", "atom", ())
+        codes = self.missing_codes(reference)
+        if not codes:
+            return test
+        listed = self.inlist(name, codes, self.kind(reference), negate=not want)
+        return _join([test, listed], "|" if want else "&")
+
+    # -- conditions ----------------------------------------------------
+
+    def truth(self, node: Any, want: bool, skip_rule: bool = False) -> tuple:
+        """The Stata test that the node is true (want) or false (not want).
+
+        ``skip_rule`` is true inside the applies_if rule of a question."""
+        if not isinstance(node, dict):
+            raise _NotReadable("not a condition")
+        if node.get("always") is True:
+            return _TRUE if want else _FALSE
+        if "unresolved" in node:
+            raise _NotReadable("unresolved")
+        for key in ("all", "any"):
+            if key in node:
+                parts = [self.truth(child, want, skip_rule) for child in node[key]]
+                return _join(parts, "&" if (key == "all") == want else "|")
+        if "not" in node:
+            return self.truth(node["not"], not want, skip_rule)
+        if "input" in node:
+            if "question_id" in node["input"]:
+                return self.question(node, want, skip_rule)
+            return self.value(node, want)
+        return self.pair(node, want)
+
+    def value(self, node: dict, want: bool) -> tuple:
+        reference, operator, wanted = node["input"], node["operator"], node["value"]
+        if operator in ("contains_any", "contains_all"):
+            raise _NotReadable("contains")
+        name = self.compiler.input(reference)
+        if operator in ("eq", "ne", "in", "not_in"):
+            listed = wanted if isinstance(wanted, list) else [wanted]
+            # The executor reads "" and a text of spaces only as a blank, so
+            # such a test value tests a blank, as null does.
+            null = any(_blank_value(item) for item in listed)
+            values = self.distinct(listed, self.missing_codes(reference))
+            kind = self.kind(reference) if values else "numeric"
+            if want == (operator in ("eq", "in")):
+                parts = [self.inlist(name, values, kind, False)]
+                if null:
+                    parts.append(self.blank(reference, True))
+                return _join(parts, "|")
+            parts = [self.inlist(name, values, kind, True)]
+            if null:
+                parts.append(self.blank(reference, False))
+            return _join(parts, "&")
+        sign = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+        flip = {"lt": ">=", "le": ">", "gt": "<=", "ge": "<"}[operator]
+        literal = _literal(wanted)
+        # Stata reads a missing value as larger than every number. The guard
+        # makes a range false on a blank, as in the executor.
+        if want:
+            return _join([self.blank(reference, False),
+                          (f"{name} {sign} {literal}", "atom", ())], "&")
+        return _join([self.blank(reference, True),
+                      (f"{name} {flip} {literal}", "atom", ())], "|")
+
+    def pair(self, node: dict, want: bool) -> tuple:
+        left, right, operator = node["left"], node["right"], node["operator"]
+        if "question_id" in left or "question_id" in right:
+            raise _NotReadable("question pair")
+        names = self.compiler.input(left), self.compiler.input(right)
+        known = _join([self.blank(left, False), self.blank(right, False)], "&")
+        if operator in ("eq", "ne"):
+            # A blank equals only a blank.
+            same = _join([known, (f"{names[0]} == {names[1]}", "atom", ())], "&")
+            both = _join([self.blank(left, True), self.blank(right, True)], "&")
+            equal = _join([same, both], "|")
+            return equal if want == (operator == "eq") else _negate(equal)
+        # The executor reads a range between two text columns as unknown.
+        if self.kind(left) != "numeric" or self.kind(right) != "numeric":
+            raise _NotReadable("ordered text pair")
+        sign = {"lt": "<", "le": "<=", "gt": ">", "ge": ">="}[operator]
+        test = _join([known, (f"{names[0]} {sign} {names[1]}", "atom", ())], "&")
+        return test if want else _negate(test)
+
+    def asked(self, qid: str, want: bool) -> tuple:
+        """The Stata test that the question was asked (want) or skipped."""
+        key = (qid, want)
+        if key in self.memo:
+            return self.memo[key]
+        if qid in self.stack:
+            raise _NotReadable("cycle")
+        self.stack.add(qid)
+        try:
+            rule = checker_layer.usable_applies_if(
+                self.compiler.questions[qid], list(self.compiler.bindings.values()))
+            result = self.truth(rule, want, skip_rule=True)
+        finally:
+            self.stack.remove(qid)
+        self.memo[key] = result
+        return result
+
+    def question(self, node: dict, want: bool, skip_rule: bool) -> tuple:
+        qid = node["input"]["question_id"]
+        operator, wanted = node["operator"], node["value"]
+        binding = self.compiler.bindings.get(qid)
+        question = self.compiler.questions.get(qid)
+        if binding is None or binding["status"] != "matched" or question is None:
+            raise _NotReadable("unknown input")
+        if (question["response_type"] != "single_choice"
+                or len(binding["source_ids"]) != 1
+                or operator not in ("eq", "ne", "in", "not_in")):
+            raise _NotReadable("question form")
+        source = binding["source_ids"][0]
+        reference = {"source_id": source}
+        listed = wanted if isinstance(wanted, list) else [wanted]
+        null = any(_blank_value(code) for code in listed)
+        codes = [code for code in listed if not _blank_value(code)]
+        negative = operator in ("ne", "not_in")
+        code_map = binding["code_map"]
+        if not code_map:
+            # The executor then reads the raw column. Only a blank test has
+            # the same meaning in Stata.
+            if codes:
+                raise _NotReadable("no stored-code map")
+            test_true = self.blank(reference, not negative)
+            test_false = self.blank(reference, negative)
+        else:
+            if any(_blank_value(link["question_code"]) for link in code_map):
+                raise _NotReadable("blank question code")
+            # A declared missing code, a blank stored code and a stored code
+            # outside the map read as a blank answer in the executor.
+            missing = self.missing_codes(reference)
+            stored = [code for link in code_map for code in link["stored_codes"]]
+            # The executor compares the answer with checker_layer.equal, so a
+            # boolean test value equals only a boolean question code.
+            chosen = [code for link in code_map
+                      if any(checker_layer.equal(link["question_code"], code)
+                             for code in codes)
+                      for code in link["stored_codes"]]
+            every = self.distinct(stored, missing)
+            picked = self.distinct(chosen, missing)
+            if null and codes:
+                # A listed answer or a blank answer: not one of the other codes.
+                values, holds = self.distinct(every, picked), False
+            elif null:
+                values, holds = every, False
+            else:
+                values, holds = picked, True
+            if negative:
+                holds = not holds
+            kind = self.kind(reference) if values else "numeric"
+            test_true = self.inlist(source, values, kind, negate=not holds)
+            test_false = self.inlist(source, values, kind, negate=holds)
+        asked_true = self.asked(qid, True)
+        if not skip_rule:
+            # A test on a skipped question is neither true nor false.
+            return _join([asked_true, test_true if want else test_false], "&")
+        # Inside a skip rule, a skipped question takes the absent answer.
+        absent = checker_layer.absent_answer(node)
+        asked_false = self.asked(qid, False)
+        if want:
+            return (_join([asked_false, test_true], "|") if absent
+                    else _join([asked_true, test_true], "&"))
+        return (_join([asked_true, test_false], "&") if absent
+                else _join([asked_false, test_false], "|"))
+
+
+def _words_of(text: str) -> list[tuple[str, int]]:
+    """The words of one logical line, split at the spaces outside string
+    literals, each with the parenthesis depth at its start."""
+    words: list[tuple[str, int]] = []
+    current, quoted, depth, start_depth = "", False, 0, 0
+    for character in text:
+        if character == '"':
+            quoted = not quoted
+        if character == " " and not quoted:
+            if current:
+                words.append((current, start_depth))
+            current, start_depth = "", depth
+            continue
+        if not quoted:
+            depth += {"(": 1, ")": -1}.get(character, 0)
+        current += character
+    if current:
+        words.append((current, start_depth))
+    return words
+
+
+def _wrap(text: str, width: int = _READABLE_WIDTH) -> list[str]:
+    """Break one logical line with /// so that each line fits the width.
+
+    A line takes the most words that fit in the width less " ///". The
+    break goes at the lowest parenthesis depth, then before & or |, then
+    at the latest place. A line never ends with & or |. A continuation line
+    starts with 4 spaces. A word too long for one line raises _NotReadable.
+    """
+    limit = width - len(" ///")
+    words = _words_of(text)
+    lines: list[str] = []
+    first = 0
+    while first < len(words):
+        prefix = "    " if lines else ""
+        end, length = first, len(prefix)
+        while end < len(words):
+            extra = len(words[end][0]) + (1 if end > first else 0)
+            if length + extra > limit and end > first:
+                break
+            length += extra
+            end += 1
+        if end == len(words) and length <= width:
+            lines.append(prefix + " ".join(word for word, _ in words[first:end]))
+            break
+        if end == first + 1 and length > limit:
+            raise _NotReadable("long word")
+        places = [index for index in range(first + 1, end + 1)
+                  if words[index - 1][0] not in ("&", "|")]
+        cut = min(places, key=lambda index: (words[index][1],
+                                             words[index][0] not in ("&", "|"),
+                                             -index),
+                  default=end)
+        lines.append(prefix + " ".join(word for word, _ in words[first:cut]))
+        first = cut
+    return [line + " ///" for line in lines[:-1]] + lines[-1:]
+
+
+def _route_label(route: Mapping[str, Any]) -> str:
+    """The route label for the Stata comment, or the GLD words of its value."""
+    label = route.get("label")
+    if isinstance(label, str) and _SAFE_LABEL.fullmatch(label.strip()):
+        return label.strip()
+    return _ROUTE_WORDS[route["assign"]["value"]]
+
+
+def _check_limits(condition: str) -> None:
+    """Refuse an if condition beyond the Stata limits."""
+    tokens = _STATA_TOKEN.findall(condition)
+    if len(tokens) > _CONDITION_TOKENS:
+        raise _NotReadable("too many tokens")
+    if len({token for token in tokens if token[0].isdigit()}) > _CONDITION_NUMBERS:
+        raise _NotReadable("too many numbers")
+    if len({token for token in tokens if token.startswith('"')}) > _CONDITION_STRINGS:
+        raise _NotReadable("too many strings")
+
+
+def _readable_lines(compiler: "_Compiler") -> list[str] | None:
+    """The construction lines in the readable form, or None.
+
+    None keeps the four-state form. That applies to a variable other than
+    lstatus, an unresolved proposal, a strategy other than the routes, an
+    lstatus column in the assembly, an unresolved part, a question without
+    a matched binding, a range between two text columns, a question with an
+    empty code map that is tested for a listed answer, a blank question
+    code, a condition beyond the Stata limits and a word too long for one
+    line.
+    """
+    proposal = compiler.proposal
+    construction = proposal.get("construction") or {}
+    if (compiler.variable != "lstatus" or proposal.get("status") == "unresolved"
+            or construction.get("strategy") != "multi_question_construction"
+            or compiler.target_exists):
+        return None
+    try:
+        readable = _Readable(compiler)
+        scope = readable.truth(proposal["scope"]["applies_if"], True)
+        universe = "all rows" if scope[1] == "true" else scope[0]
+        # An open /* in a * comment line hides the lines after it (measured
+        # in Stata). The replace commands hold the exact scope test.
+        if any(mark in universe for mark in ("/*", "*/", "//")):
+            universe = "the scope test in each route"
+        head = "* Universe: "
+        if len(head) + len(universe) > _READABLE_WIDTH:
+            # A cut text can end inside a string literal. Stata ignores an
+            # open quote in a * line (measured).
+            universe = universe[:_READABLE_WIDTH - len(head) - 3] + "..."
+        lines = [head + universe, f"confirm new variable {compiler.variable}",
+                 f"gen byte {compiler.variable} = ."]
+        for number, route in enumerate(construction["routes"], start=1):
+            value = route["assign"].get("value")
+            if isinstance(value, bool) or value not in _ROUTE_WORDS:
+                raise _NotReadable("route value")
+            condition = readable.truth(route["when"], True)
+            test = _join([(f"{compiler.variable} == .", "atom", ()), scope,
+                          condition], "&")
+            _check_limits(test[0])
+            text = f"replace {compiler.variable} = {_literal(value)} if {test[0]}"
+            lines += [f"* Route {number}: {_route_label(route)}", *_wrap(text)]
+        for entry in proposal["preserve_and_compare"]["preserved_names"]:
+            lines.append(f"clonevar {_name(entry['name'])} = "
+                         f"{_name(entry['source_id'])}")
+        return lines
+    except (_NotReadable, UnsupportedConstruction):
+        return None
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -910,7 +1358,12 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                          approved_dependency_revisions=approved_dependency_revisions,
                          column_types=column_types,
                          crosswalks=crosswalks)
-    return "\n".join(compiler.compile()) + "\n"
+    # CHANGED (2026-09-29, card): the compiler runs first, so every
+    # validation and every UnsupportedConstruction stays as before. Then a
+    # decidable labor-status proposal gets the readable form.
+    lines = compiler.compile()
+    readable = _readable_lines(compiler)
+    return "\n".join(readable or lines) + "\n"
 
 
 def render_construction(proposal: dict, *, available_columns: Iterable[str],

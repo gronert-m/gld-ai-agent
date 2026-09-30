@@ -17,6 +17,56 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: labor status shows a route table and readable Stata code (hash: pending)
+
+What changed: NUMBERS on the labor-status card now shows a route table.
+Each route has one row with its number, a short name of its result and the
+count of people. Then the table has a row for the people outside the
+universe, a row for the people that no route fits and, only when there are
+some, a row for the people for whom a route could not be decided. The model
+now gives each route a short `label` of at most 40 characters, for example
+"unemployed, searched". When a route has no label, the table shows the GLD
+label of its value.
+
+The saved Stata block is now easy to read when every route can be decided.
+It has one comment for the universe, one `gen` for `lstatus`, and for each
+route a comment with its label and one `replace` command. A range test has a
+`!missing()` guard, because Stata reads a missing value as larger than every
+number. A question tests the stored codes of its code map. A long list is
+split into several `inlist()` calls. No line is longer than 88 columns. A
+proposal with an undecided route keeps the earlier form.
+
+The key `c` shows this code in color: comments dim, commands cyan, functions
+bold, and numbers and strings green. A plain screen shows no color. After
+the code, the keys show again.
+
+The checker now counts, for each single-choice question that the data
+logic uses, the in-scope rows whose stored code is not in the code map and
+is not a declared missing code. A count above zero gives one review line.
+It never fails the result.
+
+Why: the owner asked on 2026-09-29, "I want to see that route result and
+people table in the powershell console, along with the exact do file code
+that you had there, maybe nice if its color code like that too". About the
+code he said, "Under [c] but after that it should still ask if approve or
+spawn agent not end there". The check of build 2 found that a code map can
+point a printed answer at a stored code that nobody has. Those people then
+fall to a later route, and no check showed it.
+
+What you will see:
+
+- NUMBERS shows the route table, for example "2      unemployed, searched
+  4,043". The lines "route rows: ...", "... are outside the labor universe
+  ...", "... their answers fit none of the routes" and "... a route could
+  not be decided ..." are gone.
+- `c` shows the readable code in color and then the keys again.
+- A code map fault gives one review line, for example "10 in-scope rows of
+  q1 (Q1) hold a stored code that the code map of Q1 does not list."
+- The numbers of the executor do not change. On the GEO simulation the
+  Stata block gives the executor's result on all 70,816 rows.
+- The next run of a survey builds a new payload, because the output schema
+  changed.
+
 ## 2026-09-29: labor status drops the checks that stopped correct work (hash: b170815)
 
 What changed: the checks of a labor-status proposal are simpler. A check that

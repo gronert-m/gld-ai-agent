@@ -800,6 +800,7 @@ def _common(run):
                 affected_rows=int(bad), question_id=question['id'])
         if unknown:
             run.add('question_universe_unknown', 'review', 'Question applicability could not be established.', question_id=question['id'], affected_rows=unknown)
+    _unmapped_stored_codes(run, states)
     _mapping(run, states)
     documents = ctx.get('evidence_documents', {})
     unsupported = mismatch = checked = extract_only = 0
@@ -837,6 +838,72 @@ def _common(run):
     if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
         run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))
     return True
+
+
+def _used_questions(run):
+    """The question ids that the data logic uses, in order: the scope, each
+    route condition and, in turn, the usable skip rule of each such
+    question."""
+    p = run.proposal
+    questions = {q.get('id'): q for q in p.get('questions') or [] if isinstance(q, Mapping)}
+    construction = p.get('construction') if isinstance(p.get('construction'), Mapping) else {}
+    routes = construction.get('routes') if isinstance(construction.get('routes'), list) else []
+    queue = list(route_question_ids(run.scope))
+    for route in routes:
+        if isinstance(route, Mapping):
+            queue += route_question_ids(route.get('when'))
+    used = []
+    while queue:
+        qid = queue.pop(0)
+        if qid in used:
+            continue
+        used.append(qid)
+        if qid in questions:
+            queue += route_question_ids(usable_applies_if(questions[qid], p.get('bindings') or []))
+    return used
+
+
+def _unmapped_stored_codes(run, states):
+    """Count the in-scope stored codes that the code map does not list.
+
+    CHANGED (2026-09-29, card): build 2 removed the rule that every stored
+    code of a map occurs in the data. A map can then point a printed answer
+    at a code that nobody has, and the real code reads as blank. This review
+    line holds the count, the column and the question id, never a value. It
+    never fails the result. Only a single-choice question counts. A
+    multiple-choice column can hold a code for "not chosen" that a correct
+    map does not list, and the executor reads that code as blank, which is
+    correct.
+    """
+    if states is None:
+        return
+    p = run.proposal
+    bindings = {b.get('question_id'): b for b in p.get('bindings') or [] if isinstance(b, Mapping)}
+    questions = {q.get('id'): q for q in p.get('questions') or [] if isinstance(q, Mapping)}
+    for qid in _used_questions(run):
+        binding = bindings.get(qid)
+        question = questions.get(qid)
+        if (not isinstance(question, Mapping) or question.get('response_type') != 'single_choice'
+                or not binding or binding.get('status') != 'matched'
+                or not isinstance(binding.get('code_map'), list) or not binding['code_map']):
+            continue
+        for source_id in binding.get('source_ids') or []:
+            stored = [code for link in binding['code_map']
+                      if isinstance(link, Mapping) and link.get('source_id') == source_id
+                      for code in link.get('stored_codes') or []]
+            count = 0
+            for row in range(run.n):
+                if states[row] is not True:
+                    continue
+                value = run.source_value(source_id, row)
+                if not missing(value) and not _has(value, stored):
+                    count += 1
+            if count:
+                run.add('unmapped_stored_codes', 'review',
+                        f'{count:,} in-scope {"row" if count == 1 else "rows"} of {source_id} '
+                        f'({qid}) {"holds" if count == 1 else "hold"} a stored code that the '
+                        f'code map of {qid} does not list.',
+                        affected_rows=count, question_id=qid, source_id=source_id)
 
 
 def _mapping(run, states):

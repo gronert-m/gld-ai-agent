@@ -301,9 +301,10 @@ The console shows:
    labor-status route;
 4. the own-use production treatment;
 5. the comparison with the provided variables, limitations, and evidence;
-6. the generated template block, aggregate distribution, route counts, the
-   people whose answers fit none of the routes and the people for whom a route
-   could not be decided; and
+6. the generated template block (under `c`), the aggregate distribution and
+   the route table: one row for each route with its number, its label and its
+   people, then the people outside the universe, the people that no route fits
+   and, above zero, the people for whom a route could not be decided; and
 7. the deterministic checker status and findings.
 
 A `partial` proposal also shows the rows that stay missing without a supported
@@ -328,7 +329,8 @@ The person then presses one of these keys and Enter at the `lstatus ▶` prompt:
   new attempt, then continues the review loop (an empty note returns to the
   keys);
 - `k` (or `skip`) records that this result was left unapproved for now; or
-- `c` (or `code`) prints the rendered Stata block and asks again.
+- `c` (or `code`) prints the rendered Stata block, in color on a styled
+  terminal, then shows the keys again.
 
 `a` (or `approve`) is shown only when the result can be approved. Any other
 answer, and an empty line, asks again.

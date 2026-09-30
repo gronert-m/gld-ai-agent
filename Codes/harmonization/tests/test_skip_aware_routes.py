@@ -26,7 +26,7 @@ from test_checker_layer import (  # noqa: E402
     SURVEY_ID, approved_dependency, context, finding, proposal,
 )
 from test_schema_catalog import questionnaire_logic  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import render, todays_form  # noqa: E402
 import template_adapter as adapter  # noqa: E402
 
 
@@ -302,7 +302,13 @@ class SharedTableTests(unittest.TestCase):
         self.assertEqual([row[2] for row in TABLE],
                          checked.execution.after['lstatus'])
         self.assertEqual(expected_counts(), findings['route_states']['metrics'])
-        self.assertIn('replace `gld_result', checked.prepared.rendered_block)
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: the runtime boundary saves the readable form of this decidable
+        # proposal.
+        self.assertIn('gen byte lstatus = .', checked.prepared.rendered_block)
+        self.assertIn('* Route 1: ', checked.prepared.rendered_block)
 
     def test_the_stata_compiler_uses_the_absent_answer_only_in_applies_if(self):
         p = skip_proposal()
@@ -324,8 +330,15 @@ class SharedTableTests(unittest.TestCase):
     def test_the_stata_block_computes_each_question_state_once(self):
         # Before this change, the block inlined each applies_if chain into
         # every test and wrapped missing() in missing(). Stata refused both.
-        block = render(skip_proposal(),
-                       column_types={name: 'numeric' for name in COLUMNS})
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: the form of today still computes each question state once. The
+        # readable form writes each asked test inline.
+        # test_the_rendered_stata_block_gives_the_same_table proves that
+        # Stata accepts it.
+        types = {name: 'numeric' for name in COLUMNS}
+        block = render(todays_form(skip_proposal()), column_types=types)
         # WORK is always asked. The four other questions get one state each.
         self.assertEqual(4, block.count('tempvar gld_asked'))
         self.assertNotIn('missing(cond(', block)
@@ -333,6 +346,12 @@ class SharedTableTests(unittest.TestCase):
         self.assertLess(max(len(line) for line in block.splitlines()), 4000)
         # The route temporaries keep their earlier names.
         self.assertIn('tempvar gld_route3', block)
+        readable = render(skip_proposal(), column_types=types)
+        self.assertNotIn('tempvar', readable)
+        self.assertNotIn('missing(cond(', readable)
+        self.assertNotIn('missing((', readable)
+        self.assertTrue(all(len(line.expandtabs(8)) <= 88
+                            for line in readable.splitlines()))
 
     @unittest.skipUnless(os.environ.get('GLD_STATA_EXE'),
                          'GLD_STATA_EXE is not configured')

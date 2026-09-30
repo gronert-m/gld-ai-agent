@@ -96,6 +96,18 @@ A stored answer for a person whom a resolvable skip rule says was not asked
 gives one `question_universe` review line. The line holds the count and the
 question id. It never fails the result, so it starts no automatic revision.
 
+Added (2026-09-29, card): the `unmapped_stored_codes` check. A code map can
+point a printed answer at a stored code that nobody has. The real stored code
+then reads as blank, and those people fall to a later route. For each
+single-choice question that the data logic uses, the check counts the in-scope
+rows whose stored code is not in the code map and is not a declared missing
+code of the column. The questions that the data logic uses are the questions
+in the scope, in each route condition, and in the usable skip rule of such a
+question. A count above zero gives one review line with the column, the
+question id and the count, never a value. It never fails the result. A
+multiple-choice question is not counted, because its column can hold a code
+for "not chosen" that a correct map does not list.
+
 ### Skipped questions in routes
 
 A question in a route has one of four states for a row. It is answered, asked
@@ -125,8 +137,9 @@ for the in-scope rows: `applicable_missing_rows`, `structural_skip_rows`,
 `unresolved_applicability_rows`, `unresolved_route_rows`, `no_true_route_rows`
 and `later_route_rows`. The last count is the rows that a later route classified
 after an earlier route was not applicable. The executor saves the same counts in
-`result.json`. The review card shows two of them: the people whose answers fit
-none of the routes, and the people for whom a route could not be decided.
+`result.json`. The review card shows them in the route table of NUMBERS: the
+people that no route fits and, above zero, the people for whom a route could
+not be decided.
 
 Every proposal dependency needs an approval record containing exactly
 `survey_id`, `input_revision`, `shared_payload_sha256`, `result_revision`, and

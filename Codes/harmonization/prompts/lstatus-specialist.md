@@ -68,6 +68,10 @@ Write it with question ids only, also for questions that the data does not
 hold. It is never executed. `when` is the data logic: the condition that runs
 on the data.
 
+Give each route a short `label` that names its result, for example
+"unemployed, searched" or "outside, not available". Use at most 40
+characters on one line. The review screen and the Stata code show it.
+
 For each step of the chain, the data logic uses the question's own column
 first. Use a proxy column only when that column is missing. Use a provided
 variable (an NSO classification) only when neither exists. Name each

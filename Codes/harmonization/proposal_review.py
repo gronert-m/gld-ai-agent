@@ -1753,16 +1753,19 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         lines.append(_flagged(screen, "fail",
                               f"Unexpected labor-status values: "
                               f"{summary['unexpected_rows']:,} rows"))
-    outside = _count(diagnostics.get("out_of_scope_rows"))
-    if outside:
-        lines += _fold(f"{_people(outside, proposal)} "
-                       f"{'is' if outside == 1 else 'are'} outside the labor "
-                       "universe (not asked the labor questions)")
-    routes = [item for item in diagnostics.get("route_counts") or []
-              if isinstance(item, Mapping)]
-    if routes:
-        lines.append("route rows: " + screen.sep.join(
-            f"{item.get('route')}: {_count(item.get('rows')):,}" for item in routes))
+    # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
+    # result and people table". The route table replaces the line of the
+    # route rows and the line of the people outside the universe. A copy or
+    # a recode has no routes, so it keeps the outside line.
+    table = _route_table(proposal, diagnostics)
+    if table:
+        lines += table
+    else:
+        outside = _count(diagnostics.get("out_of_scope_rows"))
+        if outside:
+            lines += _fold(f"{_people(outside, proposal)} "
+                           f"{'is' if outside == 1 else 'are'} outside the labor "
+                           "universe (not asked the labor questions)")
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
@@ -1840,6 +1843,131 @@ def _people(count: int, proposal: Mapping[str, Any]) -> str:
     return f"{count:,} {'row' if count == 1 else 'rows'}"
 
 
+# CHANGED (2026-09-29, card): the route table of NUMBERS. The card is 88
+# columns wide. A card line has an indent of 2 and the label column.
+_TABLE_WIDTH = 88 - 2 - CARD_LABEL
+_UNIVERSE_WORDS = "outside the universe"
+
+
+def _route_words(route: Any, value: Any) -> str:
+    """The label of one route, or the GLD label of its value."""
+    label = route.get("label") if isinstance(route, Mapping) else None
+    text = _terminal_text(label).strip() if isinstance(label, str) else ""
+    if text:
+        return text
+    word = None if isinstance(value, bool) else _LABELS.get(value)
+    return word.lower() if word else "no labor status"
+
+
+def _unwrapped(text: str) -> str:
+    """The text without one pair of parentheses around all of it."""
+    if not (text.startswith("(") and text.endswith(")")):
+        return text
+    depth, quoted = 0, False
+    for index, character in enumerate(text):
+        if character == '"':
+            quoted = not quoted
+        elif not quoted and character in "()":
+            depth += 1 if character == "(" else -1
+            if depth == 0:
+                return text[1:-1] if index == len(text) - 1 else text
+    return text
+
+
+def _has_unresolved(condition: Any) -> bool:
+    """True when the condition holds an unresolved part."""
+    stack = [condition]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            if node.get("unresolved") is True:
+                return True
+            stack.extend(node.get(key) for key in ("all", "any", "not"))
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
+def _outside_words(proposal: Mapping[str, Any]) -> str | None:
+    """The people outside the scope, in Stata-like words, or None.
+
+    One comparison flips its operator. A range adds " or blank", because a
+    range is false on a blank. Another scope gives "not (...)". An "always"
+    scope and a scope with an unresolved part give None."""
+    scope = proposal.get("scope")
+    condition = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    if (not isinstance(condition, Mapping) or condition.get("always") is True
+            or _has_unresolved(condition)):
+        return None
+    codes, columns = _stata_codes(proposal)
+    operator = condition.get("operator")
+    reference = condition.get("input")
+    if (operator in _FLIPPED and isinstance(reference, Mapping)
+            and "question_id" not in reference and "right" not in condition):
+        text, _ = _stata_text({**condition, "operator": _FLIPPED[operator]},
+                              codes, columns)
+        return _unwrapped(text) + (" or blank" if operator in {"lt", "le", "gt", "ge"}
+                                   else "")
+    text, kind = _stata_text(condition, codes, columns)
+    if kind == "atom" and not text.startswith("("):
+        return "not " + text
+    return f"not ({_unwrapped(text)})"
+
+
+def _route_table(proposal: Mapping[str, Any],
+                 diagnostics: Mapping[str, Any]) -> list[str]:
+    """The route table: one row for each route (number, label, people),
+    then the people outside the universe, the people that no route fits
+    and, above zero, the people for whom a route could not be decided.
+    Counts only. Empty when there are no routes and no route counts."""
+    construction = proposal.get("construction")
+    routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    routes = routes if isinstance(routes, list) else []
+    counts = [item for item in diagnostics.get("route_counts") or []
+              if isinstance(item, Mapping)]
+    if not routes and not counts:
+        return []
+    rows: list[tuple[str, str | None, int]] = []
+    for item in counts:
+        number = item.get("route")
+        route = (routes[number - 1] if isinstance(number, int)
+                 and not isinstance(number, bool) and 0 < number <= len(routes)
+                 else None)
+        rows.append((str(number), _route_words(route, item.get("assigned_value")),
+                     _count(item.get("rows"))))
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    words = _outside_words(proposal)
+    universe = None
+    if words is not None or outside:
+        universe = len(rows)
+        rows.append(("-", words, outside))
+    rows.append(("-", "no route fits", _count(diagnostics.get("no_true_route_rows"))))
+    undecided = _count(diagnostics.get("unresolved_route_rows"))
+    if undecided:
+        rows.append(("-", "could not be decided", undecided))
+    scope = proposal.get("scope")
+    unit = ("people" if isinstance(scope, Mapping) and scope.get("row_unit") == "person"
+            else "rows")
+    # The count column is right-aligned. The text column holds at most
+    # ``longest`` columns, so a gap of 2 or more comes before each count.
+    count_width = max(len(unit), *(len(f"{count:,}") for _, _, count in rows))
+    longest = _TABLE_WIDTH - 7 - 2 - count_width
+    texts = []
+    for index, (_, text, _) in enumerate(rows):
+        if index != universe:
+            texts.append(_cut(text, longest))
+        elif text is None:
+            texts.append(_UNIVERSE_WORDS)
+        else:
+            inner = _cut(text, longest - len(_UNIVERSE_WORDS) - 3)
+            texts.append(f"{_UNIVERSE_WORDS} ({inner})")
+    width = min(max(len("result"), *(len(text) for text in texts)), longest) + 2
+    lines = ["", f"{'route':<7}{'result':<{width}}{unit:>{count_width}}"]
+    for (number, _, count), text in zip(rows, texts):
+        lines.append(f"{number:<7}{text:<{width}}{count:>{count_width},}")
+    return lines
+
+
 def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                  diagnostics: Mapping[str, Any]) -> list[str]:
     """The route counts in the owner's words (2026-09-29).
@@ -1851,7 +1979,10 @@ def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     CHANGED (2026-09-29, check cleanup): the card keeps two route lines, "no
     route fits" and "a route could not be decided". The other route-state
-    counts stay in result.json."""
+    counts stay in result.json.
+
+    CHANGED (2026-09-29, card): the route table of NUMBERS shows the
+    no-route and undecided counts."""
     lines: list[str] = []
 
     def flag(text: str) -> None:
@@ -1864,13 +1995,6 @@ def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     no_route = _count(diagnostics.get("no_true_route_rows"))
     undecided = _count(diagnostics.get("unresolved_route_rows"))
-    if no_route:
-        flag(who(no_route, "got", "got") + " no labor status: their answers "
-             "fit none of the routes")
-    if undecided:
-        flag(who(undecided, "got", "got") + " no labor status: a route could "
-             "not be decided, because a condition is unresolved or reads an "
-             "unknown column")
     if proposal.get("status") == "partial":
         remainder = undecided + no_route
         flag("Partial result: " + who(remainder, "has", "have")
@@ -2014,15 +2138,51 @@ def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
     }
 
 
+# CHANGED (2026-09-29, card): the owner asked for the code "color code like
+# that too". Comments are dim, Stata commands cyan, functions bold, and
+# numbers and strings green. A plain screen prints no color codes.
+_STATA_COMMANDS = frozenset({"gen", "generate", "replace", "label", "la",
+                             "clonevar", "rename", "confirm", "tempvar", "drop",
+                             "capture", "assert"})
+_CODE_TOKEN = re.compile(
+    r'(?P<string>"[^"]*")|(?P<word>[A-Za-z_][A-Za-z0-9_]*)(?P<call>\()?'
+    r'|(?P<number>(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.]))')
+
+
+def _code_line(screen: plan_page.Screen, line: str) -> str:
+    """One line of the Stata block, in color on a styled screen."""
+    text = _terminal_text(line)
+    if not screen.styled:
+        return text
+    if text.lstrip().startswith(("*", "//")):
+        return screen.c("dim", text)
+    first = len(text) - len(text.lstrip())
+
+    def paint(match: re.Match) -> str:
+        if match.group("string") is not None or match.group("number") is not None:
+            return screen.c("g", match.group(0))
+        word = match.group("word")
+        if match.group("call"):
+            return screen.c("b", word) + "("
+        if match.start() == first and word in _STATA_COMMANDS:
+            return screen.c("c", word)
+        return match.group(0)
+
+    return _CODE_TOKEN.sub(paint, text)
+
+
 def _show_code(screen: plan_page.Screen, root: Path) -> None:
-    """Print the saved Stata block (the key "code")."""
+    """Print the saved Stata block (the key "code").
+
+    CHANGED (2026-09-29, card): the block is in color on a styled screen.
+    After the block, review_attempt shows the keys again."""
     try:
         rendered = _artifact_path(root, RENDERED_BLOCK).read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         raise ProposalReviewError(
             "The rendered labor-status block is unreadable") from error
     for line in rendered.rstrip("\n").splitlines():
-        screen.dim(_terminal_text(line))
+        screen.line(_code_line(screen, line))
 
 
 def _decision_pointers(root: Path) -> dict[str, Any]:

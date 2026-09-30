@@ -202,14 +202,19 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         rendered = "\n".join(lines)
-        # CHANGED (2026-09-29, lstatus MVP): the card prints the route
-        # counts on one line.
-        self.assertIn("route rows: 1: 2", rendered)
-        # CHANGED (2026-09-29, questionnaire read): the rows outside the
-        # declared scope get one plain line in the owner's words. The row
-        # unit is person, so the count reads "3 people", not "3 rows".
-        self.assertIn("3 people are outside the labor universe (not asked "
-                      "the labor questions)", rendered)
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C2: NUMBERS shows the route table in place of the route-rows line
+        # and the outside line. The row unit is person, so the count column
+        # is "people".
+        flat = [" ".join(line.split()) for line in lines]
+        for row in ("route result people", "1 employed 2", "2 unemployed 1",
+                    "- outside the universe 3", "- no route fits 0",
+                    "- could not be decided 1"):
+            self.assertIn(row, flat)
+        self.assertNotIn("route rows", rendered)
+        self.assertNotIn("outside the labor universe", rendered)
         self.assertIn("Observed source code was not mapped", rendered)
 
         result["diagnostics"]["row_values"] = ["SECRET-ROW-VALUE"]
@@ -248,8 +253,13 @@ class ProposalReviewTests(unittest.TestCase):
         # little to no value, please just remove". R8: the card keeps two
         # route lines, "no route fits" and "a route could not be decided".
         # The other route-state counts stay in result.json (above).
-        self.assertIn("1 person got no labor status: a route could not be "
-                      "decided", " ".join(rendered.split()))
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C2: the table row replaces the undecided flag.
+        flat = [" ".join(line.split()) for line in lines]
+        self.assertIn("- could not be decided 1", flat)
+        self.assertNotIn("got no labor status", rendered)
         for removed in ("a blank answer to a question",
                         "could not be placed by a skip rule",
                         "skipped a question", "from a later route"):
@@ -478,8 +488,12 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         rendered = " ".join(line.strip() for line in lines)
-        self.assertIn("4 people got no labor status: their answers fit none "
-                      "of the routes", rendered)
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C2: the table row replaces the no-route flag.
+        self.assertIn("- no route fits 4", [" ".join(line.split()) for line in lines])
+        self.assertNotIn("got no labor status", rendered)
         self.assertNotIn("probably the same", rendered)
         self.assertNotIn("Check that UNIVERSE states who was asked", rendered)
         self.assertTrue(all(len(line) <= 99 for line in lines))

@@ -35,7 +35,7 @@ from test_skip_aware_routes import (  # noqa: E402
     COLUMNS, eq, route, run_stata, skip_proposal, stata_assertions,
     stata_input, table_columns,
 )
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import render, todays_form  # noqa: E402
 
 
 FLAGS = {'emp': 1, 'unemp': 2, 'olf': 3}
@@ -479,10 +479,20 @@ class BlankReadingTests(unittest.TestCase):
         before = {'status_text': ['A', '', 'B'], 'q1': [2, 2, 2], 'q2': [2, 2, 2]}
         run, _report = checked(p, before)
         self.assertEqual([1, 1, 3], run.result.after['lstatus'])
-        block = render(p, column_types={'status_text': 'string', 'q1': 'numeric',
-                                        'q2': 'numeric'})
-        self.assertNotIn('== .', block)
-        self.assertIn('cond((!missing(status_text)), ((status_text == "A")), 1)', block)
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: a decidable proposal gets the readable form. No
+        # "status_text == ." term reaches the string column in either form.
+        # The readable form holds "lstatus == .", so the test names the
+        # column.
+        types = {'status_text': 'string', 'q1': 'numeric', 'q2': 'numeric'}
+        block = render(p, column_types=types)
+        self.assertNotIn('status_text == .', block)
+        self.assertIn('(status_text == "A" | missing(status_text))', block)
+        today = render(todays_form(copy.deepcopy(p)), column_types=types)
+        self.assertNotIn('status_text == .', today)
+        self.assertIn('cond((!missing(status_text)), ((status_text == "A")), 1)', today)
         if os.environ.get('GLD_STATA_EXE'):
             setup = ('input str5 status_text q1 q2\n"A" 2 2\n"" 2 2\n"B" 2 2\nend\n'
                      'generate age = 30\ngenerate minlaborage = 15\n')

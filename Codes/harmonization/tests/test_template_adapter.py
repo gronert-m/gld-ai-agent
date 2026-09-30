@@ -75,6 +75,17 @@ def alternate_forms_proposal():
     return p
 
 
+def todays_form(p):
+    """Added (2026-09-29, card): an undecided last route keeps the Stata
+    form of today."""
+    p['construction']['routes'].append({
+        'when': {'unresolved': True, 'reason': 'Synthetic undecided route.'},
+        'questionnaire_when': {'always': True},
+        'assign': {'variable': 'lstatus', 'value': 3}, 'evidence_refs': ['e1'],
+        'explanation': 'Keeps the Stata form of today in this test.'})
+    return p
+
+
 def constant():
     p = base('year')
     p['sources'] = []
@@ -265,25 +276,33 @@ class TemplateAdapterTests(unittest.TestCase):
         self.assertIn('assert real(', original)
 
     def test_question_binding_routes_keep_unknowns_and_universe(self):
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: the unknown-route guard belongs to the form of today. A
+        # decidable proposal gets the readable form.
         p = lstatus_routing()
         p['questions'][0]['applies_if'] = {'input': {'source_id': 'q2'}, 'operator': 'eq', 'value': 1}
-        result = render(p, column_types={'q1': 'numeric', 'q2': 'numeric'})
+        types = {'q1': 'numeric', 'q2': 'numeric'}
+        result = render(todays_form(copy.deepcopy(p)), column_types=types)
         self.assertIn('!missing(q1)', result)
         self.assertIn('!missing(q2)', result)
         self.assertIn('cond(', result)
         self.assertIn('replace lstatus = . if age < minlaborage', result)
         # Unknown earlier routes cannot silently fall through to an OLF default.
-        second = copy.deepcopy(p['construction']['routes'][0])
-        second['when'] = {'always': True}; second['assign']['value'] = 3
-        p['construction']['routes'].append(second)
-        self.assertIn("(`gld_route3' == 0 | `gld_route3' == -1)",
-                      render(p, column_types={'q1': 'numeric', 'q2': 'numeric'}))
+        self.assertIn("(`gld_route3' == 0 | `gld_route3' == -1)", result)
+        readable = render(p, column_types=types)
+        self.assertIn('replace lstatus = 1 if lstatus == . & q2 == 1 & q1 == 1\n', readable)
+        self.assertIn('replace lstatus = . if age < minlaborage', readable)
 
     def test_alternate_forms_render_not_applicable_fallthrough(self):
-        rendered = render(
-            alternate_forms_proposal(),
-            column_types={'form': 'numeric', 'q1': 'numeric', 'q2': 'numeric'},
-        )
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: in the readable form a test of a question needs the form that
+        # asks it, also under not. The form of today keeps its four states.
+        types = {'form': 'numeric', 'q1': 'numeric', 'q2': 'numeric'}
+        rendered = render(todays_form(alternate_forms_proposal()), column_types=types)
 
         # -1 is the generated-code state for a question on another form. It
         # can reach the later form route, but negation and null tests preserve
@@ -292,10 +311,23 @@ class TemplateAdapterTests(unittest.TestCase):
         self.assertIn('), 0, -1), -1, .)', rendered)
         self.assertIn('== 0 | `gld_route', rendered)
         self.assertIn('== -1', rendered)
+        readable = render(alternate_forms_proposal(), column_types=types)
+        self.assertIn('replace lstatus = 1 if lstatus == . & form == 1 & q1 != 1\n', readable)
+        self.assertIn('replace lstatus = 1 if lstatus == . & form == 1 & !inlist(q1, 1, 2)\n',
+                      readable)
+        self.assertIn('replace lstatus = 2 if lstatus == . & form == 2 & q2 == 1\n', readable)
 
     def test_unmapped_questionnaire_codes_read_as_blank_and_maps_cannot_overlap(self):
-        p = lstatus_routing()
-        result = render(p, column_types={'q1': 'numeric', 'q2': 'numeric'})
+        # CHANGED (2026-09-29, card): the owner asked, "I want to see that
+        # route result and people table in the powershell console, along
+        # with the exact do file code that you had there".
+        # C3: the readable form tests the stored codes of the map. The guard
+        # of the represented codes belongs to the form of today.
+        types = {'q1': 'numeric', 'q2': 'numeric'}
+        readable = render(lstatus_routing(), column_types=types)
+        self.assertIn('replace lstatus = 1 if lstatus == . & q1 == 1 & q2 == 1\n', readable)
+        p = todays_form(lstatus_routing())
+        result = render(p, column_types=types)
         # The route tests only code 1. Code 2 appears because the generated
         # guard first proves that the stored value is represented at all.
         self.assertIn('(q1 == 2)', result)

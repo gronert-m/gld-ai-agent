@@ -186,7 +186,8 @@ Conditions support `all`, `any`, `not`, numeric comparisons and selected-option-
 tests. Applicability is structured in `scope.applies_if` and each question's
 `applies_if`. In the data logic a blank is its own value, and only an unresolved
 condition or an unknown column stays unknown. A labor-status route also holds
-`questionnaire_when`, the printed chain of questions, which is never executed. A future interpreter must implement these semantics, including the
+`questionnaire_when`, the printed chain of questions, which is never executed,
+and an optional `label`, the short name of its result. A future interpreter must implement these semantics, including the
 non-employment prerequisite before unemployment and conclusive negatives before
 an outside-LF residual. Schema validation alone cannot establish exhaustive routing
 or prove that an asserted policy was followed.

@@ -217,7 +217,8 @@ def definitions(variable, value):
         # CHANGED (2026-09-29, data logic): each labor-status route keeps two
         # logics. questionnaire_when is the printed chain of questions and
         # answers. when is the data logic that runs. substitutes names each
-        # chain step that the data logic replaces.
+        # chain step that the data logic replaces. label is a short name of
+        # the route result (card, 2026-09-29).
         result['questionnaire_condition'] = {'oneOf': condition_forms(
             obj({'question_id': TEXT}), ref('questionnaire_condition'))}
         result['substitute'] = obj({'questions': arr(TEXT, 1, uniqueItems=True),
@@ -237,6 +238,10 @@ def definitions(variable, value):
                 "Each chain step that the data logic replaces, because the "
                 "question's own column is missing. proxy: another column stands "
                 "for the question. provided: an NSO classification stands for it.")},
+            'label': {'type': 'string', 'minLength': 1, 'maxLength': 40,
+                      'not': {'pattern': '[\\r\\n]'},
+                      'description': ('A short name of the route result on one line, '
+                                      'for example "unemployed, searched".')},
             'assign': assignment, 'evidence_refs': refs(1), 'explanation': TEXT,
         }, required=['when', 'questionnaire_when', 'assign', 'evidence_refs', 'explanation'])
     result.update(route=route, interval=interval)

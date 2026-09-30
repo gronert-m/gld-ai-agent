@@ -481,6 +481,10 @@ A route contains:
 - **evidence_refs**; and
 - **explanation**.
 
+**label** (labor status only, optional): a short name of the route result, at
+most 40 characters on one line. The review table and the Stata comment show
+it. Without it they show the GLD label of the value.
+
 The assigned variable is fixed to the target GLD variable. Categorical targets
 receive an allowed literal value. Other targets may receive a literal or an
 expression.

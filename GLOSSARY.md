@@ -777,6 +777,22 @@ condition or an unknown column leaves a route undecided. Each provided variable
 is also compared by code with the result, through the proposal's code
 alignment.
 
+**Route label.** A short name of the result of one labor-status route, for
+example "unemployed, searched". The model writes it in the route's `label`,
+with at most 40 characters on one line. The route table and the Stata comment
+of the route show it. Without it, they show the GLD label of the route's value.
+
+**Route table.** The table of the labor-status routes in the NUMBERS block of
+the review card. It has one row for each route: the route number, the route
+label and the count of people. Then it has a row for the people outside the
+universe, a row for the people that no route fits, and a row for the people
+for whom a route could not be decided, only when there are some.
+
+**Readable Stata form.** The form of the saved Stata block when every
+labor-status route can be decided. It has one `replace` command for each route
+and gives the same result as the executor. A proposal with an undecided route
+keeps the earlier form with temporary variables.
+
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as
 limitations. Only the rows that no supported route classifies stay missing. The

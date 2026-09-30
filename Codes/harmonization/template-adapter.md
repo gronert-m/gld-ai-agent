@@ -104,9 +104,7 @@ earlier question has no answer. There, an `eq` or `in` test is 0, and an `ne`,
 `not_in` or literal-null `eq` test is 1. An `in` list with a null is 1 there,
 and a `not_in` list with a null is 0. In a route, a skipped question stays -1.
 The adapter tests an unknown state with `>= .`, because Stata refuses
-`missing()` inside `missing()`. These rules match `checker_layer.absent_answer`.
-Concatenation
-needs `column_types` to identify string columns; arithmetic requires numeric
+`missing()` inside `missing()`. These rules match `checker_layer.absent_answer`. Concatenation needs `column_types` to identify string columns; arithmetic requires numeric
 inputs, and result types must match their targets. Source literals, recode codes,
 crosswalk codes and questionnaire stored-code maps are checked against the same
 trusted types. It does not guess ID widths. A nonmissing questionnaire value
@@ -115,6 +113,75 @@ and overlapping single-choice mappings are rejected. A null in an `in` or
 `not_in` list on a question matches a blank answer, as in the executor and the
 checker: `in [1, null]` is true for 1 and for a blank, and `not_in [2, null]` is
 false for a blank.
+
+### The readable form of the labor-status routes
+
+Added (2026-09-29, card). The owner asked for "the exact do file code" in a
+form that a person can read. The adapter compiles the four-state form first,
+so every validation and every `UnsupportedConstruction` stays the same. Then it
+writes the readable form when every labor-status route can be decided. The
+readable form has these lines:
+
+- `* Universe:` with the exact scope test, or "all rows". When the test holds
+  `/*`, `*/` or `//`, the comment says "the scope test in each route", because
+  an open `/*` in a `*` line hides the lines after it. A test longer than 68
+  columns is cut to 65 columns and gets "...".
+- `confirm new variable lstatus` and `gen byte lstatus = .`.
+- For each route, `* Route N: <label>` and one
+  `replace lstatus = V if lstatus == . & <scope> & <condition>`. N is the route
+  number. V is the value that the route assigns (1, 2 or 3). The label shows
+  only when it holds letters, digits, spaces and `,.;:()<>=+%'-`. Else the
+  comment shows the GLD words of the value.
+- One `clonevar` for each preserved name. The labor-age rule, the labels and
+  the tags follow as before.
+
+The executor walks the routes in order and takes the first true route. A
+decidable proposal has no unknown state, and every route assigns 1, 2 or 3. So
+`lstatus == .` means "no earlier route is true". The Stata tests follow the
+executor reading of build 1:
+
+- `eq` and `in` are plain Stata tests. They are false on a blank.
+- `ne` and `not_in` are plain Stata tests. They are true on a blank.
+- A range (`lt`, `le`, `gt`, `ge`) gets a guard: the column holds a value and
+  no declared missing code. Stata reads a missing value as larger than every
+  number, so `x >= 15` without the guard is true on a blank.
+- A blank test is `missing(x)` or its opposite, with each declared missing
+  code. `missing()` is true for `.` and `.a` to `.z`, and for `""` in a string.
+- The executor reads `""` and a text of spaces only as a blank. So a test value
+  `""` tests a blank, as null does. A blank stored code and a blank declared
+  missing code add no test.
+- A question tests the stored codes of its code map. A stored code outside the
+  map, and a declared missing code, read as a blank answer. The answer is
+  compared with `checker_layer.equal`, so a test value `true` equals only a
+  question code `true`.
+- A test on a question needs the test that the question was asked. So a test on
+  a skipped question is neither true nor false, also under `not`. Inside a skip
+  rule, a skipped question takes `checker_layer.absent_answer`.
+- A pair of columns is equal when both hold the same value or both are blank.
+- A list of more than one value becomes `inlist()`. One `inlist()` holds at
+  most 200 numbers or 9 strings. A longer list becomes several `inlist()`
+  joined with `|`.
+
+A line of the construction has at most 80 columns, so it fits 88 columns after
+the template tab. A long command continues with `///`. The break goes at the
+lowest parenthesis depth, then before `&` or `|`. A line never ends with `&` or
+`|`, and a continuation line starts with 4 spaces.
+
+These cases keep the four-state form with `gld_asked<n>` and `gld_route<n>`: an
+unresolved proposal, a strategy other than the routes, an `lstatus` column in
+the assembly, an unresolved part, a question without a matched binding, a
+range between two text columns, a question with an empty code map that is
+tested for a listed answer, and a blank question code in a code map. The
+limits of Stata also keep the four-state form. The `if` condition of one
+`replace`, with the scope, holds at most 250 distinct numbers, 500 distinct
+strings and 1,000 tokens. A joined text holds at most 100,000 characters,
+because a skip chain can double the text at each step. A word too long for one
+line also keeps the four-state form. The limits were measured on Stata 19.0 MP
+(2026-09-29 and 2026-09-30): 249 numbers work in one `inlist()` and 250 fail,
+10 strings fail, 301 distinct numbers fail with "too many numeric literals",
+513 distinct strings fail with "too many string literals", and about 1,200
+tokens fail with "expression too long".
+
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`
