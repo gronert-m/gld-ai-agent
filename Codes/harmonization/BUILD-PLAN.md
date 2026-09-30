@@ -56,8 +56,8 @@ Owner, 2026-09-30:
   it wage agent."
 
 Each agent runs a find session, then a fill session, then one card per
-variable. The run makes one pass through all cards; the owner decides each
-card as it comes (default, not yet confirmed).
+variable. The run makes one pass through all cards, and the owner decides
+each card as it comes (confirmed 2026-09-30: "yes").
 
 ## 4. The rulings by topic
 
@@ -136,8 +136,8 @@ CARD-RULES.md when the household-fill build lands:
   median, min, max and SD: "yes, lets have pre-defined bands, or maybe just
   do summary statistics... mean median min max SD", and "same thing for
   wage_no_compen because units are different". Min and max are one
-  person's value each; the owner must confirm this exception to the data
-  rule.
+  person's value each; the owner approved them as an exception to the data
+  rule on 2026-09-30: "min and max".
 - The version pairs above show on one card.
 
 ## 5. The builds
@@ -160,7 +160,6 @@ whole test survey before any paid run.
 ## 7. Open questions
 
 1. Unresolved cards acceptable today for the hard variables (default: yes).
-2. One pass through all cards, with no stop between sections (default: yes).
-3. Min and max on the summary-statistics cards, as an exception to the data
-   rule, or the 1st and 99th percentiles instead.
+2. Settled: one pass through all cards ("yes").
+3. Settled: min and max on the summary-statistics cards ("min and max").
 4. The ISIC study: approve the four schema changes and then the survey list.
