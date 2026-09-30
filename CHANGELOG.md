@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: the GLD audit and the ISIC skill write isic_3.1 (hash: pending)
+## 2026-09-30: the GLD audit and the ISIC skill write isic_3.1 (hash: 4a2bbdb)
 
 What changed: the GLD audit tool (`Codes/tools/gld_audit.py`, the tool
 `run_gld_audit` of the readiness chat) now accepts `isic_3.1` and flags
