@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: labor status drops the checks that stopped correct work (hash: pending)
+## 2026-09-29: labor status drops the checks that stopped correct work (hash: b170815)
 
 What changed: the checks of a labor-status proposal are simpler. A check that
 ended a paid attempt on correct work is now fixed in its smallest form, or it
