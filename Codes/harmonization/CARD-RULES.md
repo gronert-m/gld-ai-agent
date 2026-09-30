@@ -1,0 +1,96 @@
+# Console card rules
+
+This file records the owner's rules for the review cards that the
+harmonization run shows in the console. Angelo set them on 2026-09-30.
+Each rule applies to every GLD variable, unless the rule names a variable.
+Some rules are not built yet; the last section says which.
+
+## 1. NUMBERS follows the universe
+
+The universe of a variable is the rule of who is asked. It is the scope
+of the proposal, and it comes from the questionnaire: the printed "asked
+if" rule or the printed filter of the module. It is not a fixed age. For
+GEO_2024_LFS the labor module prints "For the Household Members Aged 15
+Years and Above", so the lstatus universe is Age >= 15. Another survey can
+print another age.
+
+1. Every category, band and "blank" row counts only the people inside the
+   universe. The percentages are shares of the people inside the universe,
+   and they add up to 100%.
+2. "Blank" is a person inside the universe with no value: asked, no
+   answer, or no route fits.
+3. Below a line, "not asked (outside the universe)" gives the count of
+   the people outside the universe. It is not part of any percentage.
+4. Under "not asked", "of which answered anyway" gives the people outside
+   the universe who still have a value in a source column of the proposal.
+   A count above zero is flagged. It points to a wrong universe rule or to
+   data-entry errors.
+5. The weighted column uses the same universe.
+
+For lstatus, employed, unemployed, outside the labor force and no status
+are all inside the universe. On GEO_2024_LFS:
+
+    NUMBERS    universe: Age >= 15 · 58,978 people asked
+               Employed                      27,351   46.4%
+               Unemployed                     4,190    7.1%
+               Outside the labor force       26,005   44.1%
+               No status (no route fits)      1,432    2.4%
+               ---------------------------------------------
+               not asked (outside the universe)  11,838
+                 of which answered anyway             0
+
+The four rows inside the universe add up to 58,978. The 11,838 people
+under 15 are outside the universe and outside the percentages.
+
+## 2. Weighted results after weight
+
+After the owner approves the GLD weight, every later card adds a weighted
+share next to each count. SUR, which holds weight, runs first. A person
+with no weight is left out of the weighted column, and a flag gives the
+count. Before the approval, the card says that it is not weighted yet.
+
+## 3. The middle of a card follows the data type
+
+- Routes (lstatus): the questionnaire chain and the data logic of each
+  route, the route table and the comparison with provided NSO variables.
+- A categorical recode (for example marital, urban, male): a table of
+  each stored code and label and the GLD code it maps to; NUMBERS gives
+  the count of each GLD code.
+- A number: LOGIC gives the rule (a copy or a derivation); NUMBERS gives
+  counts in bands, never the value of one person.
+- A constant of the survey (year, int_year, minlaborage, ed_mod_age): the
+  value itself, because it is a setting of the survey and not an answer.
+
+## 4. Bands for numbers
+
+| Variables | Bands | Flags |
+|---|---|---|
+| age | 0-14, 15-24, 25-64, 65+ | below 0 or above 120 |
+| hsize | 1, 2, 3, 4, 5, 6, 7-9, 10+ | 0 or below; hsize equals the member count of the household |
+| whours, whours_2 (per week) | 0, 1-14, 15-29, 30-39, 40-48, 49-60, 61-84, 85-111 | 112-167 implausible (16 x 7); 168+ impossible (24 x 7) |
+| t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
+| unempldur_l and unempldur_u (months), one shared table | 0-2, 3-5, 6-11, 12-23, 24+ | lower above upper |
+| firmsize_l and firmsize_u (workers), one shared table | 1, 2-4, 5-9, 10-19, 20-49, 50-99, 100+ | lower above upper |
+| weight, weight_q | positive, zero, blank | below 0; the sum of the weights next to the WDI population |
+| wage_no_compen | bands relative to the survey median (open decision) | below 0; the pay period in unitwage |
+
+A pair of bracket variables (a lower and an upper bound) shares one band
+set and one table with two columns.
+
+## 5. The survey constants
+
+Code fills harmonization ("GLD"), countrycode, year, survname, vermast and
+veralt from the folder names, with no model call. All six share one summary
+card with one approval: a table of variable, value and basis, with [a]
+approve all, [k] skip and [c] code. A folder name that does not fit the
+pattern sends that variable to the SUR fill batch instead.
+
+## 6. What is built
+
+- Built on harmonization-2 (757909d): the lstatus card with the route
+  table, the questionnaire chain, the data logic, the NSO comparison and
+  the readable colored code under [c].
+- Being built (feat/geo-section): a card for any variable, starting with
+  GEO (subnatid1, subnatidsurvey, urban).
+- Not built yet: rule 1 on every card (next, after the GEO build),
+  rules 2, 4 and 5 (with the SUR, DEM and LAB builds).
