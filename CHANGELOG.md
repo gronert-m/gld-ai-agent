@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: labor status separates the questionnaire logic from the data logic (hash: pending)
+## 2026-09-29: labor status separates the questionnaire logic from the data logic (hash: f3fd1a9)
 
 What changed: each labor-status route now has two logics. The
 **questionnaire logic** (`questionnaire_when`) is the printed chain of
