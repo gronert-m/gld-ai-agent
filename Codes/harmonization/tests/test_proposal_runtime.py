@@ -162,21 +162,11 @@ class ProposalRuntimeTests(unittest.TestCase):
                 questionnaire_documents={"synthetic-form": 1},
                 **common,
             )
-
-        invented = copy.deepcopy(proposal)
-        invented["evidence"][0] = {
-            "id": "e1", "kind": "questionnaire",
-            "reference": "invented-form:Q999", "page": 999,
-            "quote": "Invented wording",
-        }
-        with self.assertRaisesRegex(
-                runtime.proposal_transport.ProposalTransportError,
-                "trusted manifest"):
-            runtime.prepare_submission(
-                {"variable": "lstatus", "proposal": invented},
-                questionnaire_documents={"synthetic-form": 1},
-                **common,
-            )
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F10: a
+        # citation changes no number. The page reader skips a bad citation
+        # and the quote check shows it as missing evidence. The invented
+        # citation case is removed.
 
     def test_human_approval_creates_revision_bound_dependency_identity(self):
         checked, _ = self.run_stage()
@@ -262,9 +252,13 @@ class ProposalRuntimeTests(unittest.TestCase):
 
         checked = run([1, None])
         self.assertEqual(checked.report["status"], "review")
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone. The eligible coverage line counts the unclassified row.
         finding = next(item for item in checked.report["findings"]
-                       if item["check"] == "routing_incomplete")
-        self.assertEqual(finding["metrics"]["affected_rows"], 1)
+                       if item["check"] == "eligible_coverage")
+        self.assertEqual(finding["status"], "review")
+        self.assertEqual(finding["metrics"]["unclassified_rows"], 1)
         runtime.approve_result(
             checked, human_decision="approve", review_acknowledged=True,
             approval_scope=runtime.ROUTING_ONLY_APPROVAL_SCOPE,

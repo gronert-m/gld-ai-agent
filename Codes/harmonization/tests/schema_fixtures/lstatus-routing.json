@@ -152,7 +152,6 @@
       "explanation": "Synthetic direct response binding."
     }
   ],
-  "label_review_requests": [],
   "construction": {
     "strategy": "multi_question_construction",
     "routes": [
@@ -212,19 +211,9 @@
     "explanation": "Only the farm employment path is illustrated."
   },
   "domain": {
-    "icls_dependency": "icls_v",
-    "employment_before_unemployment": true,
     "own_use_production": {
-      "treatment": "Own-use work alone does not establish this employment path.",
-      "evidence_refs": [
-        "e1"
-      ]
-    },
-    "outside_lf_policy": "provided_or_all_applicable_tests_conclusively_negative",
-    "missing_response_policy": "unknown_unless_documented_skip",
-    "reference_period_evidence_refs": [
-      "e1"
-    ]
+      "treatment": "Own-use work alone does not establish this employment path."
+    }
   },
   "preserve_and_compare": {
     "provided_source_ids": [],

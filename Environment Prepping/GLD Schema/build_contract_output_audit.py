@@ -159,7 +159,6 @@ def _base(variable):
         'evidence': [{'id': 'e1', 'kind': 'gld_rule', 'reference': 'synthetic:audit', 'page': None, 'quote': None}],
         'questions': [],
         'bindings': [],
-        'label_review_requests': [],
         'construction': {
             'strategy': 'verified_gld_variable_retained',
             'source_id': 'raw_value',
@@ -224,12 +223,9 @@ def constructive_proposal(variable):
             'preferred_sources_unavailable': [],
         }
     elif variable == 'lstatus':
+        # The lstatus domain keeps only the own-use treatment (2026-09-29).
         proposal['domain'] = {
-            'icls_dependency': 'icls_v', 'employment_before_unemployment': True,
-            'own_use_production': {'treatment': 'Reviewed under the applicable ICLS version.', 'evidence_refs': ['e1']},
-            'outside_lf_policy': 'provided_or_all_applicable_tests_conclusively_negative',
-            'missing_response_policy': 'unknown_unless_documented_skip',
-            'reference_period_evidence_refs': ['e1'],
+            'own_use_production': {'treatment': 'Reviewed under the applicable ICLS version.'},
         }
     elif variable == 'wage_no_compen':
         proposal['domain'] = {

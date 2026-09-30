@@ -39,15 +39,7 @@ page, response code, skip condition, or dataset column. If no questionnaire is
 available, retain that evidence gap rather than guessing.
 
 Take the meaning of a stored code from its printed response option
-through the binding `code_map`. Raise a category label request only for
-an observed code that no data label and no printed option explains.
-Cite the questions you read in that request.
-If a missing or conflicting variable/category label needs later review, add a
-`label_review_requests` item using the exact assembled source id, affected
-stored values you actually observed through the profile tool, and only question
-ids recorded in this proposal. Leave the array empty when there is no label
-issue. This is an advisory report for later human review; it does not create a
-prep queue or change a label or the current harmonization proposal.
+through the binding `code_map`.
 
 A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
@@ -56,7 +48,8 @@ remainder.
 Follow the variable task's contract knowledge and complete output schema.
 Express transformations only through that schema; do not write Python or
 Stata. Submit the complete proposal once with `submit_variable_proposal`. The
-runtime checks the complete local schema, approved assembly revision, and
+runtime fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256`
+and `scope.row_unit` from the task. It checks the complete local schema and
 every source-column and questionnaire reference. If it returns repair
 locations, use `repair_variable_proposal` with the stated base revision and
 only the small JSON Patch needed to correct those locations. Do not repeat the

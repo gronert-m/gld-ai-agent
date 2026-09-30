@@ -93,7 +93,11 @@ class ProposalTransportTests(unittest.TestCase):
         self.assertTrue(result["schema_valid"])
         self.assertTrue(result["assembly_columns_checked"])
 
-    def test_questionnaire_evidence_is_bound_to_manifest_document_and_page(self):
+    def test_questionnaire_citations_are_not_checked_against_the_manifest(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F10: a
+        # citation changes no number. The page reader skips a bad citation
+        # and the quote check shows it as missing evidence.
         proposal = json.loads((
             Path(__file__).parent / "schema_fixtures" / "lstatus-routing.json"
         ).read_text(encoding="utf-8"))
@@ -115,31 +119,31 @@ class ProposalTransportTests(unittest.TestCase):
             questionnaire_documents={"synthetic-form": 1},
         )
         self.assertEqual(proposal, decoded)
-        self.assertTrue(result["questionnaire_locations_checked"])
+        self.assertNotIn("questionnaire_locations_checked", result)
 
-        for reference, page, pointer in (
-            ("invented-document:Q999", 1, "/evidence/0/reference"),
-            ("synthetic-form:Q1", 999, "/evidence/0/page"),
+        for reference, page in (
+            ("invented-document:Q999", 1),
+            ("synthetic-form:Q1", 999),
         ):
             with self.subTest(reference=reference, page=page):
-                invalid = copy.deepcopy(proposal)
-                invalid["evidence"][0]["reference"] = reference
-                invalid["evidence"][0]["page"] = page
-                with self.assertRaises(transport.ProposalTransportError) as caught:
-                    transport.decode_submission(
-                        self.envelope(invalid),
-                        expected_variable="lstatus",
-                        proposal_schema=transport.load_output_schema("lstatus"),
-                        expected_input_revision=invalid["input_revision"],
-                        expected_shared_payload_sha256=(
-                            invalid["shared_payload_sha256"]
-                        ),
-                        expected_survey_id=invalid["survey_id"],
-                        expected_row_unit="person",
-                        available_columns=["q1", "q2"],
-                        questionnaire_documents={"synthetic-form": 1},
-                    )
-                self.assertIn(pointer, str(caught.exception))
+                cited = copy.deepcopy(proposal)
+                cited["evidence"][0]["reference"] = reference
+                cited["evidence"][0]["page"] = page
+                decoded, result = transport.decode_submission(
+                    self.envelope(cited),
+                    expected_variable="lstatus",
+                    proposal_schema=transport.load_output_schema("lstatus"),
+                    expected_input_revision=cited["input_revision"],
+                    expected_shared_payload_sha256=(
+                        cited["shared_payload_sha256"]
+                    ),
+                    expected_survey_id=cited["survey_id"],
+                    expected_row_unit="person",
+                    available_columns=["q1", "q2"],
+                    questionnaire_documents={"synthetic-form": 1},
+                )
+                self.assertEqual(cited, decoded)
+                self.assertNotIn("questionnaire_locations_checked", result)
 
     def test_proposal_dependencies_are_bound_to_approved_revisions(self):
         proposal = json.loads((
@@ -441,20 +445,15 @@ class ProposalDraftSessionTests(unittest.TestCase):
             session.submit(envelope)
         self.assertIn("/bindings", caught.exception.locations)
 
-    def test_stale_revision_and_wrong_variable_do_not_change_the_draft(self):
+    def test_any_base_revision_is_accepted_and_a_wrong_variable_is_refused(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F3: an
+        # attempt has one draft, so any base_revision is accepted.
         session = self.session()
         invalid = age_exact()
         invalid["domain"]["unit"] = "months"
         with self.assertRaises(transport.ProposalRepairRequired):
             session.submit(self.envelope(invalid))
-        with self.assertRaisesRegex(transport.ProposalTransportError, "stale"):
-            session.repair(
-                self.repair(
-                    99,
-                    [{"op": "replace", "path": "/domain/unit", "value": "years"}],
-                )
-            )
-        self.assertEqual(session.revision, 1)
         with self.assertRaisesRegex(transport.ProposalTransportError, "expected 'age'"):
             session.repair(
                 self.repair(
@@ -465,41 +464,60 @@ class ProposalDraftSessionTests(unittest.TestCase):
             )
         self.assertEqual(session.revision, 1)
         self.assertFalse(session.is_valid)
+        proposal, validation = session.repair(
+            self.repair(
+                99,
+                [{"op": "replace", "path": "/domain/unit", "value": "years"}],
+            )
+        )
+        self.assertEqual(session.revision, 2)
+        self.assertTrue(session.is_valid)
+        self.assertEqual(age_exact(), proposal)
+        self.assertTrue(validation["schema_valid"])
 
-    def test_malformed_unsupported_unsafe_and_overlapping_paths_are_rejected(self):
+    def invalid_session(self):
+        """A session that holds an invalid age draft (unit "months")."""
+        session = self.session()
+        invalid = age_exact()
+        invalid["domain"]["unit"] = "months"
+        with self.assertRaises(transport.ProposalRepairRequired):
+            session.submit(self.envelope(invalid))
+        return session
+
+    def test_malformed_and_unsafe_patches_are_rejected(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F6: the
+        # session refuses a repair without an invalid draft, so this test
+        # starts from an invalid draft. F2: a patch of an identity field is
+        # accepted and refilled. F4: an overlap is no longer a reason to
+        # refuse a patch (see PatchTests).
         invalid_patches = [
             [{"op": "move", "path": "/domain/unit"}],
             [{"op": "replace", "path": "domain/unit", "value": "years"}],
             [{"op": "replace", "path": "/domain/~2unit", "value": "years"}],
-            [{"op": "replace", "path": "/input_revision", "value": {}}],
-            [{"op": "replace", "path": "/shared_payload_sha256",
-              "value": "d" * 64}],
             [{"op": "add", "path": "/domain/__proto__/x", "value": 1}],
-            [
-                {"op": "replace", "path": "/domain", "value": {}},
-                {"op": "replace", "path": "/domain/unit", "value": "years"},
-            ],
         ]
         for patch in invalid_patches:
             with self.subTest(patch=patch):
-                session = self.session()
-                session.submit(self.envelope(age_exact()))
+                session = self.invalid_session()
                 with self.assertRaises(transport.ProposalTransportError):
                     session.repair(self.repair(1, patch))
                 self.assertEqual(session.revision, 1)
-                self.assertTrue(session.is_valid)
+                self.assertFalse(session.is_valid)
 
     def test_operation_fields_array_locations_and_nonfinite_values_are_checked(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F5: a value field on remove is ignored.
+        # The test starts from an invalid draft, because the session refuses
+        # a repair of a valid draft.
         invalid_patches = [
             [{"op": "replace", "path": "/domain/unit"}],
-            [{"op": "remove", "path": "/domain/unit", "value": "years"}],
             [{"op": "replace", "path": "/limitations/01", "value": {}}],
             [{"op": "replace", "path": "/domain/unit", "value": float("nan")}],
         ]
         for patch in invalid_patches:
             with self.subTest(patch=patch):
-                session = self.session()
-                session.submit(self.envelope(age_exact()))
+                session = self.invalid_session()
                 with self.assertRaises(transport.ProposalTransportError):
                     session.repair(self.repair(1, patch))
                 self.assertEqual(session.revision, 1)

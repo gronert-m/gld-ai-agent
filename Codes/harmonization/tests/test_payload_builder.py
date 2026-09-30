@@ -1428,7 +1428,11 @@ class PayloadBuilderTests(unittest.TestCase):
             validation,
             {key: result.validation[key] for key in validation},
         )
-        self.assertTrue(result.validation["questionnaire_locations_checked"])
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F10: a
+        # citation changes no number, so the manifest check and its flag are
+        # gone.
+        self.assertNotIn("questionnaire_locations_checked", result.validation)
         self.assertEqual(section_session.SAVED_MESSAGE, result.message)
 
         initial_files = [

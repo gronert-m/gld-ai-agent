@@ -269,7 +269,7 @@ summarizes the design but does not replace the JSON Schema.
 ## Output schema anatomy
 
 The output schema is the complete format for one agent proposal. Every one of
-the 65 output schemas requires the same 18 top-level fields. Arrays may be empty
+the 65 output schemas requires the same 17 top-level fields. Arrays may be empty
 and some objects may be empty when that is the honest answer, but the fields
 must still be present.
 
@@ -277,9 +277,9 @@ must still be present.
 | --- | --- | --- |
 | **schema_version** | Exact proposal format version, currently 3.4 | Fixed by schema |
 | **variable** | Exact GLD target variable | Fixed by schema and task |
-| **survey_id** | Survey identity for this proposal | Copied from task |
-| **input_revision** | Exact assembly manifest and assembled-data identity | Copied from task |
-| **shared_payload_sha256** | Hash of the shared section payload used by the agent | Copied from task |
+| **survey_id** | Survey identity for this proposal | Filled by the runtime from the task |
+| **input_revision** | Exact assembly manifest and assembled-data identity | Filled by the runtime from the task |
+| **shared_payload_sha256** | Hash of the shared section payload used by the agent | Filled by the runtime from the task |
 | **status** | proposed, partial, or unresolved | Agent |
 | **scope** | Row unit, applicability rule, and reference period | Agent from approved assembly and evidence |
 | **dependencies** | GLD outputs actually referenced by this proposal | Agent, limited to approved dependencies |
@@ -288,7 +288,6 @@ must still be present.
 | **evidence** | Citable support for decisions | Agent |
 | **questions** | Relevant questionnaire items retained for this variable | Agent |
 | **bindings** | Links between retained questions and assembled columns/codes | Agent |
-| **label_review_requests** | Missing or conflicting labels that need later human review | Agent |
 | **construction** | One permitted construction strategy, or null when unresolved | Agent |
 | **domain** | Variable-specific facts needed to judge the construction | Agent |
 | **preserve_and_compare** | Plan for any provided variable that should be retained and checked | Agent |
@@ -317,8 +316,9 @@ contract rules are copied inline so one file can validate the complete answer.
 | assembled_dataset.sha256 | Hash of the dataset |
 | assembled_dataset.size | Dataset byte size |
 
-The agent must copy this object exactly. It prevents a proposal prepared against
-one assembly from being mistaken for a proposal about another.
+The runtime fills this object from the task, also after a repair. It prevents a
+proposal prepared against one assembly from being mistaken for a proposal about
+another.
 
 **shared_payload_sha256** binds the proposal to the exact shared evidence packet.
 The payload manifest hashes shared-section.json, the categorical-profile
@@ -423,25 +423,6 @@ representation:
 Each code-map row contains question_code, source_id, and one or more
 stored_codes. A matched binding needs at least one source. A missing binding must
 have no sources and no code map.
-
-### Label review request
-
-This object reports a label problem discovered during harmonization:
-
-| Field | Meaning |
-| --- | --- |
-| **source_id** | Exact assembled column whose label needs review |
-| **label_kind** | variable or category |
-| **raw_values** | Observed stored values affected by a category-label problem |
-| **question_ids** | Retained questions that may resolve the meaning |
-| **reason** | missing_variable_label, missing_category_label, conflicting_label, or questionnaire_mapping_gap |
-| **needed_evidence** | What a human or later review step must establish |
-
-For a variable-label request, raw_values must be empty. For a category-label
-request, raw_values must contain at least one observed value.
-
-This is advisory. It does not edit the workbook, reviewed-label artifact,
-assembled dataset, or current proposal.
 
 ### Input
 
@@ -651,14 +632,9 @@ open upper band uses its lower bound; an open lower band is unsupported.
 
 ### Labor status
 
-Records:
-
-- the governing ICLS declaration, named icls_v;
-- employment-before-unemployment ordering;
-- treatment of own-use production with evidence;
-- the rule for assigning outside the labor force;
-- the missing-response policy; and
-- reference-period evidence.
+Records the treatment of own-use production. The review card shows it. The
+owner removed the restated ICLS fields on 2026-09-29, because no code read them.
+The contract keeps the ICLS rules as review guidance.
 
 The proposal must not assign outside the labor force until applicable employment
 and unemployment routes are conclusively resolved.
@@ -792,8 +768,10 @@ lstatus_provided. The constructed output can then be compared with the supplied
 classification.
 
 The validator rejects duplicate aliases, collisions with source or target names,
-and reconstructed provided classifications that disappear without a preservation
-and comparison decision.
+an alias of a source that is not a provided classification, and a reconstructed
+target without a preserved alias. For labor status, the checker compares every
+provided classification of a constructed result by code, so the proposal need
+not list it in provided_source_ids.
 
 ## Dependencies
 
@@ -892,10 +870,7 @@ schema_catalog.validate_proposal checks:
 - exact dependency/revision membership;
 - no self-dependency;
 - optional existence of sources in the approved assembly;
-- questionnaire option links and, when categorical profiles are supplied,
-  stored-code links;
-- label-review sources and values against any supplied assembly/profile
-  inventories;
+- questionnaire option links;
 - interval ordering;
 - age source precedence and date roles;
 - classification candidate detail and crosswalk consistency;
@@ -904,10 +879,12 @@ schema_catalog.validate_proposal checks:
 
 ### Layer 3: task and session identity
 
-proposal_transport checks the proposal against the active task, including the
-exact variable, survey_id, input_revision, shared-payload hash, row unit, and
-approved dependency revision values. It also limits questionnaire document IDs
-and pages to the task manifest. For an available structured-routing
+proposal_transport fills the exact variable, survey_id, input_revision,
+shared-payload hash, and row unit from the active task. The decoder of a saved
+proposal still refuses a proposal whose identity differs from the task. A
+dependency without an approved result, or with another approved revision, is a
+repairable error in the session. The questionnaire document IDs and pages are
+not checked against the task manifest. For an available structured-routing
 questionnaire, the question inputs of a data condition (a route when, the scope
 or another executed condition) must have matched bindings before the session
 accepts the proposal. A question's applies_if and a labor-status route's
@@ -1012,8 +989,6 @@ Generated contract and output files should not be hand-edited.
   binding and the variable permits question_id inputs.
 - Empty questions or bindings can be honest; invented mappings cannot.
 - A partial or unresolved answer is preferable to unsupported code.
-- Label review requests report problems but never mutate labels during the
-  harmonization run.
 - Contract related_variables and proposal dependencies serve different purposes.
 - The schema validates a proposal description; execution and post-execution
   statistical checks remain separate stages.

@@ -97,9 +97,11 @@ every API supports recursive Draft-07 schemas unchanged.
 
 Version 3.4 of the output envelope starts after dataset assembly. Every proposal
 has an `input_revision` that identifies and hashes both the approved assembly
-manifest and the assembled dataset. It also copies the task's exact
+manifest and the assembled dataset. It also holds the task's exact
 `shared_payload_sha256`, which binds the proposal to the confirmed assembly and
-the shared evidence referenced by that task. Exact file hashes in the payload
+the shared evidence referenced by that task. The runtime fills both fields, the
+variable, the survey id and the row unit from the task, so the model does not
+copy them. Exact file hashes in the payload
 manifest bind profiles, reviewed labels, questionnaires, crosswalks and the
 embedded output schema without treating unrelated implementation files as
 evidence. A source record contains only `id`, `kind` and `missing_codes`; `id`

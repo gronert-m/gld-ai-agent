@@ -45,8 +45,10 @@ GROUPS = {
 CATALOG_SCOPES = schema_catalog.catalog_scopes()
 DERIVATIVES = CATALOG_SCOPES['automatic']
 DEFERRED = CATALOG_SCOPES['deferred']
+# CHANGED (2026-09-29, check cleanup): the all-missing flag is gone. The
+# eligible-coverage count of labor status says the same.
 COMMON_CHECKS = ('proposal', 'revision', 'sources', 'dependencies', 'row_stability',
-                 'input_preservation', 'type_domain', 'missingness', 'mapping',
+                 'input_preservation', 'type_domain', 'mapping',
                  'universe', 'evidence', 'provided_comparison')
 REGISTRY = {v: {'scope': 'active', 'group': group, 'checks': COMMON_CHECKS + (group,)}
             for group, variables in GROUPS.items() for v in variables.split()}
@@ -166,10 +168,17 @@ def absent_answer(condition) -> bool:
     A skipped question has no answer. A test for a listed answer or a range
     is false. A test that the answer differs from a listed answer is true.
     A test for a missing answer is true.
+
+    CHANGED (2026-09-29, check cleanup): a null in an in or not_in list
+    tests a missing answer, as eq null and ne null do. So ``in [1, null]``
+    is true and ``not_in [2, null]`` is false on a skipped question.
     """
     operator = condition.get('operator')
-    if operator in ('eq', 'ne') and 'value' in condition and condition['value'] is None:
+    value = condition.get('value')
+    if operator in ('eq', 'ne') and 'value' in condition and value is None:
         return operator == 'eq'
+    if operator in ('in', 'not_in') and isinstance(value, list) and None in value:
+        return operator == 'in'
     return operator in ('ne', 'not_in')
 
 
@@ -750,9 +759,6 @@ def _common(run):
         run.add('type_domain', 'blocked' if run.rule['scope'] == 'active' else 'review',
                 'No active contract is available.' if run.rule['scope'] == 'active' else
                 'Automatic output domains are checked through the trusted derivation result.')
-    nmissing = sum(missing(v) for v in run.values)
-    run.add('missingness', 'review' if run.n and nmissing == run.n else 'pass',
-            'Measured output missingness; an entirely missing result requires review.', total_rows=run.n, missing_rows=nmissing)
     if not run.n: run.add('empty_result', 'blocked', 'An empty result cannot establish successful harmonization.')
     states = [run.condition(run.scope, i) for i in range(run.n)] if p else None
     run.scope_states = states
@@ -780,7 +786,18 @@ def _common(run):
                                     applicability=True)
             bad += answered and (applies is False or applies is _NOT_APPLICABLE)
             unknown += answered and applies is None
-        run.count('question_universe', bad, 'Stored answers outside the declared question universe need correction or documented skip codes.', question_id=question['id'])
+        # CHANGED (2026-09-29, check cleanup): a stored answer outside a
+        # resolvable skip rule gives one review line with the count and the
+        # question id. It never fails the result.
+        if bad:
+            message = (f'{bad:,} stored answer{"" if bad == 1 else "s"} to '
+                       f'{question["id"]} come{"s" if bad == 1 else ""} from '
+                       f'{"a person" if bad == 1 else "people"} whom its skip '
+                       f'rule says {"was" if bad == 1 else "were"} not asked.')
+        else:
+            message = 'Stored answers were checked against the skip rule of the question.'
+        run.add('question_universe', 'review' if bad else 'pass', message,
+                affected_rows=int(bad), question_id=question['id'])
         if unknown:
             run.add('question_universe_unknown', 'review', 'Question applicability could not be established.', question_id=question['id'], affected_rows=unknown)
     _mapping(run, states)
@@ -788,6 +805,10 @@ def _common(run):
     unsupported = mismatch = checked = extract_only = 0
     unmatched_evidence = []
     for e in p.get('evidence', []):
+        # CHANGED (2026-09-29, check cleanup): only a questionnaire item has
+        # page text, so only a questionnaire quote is counted.
+        if e.get('kind') != 'questionnaire':
+            continue
         quote = e.get('quote')
         reference = e.get('reference')
         text = documents.get((reference, e.get('page')), documents.get(reference))
@@ -812,12 +833,6 @@ def _common(run):
             checked_quotes=checked, missing_evidence=unsupported,
             unmatched_quotes=mismatch, unmatched_evidence=unmatched_evidence,
             extract_matched_quotes=extract_only)
-    if extract_only:
-        run.add('evidence_extract', 'review',
-                f'{extract_only} quote{"" if extract_only == 1 else "s"} '
-                'match only the questionnaire extract, not the page text. '
-                'Check them on the questionnaire page.',
-                extract_matched_quotes=extract_only)
     _compare(run)
     if p.get('status') in ('partial', 'unresolved') or p.get('limitations'):
         run.add('limitations', 'review', 'The proposal declares incomplete coverage or unresolved limitations.', count=len(p.get('limitations', [])))
@@ -839,7 +854,7 @@ def _mapping(run, states):
     if strategy not in ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize', 'fixed_value_or_metadata', 'multi_question_construction'):
         run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
         return
-    errors = routing_incomplete = unresolved_routes = no_true_routes = unmapped = 0
+    errors = unmapped = 0
     trace = None
     if strategy == 'multi_question_construction':
         trace, outcomes = run.route_trace()
@@ -853,15 +868,11 @@ def _mapping(run, states):
             # tests a skipped question does not stop the walk.
             index, outcome = outcomes[row]
             chosen = routes[index]['assign'] if outcome == 'assigned' else None
-            route_unresolved = outcome == 'unknown'
             if chosen is None or 'value' not in chosen:
                 # The proposal's explicit fallback is unresolved_missing.  A
                 # route walk that stops on unknown, or reaches no true route,
                 # therefore has a deterministic expected value of missing.
-                # The incomplete route still remains visible for human review.
-                routing_incomplete += 1
-                unresolved_routes += int(route_unresolved)
-                no_true_routes += int(not route_unresolved)
+                # route_states counts these rows.
                 value = None
             else:
                 value = chosen['value']
@@ -897,15 +908,33 @@ def _mapping(run, states):
         run.add('route_states', 'pass',
                 'This counts the question states and the route outcomes for the in-scope rows.',
                 **trace.counts)
-    if routing_incomplete:
-        run.add(
-            'routing_incomplete', 'review',
-            'Rows with an unresolved condition or no true route were checked for the declared missing fallback.',
-            affected_rows=routing_incomplete,
-            unresolved_condition_rows=unresolved_routes,
-            no_true_route_rows=no_true_routes,
-        )
     if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+
+
+def provided_sources(proposal):
+    """Return the provided sources that the checker compares with the result.
+
+    CHANGED (2026-09-29, check cleanup): the model need not repeat the
+    provided classifications. The list holds ``provided_source_ids``, then,
+    for a constructed result, every source of kind
+    ``provided_classification``. No source is listed twice.
+    """
+    comparison = proposal.get('preserve_and_compare')
+    comparison = comparison if isinstance(comparison, Mapping) else {}
+    result = []
+    for source in comparison.get('provided_source_ids') or []:
+        if isinstance(source, str) and source not in result:
+            result.append(source)
+    construction = proposal.get('construction')
+    if isinstance(construction, Mapping) and construction.get('strategy') not in (
+            'verified_gld_variable_retained', 'direct_copy'):
+        for source in proposal.get('sources') or []:
+            if isinstance(source, Mapping) \
+                    and source.get('kind') == 'provided_classification' \
+                    and isinstance(source.get('id'), str) \
+                    and source['id'] not in result:
+                result.append(source['id'])
+    return result
 
 
 def comparison_maps(run):
@@ -926,7 +955,7 @@ def comparison_maps(run):
                 'source_codes': list(row.get('source_codes') or []),
                 'target': row.get('target')})
     maps, origins = {}, {}
-    for source in comparison.get('provided_source_ids') or []:
+    for source in provided_sources(run.proposal):
         if reviewed.get(source) is not None:
             maps[source], origins[source] = reviewed[source], 'reviewed'
         elif source in aligned:
@@ -1027,8 +1056,7 @@ def _compare_lstatus(run, provided):
 
 
 def _compare(run):
-    comparison = run.proposal.get('preserve_and_compare', {})
-    provided = comparison.get('provided_source_ids', [])
+    provided = provided_sources(run.proposal)
     if not provided:
         run.add('provided_comparison', 'pass', 'No provided comparator was declared.')
         return

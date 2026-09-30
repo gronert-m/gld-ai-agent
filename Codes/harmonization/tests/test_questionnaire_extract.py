@@ -190,11 +190,18 @@ class QuestionnaireExtractTests(unittest.TestCase):
         build(None)
         self.assertEqual(1, len(runners[1].documents))
 
-    def test_a_quote_that_matches_only_the_extract_is_a_review_note(self):
+    def test_a_quote_that_matches_only_the_extract_is_counted(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F16: only questionnaire quotes are
+        # counted. A column profile item is not a missing quote. The owner
+        # ruled on group 2, "if little to no value, please just remove". R3:
+        # the evidence_extract review line is gone. The count stays in the
+        # metrics of the evidence check.
         texts = qx.page_texts(good_extract(), "labor-form", 1)
         self.assertIn("Persons aged 15 and older", texts)
         self.assertEqual([], qx.page_texts(good_extract(), "labor-form", 2))
         p = proposal()
+        p["evidence"][0]["kind"] = "questionnaire"
         ref = p["evidence"][0]["reference"]
         cases = [("Page words here", 1, 0), ("Did you work for pay", 1, 1),
                  ("Words found nowhere", 0, 0)]
@@ -207,10 +214,8 @@ class QuestionnaireExtractTests(unittest.TestCase):
                 metrics = finding(r, "evidence")["metrics"]
                 self.assertEqual(checked, metrics["checked_quotes"])
                 self.assertEqual(only, metrics["extract_matched_quotes"])
-                notes = [item for item in r["findings"]
-                         if item["check"] == "evidence_extract"]
-                self.assertEqual(1 if only else 0, len(notes))
-                self.assertTrue(all(item["status"] == "review" for item in notes))
+                self.assertNotIn("evidence_extract",
+                                 {item["check"] for item in r["findings"]})
 
     def test_a_failed_read_shows_one_flag_and_the_session_gets_the_full_pdfs(self):
         for outcome, expected in ((section_session.SectionSessionError("no"), None),

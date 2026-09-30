@@ -772,7 +772,11 @@ class SectionSessionCase(unittest.TestCase):
         ))
         self.assertEqual("stopped", stopped["status"])
 
-    def test_real_runner_wrong_identity_stops_after_first_request(self):
+    def test_real_runner_wrong_envelope_variable_stops_after_first_request(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F2: code fills the body identity from
+        # the trusted payload. A wrong envelope variable still ends the
+        # session after the first request.
         from test_schema_catalog import lstatus_routing
 
         proposal = lstatus_routing()
@@ -781,7 +785,7 @@ class SectionSessionCase(unittest.TestCase):
         proposal["shared_payload_sha256"] = "0" * 64
         for question in proposal["questions"]:
             question["document_id"] = "labor-form"
-        arguments = {"variable": "lstatus", "proposal": proposal}
+        arguments = {"variable": "age", "proposal": proposal}
         gateway = gateway_fakes.CutOffGateway([
             ("calls", [(proposal_transport.TOOL_NAME, arguments)])
             for _ in range(6)

@@ -66,8 +66,8 @@ respondent records or source values embedded in validation exceptions.
 
 The checker validates the proposal with `schema_catalog`, source columns,
 proposal-authored executable dependencies, trusted assembly revisions, row identity, unchanged
-inputs, contract literal domains, missingness, mapping execution, variable and
-question applicability, evidence quotes and comparisons with provided variables.
+inputs, contract literal domains, mapping execution, variable and question
+applicability, evidence quotes and comparisons with provided variables.
 
 Contract `related_variables` remain semantic review guidance. They do not become
 execution prerequisites. A `derived_source` must be named in the proposal's
@@ -85,12 +85,16 @@ Only an unresolved condition or an unknown column, for example a question
 without a matched binding, stays unknown.
 Under first-conclusive routing, an earlier unknown blocks a later true route. An
 earlier unknown or an all-false route list invokes the proposal's declared
-`unresolved_missing` fallback. The checker expects a missing output for that row
-and emits `routing_incomplete` for human review; a nonmissing output fails the
-mapping check.
+`unresolved_missing` fallback. The checker expects a missing output for that row.
+A nonmissing output fails the mapping check. The `route_states` finding counts
+these rows.
 Questionnaire answers are bound through the
 proposal's stored-code maps. Circular or unresolved questionnaire routing remains
 unknown rather than recursing indefinitely.
+
+A stored answer for a person whom a resolvable skip rule says was not asked
+gives one `question_universe` review line. The line holds the count and the
+question id. It never fails the result, so it starts no automatic revision.
 
 ### Skipped questions in routes
 
@@ -108,7 +112,9 @@ asked.
 
 Inside an `applies_if` condition, a skipped earlier question has no answer. A
 test for a listed answer or a range is false there. A `ne`, `not_in` or
-literal-null `eq` test is true. For example, "search is asked if the person did
+literal-null `eq` test is true. A null in an `in` or `not_in` list also tests
+the missing answer, so `in [1, null]` is true there and `not_in [2, null]` is
+false. For example, "search is asked if the person did
 not work and was not absent" then holds for a person routed past the absence
 question. In a route condition, the skipped question stays not applicable. A
 route of the form `not(skipped question)` therefore never classifies a row.
@@ -119,7 +125,8 @@ for the in-scope rows: `applicable_missing_rows`, `structural_skip_rows`,
 `unresolved_applicability_rows`, `unresolved_route_rows`, `no_true_route_rows`
 and `later_route_rows`. The last count is the rows that a later route classified
 after an earlier route was not applicable. The executor saves the same counts in
-`result.json`, and the review screen shows them.
+`result.json`. The review card shows two of them: the people whose answers fit
+none of the routes, and the people for whom a route could not be decided.
 
 Every proposal dependency needs an approval record containing exactly
 `survey_id`, `input_revision`, `shared_payload_sha256`, `result_revision`, and
@@ -135,7 +142,11 @@ current revision blocks the check; an invalid identity or any compatibility or
 result-revision mismatch fails it.
 
 For labor status, the checker compares every provided classification with the
-result by code in each run. The code alignment comes from the proposal's
+result by code in each run. The list holds `provided_source_ids` and, for a
+constructed result, every source of kind `provided_classification`. The proposal
+need not repeat a provided classification in `provided_source_ids`, and a code
+alignment may name any provided classification. A direct copy or a retained
+variable adds no source to the list. The code alignment comes from the proposal's
 `preserve_and_compare.code_alignment`. A reviewed `comparison_maps` entry in the
 trusted context overrides the alignment of its source. The `provided_comparison`
 finding groups the disagreements by the lstatus result: employed, unemployed,
@@ -154,7 +165,7 @@ overwrite a source or silently reconcile them.
 | Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed |
 | Marital status | Review against a supplied age threshold; no invented legal marriage age |
 | Education | Country-specific attainment ages, completion versus attendance and documented participation universe |
-| Labor status | Labor age, employment precedence, overlapping/unknown routes, outside-LF universe, incomplete components, the four review limits below and ICLS/own-use semantic review |
+| Labor status | Labor age (when `age` and `minlaborage` are approved), employment precedence, unknown routes, outside-LF universe, incomplete components and the eligible-coverage limit below |
 | Employment arrangement | Employed universe and separate documented second-job membership |
 | Employed binary | Contract/underemployment domains and applicable job universe |
 | Intervals | Lower/upper ordering, nonnegative bounds and documented open ends |
@@ -167,26 +178,26 @@ overwrite a source or silently reconcile them.
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
 | Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review |
 
-### Labor-status review limits
+### Labor-status review limit
 
-Each limit adds one finding with counts. A finding over its limit is a review
-item. It never approves or rejects a result.
+The limit adds one finding with counts. A coverage share under the limit is a
+review item. It never approves or rejects a result.
 
 | Finding | Counts | Review when |
 | --- | --- | --- |
 | `eligible_coverage` | Eligible, classified and unclassified rows | Coverage is below 95 percent |
-| `ambiguous_rows` | Eligible rows stopped by an unknown condition or with no true route | The share is above 5 percent |
-| `route_missingness` | For each route, the rows that reach it and the rows it stops | One route stops more than 5 percent of the rows that reach it |
-| `supplied_status_groups` | For each supplied-status group, the rows and the rows left missing | One group has more than 10 rows left missing |
 
 Eligible rows are the in-scope rows. When approved `age` and `minlaborage`
-columns exist, rows below the labor age are not eligible. The ambiguous-row and
-route limits apply only to ordered routes. The check groups a supplied status
-through its reviewed `comparison_maps` entry. Codes without a reviewed
-alignment form one group. The `provided_comparison` finding instead uses the
-proposal's code alignment, and it fails above 10 disagreements in a group. The
-limit of 10 comes from the lstatus contract. The three percent
-limits are defaults that the owner can change.
+columns exist, rows below the labor age are not eligible. The percent limit is a
+default that the owner can change. The `route_states` finding counts the rows
+that no route classifies. The `provided_comparison` finding compares the result
+with the provided classifications, and it fails above 10 disagreements in a
+group. The limit of 10 comes from the lstatus contract.
+
+The owner removed the all-missing flag, the ambiguous-row limit, the route limit,
+the supplied-status groups, the route-overlap line, the fixed semantic line and
+the pending labor-age line on 2026-09-29. Each repeated another count or
+changed no labor-status number.
 
 A `partial` proposal always adds a `limitations` review finding. A partial
 result therefore goes to a person, also when every limit passes.
@@ -207,7 +218,10 @@ result therefore goes to a person, also when every limit passes.
 - `evidence_documents`: document reference or `(reference, page)` to source text.
   Quote lookup normalizes harmless PDF extraction differences. An unmatched quote
   is a review finding identified by evidence ID, reference and page; quote matching
-  does not prove interpretation or translation accuracy.
+  does not prove interpretation or translation accuracy. Only questionnaire items
+  are counted, because only they have page text. A column profile item is not a
+  missing quote. A quote that matches only the questionnaire extract is counted
+  in `extract_matched_quotes` and gets no separate line.
 - `comparison_maps`: comparator column to reviewed `source_codes`/`target` records.
   For labor status, an entry overrides the proposal's `code_alignment` of that
   source.

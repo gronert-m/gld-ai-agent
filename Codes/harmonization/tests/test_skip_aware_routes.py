@@ -22,7 +22,6 @@ sys.path.insert(0, str(HERE))
 import checker_layer as checks  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_runtime  # noqa: E402
-import specialized_checks  # noqa: E402
 from test_checker_layer import (  # noqa: E402
     SURVEY_ID, approved_dependency, context, finding, proposal,
 )
@@ -513,15 +512,12 @@ class PartialConstructionTests(unittest.TestCase):
         self.assertEqual({'eligible_rows': 5, 'classified_rows': 4,
                           'unclassified_rows': 1, 'coverage_percent': 80.0,
                           'minimum_percent': 95.0}, coverage['metrics'])
-        ambiguous = finding(report, 'ambiguous_rows')['metrics']
-        self.assertEqual((1, 1, 0), (ambiguous['ambiguous_rows'],
-                                     ambiguous['unresolved_condition_rows'],
-                                     ambiguous['no_true_route_rows']))
-        routes = finding(report, 'route_missingness')
-        self.assertEqual('review', routes['status'])
-        self.assertEqual([(1, 5, 0), (2, 3, 1), (3, 2, 0)],
-                         [(item['route'], item['reached_rows'], item['blocked_rows'])
-                          for item in routes['metrics']['routes']])
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1 and R2: the
+        # ambiguous_rows and route_missingness findings are gone. The
+        # route_states finding keeps the unresolved row.
+        self.assertEqual(
+            1, finding(report, 'route_states')['metrics']['unresolved_route_rows'])
 
     def test_a_complete_partial_result_still_needs_review(self):
         p = partial_proposal()
@@ -530,9 +526,13 @@ class PartialConstructionTests(unittest.TestCase):
         before = table_columns(table, names=('work', 'hasjob', 'absent', 'search'))
         run = executor.execute_lstatus(p, before)
         report = check(p, before, run.result.after['lstatus'])
-        for name in ('eligible_coverage', 'ambiguous_rows', 'route_missingness',
-                     'supplied_status_groups'):
-            self.assertEqual('pass', finding(report, name)['status'], name)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1 and R2: only the
+        # eligible coverage limit is left. The owner ruled, "if they are not
+        # important or add little value, then lets just remove". F19: the
+        # comparison with the provided variables covers supplied-status
+        # groups.
+        self.assertEqual('pass', finding(report, 'eligible_coverage')['status'])
         self.assertEqual('review', finding(report, 'limitations')['status'])
         self.assertEqual('review', report['status'])
 
@@ -579,57 +579,13 @@ class ReviewLimitTests(unittest.TestCase):
         self.assertEqual('review', coverage['status'])
         self.assertEqual(90.0, coverage['metrics']['coverage_percent'])
 
-    def test_ambiguous_share_limit(self):
-        passing = self.routes_result([1] * 19 + [N], [1] * 19 + [N])
-        self.assertEqual('pass', finding(passing, 'ambiguous_rows')['status'])
-        failing = self.routes_result([1] * 18 + [N, N], [1] * 18 + [N, N])
-        ambiguous = finding(failing, 'ambiguous_rows')
-        self.assertEqual('review', ambiguous['status'])
-        self.assertEqual(10.0, ambiguous['metrics']['ambiguous_percent'])
-
-    def test_route_missingness_limit(self):
-        passing = self.routes_result([1] * 19 + [N], [1] * 19 + [N])
-        self.assertEqual('pass', finding(passing, 'route_missingness')['status'])
-        failing = self.routes_result([1] * 18 + [N, N], [1] * 18 + [N, N])
-        routes = finding(failing, 'route_missingness')
-        self.assertEqual('review', routes['status'])
-        self.assertEqual({'route': 1, 'reached_rows': 20, 'blocked_rows': 2,
-                          'blocked_percent': 10.0}, routes['metrics']['routes'][0])
-
-    def supplied_result(self, unexplained, *, mapped=True):
-        p = self.routes_proposal()
-        p['construction']['routes'] = [
-            route(eq('WORK', 1), 1, 'Worked.'),
-            route({'always': True}, 3, 'Did not work.'),
-        ]
-        p['sources'].append({'id': 'supplied', 'kind': 'provided_classification',
-                             'missing_codes': []})
-        p['preserve_and_compare'] = {
-            'provided_source_ids': ['supplied'], 'preserved_names': [],
-            'comparison': 'requested', 'reason': 'Compare with the supplied status.',
-        }
-        rows = 40
-        work = [1] * (rows - unexplained) + [N] * unexplained
-        values = [1] * (rows - unexplained) + [N] * unexplained
-        before = {'work': work, 'supplied': [10] * rows}
-        maps = {'supplied': [{'source_codes': [10], 'target': 1}]} if mapped else {}
-        return check(p, before, values, comparison_maps=maps)
-
-    def test_supplied_status_group_limit(self):
-        passing = self.supplied_result(10)
-        self.assertEqual('pass', finding(passing, 'supplied_status_groups')['status'])
-        failing = finding(self.supplied_result(11), 'supplied_status_groups')
-        self.assertEqual('review', failing['status'])
-        self.assertEqual([{'supplied_group': 'Employed', 'rows': 40,
-                           'unexplained_rows': 11, 'unexplained_percent': 27.5}],
-                         failing['metrics']['groups'])
-        self.assertEqual('supplied', failing['metrics']['source'])
-
-    def test_supplied_codes_without_an_alignment_are_one_group(self):
-        groups = finding(self.supplied_result(11, mapped=False),
-                         'supplied_status_groups')['metrics']['groups']
-        self.assertEqual([specialized_checks._UNALIGNED_GROUP],
-                         [item['supplied_group'] for item in groups])
+    # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+    # little to no value, please just remove". R1 and R2: the tests of the
+    # ambiguous-share limit and the route-missingness limit are removed with
+    # the limits. The owner ruled, "if they are not important or add little
+    # value, then lets just remove". F19: the comparison with the provided
+    # variables covers supplied-status groups, so the tests of the
+    # supplied-status groups are removed.
 
     def test_rows_below_the_approved_labor_age_are_not_eligible(self):
         p = self.routes_proposal()

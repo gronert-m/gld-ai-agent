@@ -123,14 +123,6 @@ schemas carry `questions` and `bindings` arrays. Only `ed_mod_age`, `school`,
 `unitwage` may use a `question_id` as an executable condition; for every other
 variable, selected questions are supporting evidence only.
 
-Every variable proposal also carries `label_review_requests`. An agent may use
-this array to identify a missing or conflicting variable/category label that
-needs later human review. Each request
-names an exact assembled column, affected stored values observed through the
-profile tool, and any verified question ids. This is an advisory report for
-later human review, not an operational queue: it cannot edit the workbook,
-reviewed labels, assembled data, or the proposal being reviewed.
-
 ## Stored payload
 
 One immutable, content-addressed revision is written under:
@@ -206,13 +198,23 @@ compiles to its supported routes. Only the rows that no supported route
 classifies stay missing. The all-missing placeholder remains only for an
 `unresolved` proposal, whose construction is null.
 
-The runtime binds the proposal to the assigned variable, survey, assembled row
-unit, assembly revision, available columns, and questionnaire document/page
-manifest. It also binds the proposal to the task's exact shared-payload hash and
-embedded output schema. Every GLD dependency is reduced from its structured
+The runtime fills the assigned variable, survey, assembled row unit, assembly
+revision and the task's exact shared-payload hash from the task. The model does
+not copy them, and a patch that changes them gets the trusted value back. The
+runtime checks the available columns and the embedded output schema. It does
+not check the questionnaire citations against the document/page manifest. A
+citation changes no number, and the quote check shows a bad citation as missing
+evidence. Every GLD dependency is reduced from its structured
 identity to the exact approved-result revision only after its survey, assembly,
-and shared-payload identities match. A second complete submission is refused. A repair is
+and shared-payload identities match. A dependency without an approved result is
+a repairable error: the message asks the specialist to remove the GLD variable
+from the conditions and to empty `dependencies` and `dependency_revisions`. A
+semantic rule error gives the fixed rule text and the location to repair. A
+second complete submission is refused. A repair is
 allowed only for the first invalid draft, with at most 128 operations and 64 KiB.
+The value of `base_revision` is ignored, because an attempt has one draft. The
+operations are applied in order, so two of them may touch one path. A value
+field on `remove` is ignored.
 It may change any part of the draft, because the complete draft is validated
 again after the patch. A failed repair ends the
 attempt, unless it left fewer errors and it was the first repair. A failed
@@ -261,6 +263,13 @@ and the questionnaire bytes used for quote evidence against their saved
 manifest identities. The saved proposal remains bound to the immutable task
 and shared-payload hashes recorded in `task.json`.
 
+The Stata template adapter cannot write every labor-status route, for example
+a range test on a numeric question. The labor-status run then continues. The
+saved block is one Stata comment with the reason, `result.json` saves the reason
+as `render_note`, and the card shows it as one `Stata:` line in NOTES. The
+numbers come from the Python executor. Every other caller still stops with the
+failure receipt.
+
 Attempt and request-log writers apply the same output-path confinement as the
 payload publisher.
 
@@ -290,12 +299,11 @@ The console shows:
    executable condition that determines when each question applies;
 3. question-to-column/code bindings, construction strategy, and every ordered
    labor-status route;
-4. ICLS, employment-priority, own-use production, outside-labor-force, and
-   missing-response policies;
-5. preservation/comparison status, label-review requests, limitations, and
-   evidence;
-6. the generated template block, aggregate distribution, route counts,
-   unresolved-row counts and question-state counts; and
+4. the own-use production treatment;
+5. the comparison with the provided variables, limitations, and evidence;
+6. the generated template block, aggregate distribution, route counts, the
+   people whose answers fit none of the routes and the people for whom a route
+   could not be decided; and
 7. the deterministic checker status and findings.
 
 A `partial` proposal also shows the rows that stay missing without a supported
@@ -306,8 +314,9 @@ door, reviewed `age` and `minlaborage` dependency columns are not materialized.
 The screen therefore labels the distribution as preliminary and says that
 approval covers the routing proposal only. A later run must apply and check the
 age rule before the final dataset.
-If a supplied status column is preserved, the screen also says when no reviewed
-code alignment exists and therefore no agreement comparison was calculated.
+The checker compares every provided classification with the result by code.
+When a provided classification has no code alignment, the CHECKER block says
+that the comparison needs one.
 
 The person then presses one of these keys and Enter at the `lstatus ▶` prompt:
 

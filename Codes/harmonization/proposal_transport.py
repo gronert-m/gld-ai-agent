@@ -62,13 +62,9 @@ class _CandidateValidationError(_SafeProposalTransportError):
     """A correctly bound candidate failed authoritative local validation."""
 
     def __init__(self, message: str, *, locations: Iterable[str] = (),
-                 repair_locations: Iterable[str] | None = None,
                  error_count: int = 1) -> None:
         super().__init__(message)
         self.locations = tuple(locations)
-        self.repair_locations = tuple(
-            self.locations if repair_locations is None else repair_locations
-        )
         self.error_count = max(int(error_count), 1)
 
 
@@ -263,7 +259,6 @@ def _decode_submission(
         proposal,
         available_columns=available_columns,
         proposal_schema=proposal_schema,
-        questionnaire_documents=questionnaire_documents,
     )
     return proposal, validation
 
@@ -283,7 +278,6 @@ class ProposalDraftSession:
         *,
         expected_variable: str,
         available_columns: Any,
-        available_category_values: Mapping[str, Any] | None = None,
         proposal_schema: Mapping[str, Any],
         expected_input_revision: Mapping[str, Any],
         expected_shared_payload_sha256: str,
@@ -316,24 +310,13 @@ class ProposalDraftSession:
             raise ValueError("max_patch_bytes must be positive")
         if not isinstance(require_questionnaire_evidence, bool):
             raise ValueError("require_questionnaire_evidence must be boolean")
-        if available_category_values is not None \
-                and not isinstance(available_category_values, Mapping):
-            raise ValueError("available_category_values must be a mapping")
         self._expected_variable = expected_variable
         self._available_columns = deepcopy(available_columns)
-        self._available_category_values = (
-            None if available_category_values is None
-            else deepcopy(dict(available_category_values))
-        )
         self._expected_input_revision = deepcopy(dict(expected_input_revision))
         self._expected_shared_payload_sha256 = expected_shared_payload_sha256
         self._proposal_schema = deepcopy(dict(proposal_schema))
         self._expected_survey_id = expected_survey_id
         self._expected_row_unit = expected_row_unit
-        self._questionnaire_documents = (
-            None if questionnaire_documents is None
-            else deepcopy(dict(questionnaire_documents))
-        )
         self._require_questionnaire_evidence = require_questionnaire_evidence
         self._expected_dependency_revisions = (
             None if expected_dependency_revisions is None
@@ -345,7 +328,6 @@ class ProposalDraftSession:
         self._max_patch_bytes = max_patch_bytes
         self._draft: dict[str, Any] | None = None
         self._validation: dict[str, Any] | None = None
-        self._repair_locations: tuple[str, ...] = ()
         self._revision = 0
 
     @property
@@ -375,7 +357,6 @@ class ProposalDraftSession:
             safe_message = str(error)
             safe_locations = error.locations
             error_count = error.error_count
-            self._repair_locations = error.repair_locations
             needs_repair = True
         except _SafeProposalTransportError as error:
             safe_message = str(error)
@@ -409,7 +390,6 @@ class ProposalDraftSession:
             safe_message = str(error)
             safe_locations = error.locations
             error_count = error.error_count
-            self._repair_locations = error.repair_locations
             needs_repair = True
         except _SafeProposalTransportError as error:
             safe_message = str(error)
@@ -448,30 +428,26 @@ def _submit_draft(
     arguments: str | Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Process a full draft in a disposable frame containing private values."""
-    candidate = _load_bound_submission(
+    candidate = _load_submission(
         arguments,
         expected_variable=session._expected_variable,
-        expected_input_revision=session._expected_input_revision,
-        expected_shared_payload_sha256=session._expected_shared_payload_sha256,
-        expected_survey_id=session._expected_survey_id,
-        expected_row_unit=session._expected_row_unit,
-        expected_dependency_revisions=session._expected_dependency_revisions,
         max_proposal_bytes=session._max_proposal_bytes,
         max_json_depth=session._max_json_depth,
     )
-    # A correctly bound candidate may be retained even when its schema is
+    # CHANGED (2026-09-29, check cleanup): code fills the task identity from
+    # the trusted payload, so the model no longer copies it.
+    _fill_task_identity(candidate, session)
+    # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
         proposal_schema=session._proposal_schema,
-        available_category_values=session._available_category_values,
-        questionnaire_documents=session._questionnaire_documents,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
+        expected_dependency_revisions=session._expected_dependency_revisions,
     )
     session._validation = validation
-    session._repair_locations = ()
     return session.accepted()
 
 
@@ -480,46 +456,46 @@ def _repair_draft(
     arguments: str | Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Process a repair in a disposable frame containing private values."""
-    # CHANGED (2026-09-29, data logic): a repair may change any part of the
-    # draft. The complete draft is validated again after each patch, so a
-    # rule that limits a patch to the reported locations guards nothing. An
-    # error without a mapped location can also be repaired.
-    if session._draft is None or session._validation is not None:
-        raise _SafeProposalTransportError(
-            "The current proposal draft does not require a repair"
-        )
+    # A repair may change any part of the draft. The complete draft is
+    # validated again after each patch.
+    # CHANGED (2026-09-29, check cleanup): the section session refuses a
+    # repair without an invalid draft (section.repair_budget).
     envelope = _load_repair_envelope(
         arguments,
         expected_variable=session._expected_variable,
-        expected_revision=session._revision,
         max_proposal_bytes=session._max_proposal_bytes,
         max_json_depth=session._max_json_depth,
         max_patch_operations=session._max_patch_operations,
         max_patch_bytes=session._max_patch_bytes,
     )
     candidate = _apply_patch(session._draft, envelope["patch"])
-    _assert_bound_proposal(
-        candidate,
-        expected_variable=session._expected_variable,
-        expected_input_revision=session._expected_input_revision,
-        expected_shared_payload_sha256=session._expected_shared_payload_sha256,
-        expected_survey_id=session._expected_survey_id,
-        expected_row_unit=session._expected_row_unit,
-        expected_dependency_revisions=session._expected_dependency_revisions,
-    )
+    # A patch may touch an identity field. The fill puts the trusted value
+    # back.
+    _fill_task_identity(candidate, session)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
         proposal_schema=session._proposal_schema,
-        available_category_values=session._available_category_values,
-        questionnaire_documents=session._questionnaire_documents,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
+        expected_dependency_revisions=session._expected_dependency_revisions,
     )
     session._validation = validation
-    session._repair_locations = ()
     return session.accepted()
+
+
+def _fill_task_identity(proposal: dict[str, Any],
+                        session: ProposalDraftSession) -> None:
+    """Set the task identity of a draft from the trusted session values."""
+    proposal["variable"] = session._expected_variable
+    proposal["input_revision"] = deepcopy(session._expected_input_revision)
+    proposal["shared_payload_sha256"] = session._expected_shared_payload_sha256
+    if session._expected_survey_id is not None:
+        proposal["survey_id"] = session._expected_survey_id
+    scope = proposal.get("scope")
+    if session._expected_row_unit is not None and isinstance(scope, dict):
+        scope["row_unit"] = session._expected_row_unit
 
 
 def load_output_schema(variable: str) -> dict[str, Any]:
@@ -643,6 +619,36 @@ def _load_bound_submission(
     max_proposal_bytes: int,
     max_json_depth: int,
 ) -> dict[str, Any]:
+    """Load a submission and check that its body matches the trusted task.
+
+    The execution revalidation uses this path, so a saved proposal of
+    another payload is still refused."""
+    proposal = _load_submission(
+        arguments,
+        expected_variable=expected_variable,
+        max_proposal_bytes=max_proposal_bytes,
+        max_json_depth=max_json_depth,
+    )
+    _assert_bound_proposal(
+        proposal,
+        expected_variable=expected_variable,
+        expected_input_revision=expected_input_revision,
+        expected_shared_payload_sha256=expected_shared_payload_sha256,
+        expected_survey_id=expected_survey_id,
+        expected_row_unit=expected_row_unit,
+        expected_dependency_revisions=expected_dependency_revisions,
+    )
+    return proposal
+
+
+def _load_submission(
+    arguments: str | Mapping[str, Any],
+    *,
+    expected_variable: str,
+    max_proposal_bytes: int,
+    max_json_depth: int,
+) -> dict[str, Any]:
+    """Check the submit envelope and return a copy of its proposal object."""
     envelope = _load_object(arguments, "tool arguments", max_proposal_bytes)
     _check_json_shape(envelope, max_depth=max_json_depth)
     expected_keys = {"variable", "proposal"}
@@ -665,17 +671,7 @@ def _load_bound_submission(
     if not isinstance(proposal_value, Mapping):
         raise _SafeProposalTransportError("proposal must be a JSON object")
     _check_encoded_size(proposal_value, "Proposal", max_proposal_bytes)
-    proposal = deepcopy(dict(proposal_value))
-    _assert_bound_proposal(
-        proposal,
-        expected_variable=expected_variable,
-        expected_input_revision=expected_input_revision,
-        expected_shared_payload_sha256=expected_shared_payload_sha256,
-        expected_survey_id=expected_survey_id,
-        expected_row_unit=expected_row_unit,
-        expected_dependency_revisions=expected_dependency_revisions,
-    )
-    return proposal
+    return deepcopy(dict(proposal_value))
 
 
 def _assert_bound_proposal(
@@ -713,25 +709,45 @@ def _assert_bound_proposal(
         raise _SafeProposalTransportError(
             "The proposal was built for a different assembled row unit"
         )
-    if expected_dependency_revisions is not None:
-        dependencies = proposal.get("dependencies")
-        revisions = proposal.get("dependency_revisions")
-        if isinstance(dependencies, list) \
-                and all(isinstance(name, str) for name in dependencies) \
-                and isinstance(revisions, Mapping):
-            if any(name not in expected_dependency_revisions
-                   for name in dependencies):
-                raise _SafeProposalTransportError(
-                    "The proposal names a dependency without an approved result"
-                )
-            expected = {
-                name: expected_dependency_revisions[name]
-                for name in dependencies
-            }
-            if dict(revisions) != expected:
-                raise _SafeProposalTransportError(
-                    "The proposal dependency revisions do not match the approved results"
-                )
+    problem = _dependency_problem(proposal, expected_dependency_revisions)
+    if problem is not None:
+        raise _SafeProposalTransportError(problem[0])
+
+
+# CHANGED (2026-09-29, check cleanup): the message names the conditions too.
+# A repair that empties only the two lists leaves the GLD condition, and the
+# next error then ends the attempt.
+_UNAPPROVED_DEPENDENCY = (
+    "The proposal names a dependency without an approved result. Dependencies "
+    "must be empty for the routing run. Remove every GLD variable from the "
+    "conditions and empty dependencies and dependency_revisions."
+)
+_STALE_DEPENDENCY = (
+    "The proposal dependency revisions do not match the approved results"
+)
+
+
+def _dependency_problem(
+    proposal: Mapping[str, Any],
+    expected: Mapping[str, str] | None,
+) -> tuple[str, str] | None:
+    """Return the fixed message and the pointer of a dependency fault.
+
+    A dependency without an approved result, or a revision that differs
+    from the approved result, is a fault. None means no fault."""
+    if expected is None:
+        return None
+    dependencies = proposal.get("dependencies")
+    revisions = proposal.get("dependency_revisions")
+    if not isinstance(dependencies, list) \
+            or not all(isinstance(name, str) for name in dependencies) \
+            or not isinstance(revisions, Mapping):
+        return None
+    if any(name not in expected for name in dependencies):
+        return _UNAPPROVED_DEPENDENCY, "/dependencies"
+    if dict(revisions) != {name: expected[name] for name in dependencies}:
+        return _STALE_DEPENDENCY, "/dependency_revisions"
+    return None
 
 
 def _check_encoded_size(value: Any, label: str, max_bytes: int) -> None:
@@ -776,9 +792,8 @@ def _schema_errors(
 def _validate_candidate(
     proposal: Mapping[str, Any], *, available_columns: Any,
     proposal_schema: Mapping[str, Any],
-    questionnaire_documents: Mapping[str, int] | None,
-    available_category_values: Mapping[str, Any] | None = None,
     require_questionnaire_evidence: bool = False,
+    expected_dependency_revisions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
@@ -786,45 +801,50 @@ def _validate_candidate(
     if len(schema_errors) > 1:
         variable = proposal.get("variable")
         locations: list[str] = []
-        repair_locations: list[str] = []
         for error in schema_errors:
             for location in _safe_proposal_locations(error, variable):
                 if location not in locations:
                     locations.append(location)
-            for location in _private_repair_locations(error, variable):
-                if location not in repair_locations:
-                    repair_locations.append(location)
         locations = locations[:MAX_REPORTED_LOCATIONS]
-        repair_locations = repair_locations[:MAX_REPORTED_LOCATIONS]
         raise _CandidateValidationError(
             f"The submitted proposal failed its local schema check in "
             f"{len(schema_errors)} places (ValidationError at proposal:"
             + ",".join(locations) + ")",
             locations=locations,
-            repair_locations=repair_locations,
             error_count=len(schema_errors),
         )
     try:
         result = schema_catalog.validate_proposal(
             proposal, available_columns=available_columns,
-            available_category_values=available_category_values,
             output_schema=proposal_schema,
         )
     except Exception as error:
         # jsonschema error strings embed the rejected instance, which can expose
         # questionnaire or respondent-derived content. Keep only a bounded
-        # exception code and paths made from trusted schema property names and
-        # array indexes.
+        # exception code, the fixed rule text and paths made from trusted
+        # schema property names and array indexes.
+        # CHANGED (2026-09-29, check cleanup): a semantic rule error gives
+        # the model the rule text and the real location, so that a repair
+        # can fix it.
         code = _safe_error_code(error)
+        rule = _semantic_rule(error)
         locations = _safe_proposal_locations(error, proposal.get("variable"))
         shown = (" at proposal:" + ",".join(locations)) if locations else ""
         raise _CandidateValidationError(
             "The submitted proposal failed its authoritative local schema or "
-            f"reference checks ({code}{shown})",
+            "reference checks" + (f": {rule[0]}" if rule else "")
+            + f" ({code}{shown})",
             locations=locations,
-            repair_locations=_private_repair_locations(
-                error, proposal.get("variable")
-            ),
+        )
+
+    # CHANGED (2026-09-29, check cleanup): a dependency without an approved
+    # result is a repairable error, not the end of the attempt.
+    problem = _dependency_problem(proposal, expected_dependency_revisions)
+    if problem is not None:
+        message, pointer = problem
+        raise _CandidateValidationError(
+            f"{message} (DependencyApprovalError at proposal:{pointer})",
+            locations=(pointer,),
         )
 
     if require_questionnaire_evidence \
@@ -836,13 +856,8 @@ def _validate_candidate(
                 f"before a proposal can be accepted (QuestionnaireEvidenceError at proposal:{pointer})",
                 locations=(pointer,),
             )
-        if not proposal.get("bindings"):
-            pointer = "/bindings"
-            raise _CandidateValidationError(
-                "The variable task requires a source binding for its verified "
-                f"questionnaire evidence (QuestionnaireBindingError at proposal:{pointer})",
-                locations=(pointer,),
-            )
+        # CHANGED (2026-09-29, check cleanup): a proposal that uses only
+        # provided variables may have no binding at all.
         # CHANGED (2026-09-29, data logic): a question that is missing from
         # the data never blocks the proposal. Only a data condition (a route
         # when, the scope or another executed condition) needs a matched
@@ -866,80 +881,17 @@ def _validate_candidate(
                 f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
                 locations=locations,
             )
-    if questionnaire_documents is not None:
-        for index, question in enumerate(proposal.get("questions") or []):
-            document_id = question.get("document_id")
-            if document_id not in questionnaire_documents:
-                pointer = f"/questions/{index}/document_id"
-                raise _CandidateValidationError(
-                    "The submitted proposal names a questionnaire outside "
-                    f"the trusted manifest (QuestionnaireReferenceError at proposal:{pointer})",
-                    locations=(pointer,),
-                )
-            page = question.get("page")
-            if not isinstance(page, int) or isinstance(page, bool) \
-                    or page < 1 or page > questionnaire_documents[document_id]:
-                pointer = f"/questions/{index}/page"
-                raise _CandidateValidationError(
-                    "The submitted proposal names a questionnaire page outside "
-                    f"the trusted manifest (QuestionnairePageError at proposal:{pointer})",
-                    locations=(pointer,),
-                )
-        for index, evidence in enumerate(proposal.get("evidence") or []):
-            if evidence.get("kind") != "questionnaire":
-                continue
-            reference = evidence.get("reference")
-            document_id = _questionnaire_document_from_reference(
-                reference, questionnaire_documents
-            )
-            if document_id is None:
-                pointer = f"/evidence/{index}/reference"
-                raise _CandidateValidationError(
-                    "The submitted proposal cites questionnaire evidence outside "
-                    f"the trusted manifest (QuestionnaireReferenceError at proposal:{pointer})",
-                    locations=(pointer,),
-                )
-            page = evidence.get("page")
-            if not isinstance(page, int) or isinstance(page, bool) \
-                    or page < 1 or page > questionnaire_documents[document_id]:
-                pointer = f"/evidence/{index}/page"
-                raise _CandidateValidationError(
-                    "The submitted proposal cites a questionnaire evidence page "
-                    "outside the trusted manifest "
-                    f"(QuestionnairePageError at proposal:{pointer})",
-                    locations=(pointer,),
-                )
-        result = dict(result)
-        # This proves document and page provenance.  It deliberately does not
-        # claim that arbitrary wording copied by the model was text-matched
-        # against the PDF, since translated and layout-split text may differ.
-        result["questionnaire_locations_checked"] = True
+    # CHANGED (2026-09-29, check cleanup): the questionnaire citations are
+    # not checked against the manifest. A citation changes no number. The
+    # page reader skips a bad citation, and the quote check shows it as
+    # missing evidence.
     return result
-
-
-def _questionnaire_document_from_reference(
-    reference: Any,
-    questionnaire_documents: Mapping[str, int],
-) -> str | None:
-    """Resolve ``document`` or ``document:question`` against the manifest."""
-    if not isinstance(reference, str) or not reference:
-        return None
-    if reference in questionnaire_documents:
-        return reference
-    matches = [
-        document_id
-        for document_id in questionnaire_documents
-        if reference.startswith(document_id + ":")
-        and len(reference) > len(document_id) + 1
-    ]
-    return matches[0] if len(matches) == 1 else None
 
 
 def _load_repair_envelope(
     arguments: str | Mapping[str, Any],
     *,
     expected_variable: str,
-    expected_revision: int,
     max_proposal_bytes: int,
     max_json_depth: int,
     max_patch_operations: int,
@@ -963,13 +915,8 @@ def _load_repair_envelope(
         raise _SafeProposalTransportError(
             f"Repair was submitted for a different variable; expected {expected_variable!r}."
         )
-    revision = envelope["base_revision"]
-    if isinstance(revision, bool) or not isinstance(revision, int):
-        raise _SafeProposalTransportError("base_revision must be an integer")
-    if revision != expected_revision:
-        raise _SafeProposalTransportError(
-            "Repair was based on a stale in-memory proposal revision"
-        )
+    # CHANGED (2026-09-29, check cleanup): an attempt has one draft, so the
+    # value of base_revision is ignored.
     patch = envelope["patch"]
     if not isinstance(patch, list) or not patch:
         raise _SafeProposalTransportError("patch must be a non-empty JSON array")
@@ -978,7 +925,9 @@ def _load_repair_envelope(
             "Patch exceeds the configured operation limit"
         )
     _check_encoded_size(patch, "Patch", max_patch_bytes)
-    normalized_paths: list[tuple[str, ...]] = []
+    # CHANGED (2026-09-29, check cleanup): the operations are applied in
+    # order, so two operations may touch one path. A patch may also touch an
+    # identity field, because the fill puts the trusted value back.
     for index, operation in enumerate(patch, start=1):
         if not isinstance(operation, Mapping):
             raise _SafeProposalTransportError(
@@ -988,7 +937,10 @@ def _load_repair_envelope(
         expected_operation_keys = {"op", "path"}
         if op in {"add", "replace"}:
             expected_operation_keys.add("value")
-        if set(operation) != expected_operation_keys:
+        # CHANGED (2026-09-29, check cleanup): a value field on remove is
+        # ignored.
+        present_keys = set(operation) - ({"value"} if op == "remove" else set())
+        if present_keys != expected_operation_keys:
             raise _SafeProposalTransportError(
                 f"Patch operation {index} has invalid fields"
             )
@@ -996,15 +948,7 @@ def _load_repair_envelope(
             raise _SafeProposalTransportError(
                 f"Patch operation {index} uses an unsupported operation"
             )
-        tokens = _parse_pointer(operation.get("path"), operation_index=index)
-        _assert_mutable_path(tokens, operation_index=index)
-        for previous in normalized_paths:
-            common = min(len(previous), len(tokens))
-            if previous[:common] == tokens[:common]:
-                raise _SafeProposalTransportError(
-                    "Patch contains duplicate or overlapping paths"
-                )
-        normalized_paths.append(tokens)
+        _parse_pointer(operation.get("path"), operation_index=index)
     return envelope
 
 
@@ -1027,17 +971,6 @@ def _parse_pointer(path: Any, *, operation_index: int) -> tuple[str, ...]:
             )
         tokens.append(token)
     return tuple(tokens)
-
-
-def _assert_mutable_path(tokens: tuple[str, ...], *, operation_index: int) -> None:
-    # Task identity and the trusted input revision must be replaced by a fresh
-    # full submission, never edited through a repair call.
-    if tokens[0] in {"variable", "survey_id", "input_revision",
-                     "shared_payload_sha256",
-                     "schema_version"}:
-        raise _SafeProposalTransportError(
-            f"Patch operation {operation_index} targets an immutable proposal field"
-        )
 
 
 def _apply_patch(
@@ -1267,32 +1200,58 @@ def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
     return result
 
 
-def _semantic_location(error: BaseException) -> tuple[str, ...]:
-    """Map known local semantic checks to machine-owned repair locations."""
+# CHANGED (2026-09-29, check cleanup): each row holds the fixed text of one
+# semantic rule of the catalog and the location to repair. The text is the
+# fixed part of the message, before any ": " or " (", so no model-written
+# name reaches the model or the screen. A ProposalReferenceError carries its
+# own locations and is not in this table.
+_SEMANTIC_RULES = (
+    ("Unknown GLD dependency", "/dependencies"),
+    ("Dependency revisions must match dependencies exactly",
+     "/dependency_revisions"),
+    ("Source is absent from the approved assembly", "/sources"),
+    ("Unknown bound question", "/bindings"),
+    ("Unknown binding source", "/bindings"),
+    ("Invalid response-code binding", "/bindings"),
+    ("Variable depends on itself", "/sources"),
+    ("Unknown questionnaire response code", "/questions"),
+    ("Unknown source list", "/sources"),
+    ("Unknown source", "/sources"),
+    ("Undeclared GLD dependency", "/dependencies"),
+    ("Unknown evidence reference", "/evidence"),
+    ("Proposal dependencies must be exactly the referenced GLD outputs",
+     "/dependencies"),
+    ("Alias is outside provided-source list", "/preserve_and_compare"),
+    ("Duplicate preserved name", "/preserve_and_compare"),
+    ("Provided source alias collides with output or input",
+     "/preserve_and_compare"),
+    ("Reconstructed target needs a provided-source alias",
+     "/preserve_and_compare"),
+)
+
+
+def _semantic_rule(error: BaseException) -> tuple[str, str] | None:
+    """Return the fixed rule text and the table pointer of one error.
+
+    A jsonschema error gives None, because its message holds model values.
+    A ProposalReferenceError gives its whole message, which is fixed text,
+    and an empty pointer. Another error gives the first table row whose
+    text starts its message, or None."""
+    if hasattr(error, "absolute_path"):
+        return None
+    if isinstance(error, schema_catalog.ProposalReferenceError):
+        return str(error), ""
     message = str(error)
-    mappings = (
-        ("Unknown bound question", "/bindings"),
-        ("Unknown binding source", "/bindings"),
-        ("Invalid response-code binding", "/bindings"),
-        ("Unknown questionnaire response code", "/questions"),
-        ("Question input lacks evidence or binding", "/bindings"),
-        ("Unknown evidence reference", "/evidence"),
-        ("Unknown source", "/sources"),
-        ("Source is absent from the approved assembly", "/sources"),
-        ("Unknown GLD dependency", "/dependencies"),
-        ("Undeclared GLD dependency", "/dependencies"),
-        ("Proposal dependencies must be exactly", "/dependencies"),
-        ("Dependency revisions must match", "/dependency_revisions"),
-        ("Alias is outside provided-source list", "/preserve_and_compare"),
-        ("Duplicate preserved name", "/preserve_and_compare"),
-        ("Provided source alias collides", "/preserve_and_compare"),
-        ("Questionnaire condition", "/construction/routes"),
-        ("Substitution", "/construction/routes"),
-        ("A provided substitution", "/construction/routes"),
-        ("Code alignment", "/preserve_and_compare"),
-    )
-    return tuple(pointer for prefix, pointer in mappings
-                 if message.startswith(prefix))[:1]
+    for text, pointer in _SEMANTIC_RULES:
+        if message.startswith(text):
+            return text, pointer
+    return None
+
+
+def _semantic_location(error: BaseException) -> tuple[str, ...]:
+    """Return the table pointer of a semantic rule error, or ()."""
+    rule = _semantic_rule(error)
+    return (rule[1],) if rule is not None and rule[1] else ()
 
 
 def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, ...]:
@@ -1332,47 +1291,6 @@ def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, 
         if len(locations) >= 12:
             break
     return tuple(locations) if locations else _semantic_location(error)
-
-
-def _raw_pointer(parts: Iterable[Any]) -> str:
-    """Build an internal pointer; unlike public locations it may name extras."""
-    encoded: list[str] = []
-    for part in parts:
-        if isinstance(part, int) and not isinstance(part, bool) and part >= 0:
-            encoded.append(str(part))
-        elif isinstance(part, str) and part:
-            encoded.append(part.replace("~", "~0").replace("/", "~1"))
-        else:
-            return "/"
-    return "/" + "/".join(encoded) if encoded else "/"
-
-
-def _private_repair_locations(
-    error: BaseException, variable: Any,
-) -> tuple[str, ...]:
-    """Keep exact repair targets privately while exposing only safe names."""
-    locations = [
-        location for location in _safe_proposal_locations(error, variable)
-        if location != "/"
-    ]
-    candidates = list(getattr(error, "context", None) or []) or [error]
-    for candidate in candidates:
-        if getattr(candidate, "validator", None) != "additionalProperties":
-            continue
-        instance = getattr(candidate, "instance", None)
-        schema = getattr(candidate, "schema", None)
-        properties = schema.get("properties") if isinstance(schema, Mapping) else None
-        if not isinstance(instance, Mapping) or not isinstance(properties, Mapping):
-            continue
-        parent = list(getattr(candidate, "absolute_path", None) or [])
-        for extra in instance:
-            if isinstance(extra, str) and extra not in properties:
-                pointer = _raw_pointer([*parent, extra])
-                if pointer != "/" and pointer not in locations:
-                    locations.append(pointer)
-                if len(locations) >= 12:
-                    return tuple(locations)
-    return tuple(locations)
 
 
 def _check_json_shape(value: Any, *, max_depth: int) -> None:

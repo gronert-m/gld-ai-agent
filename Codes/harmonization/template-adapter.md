@@ -101,7 +101,8 @@ applicable. The adapter computes each question's `applies_if` state once, into
 a temporary variable named `gld_asked<n>`. It uses the rule only when every
 question that the rule names has a matched binding, as the executor does. Inside `applies_if`, a skipped
 earlier question has no answer. There, an `eq` or `in` test is 0, and an `ne`,
-`not_in` or literal-null `eq` test is 1. In a route, a skipped question stays -1.
+`not_in` or literal-null `eq` test is 1. An `in` list with a null is 1 there,
+and a `not_in` list with a null is 0. In a route, a skipped question stays -1.
 The adapter tests an unknown state with `>= .`, because Stata refuses
 `missing()` inside `missing()`. These rules match `checker_layer.absent_answer`.
 Concatenation
@@ -110,7 +111,10 @@ inputs, and result types must match their targets. Source literals, recode codes
 crosswalk codes and questionnaire stored-code maps are checked against the same
 trusted types. It does not guess ID widths. A nonmissing questionnaire value
 outside the complete reviewed stored-code map reads as blank, as in the executor,
-and overlapping single-choice mappings are rejected.
+and overlapping single-choice mappings are rejected. A null in an `in` or
+`not_in` list on a question matches a blank answer, as in the executor and the
+checker: `in [1, null]` is true for 1 and for a blank, and `not_in [2, null]` is
+false for a blank.
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`
@@ -121,8 +125,11 @@ Donor-mean imputation, group calculations, weight normalization, date arithmetic
 multi-response storage and other underspecified operations raise
 `UnsupportedConstruction`. They require explicit execution definitions rather
 than an interpretation of free-text evidence. The caller must show that error;
-it must not convert it to a successful all-missing result. Complex string values
-requiring Stata macro/delimiter escaping also fail explicitly.
+it must not convert it to a successful all-missing result. The labor-status
+caller shows the reason as one card note and keeps the numbers of its Python
+executor, which does not read the block. Every other caller still stops.
+Complex string values requiring Stata macro/delimiter escaping also fail
+explicitly.
 
 An existing target is never silently dropped. Verified retention can update it
 in place; a reconstruction needs an explicit preservation name before replacement.

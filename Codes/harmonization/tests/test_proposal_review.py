@@ -76,8 +76,12 @@ class ProposalReviewTests(unittest.TestCase):
         ]
         summary = {"pass": 1}
         if status != "pass":
+            # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2,
+            # "if little to no value, please just remove". R1:
+            # routing_incomplete is gone, so the synthetic finding uses a
+            # kept check name.
             findings.append({
-                "check": "routing_incomplete",
+                "check": "eligible_coverage",
                 "status": status,
                 "message": "One route still needs a person to review it.",
                 "metrics": {"affected_rows": 1},
@@ -240,20 +244,16 @@ class ProposalReviewTests(unittest.TestCase):
         screen, lines = self.screen()
         review.render_review(screen, self.root)
         rendered = "\n".join(lines)
-        # CHANGED (2026-09-29, card keys): the owner's wording of the route
-        # counts, in people for a person row unit.
-        self.assertIn("1 person has a blank answer to a question they should "
-                      "have been asked", rendered)
-        # CHANGED (2026-09-29, data logic): the owner ruled that in the data
-        # logic a blank is its own value (the Stata reading), so only an
-        # unresolved rule or an unknown column leaves a skip rule undecided.
-        self.assertIn("1 person could not be placed by a skip rule, because "
-                      "the rule is unresolved or reads an unknown column",
-                      " ".join(rendered.split()))
-        self.assertIn("3 people skipped a question, as the questionnaire says "
-                      "they should", rendered)
-        self.assertIn("2 people got their status from a later route after a "
-                      "skipped question", rendered)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R8: the card keeps two
+        # route lines, "no route fits" and "a route could not be decided".
+        # The other route-state counts stay in result.json (above).
+        self.assertIn("1 person got no labor status: a route could not be "
+                      "decided", " ".join(rendered.split()))
+        for removed in ("a blank answer to a question",
+                        "could not be placed by a skip rule",
+                        "skipped a question", "from a later route"):
+            self.assertNotIn(removed, " ".join(rendered.split()))
 
         for bad in (-1, True, "2"):
             with self.subTest(bad=bad):
@@ -440,12 +440,17 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertTrue(any(line.startswith(screen.marks["fail"]) for line in lines))
         self.assertTrue(all(len(line) <= 88 for line in lines))
 
-    def test_the_notes_no_longer_say_the_agreement_is_not_calculated(self):
+    def test_the_notes_hold_limits_and_own_use_only(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R11: the compare line is
+        # gone. NUMBERS shows the comparison.
         self.proposal["preserve_and_compare"]["preserved_names"] = [
             {"source_id": "emp", "name": "lstatus_src_emp"}]
         text = " ".join(review._note_lines(self.proposal))
-        self.assertIn("compare: keeps emp as lstatus_src_emp", text)
+        self.assertNotIn("compare:", text)
         self.assertNotIn("not calculated", text)
+        self.assertIn("limit: ", text)
+        self.assertIn("Own-use production: ", text)
 
     def test_a_failing_comparison_reaches_the_revision_context(self):
         checked = self.checked("fail")
@@ -461,7 +466,10 @@ class ProposalReviewTests(unittest.TestCase):
                          context["provided_comparison"])
         self.assertNotIn("SECRET", json.dumps(context))
 
-    def test_three_equal_route_counts_get_one_universe_flag(self):
+    def test_equal_route_counts_get_no_guess(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R9: the guess that equal
+        # counts are the same people is gone.
         display = {"no_true_route_rows": 4, "applicable_missing_rows": 4,
                    "unresolved_applicability_rows": 4}
         review.persist_checked_attempt(
@@ -472,8 +480,8 @@ class ProposalReviewTests(unittest.TestCase):
         rendered = " ".join(line.strip() for line in lines)
         self.assertIn("4 people got no labor status: their answers fit none "
                       "of the routes", rendered)
-        self.assertIn("These are probably the same 4 people", rendered)
-        self.assertIn("Check that UNIVERSE states who was asked", rendered)
+        self.assertNotIn("probably the same", rendered)
+        self.assertNotIn("Check that UNIVERSE states who was asked", rendered)
         self.assertTrue(all(len(line) <= 99 for line in lines))
 
     def test_local_failure_receipt_is_immutable_and_value_free(self):
@@ -782,8 +790,13 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertTrue(any("Approval was not saved" in line for line in lines))
         # CHANGED (2026-09-29, lstatus MVP): the checker metrics stay in
         # checker.json. The card prints the finding and its message once.
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone, so the synthetic finding uses a kept check name. The test
+        # still asserts that the card prints the finding and its message
+        # once.
         self.assertTrue(any(
-            "routing incomplete: One route still needs a person" in line
+            "eligible coverage: One route still needs a person" in line
             for line in lines))
         self.assertFalse(any("Affected rows" in line for line in lines))
         # CHANGED (2026-09-29, card keys): the key prompt is "lstatus > ".

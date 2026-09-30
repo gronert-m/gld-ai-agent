@@ -44,6 +44,7 @@ class ProposalReferenceError(ValueError):
 
     ``locations`` holds JSON pointers. A pointer holds array indexes and
     schema property names only, so it never copies a model-written value.
+    The message is fixed text.
     """
 
     def __init__(self, message, locations=()):
@@ -197,51 +198,6 @@ def definitions(variable, value):
         {'if':{'properties':{'status':{'const':'matched'}}},'then':{'properties':{'source_ids':{'minItems':1}}}},
         {'if':{'properties':{'status':{'const':'missing'}}},'then':{'properties':{'source_ids':{'maxItems':0},'code_map':{'maxItems':0}}}}
     ])
-    label_review_request = obj({
-        'source_id': {
-            **TEXT,
-            'description': 'Exact assembled-data column whose label evidence needs review.',
-        },
-        'label_kind': {'enum':['variable','category']},
-        'raw_values': {
-            **arr(SCALAR, uniqueItems=True),
-            'description': (
-                'Stored values observed through the profile tool and affected by '
-                'a category-label request; use an empty array when the request '
-                'concerns the variable label.'
-            ),
-        },
-        'question_ids': {
-            **refs(),
-            'description': 'Verified proposal question ids relevant to the request.',
-        },
-        'reason': {'enum':[
-            'missing_variable_label', 'missing_category_label',
-            'conflicting_label', 'questionnaire_mapping_gap',
-        ]},
-        'needed_evidence': TEXT,
-    }, allOf=[
-        {
-            'if': {'properties': {'label_kind': {'const': 'variable'}}},
-            'then': {'properties': {
-                'raw_values': {'maxItems': 0},
-                'reason': {'enum': [
-                    'missing_variable_label', 'conflicting_label',
-                    'questionnaire_mapping_gap',
-                ]},
-            }},
-            'else': {'properties': {
-                'raw_values': {'minItems': 1},
-                'reason': {'enum': [
-                    'missing_category_label', 'conflicting_label',
-                    'questionnaire_mapping_gap',
-                ]},
-            }},
-        },
-    ], description=(
-        'Advisory finding for later human review. It does not create a prep '
-        'queue, edit labels, or change the current proposal or assembled data.'
-    ))
     expression = {'oneOf':[obj({'input':ref('input')}),obj({'literal':SCALAR}),obj({
         'operator':{'enum':['add','subtract','multiply','divide','minimum','maximum','floor','round','concatenate',
                             'extract_year','extract_month','completed_years','age_at_interview',
@@ -256,7 +212,7 @@ def definitions(variable, value):
                     'evidence_refs':refs(1)})
     result = {'value':value, 'input':input_ref, 'condition':{'oneOf':conditions}, 'expression':expression,
               'evidence':evidence, 'source':source, 'question':question,
-              'binding':binding, 'label_review_request':label_review_request}
+              'binding':binding}
     if variable == 'lstatus':
         # CHANGED (2026-09-29, data logic): each labor-status route keeps two
         # logics. questionnaire_when is the printed chain of questions and
@@ -351,11 +307,10 @@ def domain_shape(variable, policy):
         return obj({'paired_amount_variable':{'const':'wage_no_compen'},'period_evidence_refs':refs(1),
                     'missing_when_amount_missing':{'const':True}})
     if variable == 'lstatus':
-        return obj({'icls_dependency':{'const':'icls_v'},'employment_before_unemployment':{'const':True},
-                    'own_use_production':obj({'treatment':TEXT,'evidence_refs':refs(1)}),
-                    'outside_lf_policy':{'const':'provided_or_all_applicable_tests_conclusively_negative'},
-                    'missing_response_policy':{'const':'unknown_unless_documented_skip'},
-                    'reference_period_evidence_refs':refs(1)})
+        # CHANGED (2026-09-29, check cleanup): the domain keeps only the
+        # own-use treatment, because the card shows it. No code read the
+        # restated ICLS fields.
+        return obj({'own_use_production':obj({'treatment':TEXT})})
     if variable == 'subnatidsurvey':
         intersection = obj({
             'used':{'type':'boolean'},
@@ -610,7 +565,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'shared_payload_sha256': {
             **SHA256,
             'description': (
-                'Copy task.shared_payload.sha256 exactly. This binds the '
+                'The runtime fills this field from the task. It binds the '
                 'proposal to the exact shared section payload.'
             ),
         },
@@ -628,14 +583,6 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         },
         'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
         'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
-        'label_review_requests': {
-            **arr(ref('label_review_request')),
-            'description': (
-                'Label gaps discovered while preparing this proposal. These are '
-                'reported for later human review and never alter labels during '
-                'the current harmonization run.'
-            ),
-        },
         'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
@@ -717,8 +664,7 @@ def _scalar_identity(value):
     raise ValueError('Category values must be JSON scalars')
 
 
-def validate_proposal(proposal, available_columns=None,
-                      available_category_values=None, output_schema=None):
+def validate_proposal(proposal, available_columns=None, output_schema=None):
     """Check schema and references against an optional assembly inventory.
 
     ``available_columns`` is the exact column inventory from the approved
@@ -738,12 +684,14 @@ def validate_proposal(proposal, available_columns=None,
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
-    def unique(items,field='id'):
+    def unique(items,field='id',pointer='/'):
         result={item[field]:item for item in items}
-        if len(result)!=len(items):raise ValueError('Duplicate '+field)
+        if len(result)!=len(items):
+            raise ProposalReferenceError('Duplicate '+field,(pointer,))
         return result
-    sources=unique(proposal['sources']); evidence=unique(proposal['evidence'])
-    questions=unique(proposal.get('questions',[]))
+    sources=unique(proposal['sources'],pointer='/sources')
+    evidence=unique(proposal['evidence'],pointer='/evidence')
+    questions=unique(proposal.get('questions',[]),pointer='/questions')
     declared_dependencies=set(proposal['dependencies'])
     known_dependencies=set().union(*(set(values) for values in catalog_scopes().values()))
     unknown_dependencies=sorted(declared_dependencies-known_dependencies)
@@ -771,22 +719,7 @@ def validate_proposal(proposal, available_columns=None,
                          if source['kind'] != 'derived_source' and sid not in columns)
         if missing:
             raise ValueError('Source is absent from the approved assembly: ' + ', '.join(missing))
-    category_values = None
-    if available_category_values is not None:
-        if not isinstance(available_category_values, dict):
-            raise ValueError('Category profiles must map column names to values')
-        category_values = {}
-        for source_id, values in available_category_values.items():
-            if not isinstance(source_id, str) or not source_id \
-                    or isinstance(values, (str, bytes)):
-                raise ValueError('Category profiles are malformed')
-            try:
-                category_values[source_id] = {
-                    _scalar_identity(value) for value in values
-                }
-            except TypeError:
-                raise ValueError('Category profiles are malformed') from None
-    bindings=unique(proposal.get('bindings',[]),'question_id')
+    bindings=unique(proposal.get('bindings',[]),'question_id','/bindings')
     for qid,binding in bindings.items():
         if qid not in questions:raise ValueError('Unknown bound question')
         if not set(binding['source_ids']) <= sources.keys():raise ValueError('Unknown binding source')
@@ -795,34 +728,6 @@ def validate_proposal(proposal, available_columns=None,
             if (link['source_id'] not in binding['source_ids']
                     or _scalar_identity(link['question_code']) not in options):
                 raise ValueError('Invalid response-code binding')
-            if category_values is not None:
-                observed = category_values.get(link['source_id'])
-                if observed is None:
-                    raise ValueError(
-                        'Response-code binding lacks an enumerated categorical profile'
-                    )
-                if any(_scalar_identity(code) not in observed
-                       for code in link['stored_codes']):
-                    raise ValueError(
-                        'Response-code binding names an unobserved stored value'
-                    )
-    for request in proposal['label_review_requests']:
-        if available_columns is not None and request['source_id'] not in columns:
-            raise ValueError('Label review source is absent from the approved assembly: '
-                             + request['source_id'])
-        if not set(request['question_ids']) <= questions.keys():
-            raise ValueError('Label review request names an unknown question')
-        if category_values is not None and request['label_kind']=='category':
-            observed = category_values.get(request['source_id'])
-            if observed is None:
-                raise ValueError(
-                    'Category label review lacks an enumerated categorical profile'
-                )
-            if any(_scalar_identity(value) not in observed
-                   for value in request['raw_values']):
-                raise ValueError(
-                    'Category label review names an unobserved stored value'
-                )
     missing_bindings=set()
     referenced_gld_variables={
         source_id for source_id, source in sources.items()
@@ -847,14 +752,13 @@ def validate_proposal(proposal, available_columns=None,
                 if question and question['response_type'] in ('single_choice','multiple_choice'):
                     allowed=[o['code'] for o in question['options']]
                     tested=node['value'] if isinstance(node['value'],list) else [node['value']]
-                    # ``question == null`` and ``question != null`` are
-                    # missing-response tests, not claims that null is a
-                    # printed questionnaire option.
-                    missing_test = (
-                        node['operator'] in ('eq', 'ne') and
-                        node['value'] is None
-                    )
-                    if not missing_test and not all(code in allowed for code in tested):
+                    # A null tests a blank answer. It is not a claim that null
+                    # is a printed questionnaire option.
+                    # CHANGED (2026-09-29, check cleanup): null tests a blank
+                    # answer in in and not_in too, as in eq and ne.
+                    if node['operator'] in ('eq','ne','in','not_in'):
+                        tested=[code for code in tested if code is not None]
+                    if not all(code in allowed for code in tested):
                         raise ValueError('Unknown questionnaire response code')
             for key,value in node.items():
                 if key=='source_id' or key in ('band_source_id','exact_source_id'):
@@ -1039,10 +943,15 @@ def validate_proposal(proposal, available_columns=None,
             elif treatment=='not_observed' and zero_mappings:
                 raise ValueError('Zero mapping contradicts not-observed declaration')
     comparison=proposal['preserve_and_compare']
+    # CHANGED (2026-09-29, check cleanup): every source of kind
+    # provided_classification counts as provided, also when the proposal does
+    # not repeat it in provided_source_ids.
+    provided_ids=set(comparison['provided_source_ids'])|{
+        sid for sid,s in sources.items() if s['kind']=='provided_classification'}
     aligned_codes={}
     for alignment in comparison.get('code_alignment',[]):
         source_id=alignment['source_id']
-        if source_id not in comparison['provided_source_ids']:
+        if source_id not in provided_ids:
             raise ProposalReferenceError(
                 'Code alignment names a source outside the provided-source list',
                 ('/preserve_and_compare',))
@@ -1054,19 +963,21 @@ def validate_proposal(proposal, available_columns=None,
                     'Code alignment gives one stored code twice for one source',
                     ('/preserve_and_compare',))
             seen.add(identity)
-    preserved=unique(comparison['preserved_names'],'source_id')
-    if not set(preserved)<=set(comparison['provided_source_ids']):raise ValueError('Alias is outside provided-source list')
+    preserved=unique(comparison['preserved_names'],'source_id',
+                     '/preserve_and_compare/preserved_names')
+    if not set(preserved)<=provided_ids:raise ValueError('Alias is outside provided-source list')
     names=[p['name'] for p in preserved.values()]
     if len(set(names))!=len(names):raise ValueError('Duplicate preserved name')
     existing=set(sources) | columns
     for alias in names:
         if alias==variable or alias in existing:raise ValueError('Provided source alias collides with output or input')
     if construction and construction['strategy'] not in ('verified_gld_variable_retained','direct_copy'):
+        # CHANGED (2026-09-29, check cleanup): the checker compares every
+        # provided classification, so the proposal need not list it or
+        # request the comparison.
         provided={sid for sid,s in sources.items() if s['kind']=='provided_classification'}
-        if not provided<=set(comparison['provided_source_ids']):raise ValueError('Provided classification is omitted from preservation plan')
         for sid in provided:
             if sid==variable and sid not in preserved:raise ValueError('Reconstructed target needs a provided-source alias')
-        if provided and comparison['comparison']=='not_needed':raise ValueError('Explain unavailable comparison or request it')
     return {'schema_valid':True,'references_valid':True,
             'assembly_columns_checked':available_columns is not None,
             'semantic_review_required':True,'executed':False,

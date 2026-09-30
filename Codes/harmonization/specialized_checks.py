@@ -20,16 +20,13 @@ def _is(value, *options):
     return any(equal(value, option) for option in options)
 
 
-# Review limits for a labor-status result. A finding over a limit is a review
-# item with counts. It never approves or rejects the result. The contract
-# escalates a supplied-status group with more than 10 disagreements. The three
-# percent limits are defaults that the owner can change.
+# The review limit for a labor-status result. A coverage share under the
+# limit is a review item with counts. It never approves or rejects the
+# result. The percent limit is a default that the owner can change.
+# CHANGED (2026-09-29, check cleanup): the ambiguous-row, route and
+# supplied-group limits are gone. The route counts and the comparison with
+# the provided variables show the same rows.
 COVERAGE_MIN_PERCENT = 95.0
-AMBIGUOUS_MAX_PERCENT = 5.0
-ROUTE_BLOCKED_MAX_PERCENT = 5.0
-SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS = 10
-_STATUS_LABELS = ((1, 'Employed'), (2, 'Unemployed'), (3, 'Outside the labor force'))
-_UNALIGNED_GROUP = 'Supplied code without a reviewed alignment'
 
 
 def _percent(part, whole):
@@ -51,22 +48,8 @@ def _eligible_rows(run, age_columns):
     return rows
 
 
-def _supplied_group(run, source, mapping, row):
-    raw = run.source_value(source, row)
-    if missing(raw):
-        return None
-    if isinstance(mapping, list):
-        targets = [item.get('target') for item in mapping
-                   if isinstance(item, Mapping)
-                   and _is(raw, *item.get('source_codes', []))]
-        if len(targets) == 1:
-            return next((label for code, label in _STATUS_LABELS
-                         if equal(targets[0], code)), _UNALIGNED_GROUP)
-    return _UNALIGNED_GROUP
-
-
 def _lstatus_thresholds(run, age_columns):
-    """Add the four review limits for a full or partial labor-status result."""
+    """Add the eligible-coverage limit for a full or partial labor-status result."""
     if run.scope_states is None:
         return
     eligible = _eligible_rows(run, age_columns)
@@ -80,72 +63,6 @@ def _lstatus_thresholds(run, age_columns):
             unclassified_rows=total - classified,
             coverage_percent=_percent(classified, total),
             minimum_percent=COVERAGE_MIN_PERCENT)
-
-    construction = run.proposal.get('construction') or {}
-    if construction.get('strategy') == 'multi_question_construction':
-        trace, outcomes = run.route_trace()
-        reached = [0] * len(trace.routes)
-        blocked = [0] * len(trace.routes)
-        unknown = no_route = 0
-        for i in eligible:
-            index, outcome = outcomes[i]
-            last = len(trace.routes) if index is None else index + 1
-            for position in range(last):
-                reached[position] += 1
-            if outcome == 'unknown':
-                unknown += 1
-                blocked[index] += 1
-            elif outcome == 'no_true_route':
-                no_route += 1
-        ambiguous = unknown + no_route
-        run.add('ambiguous_rows',
-                'review' if ambiguous * 100 > AMBIGUOUS_MAX_PERCENT * total else 'pass',
-                'This counts the eligible rows that no supported route classifies. '
-                'A high share needs review.',
-                ambiguous_rows=ambiguous, unresolved_condition_rows=unknown,
-                no_true_route_rows=no_route, eligible_rows=total,
-                ambiguous_percent=_percent(ambiguous, total),
-                maximum_percent=AMBIGUOUS_MAX_PERCENT)
-        routes = [{'route': position + 1, 'reached_rows': reached[position],
-                   'blocked_rows': blocked[position],
-                   'blocked_percent': _percent(blocked[position], reached[position])}
-                  for position in range(len(trace.routes))]
-        over = any(item['blocked_rows'] * 100 >
-                   ROUTE_BLOCKED_MAX_PERCENT * item['reached_rows'] for item in routes)
-        run.add('route_missingness', 'review' if over else 'pass',
-                'This counts the rows that each route could not decide, because '
-                'a condition is unresolved or reads an unknown column.',
-                routes=routes, maximum_percent=ROUTE_BLOCKED_MAX_PERCENT)
-
-    comparison = run.proposal.get('preserve_and_compare') or {}
-    provided = [source for source in comparison.get('provided_source_ids', [])
-                if isinstance(source, str) and source in run.before]
-    if not provided:
-        run.add('supplied_status_groups', 'pass',
-                'The proposal declares no supplied labor status for comparison.')
-        return
-    maps = run.context.get('comparison_maps')
-    maps = maps if isinstance(maps, Mapping) else {}
-    order = [label for _, label in _STATUS_LABELS] + [_UNALIGNED_GROUP]
-    for source in provided:
-        rows, unexplained = Counter(), Counter()
-        for i in eligible:
-            group = _supplied_group(run, source, maps.get(source), i)
-            if group is None:
-                continue
-            rows[group] += 1
-            unexplained[group] += missing(run.values[i])
-        groups = [{'supplied_group': label, 'rows': rows[label],
-                   'unexplained_rows': unexplained[label],
-                   'unexplained_percent': _percent(unexplained[label], rows[label])}
-                  for label in order if rows[label]]
-        over = any(item['unexplained_rows'] > SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS
-                   for item in groups)
-        run.add('supplied_status_groups', 'review' if over else 'pass',
-                'This counts the eligible rows in each supplied-status group that '
-                'the construction leaves missing.',
-                source=source, groups=groups,
-                maximum_unexplained_rows=SUPPLIED_GROUP_MAX_UNEXPLAINED_ROWS)
 
 
 def _employed(run):
@@ -271,18 +188,10 @@ def _labor(run):
             or name not in run.after)
     ]
     age_columns = None
-    if missing_age_inputs:
-        # lstatus is the first connected variable in the pilot, so reviewed
-        # age/minlaborage outputs may not exist yet.  The proposal's own scope
-        # is still checked above; repeat this cross-variable check once those
-        # upstream results have been approved.
-        run.add(
-            'labor_age_universe', 'review',
-            'The cross-variable labor-age check is pending until age and '
-            'minlaborage are available.',
-            missing_columns=missing_age_inputs,
-        )
-    else:
+    # CHANGED (2026-09-29, check cleanup): no pending line when the approved
+    # age columns are missing. The UNIVERSE line of the card says it. The
+    # check runs when age and minlaborage are approved.
+    if not missing_age_inputs:
         cols = [run.after['age'], run.after['minlaborage']]
         age_columns = cols
         run.count('labor_age_universe', sum(not missing(v) and numeric(a) and numeric(m) and a < m
@@ -292,23 +201,20 @@ def _labor(run):
     if routes:
         employment = [r for r in routes if r['assign'].get('value') == 1]
         unemployment = [r for r in routes if r['assign'].get('value') == 2]
-        priority = unresolved = conflicts = 0
+        priority = unresolved = 0
         for i, output in enumerate(run.values):
             emp = [run.condition(r['when'], i) for r in employment]
             une = [run.condition(r['when'], i) for r in unemployment]
             if True in emp and _is(output, 2, 3): priority += 1
             if _is(output, 2, 3) and None in emp: unresolved += 1
             if equal(output, 3) and (True in une or None in une): unresolved += 1
-            if True in emp and True in une: conflicts += 1
         run.count('employment_priority', priority, 'Confirmed employment takes precedence over unemployment and outside-LF.')
         run.count('unknown_labor_routes', unresolved, 'Unknown qualifying paths cannot justify a negative classification.')
-        run.count('labor_route_overlap', conflicts, 'Employment and unemployment paths overlap; review route definitions.', review=True)
         if not employment or not unemployment:
             run.add('labor_route_coverage', 'review', 'The supplied routes do not independently cover both employment and unemployment.')
     else:
         run.add('labor_route_coverage', 'review', 'Provided status needs documented definition, period and code alignment; no independent component reconstruction was supplied.')
     _lstatus_thresholds(run, age_columns)
-    run.add('labor_semantics', 'review', 'Routing calculations do not establish ICLS, own-use production, reference-period or job-search interpretation.')
 
 
 def _arrangement(run):

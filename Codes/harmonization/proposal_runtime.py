@@ -17,8 +17,10 @@ The sequence is fixed:
 5. create an approval-store record only after an explicit human approval.
 
 Schema-invalid submissions never reach the renderer. Schema-valid proposals
-that cannot be compiled safely are rejected before execution. Failed or
-blocked checks can never be promoted. A checker ``review`` result may be
+that cannot be compiled safely are rejected before execution. The exception
+is a caller that passes ``render_required=False``: it keeps the executor's
+numbers and gets one render note. Failed or blocked checks can never be
+promoted. A checker ``review`` result may be
 promoted only when a human separately acknowledges the documented findings.
 """
 from __future__ import annotations
@@ -67,6 +69,9 @@ class PreparedProposal:
     validation: dict[str, Any]
     rendered_block: str
     proposal_revision: str
+    # CHANGED (2026-09-29, check cleanup): the reason when the Stata
+    # template cannot write the proposal and the caller continues.
+    render_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,8 +226,14 @@ def prepare_submission(
     questionnaire_documents: Mapping[str, int] | None = None,
     column_types: Mapping[str, str] | None = None,
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
+    render_required: bool = True,
 ) -> PreparedProposal:
-    """Validate a tool submission and render its official template block."""
+    """Validate a tool submission and render its official template block.
+
+    With ``render_required=False`` a construction that the template adapter
+    cannot write does not stop the run. The block is then one Stata comment,
+    and ``render_note`` gives the reason. A fault of the pinned template
+    still stops the run."""
     proposal, validation = validate_submission(
         arguments,
         expected_variable=expected_variable,
@@ -235,6 +246,9 @@ def prepare_submission(
         approved_dependencies=approved_dependencies,
         questionnaire_documents=questionnaire_documents,
     )
+    if type(render_required) is not bool:
+        raise ProposalRuntimeError("render_required must be boolean")
+    render_note = None
     try:
         rendered = template_adapter.render_proposal(
             proposal,
@@ -247,8 +261,17 @@ def prepare_submission(
             column_types=column_types,
             crosswalks=crosswalks,
         )
-    except (template_adapter.UnsupportedConstruction,
-            template_adapter.TemplateError) as error:
+    except template_adapter.UnsupportedConstruction as error:
+        if render_required:
+            raise ProposalConstructionError(
+                "The validated proposal cannot be rendered by the supported local "
+                f"template adapter ({type(error).__name__})"
+            ) from error
+        reason = _render_reason(error)
+        rendered = f"* The Stata template cannot write this proposal: {reason}.\n"
+        render_note = (f"The Stata template cannot write this proposal ({reason}). "
+                       "The numbers come from the Python executor.")
+    except template_adapter.TemplateError as error:
         raise ProposalConstructionError(
             "The validated proposal cannot be rendered by the supported local "
             f"template adapter ({type(error).__name__})"
@@ -258,7 +281,20 @@ def prepare_submission(
         validation=validation,
         rendered_block=rendered,
         proposal_revision=_canonical_revision(proposal),
+        render_note=render_note,
     )
+
+
+_RENDER_REASON = re.compile(r"[A-Za-z][A-Za-z0-9 ,.'()-]{0,119}")
+
+
+def _render_reason(error: BaseException) -> str:
+    """Return the fixed text of an adapter message, before the first colon.
+
+    The text after the colon can name a model-written id, so it is dropped.
+    A text outside the safe pattern gives a general reason."""
+    reason = str(error).split(":", 1)[0].strip()
+    return reason if _RENDER_REASON.fullmatch(reason) else "unsupported construction"
 
 
 def run_submission(
@@ -279,6 +315,7 @@ def run_submission(
     column_types: Mapping[str, str] | None = None,
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
     defensive_copy_before: bool = True,
+    render_required: bool = True,
 ) -> CheckedProposal:
     """Run one submission through the fixed validation-to-check sequence.
 
@@ -360,6 +397,7 @@ def run_submission(
         questionnaire_documents=questionnaire_documents,
         column_types=column_types,
         crosswalks=crosswalks,
+        render_required=render_required,
     )
     execution = executor(prepared.rendered_block)
     if not isinstance(execution, ExecutionResult):

@@ -40,12 +40,15 @@ def _output_schema(variable: str) -> dict:
 
 
 class ProposalBindingRegressionTests(unittest.TestCase):
-    def test_draft_rejects_wrong_survey_and_row_unit_before_retaining_it(self):
+    def test_draft_fills_survey_and_row_unit_from_the_trusted_payload(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F2: code fills the task identity from
+        # the trusted payload, so the model no longer copies it.
         trusted = age_exact()
 
-        for field, value, message in (
-            ("survey_id", "ANOTHER_SURVEY", "different survey"),
-            ("row_unit", "household", "different assembled row unit"),
+        for field, value in (
+            ("survey_id", "ANOTHER_SURVEY"),
+            ("row_unit", "household"),
         ):
             with self.subTest(field=field):
                 draft = proposal_transport.ProposalDraftSession(
@@ -65,20 +68,26 @@ class ProposalBindingRegressionTests(unittest.TestCase):
                 else:
                     candidate["scope"][field] = value
 
-                with self.assertRaisesRegex(
-                    proposal_transport.ProposalTransportError, message
-                ):
-                    draft.submit({"variable": "age", "proposal": candidate})
+                proposal, validation = draft.submit(
+                    {"variable": "age", "proposal": candidate})
 
-                self.assertEqual(0, draft.revision)
-                self.assertFalse(draft.has_draft)
+                self.assertEqual(trusted["survey_id"], proposal["survey_id"])
+                self.assertEqual("person", proposal["scope"]["row_unit"])
+                self.assertEqual(trusted, proposal)
+                self.assertTrue(validation["schema_valid"])
+                self.assertEqual(1, draft.revision)
+                self.assertTrue(draft.is_valid)
 
-    def test_lstatus_question_references_must_match_trusted_manifest(self):
+    def test_lstatus_question_references_are_not_checked_against_the_manifest(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F10: a
+        # citation changes no number. The page reader skips a bad citation
+        # and the quote check shows it as missing evidence.
         trusted = lstatus_routing()
 
-        for field, value, location in (
-            ("document_id", "untrusted-form", "/questions/0/document_id"),
-            ("page", 2, "/questions/0/page"),
+        for field, value in (
+            ("document_id", "untrusted-form"),
+            ("page", 2),
         ):
             with self.subTest(field=field):
                 draft = proposal_transport.ProposalDraftSession(
@@ -96,14 +105,12 @@ class ProposalBindingRegressionTests(unittest.TestCase):
                 candidate = json.loads(json.dumps(trusted))
                 candidate["questions"][0][field] = value
 
-                with self.assertRaises(
-                    proposal_transport.ProposalRepairRequired
-                ) as caught:
-                    draft.submit({"variable": "lstatus", "proposal": candidate})
+                proposal, validation = draft.submit(
+                    {"variable": "lstatus", "proposal": candidate})
 
-                self.assertEqual((location,), caught.exception.locations)
-                self.assertTrue(draft.has_draft)
-                self.assertFalse(draft.is_valid)
+                self.assertEqual(value, proposal["questions"][0][field])
+                self.assertTrue(validation["schema_valid"])
+                self.assertTrue(draft.is_valid)
 
 
 class _AlwaysInvalidDraft:

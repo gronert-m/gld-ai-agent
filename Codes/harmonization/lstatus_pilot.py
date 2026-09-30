@@ -59,9 +59,6 @@ FAILED_SKIPPED_MESSAGE = (
     "The failed labor-status attempt was skipped for now. No checked result was "
     "approved, and no other GLD variable ran."
 )
-LABEL_FALLBACK_MESSAGE = (
-    "No reviewed labels: the run uses the labels stored in assembled.dta."
-)
 # CHANGED (2026-09-29, card keys): the revision line says why it runs
 # (``_revision_message``). This is its fixed end.
 REVISION_MESSAGE = "so the agent revises it once (billable)."
@@ -253,19 +250,6 @@ def _load_or_build_payload(
     return payload_builder.build_and_persist_lstatus_payload(
         survey, confirmation=confirmation
     )
-
-
-def _show_label_status(
-    screen: plan_page.Screen,
-    payload: object,
-) -> None:
-    """Make the optional reviewed-label fallback explicit before model use."""
-    path = getattr(payload, "reviewed_labels_path", None)
-    if not isinstance(path, Path):
-        return
-    reviewed = _read_json(path, "payload reviewed-label artifact")
-    if reviewed.get("status") == "missing":
-        screen.mark("flag", LABEL_FALLBACK_MESSAGE, whole=True)
 
 
 def _document_pages(shared: Mapping[str, Any]) -> dict[str, int]:
@@ -638,10 +622,14 @@ def _execute_and_persist(
         tell(action="running checks")
         return execution
 
+    # CHANGED (2026-09-29, check cleanup): the Stata template may not write
+    # every route. The labor-status executor ignores the block, so the run
+    # continues and the card shows the reason as one note.
     checked = proposal_runtime.run_submission(
         {"variable": "lstatus", "proposal": proposal},
         executor=run_routes,
         defensive_copy_before=False,
+        render_required=False,
         **inputs,
     )
     if executor.last_execution is None:
@@ -1052,7 +1040,8 @@ def run(
             payload = build_payload(survey)
         else:
             payload = build_payload(survey, confirmation=confirmation)
-        _show_label_status(screen, payload)
+        # CHANGED (2026-09-29, check cleanup): no line about the stored
+        # labels. The run uses them when no reviewed labels exist.
         feedback: str | None = None
         while True:
             attempt = _current_attempt(survey, payload)

@@ -121,6 +121,5 @@
   "limitations": [],
   "shared_payload_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "questions": [],
-  "bindings": [],
-  "label_review_requests": []
+  "bindings": []
 }

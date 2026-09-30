@@ -321,13 +321,17 @@ class BindingScopeTests(unittest.TestCase):
               'value': eq('Q1', 1)}]))
         self.assertTrue(validation['schema_valid'])
 
-    def test_an_error_without_a_mapped_location_can_be_repaired(self):
+    def test_a_duplicate_source_gets_its_rule_and_location(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F1: a semantic rule error gives the
+        # rule text and the real location, never "/" alone.
         p = lstatus_routing()
         p['sources'].append(copy.deepcopy(p['sources'][0]))
         draft = session(p)
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             draft.submit(envelope(p))
-        self.assertEqual(('/',), caught.exception.locations)
+        self.assertEqual(('/sources',), caught.exception.locations)
+        self.assertIn('Duplicate id', str(caught.exception))
         _proposal, validation = draft.repair(repair(
             caught.exception.base_revision,
             [{'op': 'remove', 'path': '/sources/2'}]))
@@ -444,9 +448,13 @@ class BlankReadingTests(unittest.TestCase):
         if os.environ.get('GLD_STATA_EXE'):
             run_stata(self, stata_input(before, 2) + block, stata_assertions([2, 3]))
 
-    def test_a_stored_answer_after_a_blank_filter_question_fails_the_universe(self):
+    def test_a_stored_answer_after_a_blank_filter_question_gives_one_review_line(self):
         # Section 5 risk 7 of the plan: the blank reading makes the follow-up
-        # question "not asked", so its stored answer fails question_universe.
+        # question "not asked", so its stored answer is outside the universe.
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F14: a stored answer outside a
+        # resolvable skip rule gives one review line with the count and the
+        # question id. It never fails the result.
         p = skip_proposal()
         row = ('work blank, has a job', (None, 1, None, None, None), 3, set())
         before = table_columns([row])
@@ -455,8 +463,10 @@ class BlankReadingTests(unittest.TestCase):
         hasjob = next(item for item in report['findings']
                       if item['check'] == 'question_universe'
                       and item['metrics'].get('question_id') == 'HASJOB')
-        self.assertEqual('fail', hasjob['status'])
-        self.assertEqual('fail', report['status'])
+        self.assertEqual('review', hasjob['status'])
+        self.assertEqual(1, hasjob['metrics']['affected_rows'])
+        self.assertIn('HASJOB', hasjob['message'])
+        self.assertNotEqual('fail', report['status'])
 
     def test_a_null_in_a_source_list_renders_no_missing_value_term(self):
         p = routes_proposal()

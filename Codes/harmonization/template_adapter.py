@@ -607,8 +607,13 @@ class _Compiler:
                     f"cond(inlist(({asked}), 0, -1), {skipped}, .))"
                 )
             codes = wanted if isinstance(wanted, list) else [wanted]
-            matching = [link for link in binding["code_map"] if link["question_code"] in codes]
-            if not matching:
+            # CHANGED (2026-09-29, check cleanup): a null in an in or not_in
+            # list tests a blank answer, as in the executor and the checker.
+            null_listed = operator in {"in", "not_in"} and None in codes
+            listed = [code for code in codes if code is not None]
+            matching = [link for link in binding["code_map"]
+                        if link["question_code"] in listed]
+            if not matching and not null_listed:
                 raise UnsupportedConstruction("Question response has no stored-code mapping: " + qid)
             # The executor skips a blank stored value before it reads the
             # code map, so a null stored code never matches.
@@ -624,6 +629,8 @@ class _Compiler:
             # test for a listed answer is then false, and ne and not_in are
             # true, as in the executor.
             blank = "1" if operator in {"ne", "not_in"} else "0"
+            if null_listed:
+                blank = "1" if operator == "in" else "0"
             represented = self.test({"source_id": source}, "in", all_stored)
             positive = f"cond(({represented}) == 1, {positive}, {blank})"
             return (

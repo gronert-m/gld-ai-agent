@@ -232,7 +232,10 @@ class CommonTests(unittest.TestCase):
         r = checks.check_result('age', before, after, proposal=p, context=context())
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         self.assertEqual(finding(r, 'type_domain')['status'], 'pass')
-        self.assertEqual(finding(r, 'missingness')['metrics']['missing_rows'], 1)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: the missingness
+        # finding is gone.
+        self.assertNotIn('missingness', {item['check'] for item in r['findings']})
         self.assertEqual(original, (p, before, after))
         self.assertFalse(r['approved'])
 
@@ -418,11 +421,19 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(finding(r, 'sources')['status'], 'pass')
 
     def test_question_universe_is_checked_against_answers(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F14: a stored answer outside a
+        # resolvable skip rule gives one review line with the count and the
+        # question id. It never fails the result.
         p = proposal('lstatus-routing')
         p['questions'][1]['applies_if'] = {'input': {'source_id': 'q1'}, 'operator': 'eq', 'value': 1}
         r = result('lstatus', [None], columns={'q1': [2], 'q2': [1]}, p=p)
         findings = [f for f in r['findings'] if f['check'] == 'question_universe']
-        self.assertEqual(findings[1]['status'], 'fail')
+        self.assertEqual(findings[1]['status'], 'review')
+        self.assertEqual(findings[1]['metrics']['affected_rows'], 1)
+        self.assertIn('1 stored answer to Q2', findings[1]['message'])
+        self.assertEqual(findings[0]['status'], 'pass')
+        self.assertNotEqual('fail', r['status'])
 
     def test_recursive_question_routing_remains_unknown(self):
         p = proposal('lstatus-routing')
@@ -510,8 +521,10 @@ class CommonTests(unittest.TestCase):
                 r = result('lstatus', [3],
                            columns={'q1': [missing_value], 'q2': [2]}, p=p)
                 self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-                self.assertFalse(any(item['check'] == 'routing_incomplete'
-                                     for item in r['findings']))
+                # CHANGED (2026-09-29, check cleanup): the owner ruled on
+                # group 2, "if little to no value, please just remove". R1:
+                # routing_incomplete is gone, so the test no longer looks
+                # for it.
                 r = result('lstatus', [None],
                            columns={'q1': [missing_value], 'q2': [2]}, p=p)
                 self.assertEqual(finding(r, 'mapping')['status'], 'fail')
@@ -545,8 +558,9 @@ class CommonTests(unittest.TestCase):
         correct = result('lstatus', [3],
                          columns={'q1': [2], 'q2': [None]}, p=p)
         self.assertEqual(finding(correct, 'mapping')['status'], 'pass')
-        self.assertFalse(any(item['check'] == 'routing_incomplete'
-                             for item in correct['findings']))
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone, so the test no longer looks for it.
 
         wrong = result('lstatus', [2],
                        columns={'q1': [2], 'q2': [None]}, p=p)
@@ -567,11 +581,16 @@ class CommonTests(unittest.TestCase):
         checked = result('lstatus', [2, 3, 3], columns=columns, p=p)
 
         self.assertEqual(finding(checked, 'mapping')['status'], 'pass')
-        self.assertFalse(any(item['check'] == 'routing_incomplete'
-                             for item in checked['findings']))
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone, so the test no longer looks for it.
 
     def test_evidence_quote_match_and_missing_text(self):
-        p = proposal(); p['evidence'][0]['quote'] = 'How old are you?'
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
+        # think we need to fix them". F16: only questionnaire quotes are
+        # counted. A column profile item is not a missing quote.
+        p = proposal(); p['evidence'][0]['kind'] = 'questionnaire'
+        p['evidence'][0]['quote'] = 'How old are you?'
         ref = p['evidence'][0]['reference']
         r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'How old are you?'}})
         self.assertEqual(finding(r, 'evidence')['metrics']['checked_quotes'], 1)
@@ -596,7 +615,12 @@ class CommonTests(unittest.TestCase):
         ]
         for quote, extracted in cases:
             with self.subTest(quote=quote, extracted=extracted):
-                p = proposal(); p['evidence'][0]['quote'] = quote
+                # CHANGED (2026-09-29, check cleanup): the owner ruled on
+                # group 1, "i think we need to fix them". F16: only
+                # questionnaire quotes are counted. A column profile item is
+                # not a missing quote.
+                p = proposal(); p['evidence'][0]['kind'] = 'questionnaire'
+                p['evidence'][0]['quote'] = quote
                 ref = p['evidence'][0]['reference']
                 r = result('age', [20], p=p,
                            ctx={'evidence_documents': {ref: extracted}})
@@ -654,16 +678,19 @@ class CommonTests(unittest.TestCase):
              'evidence_refs': evidence, 'explanation': 'Later route.'},
         ]
         with_questionnaire_logic(p)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone. The route_states finding holds the same counts, and the
+        # eligible coverage line flags the unclassified row.
         r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
-        incomplete = finding(r, 'routing_incomplete')
-        self.assertEqual(incomplete['status'], 'review')
-        self.assertEqual(incomplete['metrics']['unresolved_condition_rows'], 1)
+        self.assertEqual(
+            finding(r, 'route_states')['metrics']['unresolved_route_rows'], 1)
         r = result('lstatus', [None], columns={
             'q1': [None], 'q2': [2], 'age': [30], 'minlaborage': [15],
         }, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
+        self.assertEqual(finding(r, 'eligible_coverage')['status'], 'review')
         self.assertNotIn('evidence_revision',
                          {item['check'] for item in r['findings']})
         self.assertEqual(r['status'], 'review')
@@ -671,20 +698,19 @@ class CommonTests(unittest.TestCase):
         with_questionnaire_logic(p)
         r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-        incomplete = finding(r, 'routing_incomplete')
-        self.assertEqual(incomplete['status'], 'review')
-        self.assertEqual(incomplete['metrics']['no_true_route_rows'], 1)
+        self.assertEqual(
+            finding(r, 'route_states')['metrics']['no_true_route_rows'], 1)
 
     def test_lstatus_can_reach_review_before_age_outputs_are_approved(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R5: the pending labor-age
+        # line is gone. The UNIVERSE line of the card says it.
         p = proposal('lstatus-routing')
         r = result(
             'lstatus', [1], columns={'q1': [1], 'q2': [1]}, p=p,
         )
-        age_check = finding(r, 'labor_age_universe')
-        self.assertEqual('review', age_check['status'])
-        self.assertEqual(
-            ['age', 'minlaborage'], age_check['metrics']['missing_columns']
-        )
+        self.assertNotIn('labor_age_universe',
+                         {item['check'] for item in r['findings']})
         self.assertNotEqual('blocked', r['status'])
 
     def test_raw_same_named_age_columns_do_not_satisfy_dependency_gate(self):
@@ -696,12 +722,13 @@ class CommonTests(unittest.TestCase):
             },
             p=p,
         )
-        age_check = finding(r, 'labor_age_universe')
-        self.assertEqual('review', age_check['status'])
-        self.assertEqual(
-            ['age', 'minlaborage'], age_check['metrics']['missing_columns']
-        )
-        self.assertNotEqual('fail', age_check['status'])
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R5: the pending labor-age
+        # line is gone. Raw age columns still do not start the labor-age
+        # check.
+        self.assertNotIn('labor_age_universe',
+                         {item['check'] for item in r['findings']})
+        self.assertNotEqual('blocked', r['status'])
 
     def test_an_unmapped_question_code_reads_as_blank(self):
         p = proposal('lstatus-routing')
@@ -721,8 +748,9 @@ class CommonTests(unittest.TestCase):
         # route 2 gives 2. Before, the code blocked the later route.
         r = result('lstatus', [2], columns={'q1': [9], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-        self.assertFalse(any(item['check'] == 'routing_incomplete'
-                             for item in r['findings']))
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone, so the test no longer looks for it.
         r = result('lstatus', [None], columns={'q1': [9], 'q2': [2]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
 
@@ -733,8 +761,9 @@ class CommonTests(unittest.TestCase):
         }
         r = result('lstatus', [None], columns={'q1': [2], 'q2': [None]}, p=p)
         self.assertEqual(finding(r, 'universe')['status'], 'pass')
-        self.assertFalse(any(
-            item['check'] == 'routing_incomplete' for item in r['findings']))
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone, so the test no longer looks for it.
         r = result('lstatus', [3], columns={'q1': [2], 'q2': [None]}, p=p)
         self.assertEqual(finding(r, 'universe')['status'], 'fail')
 
@@ -774,7 +803,11 @@ class CommonTests(unittest.TestCase):
         p = proposal()
         r = result('age', [pd.NA, 20], columns={'raw_value': [pd.NA, 20]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-        self.assertEqual(finding(r, 'missingness')['metrics']['missing_rows'], 1)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: the missingness
+        # finding is gone. The type check still treats the pd.NA row as
+        # missing.
+        self.assertEqual(finding(r, 'type_domain')['status'], 'pass')
         json.dumps(r, allow_nan=False)
         r = result('empstat', [1], columns={'lstatus': [pd.NA]})
         self.assertEqual(finding(r, 'employed_universe')['metrics']['affected_rows'], 1)
@@ -824,7 +857,11 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         r = result('lstatus', [1, 3], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
-        self.assertEqual(finding(r, 'routing_incomplete')['status'], 'review')
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R1: routing_incomplete is
+        # gone. The route_states finding counts the row that no route fits.
+        self.assertEqual(
+            finding(r, 'route_states')['metrics']['no_true_route_rows'], 1)
 
     def test_potential_lf_requires_outside_labor_force_for_any_value(self):
         r = result('potential_lf', [0, 1, None],

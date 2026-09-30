@@ -135,10 +135,8 @@ def _proposal(opening: dict) -> dict:
         }],
     })
     proposal["scope"]["row_unit"] = shared["scope"]["row_unit"]
-    proposal["domain"]["reference_period_evidence_refs"] = ["question-work"]
-    proposal["domain"]["own_use_production"]["evidence_refs"] = [
-        "question-work"
-    ]
+    # F11: the domain keeps only the own-use treatment, so the fixture sets
+    # no evidence references in it.
     return proposal
 
 
@@ -308,7 +306,10 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
 
         shown = "\n".join(lines)
         self.assertIn("calculate/check routing", shown)
-        self.assertIn(lstatus_pilot.LABEL_FALLBACK_MESSAGE, shown)
+        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
+        # little to no value, please just remove". R10: the line about the
+        # stored labels is gone.
+        self.assertNotIn("No reviewed labels", shown)
         self.assertIn("Labor-status proposal received", shown)
         # CHANGED (2026-09-29, lstatus MVP): the review is the card. The
         # SOURCE block lists each questionnaire file the model received.

@@ -17,6 +17,78 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-29: labor status drops the checks that stopped correct work (hash: pending)
+
+What changed: the checks of a labor-status proposal are simpler. A check that
+ended a paid attempt on correct work is now fixed in its smallest form, or it
+is gone. A card line with little value is gone. The executor's numbers
+change in one rare case only: a null inside an `in` or `not_in` list of a skip
+rule now follows the blank reading.
+
+The code now fills the task identity: the variable, the survey, the assembly
+revision, the shared-payload hash and the row unit. The model no longer copies
+them, and a repair that changes them gets the correct value back. A rule error
+now names the rule and the part of the proposal to repair, for example
+"Unknown evidence reference" at `/evidence`. It never names a value that the
+model wrote. A dependency without an approved result now asks for a repair and
+says what to remove. It no longer ends the attempt.
+
+Three repair rules are gone. The code no longer checks `base_revision`. Two
+repair steps may now touch one field, and a `remove` step may carry a value.
+The questionnaire citations are no longer checked against the document list.
+The stored codes of a code map are no longer checked against the codes that
+people chose. The label review request is gone from the output schemas and
+from both agent prompts. The labor-status domain keeps only the own-use
+treatment, because no code read the other fields. A proposal that uses only
+provided variables needs no binding. A null in an `in` or `not_in` list tests a
+blank answer, as it does in `eq` and `ne`. This also holds in a skip rule for
+a question that was not asked. The Stata block agrees.
+
+The checker now compares every provided classification with the result, also
+when the proposal does not list it in `provided_source_ids`. It counts only
+questionnaire quotes. Some people have a stored answer although a skip rule
+says that they were not asked. Each such question now gives one review line
+with the count and the question id. It no longer fails the result, so it starts
+no paid revision. When the Stata template cannot write a route, the run
+continues with the numbers of the Python executor.
+
+Why: the owner ruled on 2026-09-29, "i'd rather start simple, and add features
+than start a complicated build". A check that stopped correct work cost a paid
+repair or a new attempt. A card line that repeated another count, or that
+printed fixed text, added reading and no information. The owner set the
+partial proposals aside: the automatic revision, the "Partial result" flag and
+the limitations line did not change.
+
+What you will see:
+
+- A repair message names the rule, for example "failed its authoritative local
+  schema or reference checks: Duplicate id (ProposalReferenceError at
+  proposal:/sources)".
+- The model does not have to copy the task identity into the proposal.
+- When the Stata template cannot write a route, NOTES has one line "Stata: The
+  Stata template cannot write this proposal (...)". The numbers come from the
+  Python executor.
+- A stored answer outside a skip rule shows as one review line, for example
+  "1 stored answer to HASJOB comes from a person whom its skip rule says was
+  not asked."
+- CHECKER no longer shows the all-missing flag, "routing incomplete", the
+  ambiguous-row and route limits, the supplied-status groups, the route-overlap
+  line, the fixed semantic line, the pending labor-age line or the extract-only
+  quote line.
+- NUMBERS keeps two route lines: "no route fits" and "a route could not be
+  decided". The guess that equal counts are the same people is gone. NOTES has
+  no compare line, and the line "No reviewed labels" is gone.
+- The GEO proposal gives the same numbers (measured on a scratch copy): 27,351
+  employed, 4,190 unemployed, 26,005 outside and 13,270 missing. The comparison
+  gives 70,816 agree and 0 disagree. Its CHECKER block has 3 review lines, down
+  from 6.
+- A labor-status result can now pass and show "Ready for your decision".
+  Before, the fixed semantic line made every result need review.
+- Every saved labor-status payload is stale after this change, because the
+  output schemas changed. The next run of a survey builds a new payload,
+  starts a new attempt and reads the questionnaire again (billable, at most 3
+  requests).
+
 ## 2026-09-29: labor status separates the questionnaire logic from the data logic (hash: f3fd1a9)
 
 What changed: each labor-status route now has two logics. The

@@ -635,44 +635,6 @@ class ColumnProfileStore:
     def names(self) -> tuple[str, ...]:
         return tuple(self._columns)
 
-    @property
-    def enumerated_category_values(self) -> dict[str, list[Any]]:
-        """Observed stored values from the revision-bound categorical cache."""
-        result: dict[str, list[Any]] = {}
-        for name, profile in self._categories.items():
-            if isinstance(profile, Mapping):
-                if profile.get("status") != "enumerated" \
-                        or not isinstance(profile.get("values"), list):
-                    continue
-                rows = profile["values"]
-            elif isinstance(profile, list):
-                rows = profile
-            else:
-                continue
-            values = []
-            valid = True
-            kind = profile.get("kind") if isinstance(profile, Mapping) else None
-            for row in rows:
-                if not isinstance(row, Mapping) or "raw_value" not in row:
-                    valid = False
-                    break
-                value = row["raw_value"]
-                if kind == "numeric" and isinstance(value, str):
-                    try:
-                        from decimal import Decimal, InvalidOperation
-                        number = Decimal(value)
-                        if not number.is_finite():
-                            raise InvalidOperation
-                        value = int(number) if number == number.to_integral() \
-                            else float(number)
-                    except (InvalidOperation, ValueError, OverflowError):
-                        valid = False
-                        break
-                values.append(value)
-            if valid:
-                result[name] = values
-        return result
-
     def read(self, names: Sequence[str]) -> dict[str, Any]:
         if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
                 or not names or len(names) > 50
@@ -1177,7 +1139,6 @@ class VariableAgentSession:
         self.draft = factory(
             expected_variable=variable,
             available_columns=list(self.profiles.names),
-            available_category_values=self.profiles.enumerated_category_values,
             proposal_schema=proposal_schema,
             expected_input_revision=expected_revision,
             expected_shared_payload_sha256=shared_sha,

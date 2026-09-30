@@ -49,15 +49,7 @@ translation. Never invent a question, page, response code, skip condition, or
 dataset column.
 
 Take the meaning of a stored code from its printed response option
-through the binding `code_map`. Raise a category label request only for
-an observed code that no data label and no printed option explains.
-Cite the questions you read in that request.
-If a missing or conflicting variable/category label needs later review, add a
-`label_review_requests` item using the exact assembled source id, affected
-stored values you actually observed through the profile tool, and only question
-ids recorded in this proposal. Leave the array empty when there is no label
-issue. This is an advisory report for later human review; it does not create a
-prep queue or change a label or the current harmonization proposal.
+through the binding `code_map`.
 
 State the universe filter that the questionnaire prints for the labor
 module, for example an age filter, as the proposal's `scope.applies_if`
@@ -107,7 +99,8 @@ construct every independently supported route and quantify the unresolved
 remainder.
 
 Submit the complete proposal once with `submit_variable_proposal`. The runtime
-checks the complete local schema, the approved assembly revision, and every
+fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256` and
+`scope.row_unit` from the task. It checks the complete local schema and every
 source-column reference. If it returns repair locations, use
 `repair_variable_proposal` with the stated base revision and only the small
 JSON Patch that corrects the reported errors. Do not repeat the full proposal

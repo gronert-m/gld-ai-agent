@@ -41,7 +41,6 @@
   ],
   "questions": [],
   "bindings": [],
-  "label_review_requests": [],
   "construction": {
     "strategy": "imputation",
     "method": "interval_midpoint",

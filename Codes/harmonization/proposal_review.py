@@ -858,6 +858,11 @@ def persist_checked_attempt(
         "summary": _result_summary(checked.execution.after[VARIABLE]),
         "diagnostics": _execution_diagnostics(execution_display),
     }
+    # CHANGED (2026-09-29, check cleanup): the reason when the Stata
+    # template cannot write the proposal. The card shows it as one note.
+    render_note = getattr(checked.prepared, "render_note", None)
+    if isinstance(render_note, str) and render_note:
+        result["render_note"] = render_note
     _write_json_immutable(result_path, result)
 
     checker_path = _artifact_path(root, CHECKER_RECORD)
@@ -1842,7 +1847,11 @@ def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     CHANGED (2026-09-29, card keys): the lines say what happened to the
     people. They replace the labels "No route was true", "An asked question
     has no answer", "Could not tell if a question was asked" and "Stopped at
-    an unresolved route"."""
+    an unresolved route".
+
+    CHANGED (2026-09-29, check cleanup): the card keeps two route lines, "no
+    route fits" and "a route could not be decided". The other route-state
+    counts stay in result.json."""
     lines: list[str] = []
 
     def flag(text: str) -> None:
@@ -1854,37 +1863,14 @@ def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return f"{_people(count, proposal)} {one if count == 1 else many}"
 
     no_route = _count(diagnostics.get("no_true_route_rows"))
-    blank = _count(diagnostics.get("applicable_missing_rows"))
-    unknown = _count(diagnostics.get("unresolved_applicability_rows"))
     undecided = _count(diagnostics.get("unresolved_route_rows"))
-    skipped = _count(diagnostics.get("structural_skip_rows"))
-    later = _count(diagnostics.get("later_route_rows"))
     if no_route:
         flag(who(no_route, "got", "got") + " no labor status: their answers "
              "fit none of the routes")
-    if blank:
-        flag(who(blank, "has", "have") + " a blank answer to a question they "
-             "should have been asked")
-    if unknown:
-        # CHANGED (2026-09-29, data logic): under the blank reading only an
-        # unresolved rule or an unknown column leaves a skip rule undecided.
-        flag(who(unknown, "could not be placed", "could not be placed")
-             + " by a skip rule, because the rule is unresolved or reads an "
-             "unknown column")
-    if no_route and no_route == blank == unknown:
-        flag(f"These are probably the same {_people(no_route, proposal)}, for "
-             "example people the labor questions were never asked of. Check "
-             "that UNIVERSE states who was asked (for example an age filter).")
     if undecided:
         flag(who(undecided, "got", "got") + " no labor status: a route could "
              "not be decided, because a condition is unresolved or reads an "
              "unknown column")
-    if skipped:
-        lines += _fold(who(skipped, "skipped", "skipped")
-                       + " a question, as the questionnaire says they should")
-    if later:
-        lines += _fold(who(later, "got", "got") + " their status from a later "
-                       "route after a skipped question")
     if proposal.get("status") == "partial":
         remainder = undecided + no_route
         flag("Partial result: " + who(remainder, "has", "have")
@@ -1931,15 +1917,8 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
             issue = _terminal_text(item.get("issue")).strip()
             if issue:
                 lines += _fold("limit: " + issue)[:2]
-    comparison = proposal.get("preserve_and_compare")
-    comparison = comparison if isinstance(comparison, Mapping) else {}
-    kept = [f"{_terminal_text(item.get('source_id'))} as "
-            f"{_terminal_text(item.get('name'))}"
-            for item in comparison.get("preserved_names") or []
-            if isinstance(item, Mapping)]
-    if kept:
-        # CHANGED (2026-09-29, data logic): NUMBERS shows the comparison.
-        lines += _fold("compare: keeps " + ", ".join(kept))
+    # CHANGED (2026-09-29, check cleanup): no compare line. NUMBERS shows
+    # the comparison with the provided variables.
     domain = proposal.get("domain")
     own_use = domain.get("own_use_production") if isinstance(domain, Mapping) else None
     if isinstance(own_use, Mapping):
@@ -1973,6 +1952,11 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     _block(screen, "NUMBERS", _number_lines(screen, proposal, result, checker))
     _block(screen, "CHECKER", _checker_lines(screen, checker))
     notes = _note_lines(proposal)
+    render_note = result.get("render_note")
+    if isinstance(render_note, str) and render_note.strip():
+        # CHANGED (2026-09-29, check cleanup): the Stata template could not
+        # write this proposal. The numbers come from the Python executor.
+        notes = _fold("Stata: " + _terminal_text(render_note).strip())[:2] + notes
     if notes:
         _block(screen, "NOTES", notes)
     screen.rule("")

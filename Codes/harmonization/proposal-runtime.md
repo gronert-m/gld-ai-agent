@@ -44,6 +44,14 @@ renderer. A schema-valid construction that the adapter cannot safely compile
 is kept as an accepted proposal and receives a value-free local-failure receipt
 before the executor; the review can then request a new agent attempt.
 
+The labor-status flow is the exception (2026-09-29). It passes
+`render_required=False`, because its executor does not read the Stata block.
+When the adapter raises `UnsupportedConstruction`, the saved block is one Stata
+comment with the reason, `PreparedProposal.render_note` holds the reason, and the
+run continues with the executor's numbers. The card shows the reason as one
+note. A `TemplateError`, which is a fault of the pinned template, still stops the
+run. Every other caller keeps the default and still gets the failure receipt.
+
 ## Trusted inputs
 
 The caller must provide the expected survey ID, exact approved assembly

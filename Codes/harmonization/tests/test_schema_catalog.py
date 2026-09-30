@@ -34,7 +34,7 @@ def base(variable='age', status='proposed'):
         'status':status,'scope':{'row_unit':'person','applies_if':{'always':True},'reference_period':None},
         'dependencies':[],'dependency_revisions':{},'sources':[source()],
         'evidence':[{'id':'e1','kind':'profile','reference':'synthetic:profile','page':None,'quote':None}],
-        'questions':[],'bindings':[],'label_review_requests':[],
+        'questions':[],'bindings':[],
         'construction':{'strategy':'direct_copy','source_id':'raw_value','conversion':'identity',
                         'evidence_refs':['e1'],'explanation':'Synthetic exact source.'},
         'domain':{},'preserve_and_compare':{'provided_source_ids':[],'preserved_names':[],
@@ -123,10 +123,9 @@ def lstatus_routing():
         'explanation':'One synthetic employment path requiring work and market orientation.'}],
         'assignment_policy':'first_conclusive_route','otherwise':'unresolved_missing','unknown_conditions':'preserve_unknown',
         'evidence_refs':['e1'],'explanation':'Only the farm employment path is illustrated.'}
-    result['domain']={'icls_dependency':'icls_v','employment_before_unemployment':True,
-        'own_use_production':{'treatment':'Own-use work alone does not establish this employment path.','evidence_refs':['e1']},
-        'outside_lf_policy':'provided_or_all_applicable_tests_conclusively_negative',
-        'missing_response_policy':'unknown_unless_documented_skip','reference_period_evidence_refs':['e1']}
+    # F11: the domain keeps only the own-use treatment.
+    result['domain']={'own_use_production':{
+        'treatment':'Own-use work alone does not establish this employment path.'}}
     result['limitations']=[{'affected_refs':[],'issue':'Other employment and unemployment paths omitted from this example.',
                             'needed_evidence':'Remaining questionnaire and inputs.'}]
     return result
@@ -266,6 +265,9 @@ class SchemaCatalogTests(unittest.TestCase):
                 self.assertEqual(output['$defs']['value'],contract['$defs']['value'])
 
     def test_questionnaire_evidence_is_universal_but_routing_is_limited(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F9: no
+        # module reads label review requests.
         policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
         education=set()
         for path in (catalog.ROOT/'contract schema').glob('contract_*.json'):
@@ -286,11 +288,11 @@ class SchemaCatalogTests(unittest.TestCase):
                 self.assertIn('bindings',schema['properties'])
                 self.assertIn('questions',schema['required'])
                 self.assertIn('bindings',schema['required'])
-                self.assertIn('label_review_requests',schema['properties'])
-                self.assertIn('label_review_requests',schema['required'])
+                self.assertNotIn('label_review_requests',schema['properties'])
+                self.assertNotIn('label_review_requests',schema['required'])
                 self.assertIn('question',schema['$defs'])
                 self.assertIn('binding',schema['$defs'])
-                self.assertIn('label_review_request',schema['$defs'])
+                self.assertNotIn('label_review_request',schema['$defs'])
                 input_kinds={next(iter(choice['properties'])) for choice in schema['$defs']['input']['oneOf']}
                 self.assertEqual('question_id' in input_kinds,structured)
                 evidence_kinds=schema['$defs']['evidence']['properties']['kind']['enum']
@@ -318,29 +320,17 @@ class SchemaCatalogTests(unittest.TestCase):
             quote='Did you work on your farm for at least one hour?')
         catalog.validate_proposal(p)
 
-    def test_questionnaire_bindings_use_only_observed_profile_codes(self):
+    def test_a_code_map_may_list_a_code_that_nobody_chose(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F8: a
+        # map row for a code that nobody chose changes no row.
         p=lstatus_routing()
-        source_id=p['bindings'][0]['code_map'][0]['source_id']
-        stored=p['bindings'][0]['code_map'][0]['stored_codes'][0]
-        observed={}
-        for binding in p['bindings']:
-            for link in binding['code_map']:
-                observed.setdefault(link['source_id'], []).extend(
-                    link['stored_codes'])
-        catalog.validate_proposal(
-            p,
-            available_columns={source['id'] for source in p['sources']
-                               if source['kind'] != 'derived_source'},
-            available_category_values=observed,
-        )
-        p['bindings'][0]['code_map'][0]['stored_codes']=[999999]
-        with self.assertRaisesRegex(ValueError, 'unobserved stored value'):
-            catalog.validate_proposal(
-                p,
-                available_columns={source['id'] for source in p['sources']
-                                   if source['kind'] != 'derived_source'},
-                available_category_values=observed,
-            )
+        columns={source['id'] for source in p['sources']
+                 if source['kind'] != 'derived_source'}
+        catalog.validate_proposal(p, available_columns=columns)
+        p['bindings'][0]['code_map'][0]['stored_codes']=[1, 999999]
+        result=catalog.validate_proposal(p, available_columns=columns)
+        self.assertTrue(result['schema_valid'])
 
     def test_questionnaire_fact_outside_contract_stops_as_a_limitation(self):
         p=age_exact()
@@ -355,47 +345,21 @@ class SchemaCatalogTests(unittest.TestCase):
         }]
         catalog.validate_proposal(p)
 
-    def test_label_review_requests_are_advisory_and_reference_current_evidence(self):
-        p=age_exact()
-        p['questions']=[{
-            'id':'Q1','document_id':'synthetic-form','printed_id':'Q1','page':1,
-            'text_en':'How old are you?','wording':'original_english',
-            'response_type':'numeric','options':[],
-            'universe':'All household members','routing':None,
-            'applies_if':{'always':True},'reference_period':None,
-            'evidence_refs':['e1'],
-        }]
-        p['bindings']=[{
-            'question_id':'Q1','status':'matched','source_ids':['raw_value'],
-            'code_map':[],'explanation':'The raw column stores this answer.',
-        }]
-        p['label_review_requests']=[{
-            'source_id':'raw_value','label_kind':'variable','raw_values':[],
-            'question_ids':['Q1'],'reason':'missing_variable_label',
-            'needed_evidence':'Confirm the English variable label against Q1.',
-        }]
-        result=catalog.validate_proposal(p,available_columns={'raw_value'})
-        self.assertTrue(result['schema_valid'])
+    # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are not
+    # important or add little value, then lets just remove". F9: no module
+    # reads label review requests, so the test of the advisory request and
+    # its references is removed.
 
-        q=copy.deepcopy(p);q['label_review_requests'][0]['source_id']='not_a_column'
-        with self.assertRaisesRegex(ValueError,'Label review source is absent'):
-            catalog.validate_proposal(q,available_columns={'raw_value'})
-        q=copy.deepcopy(p);q['label_review_requests'][0]['question_ids']=['Q404']
-        with self.assertRaisesRegex(ValueError,'unknown question'):
-            catalog.validate_proposal(q,available_columns={'raw_value'})
-        q=copy.deepcopy(p);q['label_review_requests'][0]['reason']='invented'
-        self.reject(q)
-        q=copy.deepcopy(p);q['label_review_requests'][0]['raw_values']=[1]
-        self.reject(q)
-        q=copy.deepcopy(p);q['label_review_requests'][0].update(
-            label_kind='category', reason='missing_category_label', raw_values=[])
-        self.reject(q)
-
-    def test_label_review_requests_are_required_even_when_empty(self):
-        p=age_exact();p.pop('label_review_requests');self.reject(p)
-        schema=json.loads((catalog.ROOT/'output schema'/'output_age.json').read_text())
-        self.assertIn('label_review_requests',schema['required'])
-        self.assertIn('label_review_request',schema['$defs'])
+    def test_no_output_schema_has_label_review_requests(self):
+        # CHANGED (2026-09-29, check cleanup): the owner ruled, "if they are
+        # not important or add little value, then lets just remove". F9: no
+        # module reads label review requests.
+        for path in (catalog.ROOT/'output schema').glob('output_*.json'):
+            schema=json.loads(path.read_text())
+            with self.subTest(file=path.name):
+                self.assertNotIn('label_review_requests',schema['properties'])
+                self.assertNotIn('label_review_request',schema['$defs'])
+        p=age_exact();p['label_review_requests']=[];self.reject(p)
 
     def test_age_modes_and_numeric_text(self):
         for proposal in [age_exact(),age_dates(),age_bands()]:catalog.validate_proposal(proposal)
