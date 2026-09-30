@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-29: labor status shows a route table and readable Stata code (hash: pending)
+## 2026-09-29: labor status shows a route table and readable Stata code (hash: 32f83f1)
 
 What changed: NUMBERS on the labor-status card now shows a route table.
 Each route has one row with its number, a short name of its result and the
