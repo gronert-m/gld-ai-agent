@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: the ISIC and ISCO tool pads every code first and has its own code lists (hash: pending)
+## 2026-09-30: the ISIC and ISCO tool pads every code first and has its own code lists (hash: d678729)
 
 What changed: `analyze_gld_classification` (in `Codes/tools`, the tool of
 the readiness chat and of wba) now pads every code on the left with zeros
