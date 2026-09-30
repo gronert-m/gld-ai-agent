@@ -58,7 +58,7 @@ local raw_occupation_sec ""  // FILL: raw secondary-job occupation code, if pres
 
 * Versions to test against the ISIC/ISCO universe files. FILL the candidate
 * versions to sweep (the helper ados read the shared universe; see references/).
-local isic_versions  ""   // FILL: e.g. "isic_3 isic_31 isic_4"
+local isic_versions  ""   // FILL: e.g. "isic_3 isic_3.1 isic_4"
 local isco_versions  ""   // FILL: e.g. "isco_1988 isco_2008"
 * ------------------------------------------------------------------------------
 

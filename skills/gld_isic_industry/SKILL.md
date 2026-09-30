@@ -1,6 +1,6 @@
 ---
 name: gld_isic_industry
-description: Use when identifying `isic_version` and creating `industrycat_isic` in GLD harmonization do-files. Helps compare raw survey industry codes to the shared ISIC helper file, test ambiguous leading-zero, trailing-zero, truncation, and extra-digit hypotheses, triangulate against broad industry variables, decide whether the survey uses `isic_2`, `isic_3`, `isic_3_1`, or `isic_4`, and determine when `industrycat_isic` can retain the raw detailed code versus when it should fall back to a higher-level grouping.
+description: Use when identifying `isic_version` and creating `industrycat_isic` in GLD harmonization do-files. Helps compare raw survey industry codes to the shared ISIC helper file, test ambiguous leading-zero, trailing-zero, truncation, and extra-digit hypotheses, triangulate against broad industry variables, decide whether the survey uses `isic_2`, `isic_3`, `isic_3.1`, or `isic_4`, and determine when `industrycat_isic` can retain the raw detailed code versus when it should fall back to a higher-level grouping.
 ---
 
 # GLD ISIC Industry
@@ -35,8 +35,7 @@ The `Version` field is the reference for:
 - `isic_3.1`
 - `isic_4`
 
-When writing GLD output, normalize `isic_3.1` to:
-- `isic_3_1`
+Write `isic_3.1` in the GLD do-file, the same token as the helper file and the GLD manual (Survey & ID module).
 
 ## Working rule
 There are two separate decisions:
@@ -106,7 +105,7 @@ Practical rule:
 For the GLD do-file, valid values are usually:
 - `isic_2`
 - `isic_3`
-- `isic_3_1`
+- `isic_3.1`
 - `isic_4`
 
 ## Step 3: Handle leading zeros before matching detailed codes
@@ -356,7 +355,7 @@ label var industrycat_isic "ISIC code of primary job 7 day recall"
 - `gld_isic_check` is run on each plausible candidate transformation when Stata is available.
 - The version/coding decision records the percent of distinct codes matched for each plausible candidate.
 - Any unmatched codes from `gld_isic_check, show` have unweighted affected-case counts.
-- `isic_3.1` in the helper file is converted to `isic_3_1` in the GLD do-file.
+- The GLD do-file writes `isic_3.1`, the same token as the helper file and the GLD manual.
 - `isic_version` is chosen from the survey's full set of first-two-digit groups, not from a few examples.
 - `industrycat_isic` keeps 4-digit detail only when the 4-digit match is exact.
 - Grouped or ambiguous survey codes are truncated to the first two digits and stored as `XX00`.

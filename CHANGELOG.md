@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: the GLD audit and the ISIC skill write isic_3.1 (hash: pending)
+
+What changed: the GLD audit tool (`Codes/tools/gld_audit.py`, the tool
+`run_gld_audit` of the readiness chat) now accepts `isic_3.1` and flags
+`isic_3_1`. Before, it did the opposite. The skill `gld_isic_industry` and its
+script `industrycat10_from_isic.do` now write `isic_3.1`, and the example in
+`code_shape_and_match.do` uses `isic_3.1` in place of `isic_31`.
+
+Why: the GLD manual (Survey & ID module) lists `isic_3.1` as the acceptable
+value, the Q-check helper list uses it, and 135 of the 144 GLD do-files that
+set ISIC 3.1 write it (worldbank/gld main, 2026-09-30). Only the nine MKD
+2003 to 2011 do-files write `isic_3_1`. The harmonization pipeline already
+used `isic_3.1`. The owner confirmed on 2026-09-30: "make sure to use
+isic_3.1".
+
+What you will see: the audit no longer warns about `isic_3.1`, and it warns
+"Unexpected isic_version value: isic_3_1" for the underscore form.
+
 ## 2026-09-30: the questionnaire chain shows the route logic, and the comparison line keeps its color (hash: b730ae1)
 
 What changed: on the labor-status card, the "questionnaire" table of LOGIC now
