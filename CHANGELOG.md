@@ -17,6 +17,53 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: a rule error names the item and the place to repair (hash: pending)
+
+What changed: a rule error of a proposal now names the rule, the item and the
+exact place to repair. The message names the item by its id, for example the
+source id `Age`. It shows an id only when the id is short and holds only
+letters, digits, `_`, `.` and `-`. It counts another id, for example "1 more".
+It never shows a data value, such as an answer code, or free text that the
+model wrote. Before, the message named the rule only. Many rules gave a whole
+list as the place, such as `/sources`, and some rules gave no place.
+
+The dependency rule now names both sides. A source of kind `derived_source`
+that `dependencies` does not list gets the place of its kind, for example
+`/sources/0/kind`. The message gives the two repairs: change its kind to
+`raw_answer`, or list it in `dependencies`. A dependency that nothing uses
+gets its place in `dependencies`, and the message says to remove it.
+
+The output schema now describes each source kind. `raw_answer` is an
+assembled column as the survey file stores it, also when the NSO derived the
+values, such as age. `provided_classification` is an NSO classification of the
+target variable, such as an employed flag. `derived_source` is a GLD variable
+that an earlier approved harmonization step produced.
+
+Why: the owner approved F1 of build 2 on 2026-09-29, "the group 1 -- i think
+we need to fix them". A rule error must name the rule, the item and the place
+to repair, so that a paid attempt does not end on a fault that the model
+cannot find. The GEO simulation of 2026-09-30 ended on the dependency rule.
+The model gave the column Age the kind `derived_source`, because the NSO
+derives age from the date of birth. The message said only "Proposal
+dependencies must be exactly the referenced GLD outputs" at `/dependencies`.
+It did not name Age or its kind. The model sent an empty `dependencies` again,
+and the attempt ended.
+
+What you will see:
+
+- For the GEO proposal, the repair message now ends "These derived_source ids
+  are not in dependencies: Age. A derived_source is a GLD variable that an
+  earlier approved harmonization step produced. For each, change its kind to
+  raw_answer, or list it in dependencies (ProposalReferenceError at
+  proposal:/sources/0/kind)". A repair that sets the kind to `raw_answer`
+  passes. This was measured on a scratch replay of the GEO reply.
+- Other messages name the item, for example "Unknown evidence reference: e9"
+  at `/construction/routes/0/evidence_refs` and `/evidence`.
+- The live line can show an id, because it shows the start of the message.
+- Every saved payload is stale after this change, because the output schemas
+  changed. The next run of a survey builds a new payload and starts a new
+  attempt, which is billable.
+
 ## 2026-09-29: labor status shows a route table and readable Stata code (hash: 32f83f1)
 
 What changed: NUMBERS on the labor-status card now shows a route table.

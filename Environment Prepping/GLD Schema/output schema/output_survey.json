@@ -876,7 +876,8 @@
             "raw_answer",
             "provided_classification",
             "derived_source"
-          ]
+          ],
+          "description": "raw_answer: an assembled column as the survey file stores it, including values that the NSO derived, such as age. provided_classification: an NSO classification of the target variable, such as an employed flag. derived_source: a GLD variable that an earlier approved harmonization step produced. List it in dependencies."
         },
         "missing_codes": {
           "type": "array",

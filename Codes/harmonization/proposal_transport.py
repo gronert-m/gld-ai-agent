@@ -826,13 +826,15 @@ def _validate_candidate(
         # CHANGED (2026-09-29, check cleanup): a semantic rule error gives
         # the model the rule text and the real location, so that a repair
         # can fix it.
+        # CHANGED (2026-09-30, fix 4): the rule text also names the ids of
+        # the items at fault, in their safe short form.
         code = _safe_error_code(error)
         rule = _semantic_rule(error)
         locations = _safe_proposal_locations(error, proposal.get("variable"))
         shown = (" at proposal:" + ",".join(locations)) if locations else ""
         raise _CandidateValidationError(
             "The submitted proposal failed its authoritative local schema or "
-            "reference checks" + (f": {rule[0]}" if rule else "")
+            "reference checks" + (f": {rule}" if rule else "")
             + f" ({code}{shown})",
             locations=locations,
         )
@@ -1159,24 +1161,15 @@ def _pointer(parts: Iterable[Any], trusted_names: set[str]) -> str:
     return "/" + "/".join(safe) if safe else "/"
 
 
-_SHOWN_QUESTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}\Z")
-MAX_SHOWN_QUESTION_IDS = 12
-
-
 def _shown_question_ids(question_ids: Iterable[Any]) -> str:
     """Name model-written question ids only when they have a safe short form.
 
     An id with a space or another character outside the pattern is counted,
-    not shown. At most MAX_SHOWN_QUESTION_IDS ids are shown.
+    not shown. At most schema_catalog.MAX_SHOWN_IDS ids are shown.
     """
-    items = list(question_ids)
-    shown = [item for item in items if isinstance(item, str)
-             and _SHOWN_QUESTION_ID.fullmatch(item)][:MAX_SHOWN_QUESTION_IDS]
-    rest = len(items) - len(shown)
-    text = ", ".join(shown)
-    if rest:
-        text += (" and " if text else "") + f"{rest} more"
-    return text
+    # CHANGED (2026-09-30, fix 4): the catalog rule errors name ids in the
+    # same safe form, so the pattern has one home in schema_catalog.
+    return schema_catalog.shown_ids(question_ids)
 
 
 def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
@@ -1200,65 +1193,28 @@ def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
     return result
 
 
-# CHANGED (2026-09-29, check cleanup): each row holds the fixed text of one
-# semantic rule of the catalog and the location to repair. The text is the
-# fixed part of the message, before any ": " or " (", so no model-written
-# name reaches the model or the screen. A ProposalReferenceError carries its
-# own locations and is not in this table.
-_SEMANTIC_RULES = (
-    ("Unknown GLD dependency", "/dependencies"),
-    ("Dependency revisions must match dependencies exactly",
-     "/dependency_revisions"),
-    ("Source is absent from the approved assembly", "/sources"),
-    ("Unknown bound question", "/bindings"),
-    ("Unknown binding source", "/bindings"),
-    ("Invalid response-code binding", "/bindings"),
-    ("Variable depends on itself", "/sources"),
-    ("Unknown questionnaire response code", "/questions"),
-    ("Unknown source list", "/sources"),
-    ("Unknown source", "/sources"),
-    ("Undeclared GLD dependency", "/dependencies"),
-    ("Unknown evidence reference", "/evidence"),
-    ("Proposal dependencies must be exactly the referenced GLD outputs",
-     "/dependencies"),
-    ("Alias is outside provided-source list", "/preserve_and_compare"),
-    ("Duplicate preserved name", "/preserve_and_compare"),
-    ("Provided source alias collides with output or input",
-     "/preserve_and_compare"),
-    ("Reconstructed target needs a provided-source alias",
-     "/preserve_and_compare"),
-)
-
-
-def _semantic_rule(error: BaseException) -> tuple[str, str] | None:
-    """Return the fixed rule text and the table pointer of one error.
+# CHANGED (2026-09-30, fix 4): the table of rule texts and default
+# locations is gone. Every rule error of the catalog is now a
+# ProposalReferenceError. It names the ids of the items at fault in their safe
+# short form and carries the exact locations.
+def _semantic_rule(error: BaseException) -> str | None:
+    """Return the message of a catalog rule error, or None.
 
     A jsonschema error gives None, because its message holds model values.
-    A ProposalReferenceError gives its whole message, which is fixed text,
-    and an empty pointer. Another error gives the first table row whose
-    text starts its message, or None."""
-    if hasattr(error, "absolute_path"):
-        return None
+    A ProposalReferenceError gives its whole message. The message holds fixed
+    text, field names and ids in the form of schema_catalog.shown_ids. It
+    never holds a data value or free model text. Another error gives None."""
     if isinstance(error, schema_catalog.ProposalReferenceError):
-        return str(error), ""
-    message = str(error)
-    for text, pointer in _SEMANTIC_RULES:
-        if message.startswith(text):
-            return text, pointer
+        return str(error)
     return None
-
-
-def _semantic_location(error: BaseException) -> tuple[str, ...]:
-    """Return the table pointer of a semantic rule error, or ()."""
-    rule = _semantic_rule(error)
-    return (rule[1],) if rule is not None and rule[1] else ()
 
 
 def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, ...]:
     """Return bounded instance pointers suitable for one JSON Patch repair."""
     # CHANGED (2026-09-29, data logic): a reference error of the catalog
-    # carries its exact locations. Another semantic error, which is not a
-    # jsonschema error, uses the table of _semantic_location.
+    # carries its exact locations.
+    # CHANGED (2026-09-30, fix 4): another error that is not a jsonschema
+    # error gets "/". Only a fault of the trusted caller input is left there.
     explicit = getattr(error, "locations", None)
     if isinstance(explicit, (tuple, list)):
         found = _safe_pointer_list(explicit, variable)
@@ -1266,9 +1222,9 @@ def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, 
             return tuple(found)
     trusted_names = _schema_property_names(variable)
     if not trusted_names:
-        return _semantic_location(error)
+        return ()
     if not hasattr(error, "absolute_path"):
-        return _semantic_location(error) or ("/",)
+        return ("/",)
     candidates = list(getattr(error, "context", None) or []) or [error]
     locations: list[str] = []
     for candidate in candidates:
@@ -1290,7 +1246,7 @@ def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, 
             locations.append(pointer)
         if len(locations) >= 12:
             break
-    return tuple(locations) if locations else _semantic_location(error)
+    return tuple(locations)
 
 
 def _check_json_shape(value: Any, *, max_depth: int) -> None:

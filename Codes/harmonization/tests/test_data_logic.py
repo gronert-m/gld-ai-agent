@@ -133,7 +133,8 @@ class QuestionnaireWhenTests(unittest.TestCase):
         p['construction']['routes'][0]['questionnaire_when'] = eq('Q9', 1)
         with self.assertRaises(catalog.ProposalReferenceError) as caught:
             catalog.validate_proposal(p)
-        self.assertEqual('Questionnaire condition names an unknown question',
+        # CHANGED (2026-09-30, fix 4): the message names the question id.
+        self.assertEqual('Questionnaire condition names an unknown question: Q9',
                          str(caught.exception))
         self.assertEqual(('/construction/routes/0/questionnaire_when', '/questions'),
                          caught.exception.locations)
@@ -143,7 +144,8 @@ class QuestionnaireWhenTests(unittest.TestCase):
         p['construction']['routes'][0]['when'] = eq('Q9', 1)
         with self.assertRaises(catalog.ProposalReferenceError) as caught:
             catalog.validate_proposal(p)
-        self.assertEqual('Question input lacks evidence or binding',
+        # CHANGED (2026-09-30, fix 4): the message names the question id.
+        self.assertEqual('Question input lacks evidence or binding: Q9',
                          str(caught.exception))
         self.assertEqual(('/construction/routes/0/when', '/questions'),
                          caught.exception.locations)
@@ -171,7 +173,7 @@ class QuestionnaireWhenTests(unittest.TestCase):
         cases = {
             'unknown question': ({'questions': ['Q9'], 'kind': 'proxy',
                                   'source_ids': ['q3_proxy'], 'reason': 'Proxy.'},
-                                 'Substitution names an unknown question',
+                                 'Substitution names an unknown question: Q9',
                                  '/questions'),
             'no provided source': ({'questions': ['Q3'], 'kind': 'provided',
                                     'source_ids': ['q3_proxy'], 'reason': 'Flag.'},
@@ -309,12 +311,17 @@ class BindingScopeTests(unittest.TestCase):
 
     def test_an_unknown_code_in_the_questionnaire_logic_can_be_repaired(self):
         p = lstatus_routing()
-        p['construction']['routes'][0]['questionnaire_when'] = eq('Q1', 7)
+        p['construction']['routes'][0]['questionnaire_when'] = eq('Q1', 98765)
         draft = session(p)
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             draft.submit(envelope(p))
-        # The old walk error keeps the location of the existing table.
-        self.assertEqual(('/questions',), caught.exception.locations)
+        # CHANGED (2026-09-30, fix 4): the locations are the tested value and
+        # the printed options of the question, and the message names Q1.
+        self.assertEqual(('/construction/routes/0/questionnaire_when/value',
+                          '/questions/0/options'), caught.exception.locations)
+        self.assertIn('Unknown questionnaire response code in a condition on '
+                      'question: Q1', str(caught.exception))
+        self.assertNotIn('98765', str(caught.exception))
         _proposal, validation = draft.repair(repair(
             caught.exception.base_revision,
             [{'op': 'replace', 'path': '/construction/routes/0/questionnaire_when',
@@ -330,8 +337,10 @@ class BindingScopeTests(unittest.TestCase):
         draft = session(p)
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             draft.submit(envelope(p))
-        self.assertEqual(('/sources',), caught.exception.locations)
-        self.assertIn('Duplicate id', str(caught.exception))
+        # CHANGED (2026-09-30, fix 4): the location is the repeated id, and
+        # the message names it.
+        self.assertEqual(('/sources/2/id',), caught.exception.locations)
+        self.assertIn('Duplicate id: q1', str(caught.exception))
         _proposal, validation = draft.repair(repair(
             caught.exception.base_revision,
             [{'op': 'remove', 'path': '/sources/2'}]))
@@ -600,8 +609,12 @@ class ProvidedComparisonTests(unittest.TestCase):
             {'source_id': 'emp', 'source_codes': [1.0], 'target': 2})
         with self.assertRaises(catalog.ProposalReferenceError) as caught:
             catalog.validate_proposal(p)
-        self.assertEqual(('/preserve_and_compare',), caught.exception.locations)
-        self.assertIn('Code alignment', str(caught.exception))
+        # CHANGED (2026-09-30, fix 4): the location is the repeated code
+        # list, and the message names the source.
+        self.assertEqual(('/preserve_and_compare/code_alignment/3/source_codes',),
+                         caught.exception.locations)
+        self.assertIn('Code alignment gives one stored code twice for one source: emp',
+                      str(caught.exception))
         p = self.proposal()
         p['preserve_and_compare']['code_alignment'].append(
             {'source_id': 'q1', 'source_codes': [1], 'target': 1})

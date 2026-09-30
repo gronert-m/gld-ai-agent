@@ -44,7 +44,7 @@ class ProposalReferenceError(ValueError):
 
     ``locations`` holds JSON pointers. A pointer holds array indexes and
     schema property names only, so it never copies a model-written value.
-    The message is fixed text.
+    The message is fixed text plus ids in their short safe form (shown_ids).
     """
 
     def __init__(self, message, locations=()):
@@ -180,7 +180,16 @@ def definitions(variable, value):
                     'quote': {'type':['string','null']}})
     source = obj({
         'id': {**TEXT, 'description': 'Exact column name in the approved assembled dataset.'},
-        'kind': {'enum':['raw_answer','provided_classification','derived_source']},
+        # CHANGED (2026-09-30, fix 4): each source kind has a description.
+        # A model gave an NSO-derived column the kind derived_source.
+        'kind': {'enum':['raw_answer','provided_classification','derived_source'],
+                 'description': (
+                     'raw_answer: an assembled column as the survey file stores '
+                     'it, including values that the NSO derived, such as age. '
+                     'provided_classification: an NSO classification of the '
+                     'target variable, such as an employed flag. derived_source: '
+                     'a GLD variable that an earlier approved harmonization step '
+                     'produced. List it in dependencies.')},
         'missing_codes': arr(SCALAR, uniqueItems=True),
     })
     question = obj({'id': TEXT, 'document_id': TEXT,
@@ -669,6 +678,46 @@ def _scalar_identity(value):
     raise ValueError('Category values must be JSON scalars')
 
 
+# CHANGED (2026-09-30, fix 4): the owner ruled on 2026-09-29 that a rule error
+# must name the rule, the item and the place to repair. A rule error of
+# validate_proposal is a ProposalReferenceError. Its message names the ids of
+# the items at fault, and its locations are the exact fields. An id is shown
+# only in a short safe form. No data value or free model text is shown.
+_SHOWN_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,31}\Z')
+MAX_SHOWN_IDS = 12
+
+
+def shown_ids(ids):
+    """Name model-written ids only when they have a short safe form.
+
+    An id outside the pattern, or a value that is not a string, is counted
+    and not shown. At most MAX_SHOWN_IDS ids are shown.
+    """
+    items = list(ids)
+    shown = [item for item in items if isinstance(item, str)
+             and _SHOWN_ID.fullmatch(item)][:MAX_SHOWN_IDS]
+    rest = len(items) - len(shown)
+    text = ', '.join(shown)
+    if rest:
+        text += (' and ' if text else '') + f'{rest} more'
+    return text
+
+
+def _refuse(rule, locations, ids=(), then=''):
+    """Raise a reference error that names the ids and the exact locations.
+
+    Each location is a path of schema property names and array indexes.
+    ``rule`` and ``then`` are fixed text. The ids pass through shown_ids.
+    """
+    named = shown_ids(ids)
+    raise ProposalReferenceError(
+        rule + (': ' + named if named else '') + ('. ' + then if then else ''),
+        [_json_pointer(location) for location in locations])
+
+
+_DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD outputs'
+
+
 def validate_proposal(proposal, available_columns=None, output_schema=None):
     """Check schema and references against an optional assembly inventory.
 
@@ -679,6 +728,10 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     Dependency revision keys and SHA-256 shapes are checked here; the caller
     must compare their values with its approved-result store before execution.
     This function makes no semantic-equivalence or execution claim.
+
+    A fault in the proposal raises ProposalReferenceError with the ids of the
+    items at fault and their exact locations. A plain ValueError remains only
+    for a fault of the trusted caller input.
     """
     from jsonschema import Draft7Validator
     variable=proposal['variable']
@@ -689,27 +742,41 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
     Draft7Validator(schema).validate(proposal)
-    def unique(items,field='id',pointer='/'):
-        result={item[field]:item for item in items}
-        if len(result)!=len(items):
-            raise ProposalReferenceError('Duplicate '+field,(pointer,))
+    def unique(items,field='id',path=()):
+        result={}
+        repeated=[]
+        for index,item in enumerate(items):
+            if item[field] in result:
+                repeated.append(index)
+            result[item[field]]=item
+        if repeated:
+            _refuse('Duplicate '+field,[path+(index,field) for index in repeated],
+                    [items[index][field] for index in repeated
+                     if isinstance(items[index][field],str)])
         return result
-    sources=unique(proposal['sources'],pointer='/sources')
-    evidence=unique(proposal['evidence'],pointer='/evidence')
-    questions=unique(proposal.get('questions',[]),pointer='/questions')
-    declared_dependencies=set(proposal['dependencies'])
+    source_list=proposal['sources']
+    sources=unique(source_list,path=('sources',))
+    evidence=unique(proposal['evidence'],path=('evidence',))
+    questions=unique(proposal.get('questions',[]),path=('questions',))
+    question_index={item['id']:index for index,item in enumerate(proposal.get('questions',[]))}
+    dependency_list=proposal['dependencies']
+    declared_dependencies=set(dependency_list)
     known_dependencies=set().union(*(set(values) for values in catalog_scopes().values()))
-    unknown_dependencies=sorted(declared_dependencies-known_dependencies)
+    unknown_dependencies=[index for index,name in enumerate(dependency_list)
+                          if name not in known_dependencies]
     if unknown_dependencies:
-        raise ValueError('Unknown GLD dependency: '+', '.join(unknown_dependencies))
+        _refuse('Unknown GLD dependency',[('dependencies',index) for index in unknown_dependencies],
+                [dependency_list[index] for index in unknown_dependencies])
     revision_dependencies=set(proposal['dependency_revisions'])
     if revision_dependencies != declared_dependencies:
         missing=sorted(declared_dependencies-revision_dependencies)
         extra=sorted(revision_dependencies-declared_dependencies)
         detail=[]
-        if missing:detail.append('missing revisions: '+', '.join(missing))
-        if extra:detail.append('extra revisions: '+', '.join(extra))
-        raise ValueError('Dependency revisions must match dependencies exactly ('+'; '.join(detail)+')')
+        if missing:detail.append('missing revisions: '+shown_ids(missing))
+        if extra:detail.append('extra revisions: '+shown_ids(extra))
+        raise ProposalReferenceError(
+            'Dependency revisions must match dependencies exactly ('+'; '.join(detail)+')',
+            ('/dependency_revisions',))
     columns = set()
     if available_columns is not None:
         if isinstance(available_columns, (str, bytes)):
@@ -720,26 +787,40 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             raise ValueError('Assembly columns must be a collection of column names') from None
         if not all(isinstance(column, str) and column for column in columns):
             raise ValueError('Assembly columns must be nonempty strings')
-        missing = sorted(sid for sid, source in sources.items()
-                         if source['kind'] != 'derived_source' and sid not in columns)
+        missing = [index for index, source in enumerate(source_list)
+                   if source['kind'] != 'derived_source' and source['id'] not in columns]
         if missing:
-            raise ValueError('Source is absent from the approved assembly: ' + ', '.join(missing))
-    bindings=unique(proposal.get('bindings',[]),'question_id','/bindings')
-    for qid,binding in bindings.items():
-        if qid not in questions:raise ValueError('Unknown bound question')
-        if not set(binding['source_ids']) <= sources.keys():raise ValueError('Unknown binding source')
+            _refuse('Source is absent from the approved assembly',
+                    [('sources', index, 'id') for index in missing],
+                    [source_list[index]['id'] for index in missing])
+    binding_list=proposal.get('bindings',[])
+    bindings=unique(binding_list,'question_id',('bindings',))
+    for index,binding in enumerate(binding_list):
+        qid=binding['question_id']
+        at=('bindings',index)
+        if qid not in questions:
+            _refuse('Unknown bound question',[at+('question_id',),('questions',)],[qid])
+        unknown=[sid for sid in binding['source_ids'] if sid not in sources]
+        if unknown:
+            _refuse('Unknown binding source',[at+('source_ids',),('sources',)],unknown)
         options={_scalar_identity(o['code']) for o in questions[qid]['options']}
-        for link in binding['code_map']:
-            if (link['source_id'] not in binding['source_ids']
-                    or _scalar_identity(link['question_code']) not in options):
-                raise ValueError('Invalid response-code binding')
+        for link_index,link in enumerate(binding['code_map']):
+            link_at=at+('code_map',link_index)
+            if link['source_id'] not in binding['source_ids']:
+                _refuse('Invalid response-code binding of question',[link_at+('source_id',)],
+                        [qid],'The code map names a source outside source_ids')
+            if _scalar_identity(link['question_code']) not in options:
+                _refuse('Invalid response-code binding of question',
+                        [link_at+('question_code',),('questions',question_index[qid],'options')],
+                        [qid],'The code map names a code that the question does not print')
     missing_bindings=set()
     referenced_gld_variables={
         source_id for source_id, source in sources.items()
         if source['kind']=='derived_source'
     }
-    if variable in referenced_gld_variables:
-        raise ValueError('Variable depends on itself')
+    for index,source in enumerate(source_list):
+        if source['kind']=='derived_source' and source['id']==variable:
+            _refuse('Variable depends on itself',[('sources',index,'kind')],[variable])
     unbound_locations=set()
     # CHANGED (2026-09-29, data logic): only the data logic needs matched
     # bindings. A question's applies_if and a route's questionnaire_when are
@@ -764,89 +845,137 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     if node['operator'] in ('eq','ne','in','not_in'):
                         tested=[code for code in tested if code is not None]
                     if not all(code in allowed for code in tested):
-                        raise ValueError('Unknown questionnaire response code')
+                        _refuse('Unknown questionnaire response code in a condition on question',
+                                [path+('value',),
+                                 ('questions',question_index[operand['question_id']],'options')],
+                                [operand['question_id']])
             for key,value in node.items():
+                at=path+(key,)
                 if key=='source_id' or key in ('band_source_id','exact_source_id'):
-                    if value not in sources:raise ValueError('Unknown source: '+value)
+                    if value not in sources:_refuse('Unknown source',[at,('sources',)],[value])
                 elif key.endswith('source_ids'):
-                    if not set(value)<=sources.keys():raise ValueError('Unknown source list')
+                    unknown=[sid for sid in value if sid not in sources]
+                    if unknown:_refuse('Unknown source list',[at,('sources',)],unknown)
                 elif key=='question_id' and set(node)=={'question_id'}:
-                    location=_json_pointer(anchor if anchor is not None else path)
+                    location=anchor if anchor is not None else path
                     if value not in questions:
-                        raise ProposalReferenceError(
-                            'Question input lacks evidence or binding' if data else
-                            'Questionnaire condition names an unknown question',
-                            (location, '/questions'))
+                        _refuse('Question input lacks evidence or binding' if data else
+                                'Questionnaire condition names an unknown question',
+                                [location,('questions',)],[value])
                     if data and (value not in bindings or bindings[value]['status']!='matched'):
                         missing_bindings.add(value)
-                        unbound_locations.add(location)
+                        unbound_locations.add(_json_pointer(location))
                 elif key=='gld_variable':
                     referenced_gld_variables.add(value)
-                    if value not in proposal['dependencies']:raise ValueError('Undeclared GLD dependency')
-                    if value==variable:raise ValueError('Variable depends on itself')
+                    if value not in dependency_list:
+                        _refuse('Undeclared GLD dependency',[at,('dependencies',)],[value])
+                    if value==variable:_refuse('Variable depends on itself',[at],[value])
                 elif key=='evidence_refs':
-                    if not set(value)<=evidence.keys():raise ValueError('Unknown evidence reference')
+                    unknown=[item for item in value if item not in evidence]
+                    if unknown:_refuse('Unknown evidence reference',[at,('evidence',)],unknown)
                 questionnaire_logic = (
                     (len(path)==2 and path[0]=='questions' and key=='applies_if') or
                     (len(path)==3 and path[:2]==('construction','routes')
                      and key=='questionnaire_when'))
-                child_anchor = (path+(key,) if key in ('when','questionnaire_when','applies_if')
+                child_anchor = (at if key in ('when','questionnaire_when','applies_if')
                                 else anchor)
-                walk(value, path+(key,), data and not questionnaire_logic, child_anchor)
+                walk(value, at, data and not questionnaire_logic, child_anchor)
     walk(proposal)
-    if declared_dependencies != referenced_gld_variables:
-        unused=sorted(declared_dependencies-referenced_gld_variables)
-        raise ValueError('Proposal dependencies must be exactly the referenced GLD outputs'
-                         + (': '+', '.join(unused) if unused else ''))
+    # CHANGED (2026-09-30, fix 4): the dependency error names both sides. A
+    # derived_source that dependencies does not list gets the location of its
+    # kind and the two repairs. A declared dependency that nothing uses gets
+    # its location in dependencies. Every source of kind derived_source counts
+    # as a referenced GLD output.
+    undeclared=sorted(referenced_gld_variables-declared_dependencies)
+    unused=[index for index,name in enumerate(dependency_list)
+            if name not in referenced_gld_variables]
+    if undeclared or unused:
+        sentences=[_DEPENDENCY_RULE]
+        locations=[]
+        if undeclared:
+            sentences += [
+                'These derived_source ids are not in dependencies: '+shown_ids(undeclared),
+                'A derived_source is a GLD variable that an earlier approved '
+                'harmonization step produced',
+                'For each, change its kind to raw_answer, or list it in dependencies']
+            locations += [('sources',index,'kind') for index,source in enumerate(source_list)
+                          if source['kind']=='derived_source' and source['id'] in undeclared]
+        if unused:
+            sentences += [
+                'No condition, expression or derived_source uses these dependencies: '
+                + shown_ids(dependency_list[index] for index in unused),
+                'Remove each from dependencies and dependency_revisions']
+            locations += [('dependencies',index) for index in unused]
+            locations.append(('dependency_revisions',))
+        raise ProposalReferenceError('. '.join(sentences),
+                                     [_json_pointer(location) for location in locations])
     construction=proposal['construction']
     routes=construction.get('routes') if isinstance(construction,dict) else None
     for route_index,route in enumerate(routes or []):
         for substitute_index,substitute in enumerate(route.get('substitutes',[])):
-            location=f'/construction/routes/{route_index}/substitutes/{substitute_index}'
-            if not set(substitute['questions'])<=questions.keys():
-                raise ProposalReferenceError('Substitution names an unknown question',
-                                             (location, '/questions'))
+            at=('construction','routes',route_index,'substitutes',substitute_index)
+            unknown=[qid for qid in substitute['questions'] if qid not in questions]
+            if unknown:
+                _refuse('Substitution names an unknown question',[at,('questions',)],unknown)
             if substitute['kind']=='provided' and not any(
                     sources[source_id]['kind']=='provided_classification'
                     for source_id in substitute['source_ids']):
-                raise ProposalReferenceError(
-                    'A provided substitution needs a provided-classification source',
-                    (location, '/sources'))
+                _refuse('A provided substitution needs a provided-classification source',
+                        [at,('sources',)])
     if construction and construction['strategy']=='imputation':
         intervals=construction['intervals']
+        at=('construction','intervals')
         codes=[]
-        for interval in intervals:
-            if interval['source_code'] in codes:raise ValueError('Duplicate interval code')
+        for index,interval in enumerate(intervals):
+            if interval['source_code'] in codes:
+                _refuse('Duplicate interval code',[at+(index,'source_code')])
             codes.append(interval['source_code'])
             lower,upper=interval['lower'],interval['upper']
-            if lower is None and upper is None:raise ValueError('Interval has no bounds')
-            if lower is not None and upper is not None and lower>upper:raise ValueError('Reversed interval bounds')
-            if lower is None and construction['open_lower_rule']=='not_supported':raise ValueError('Unsupported open lower interval')
+            if lower is None and upper is None:_refuse('Interval has no bounds',[at+(index,)])
+            if lower is not None and upper is not None and lower>upper:
+                _refuse('Reversed interval bounds',[at+(index,)])
+            if lower is None and construction['open_lower_rule']=='not_supported':
+                _refuse('Unsupported open lower interval',
+                        [at+(index,'lower'),('construction','open_lower_rule')])
         if variable=='age':
-            open_upper=[item for item in intervals if item['upper'] is None]
-            if len(open_upper)>1:raise ValueError('Age has more than one final open upper interval')
-            if open_upper and any(item['lower'] >= open_upper[0]['lower'] for item in intervals if item is not open_upper[0]):
-                raise ValueError('Open upper age band is not the final interval')
-            ordered=sorted(intervals,key=lambda item:item['lower'])
+            open_upper=[index for index,item in enumerate(intervals) if item['upper'] is None]
+            if len(open_upper)>1:
+                _refuse('Age has more than one final open upper interval',
+                        [at+(index,'upper') for index in open_upper])
+            if open_upper and any(item['lower'] >= intervals[open_upper[0]]['lower']
+                                  for index,item in enumerate(intervals)
+                                  if index!=open_upper[0]):
+                _refuse('Open upper age band is not the final interval',[at+(open_upper[0],)])
+            ordered=sorted(range(len(intervals)),key=lambda index:intervals[index]['lower'])
             for left,right in zip(ordered,ordered[1:]):
-                if left['upper'] is None or left['upper']>=right['lower']:raise ValueError('Age intervals overlap')
+                if (intervals[left]['upper'] is None
+                        or intervals[left]['upper']>=intervals[right]['lower']):
+                    _refuse('Age intervals overlap',[at+(left,),at+(right,)])
         if construction['method']=='donor_mean':
             donors=construction['donors']
-            for collapse in donors['approved_cell_collapses']:
-                if not set(collapse)<=set(donors['group_source_ids']):raise ValueError('Unknown donor collapse dimension')
+            for index,collapse in enumerate(donors['approved_cell_collapses']):
+                unknown=[name for name in collapse if name not in donors['group_source_ids']]
+                if unknown:
+                    _refuse('Unknown donor collapse dimension',
+                            [('construction','donors','approved_cell_collapses',index),
+                             ('construction','donors','group_source_ids')],unknown)
     if construction and variable=='age':
         if construction['strategy']=='recode_or_standardize':
             from decimal import Decimal, InvalidOperation
-            for mapping in construction['mapping']:
+            for index,mapping in enumerate(construction['mapping']):
                 for code in mapping['source_codes']:
                     try:
                         equal = not isinstance(code,bool) and Decimal(str(code)) == Decimal(str(mapping['target']))
                     except InvalidOperation:
                         equal = False
-                    if not equal:raise ValueError('Exact-age normalization must preserve numeric age')
+                    if not equal:
+                        _refuse('Exact-age normalization must preserve numeric age',
+                                [('construction','mapping',index)])
         if construction['strategy']=='calculation_or_derivation':
             expression=construction['expression']
-            if len(expression['arguments'])!=2:raise ValueError('Completed years needs birth and interview inputs')
+            if len(expression['arguments'])!=2:
+                _refuse('Completed years needs birth and interview inputs',
+                        [('construction','expression','arguments')])
             def inputs(node):
                 if isinstance(node,list):return set().union(*(inputs(x) for x in node))
                 if isinstance(node,dict):
@@ -856,46 +985,73 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             date_info=proposal['domain']['date_evidence']
             for index,key in [(0,'birth_inputs'),(1,'interview_inputs')]:
                 declared=inputs(date_info[key]); used=inputs(expression['arguments'][index])
-                if not declared or declared!=used:raise ValueError('Date roles and expression inputs disagree')
+                if not declared or declared!=used:
+                    _refuse('Date roles and expression inputs disagree',
+                            [('domain','date_evidence',key),
+                             ('construction','expression','arguments',index)],[key])
     if construction and variable.startswith(('industrycat_isic','occup_isco')):
         domain=proposal['domain']
         if domain['representation']=='numeric' and not {1,2,3,4}<=set(domain['inspection_request']['digit_levels']):
-            raise ValueError('Request numeric classification matches at each digit level')
+            _refuse('Request numeric classification matches at each digit level',
+                    [('domain','inspection_request','digit_levels')])
         if construction['strategy']=='classification_crosswalk':
             if construction['target_classification']!=domain['target_revision']:
-                raise ValueError('Crosswalk target and declared revision disagree')
+                _refuse('Crosswalk target and declared revision disagree',
+                        [('construction','target_classification'),('domain','target_revision')])
             if domain['crosswalk']['availability']!='available' or construction['crosswalk_reference']!=domain['crosswalk']['reference']:
-                raise ValueError('Crosswalk construction and evidence reference disagree')
+                _refuse('Crosswalk construction and evidence reference disagree',
+                        [('construction','crosswalk_reference'),('domain','crosswalk')])
         selection=domain['source_selection']
-        candidates=unique(selection['candidates'])
-        if set(sources) != {candidate['source_id'] for candidate in candidates.values()}:
-            raise ValueError('Classification source selection must assess every declared source')
+        selection_at=('domain','source_selection')
+        candidates=unique(selection['candidates'],path=selection_at+('candidates',))
+        candidate_at={candidate_id:selection_at+('candidates',index)
+                      for index,candidate_id in enumerate(item['id'] for item in selection['candidates'])}
+        assessed={candidate['source_id'] for candidate in candidates.values()}
+        if set(sources) != assessed:
+            _refuse('Classification source selection must assess every declared source',
+                    [selection_at+('candidates',),('sources',)],sorted(set(sources)^assessed))
         selected=candidates.get(selection['selected_candidate_id'])
         if not selected:
-            raise ValueError('Unknown selected classification candidate')
+            _refuse('Unknown selected classification candidate',
+                    [selection_at+('selected_candidate_id',)],[selection['selected_candidate_id']])
+        selected_at=candidate_at[selected['id']]
         if selected['role']!='coding_candidate' or selected['assessment']!='supported':
-            raise ValueError('Selected classification candidate is not supported for coding')
+            _refuse('Selected classification candidate is not supported for coding',
+                    [selected_at,selection_at+('selected_candidate_id',)],[selected['id']])
         if construction['source_id']!=selected['source_id']:
-            raise ValueError('Construction source and selected classification candidate disagree')
+            _refuse('Construction source and selected classification candidate disagree',
+                    [('construction','source_id'),selected_at+('source_id',)],[selected['id']])
         if (domain['representation']!=selected['representation'] or
                 domain['accepted_detail_digits']!=selected['target_detail_digits']):
-            raise ValueError('Selected classification detail and declared output detail disagree')
+            _refuse('Selected classification detail and declared output detail disagree',
+                    [('domain','representation'),('domain','accepted_detail_digits'),selected_at],
+                    [selected['id']])
         if (construction['strategy']=='classification_crosswalk' and
                 selected['transformation']!='documented_crosswalk'):
-            raise ValueError('Crosswalk construction must select its crosswalk candidate')
+            _refuse('Crosswalk construction must select its crosswalk candidate',
+                    [selection_at+('selected_candidate_id',)],[selected['id']])
         def detail_rank(candidate):
             if candidate['role']!='coding_candidate' or candidate['assessment']!='supported':
                 return -1
             if candidate['representation']=='numeric':
                 return candidate['target_detail_digits']
             return 1
-        if detail_rank(selected) != max(detail_rank(candidate) for candidate in candidates.values()):
-            raise ValueError('A more detailed supported classification candidate is available')
-        reviews=unique(selection['higher_detail_reviews'],'detail_digits')
+        best=max(detail_rank(candidate) for candidate in candidates.values())
+        if detail_rank(selected) != best:
+            better=[candidate_id for candidate_id,candidate in candidates.items()
+                    if detail_rank(candidate)==best]
+            _refuse('A more detailed supported classification candidate is available',
+                    [selection_at+('selected_candidate_id',)]
+                    + [candidate_at[candidate_id] for candidate_id in better],better)
+        reviews_at=selection_at+('higher_detail_reviews',)
+        reviews=unique(selection['higher_detail_reviews'],'detail_digits',reviews_at)
+        review_at={item['detail_digits']:reviews_at+(index,)
+                   for index,item in enumerate(selection['higher_detail_reviews'])}
         required_levels=(set(range(selected['target_detail_digits']+1,5))
                          if selected['representation']=='numeric' else {2,3,4})
         if set(reviews)!=required_levels:
-            raise ValueError('Classification fallback lacks the required higher-detail reviews')
+            _refuse('Classification fallback lacks the required higher-detail reviews',
+                    [reviews_at])
         for level,review in reviews.items():
             at_level={candidate_id:candidate for candidate_id,candidate in candidates.items()
                       if candidate['role']=='coding_candidate' and
@@ -903,23 +1059,38 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                       candidate['target_detail_digits']==level}
             if review['status']=='not_available':
                 if at_level:
-                    raise ValueError('A declared higher-detail candidate contradicts not-available review')
+                    _refuse('A declared higher-detail candidate contradicts not-available review',
+                            [review_at[level]+('status',)]
+                            + [candidate_at[candidate_id] for candidate_id in at_level],
+                            list(at_level))
                 continue
             reviewed=set(review['candidate_ids'])
             if not reviewed or not reviewed<=set(at_level):
-                raise ValueError('Higher-detail review names an unknown candidate')
+                _refuse('Higher-detail review names an unknown candidate',
+                        [review_at[level]+('candidate_ids',)],sorted(reviewed-set(at_level)))
             expected=('invalid_after_supported_formats' if
                       review['status']=='invalid_after_supported_formats' else
                       'contradicted_by_documentation')
-            if any(at_level[candidate_id]['assessment']!=expected for candidate_id in reviewed):
-                raise ValueError('Higher-detail review and candidate assessment disagree')
+            wrong=sorted(candidate_id for candidate_id in reviewed
+                         if at_level[candidate_id]['assessment']!=expected)
+            if wrong:
+                _refuse('Higher-detail review and candidate assessment disagree',
+                        [review_at[level]+('status',)]
+                        + [candidate_at[candidate_id]+('assessment',) for candidate_id in wrong],
+                        wrong)
     if construction and variable.startswith('industry_orig'):
         domain=proposal['domain']
-        if construction['source_id']!=domain['selected_source_id']:
-            raise ValueError('Construction source and selected original-industry source disagree')
-        if domain['selected_source_id'] not in sources:
-            raise ValueError('Unknown selected original-industry source')
-        selected_source=sources[domain['selected_source_id']]
+        selected_id=domain['selected_source_id']
+        if construction['source_id']!=selected_id:
+            _refuse('Construction source and selected original-industry source disagree',
+                    [('construction','source_id'),('domain','selected_source_id')],
+                    [construction['source_id'],selected_id])
+        if selected_id not in sources:
+            _refuse('Unknown selected original-industry source',
+                    [('domain','selected_source_id'),('sources',)],[selected_id])
+        selected_source=sources[selected_id]
+        selected_index=next(index for index,source in enumerate(source_list)
+                            if source['id']==selected_id)
         def represents_zero(value):
             if value is None or isinstance(value,bool):
                 return False
@@ -931,22 +1102,29 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         missing_zero=any(represents_zero(code) for code in selected_source['missing_codes'])
         treatment=domain['zero_handling']['treatment']
         if missing_zero != (treatment=='documented_missing_code'):
-            raise ValueError('Zero missing-code treatment and selected source disagree')
+            _refuse('Zero missing-code treatment and selected source disagree',
+                    [('domain','zero_handling','treatment'),
+                     ('sources',selected_index,'missing_codes')],[selected_id])
         if treatment=='documented_missing_code':
             cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']]
             if not any(item['kind'] in {'questionnaire','codebook','survey_document','metadata'}
                        and isinstance(item['quote'],str) and item['quote'].strip()
                        for item in cited):
-                raise ValueError('Documented missing zero needs a quoted authoritative source')
+                _refuse('Documented missing zero needs a quoted authoritative source',
+                        [('domain','zero_handling','evidence_refs')])
         if construction['strategy']=='recode_or_standardize':
-            zero_mappings=[mapping for mapping in construction['mapping']
+            zero_mappings=[index for index,mapping in enumerate(construction['mapping'])
                            if any(represents_zero(code) for code in mapping['source_codes'])]
             if treatment=='preserve_as_observed_code':
-                if zero_mappings and not all(represents_zero(mapping['target'])
-                                             for mapping in zero_mappings):
-                    raise ValueError('Observed zero must be mapped to a preserved zero code')
+                wrong=[index for index in zero_mappings
+                       if not represents_zero(construction['mapping'][index]['target'])]
+                if wrong:
+                    _refuse('Observed zero must be mapped to a preserved zero code',
+                            [('construction','mapping',index,'target') for index in wrong])
             elif treatment=='not_observed' and zero_mappings:
-                raise ValueError('Zero mapping contradicts not-observed declaration')
+                _refuse('Zero mapping contradicts not-observed declaration',
+                        [('construction','mapping',index,'source_codes') for index in zero_mappings]
+                        + [('domain','zero_handling','treatment')])
     comparison=proposal['preserve_and_compare']
     # CHANGED (2026-09-29, check cleanup): every source of kind
     # provided_classification counts as provided, also when the proposal does
@@ -954,35 +1132,47 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     provided_ids=set(comparison['provided_source_ids'])|{
         sid for sid,s in sources.items() if s['kind']=='provided_classification'}
     aligned_codes={}
-    for alignment in comparison.get('code_alignment',[]):
+    for index,alignment in enumerate(comparison.get('code_alignment',[])):
+        at=('preserve_and_compare','code_alignment',index)
         source_id=alignment['source_id']
         if source_id not in provided_ids:
-            raise ProposalReferenceError(
-                'Code alignment names a source outside the provided-source list',
-                ('/preserve_and_compare',))
+            _refuse('Code alignment names a source outside the provided-source list',
+                    [at+('source_id',)],[source_id])
         seen=aligned_codes.setdefault(source_id,set())
         for code in alignment['source_codes']:
             identity=_scalar_identity(code)
             if identity in seen:
-                raise ProposalReferenceError(
-                    'Code alignment gives one stored code twice for one source',
-                    ('/preserve_and_compare',))
+                _refuse('Code alignment gives one stored code twice for one source',
+                        [at+('source_codes',)],[source_id])
             seen.add(identity)
-    preserved=unique(comparison['preserved_names'],'source_id',
-                     '/preserve_and_compare/preserved_names')
-    if not set(preserved)<=provided_ids:raise ValueError('Alias is outside provided-source list')
-    names=[p['name'] for p in preserved.values()]
-    if len(set(names))!=len(names):raise ValueError('Duplicate preserved name')
+    preserved_at=('preserve_and_compare','preserved_names')
+    preserved_list=comparison['preserved_names']
+    preserved=unique(preserved_list,'source_id',preserved_at)
+    outside=[index for index,item in enumerate(preserved_list)
+             if item['source_id'] not in provided_ids]
+    if outside:
+        _refuse('Alias is outside provided-source list',
+                [preserved_at+(index,'source_id') for index in outside],
+                [preserved_list[index]['source_id'] for index in outside])
+    names=[item['name'] for item in preserved_list]
+    repeated=[index for index,name in enumerate(names) if name in names[:index]]
+    if repeated:
+        _refuse('Duplicate preserved name',[preserved_at+(index,'name') for index in repeated],
+                [names[index] for index in repeated])
     existing=set(sources) | columns
-    for alias in names:
-        if alias==variable or alias in existing:raise ValueError('Provided source alias collides with output or input')
+    for index,alias in enumerate(names):
+        if alias==variable or alias in existing:
+            _refuse('Provided source alias collides with output or input',
+                    [preserved_at+(index,'name')],[alias])
     if construction and construction['strategy'] not in ('verified_gld_variable_retained','direct_copy'):
         # CHANGED (2026-09-29, check cleanup): the checker compares every
         # provided classification, so the proposal need not list it or
         # request the comparison.
-        provided={sid for sid,s in sources.items() if s['kind']=='provided_classification'}
-        for sid in provided:
-            if sid==variable and sid not in preserved:raise ValueError('Reconstructed target needs a provided-source alias')
+        for index,source in enumerate(source_list):
+            if (source['kind']=='provided_classification' and source['id']==variable
+                    and variable not in preserved):
+                _refuse('Reconstructed target needs a provided-source alias',
+                        [preserved_at,('sources',index)],[variable])
     return {'schema_valid':True,'references_valid':True,
             'assembly_columns_checked':available_columns is not None,
             'semantic_review_required':True,'executed':False,

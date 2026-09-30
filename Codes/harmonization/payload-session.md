@@ -209,7 +209,11 @@ identity to the exact approved-result revision only after its survey, assembly,
 and shared-payload identities match. A dependency without an approved result is
 a repairable error: the message asks the specialist to remove the GLD variable
 from the conditions and to empty `dependencies` and `dependency_revisions`. A
-semantic rule error gives the fixed rule text and the location to repair. A
+semantic rule error gives the rule text, the ids of the items at fault and the
+exact locations to repair. An id is shown only in a short safe form, and no data
+value is shown. A source of kind `derived_source` that `dependencies` does not
+list gets the location of its kind and two repairs: change the kind to
+`raw_answer`, or list the source in `dependencies`. A
 second complete submission is refused. A repair is
 allowed only for the first invalid draft, with at most 128 operations and 64 KiB.
 The value of `base_revision` is ignored, because an attempt has one draft. The
