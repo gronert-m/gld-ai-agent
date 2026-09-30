@@ -108,6 +108,16 @@ card as it comes (default, not yet confirmed).
   our copy is on the branch feat/variable-domain-tools, commit 7ff875e, at
   Codes/harmonization/variable_checks/resources/. The spelling of ISIC 3.1 is
   `isic_3.1` (GLD manual, Survey & ID module).
+- The tool and the lists are in `Codes/tools`. The tool is
+  `analyze_gld_classification` in `Codes/tools/classifications.py`. The
+  lists are in `Codes/tools/resources`, byte-identical to the GLD lists
+  (worldbank/gld main, commit 43433bb). The tool never downloads a list.
+- Every format pads the code on the left to its full width first. The
+  width comes from the documentation, for example 4 for NACE Rev.2 or
+  ISCO-08. Without it, the tool uses the length of the longest code and
+  warns when the pad direction decides the division of a code. Owner,
+  2026-09-30: "Yes the flaw about first2 needs fixes."
+- The industry and occupation agents get the tool in build B.
 - The crosswalk step comes later.
 
 **Weights**

@@ -62,7 +62,8 @@ Terms used here:
    `industrycat_isic` or `occup_isco`.
 3. **Fill the candidate decision table (Step 3).** The report must include the
    literal candidate decision table from the template. At minimum, test raw as
-   stored, leading-zero padding, first two digits plus `00`, and any other
+   stored, leading-zero padding, first two digits of the padded code plus
+   `00`, and any other
    candidate that is plausible from the raw code shape or documentation. The
    agent may and should add other candidates when the survey evidence makes them
    relevant, such as first four digits, three digits plus trailing `0`,
@@ -134,7 +135,7 @@ For each classification, the conclusion must answer:
   human-review threshold, either as one code above 1 percent of nonmissing
   source observations or as a combined unmatched group above 1 percent?
 
-<!-- NOTE (preserved logic): the candidate padding/truncation set (leading-zero pad to 4, first-four-digits truncation, first-two-digits + "00" from raw string, first-two-digits + "00" after 4-digit zero-padding, 3-digit + trailing "0") and the version-choice rules are harmonization decisions, preserved verbatim in scripts/code_shape_and_match.do. -->
+<!-- NOTE (preserved logic): the candidate set (raw, leading-zero pad to the documented width, first two digits of the padded code + "00", first four digits of the padded code for a width above 4, 3-digit + trailing "0" for a width of 3) and the version-choice rules are harmonization decisions, preserved in scripts/code_shape_and_match.do and Codes/tools/classifications.py. The owner removed the unpadded first two digits + "00" on 2026-09-30, because it moved 111 (really 0111) to 1100. -->
 
 Prefer the GLD ISIC/ISCO universe-check tool (see `references/sources.md`) as the canonical way to test raw codes against the official code universe: it is the GLD ecosystem's single check for this and does not depend on a Stata ado. If you instead use a local `gld_isic_check` / `gld_isco_check` ado, confirm its exact call signature (version flag, expected variable name and type) from its own help or source before running — do not guess the arguments.
 

@@ -141,6 +141,12 @@ class GldAuditToolTests(unittest.TestCase):
                       self._audit_with_isic_version("isic_3_1"))
 
     def test_isic_match_sweep_restores_leading_zeros_and_flags_review(self) -> None:
+        # CHANGED (2026-09-30, classification tool): the owner said "Yes the
+        # flaw about first2 needs fixes." The format pad4 (pad to a fixed 4)
+        # is now padded (pad to the code's full width), so the call gives
+        # width=4 and reads the format padded. The assertions are the same:
+        # 100 becomes 0100 and matches, 999 does not, and 2% unmatched
+        # still asks for human review.
         helper = self.workspace / "isic_codes.txt"
         helper.write_text(
             "Code,Label,Version\n0100,Agriculture,isic_4\n0111,Crops,isic_4\n",
@@ -152,18 +158,24 @@ class GldAuditToolTests(unittest.TestCase):
             helper_path="isic_codes.txt",
             counts={"100": 98, "999": 2},
             documented_version="isic_4",
+            width=4,
         )
 
-        pad4 = next(
+        padded = next(
             row
             for row in result["candidate_sweep"]
-            if row["version"] == "isic_4" and row["configuration"] == "pad4"
+            if row["version"] == "isic_4" and row["configuration"] == "padded"
         )
-        self.assertEqual(pad4["match_rate"], 50.0)
-        self.assertTrue(pad4["human_review"])
+        self.assertEqual(padded["match_rate"], 50.0)
+        self.assertTrue(padded["human_review"])
         self.assertTrue(result["decision_required"])
 
     def test_isco_match_sweep_tests_three_digit_trailing_zero(self) -> None:
+        # CHANGED (2026-09-30, classification tool): the owner said "Yes the
+        # flaw about first2 needs fixes." The format pad3t0 has the new name
+        # group_plus_0. It is the same rule (pad to 3, then add "0"), and the
+        # sweep tests it when the width is 3, here the longest code. The
+        # assertion is the same.
         helper = self.workspace / "isco_codes.txt"
         helper.write_text(
             "Code,Label,Version\n1110,Managers,isco_2008\n2140,Engineers,isco_2008\n",
@@ -180,7 +192,7 @@ class GldAuditToolTests(unittest.TestCase):
             row
             for row in result["candidate_sweep"]
             if row["version"] == "isco_2008"
-            and row["configuration"] == "pad3t0"
+            and row["configuration"] == "group_plus_0"
         )
         self.assertEqual(match["match_rate"], 100.0)
 

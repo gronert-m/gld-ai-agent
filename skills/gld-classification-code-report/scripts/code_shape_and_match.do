@@ -16,10 +16,12 @@
 *           otherwise. Inspect the ORIGINAL raw code even when a derived/
 *           converter variable exists.
 *
-* CODING LOGIC — DO NOT ALTER (flagged in SKILL.md): the padding/truncation
-*           candidate set below (leading-zero pad to 4, first-four-digits
-*           truncation, first-two-digits + "00", 3-digit + trailing "0") is
-*           harmonization decision logic. Preserve it identically if ported.
+* CODING LOGIC, DO NOT ALTER (flagged in SKILL.md). The candidate set below
+*           is harmonization decision logic. It is the same set as the Python
+*           tool Codes/tools/classifications.py. Preserve it identically if
+*           ported. Every candidate except raw pads the code on the left to the
+*           documented width first. The owner removed the unpadded first two
+*           digits + "00" on 2026-09-30: it moved 111 (really 0111) to 1100.
 *           Test BOTH leading and trailing padding when code length is
 *           ambiguous; do not assume one.
 *
@@ -60,6 +62,10 @@ local raw_occupation_sec ""  // FILL: raw secondary-job occupation code, if pres
 * versions to sweep (the helper ados read the shared universe; see references/).
 local isic_versions  ""   // FILL: e.g. "isic_3 isic_3.1 isic_4"
 local isco_versions  ""   // FILL: e.g. "isco_1988 isco_2008"
+* The full width of the codes, from the documentation (4 for a four-digit
+* code, 2 for division codes 1 to 98). A match rate cannot choose it.
+local industry_width   4   // FILL: documented width of the industry codes
+local occupation_width 4   // FILL: documented width of the occupation codes
 * ------------------------------------------------------------------------------
 
 capture mkdir "`outdir'"
@@ -138,12 +144,11 @@ export delimited using "`outdir'/`iso3'_`year'_code_shape.csv", replace
 * space. Preserve identically if ported.
 *
 * Candidate configs (industry & occupation):
-*   raw     : raw code as stored (string form)
-*   pad4    : numeric code left-padded with leading zeros to 4 digits
-*   first4  : first 4 digits of a longer source code
-*   first2  : first two digits of raw string + "00"
-*   first2p : first two digits after 4-digit zero-padding + "00"
-*   pad3t0  : 3-digit code + trailing "0" (occupation 3->4 digit case)
+*   raw          : raw code as stored (string form)
+*   padded       : code left-padded with zeros to the documented width
+*   two_digit    : first two digits of the padded code + "00"
+*   first4       : first 4 digits of the padded code (only width above 4)
+*   group_plus_0 : 3-digit code + trailing "0" (only width 3)
 *
 * gld_isic_check / gld_isco_check usage:
 *   These ados compare a candidate variable against the shared ISIC/ISCO
@@ -160,7 +165,7 @@ export delimited using "`outdir'/`iso3'_`year'_code_shape.csv", replace
 * ---- helper: build candidate formatted string variables for a raw code -------
 capture program drop _make_candidates
 program define _make_candidates
-    syntax, Raw(string) Prefix(string)
+    syntax, Raw(string) Prefix(string) Width(integer)
     capture confirm variable `raw'
     if _rc exit
 
@@ -172,26 +177,21 @@ program define _make_candidates
     if `is_num' quietly gen str8 `prefix'_raw = strofreal(`raw') if !missing(`raw')
     else        quietly gen str8 `prefix'_raw = `raw' if !missing(`raw')
 
-    * pad4: leading-zero pad to 4
-    capture drop `prefix'_pad4
-    if `is_num' quietly gen str8 `prefix'_pad4 = string(`raw', "%04.0f") if !missing(`raw')
-    else        quietly gen str8 `prefix'_pad4 = substr("0000",1,max(0,4-length(`raw'))) + `raw' if !missing(`raw')
+    * padded: leading-zero pad to the documented width
+    capture drop `prefix'_padded
+    quietly gen str8 `prefix'_padded = substr("000000",1,max(0,`width'-length(`prefix'_raw))) + `prefix'_raw if !missing(`raw')
 
-    * first2 + "00" from raw string
-    capture drop `prefix'_first2
-    quietly gen str8 `prefix'_first2 = substr(`prefix'_raw,1,2) + "00" if !missing(`raw')
+    * two_digit: first two digits of the padded code + "00"
+    capture drop `prefix'_two_digit
+    quietly gen str8 `prefix'_two_digit = substr(`prefix'_padded,1,2) + "00" if !missing(`raw')
 
-    * first2 + "00" after restoring 4-digit leading-zero padding
-    capture drop `prefix'_first2p
-    quietly gen str8 `prefix'_first2p = substr(`prefix'_pad4,1,2) + "00" if !missing(`raw')
-
-    * first 4 digits of a longer source code
+    * first4: first 4 digits of the padded code, only for a width above 4
     capture drop `prefix'_first4
-    quietly gen str8 `prefix'_first4 = substr(`prefix'_raw,1,4) if !missing(`raw')
+    if `width' > 4 quietly gen str8 `prefix'_first4 = substr(`prefix'_padded,1,4) if !missing(`raw')
 
-    * pad3 + trailing "0"
-    capture drop `prefix'_pad3t0
-    quietly gen str8 `prefix'_pad3t0 = substr("000",1,max(0,3-length(`prefix'_raw))) + `prefix'_raw + "0" if !missing(`raw')
+    * group_plus_0: 3-digit code + trailing "0", only for a width of 3
+    capture drop `prefix'_group_plus_0
+    if `width' == 3 quietly gen str8 `prefix'_group_plus_0 = `prefix'_padded + "0" if !missing(`raw')
 end
 
 * ---- helper: run one match attempt and record code-level rate ----------------
@@ -216,14 +216,18 @@ program define _record_match
 end
 
 * ---- ISIC sweep --------------------------------------------------------------
+* Step 1 left the code-shape table in memory. Load the survey data again.
+use "`assembled_file'", clear
 tempfile isicsweep
 postfile isw str8 classification str20 version str12 config ///
     double distinct_codes double matched double match_rate using `isicsweep', replace
 
 if "`raw_industry'" != "" {
-    _make_candidates, raw(`raw_industry') prefix(_ind)
+    _make_candidates, raw(`raw_industry') prefix(_ind) width(`industry_width')
     foreach ver of local isic_versions {
-        foreach cfg in raw pad4 first4 first2 first2p pad3t0 {
+        foreach cfg in raw padded two_digit first4 group_plus_0 {
+            capture confirm variable _ind_`cfg'
+            if _rc continue
             _record_match, handle(isw) class("ISIC") version("`ver'") config("`cfg'") candvar(_ind_`cfg')
         }
     }
@@ -240,9 +244,11 @@ postfile icw str8 classification str20 version str12 config ///
     double distinct_codes double matched double match_rate using `iscosweep', replace
 
 if "`raw_occupation'" != "" {
-    _make_candidates, raw(`raw_occupation') prefix(_occ)
+    _make_candidates, raw(`raw_occupation') prefix(_occ) width(`occupation_width')
     foreach ver of local isco_versions {
-        foreach cfg in raw pad4 first4 first2 first2p pad3t0 {
+        foreach cfg in raw padded two_digit first4 group_plus_0 {
+            capture confirm variable _occ_`cfg'
+            if _rc continue
             _record_match, handle(icw) class("ISCO") version("`ver'") config("`cfg'") candvar(_occ_`cfg')
         }
     }
