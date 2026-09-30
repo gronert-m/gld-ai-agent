@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: the questionnaire chain shows the route logic, and the comparison line keeps its color (hash: pending)
+## 2026-09-30: the questionnaire chain shows the route logic, and the comparison line keeps its color (hash: b730ae1)
 
 What changed: on the labor-status card, the "questionnaire" table of LOGIC now
 shows the questionnaire logic of each route (`questionnaire_when`) as the
