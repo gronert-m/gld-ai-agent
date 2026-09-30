@@ -57,7 +57,14 @@ count. Before the approval, the card says that it is not weighted yet.
   each stored code and label and the GLD code it maps to; NUMBERS gives
   the count of each GLD code.
 - A number: LOGIC gives the rule (a copy or a derivation); NUMBERS gives
-  counts in bands, never the value of one person.
+  counts in bands where section 4 has them, and the summary statistics
+  mean, median, min, max and SD. Min and max are one person's value each.
+  The owner approved them as an exception to the data rule on 2026-09-30:
+  "min and max".
+- A version constant (isic_version, isco_version, icls_v) shows on the card
+  of its classification variable (industrycat_isic, occup_isco, lstatus),
+  and [c] shows the code of both. Owner: "so when we show the code, we
+  show the code for isic_version, industrycat_isic as well."
 - A constant of the survey (year, int_year, minlaborage, ed_mod_age): the
   value itself, because it is a setting of the survey and not an answer.
 
@@ -69,13 +76,16 @@ count. Before the approval, the card says that it is not weighted yet.
 | hsize | 1, 2, 3, 4, 5, 6, 7-9, 10+ | 0 or below; hsize equals the member count of the household |
 | whours, whours_2 (per week) | 0, 1-14, 15-29, 30-39, 40-48, 49-60, 61-84, 85-111 | 112-167 implausible (16 x 7); 168+ impossible (24 x 7) |
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
-| unempldur_l and unempldur_u (months), one shared table | 0-2, 3-5, 6-11, 12-23, 24+ | lower above upper |
-| firmsize_l and firmsize_u (workers), one shared table | 1, 2-4, 5-9, 10-19, 20-49, 50-99, 100+ | lower above upper |
+| unempldur_l and unempldur_u (months), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
+| firmsize_l and firmsize_u (workers), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
 | weight, weight_q | positive, zero, blank | below 0; the sum of the weights next to the WDI population |
-| wage_no_compen | bands relative to the survey median (open decision) | below 0; the pay period in unitwage |
+| wage_no_compen | no bands: the summary statistics, per pay period in unitwage | below 0; the pay period in unitwage |
 
-A pair of bracket variables (a lower and an upper bound) shares one band
-set and one table with two columns.
+A pair of bracket variables (a lower and an upper bound) has no
+predefined bands. The survey's own pairs are the bands, in one table.
+Owner: "firmsize_l and _u jointly create the band btw, so we dont need a
+predefined band for that unlike in others, age, hsize hours", and "Yes
+same case for unempldur_l and _u."
 
 ## 5. The survey constants
 
@@ -92,7 +102,7 @@ pattern sends that variable to the SUR fill batch instead.
   the readable colored code under [c].
 - Built on harmonization-2 (d13729c): a card for any variable, starting
   with GEO.
-- Built (feat/hh-fill, 2026-09-30): rule 1 on every card, the lstatus card
+- Built on harmonization-2 (f27a5e3): rule 1 on every card, the lstatus card
   included. GEO has `subnatid1` and `urban`: the owner deferred
   `subnatidsurvey`, because it needs the official report to see how the
   results were disaggregated. `subnatid1` and `urban` are coded at the

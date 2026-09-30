@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: household fill, subnatidsurvey deferred, the universe on every card (hash: pending)
+## 2026-09-30: household fill, subnatidsurvey deferred, the universe on every card (hash: f27a5e3)
 
 What changed: three things.
 

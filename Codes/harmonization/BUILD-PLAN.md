@@ -80,6 +80,31 @@ each card as it comes (confirmed 2026-09-30: "yes").
   household's one value. A household whose members hold two values is not
   filled, and the card counts it.
 
+**Variables that wait for build D**
+- Owner, 2026-09-30: "Yes lets just do Option B." Build B holds back
+  nlfreason, potential_lf, underemployment and hsize. It makes no model
+  call for them and shows no card. The summary line at the end names them
+  as "waiting for build D". The first run after D codes them.
+- If the model proposes a construction that cannot run yet for another
+  variable, that variable gets an unresolved card with the reason.
+
+**nlfreason (build D)**
+- Owner, 2026-09-30: "nlfreason should just look at the code to understand
+  from the questionnaire and dataset which questions asks why not looking
+  for work, and why not available to work, those are two separate
+  questions often, but start with why not available to work, if those
+  people who are available to work are not looking for work, then we go
+  and see what their reason was and fill that out. But among the outside
+  the LF, we should start first with the reason why not available to work,
+  then work back towards why not looking for work for those who reported
+  available to work"
+- nlfreason applies to the people outside the labor force. The agent finds
+  two questions in the questionnaire and the data: the reason for no
+  availability and the reason for no job search.
+- The agent codes the reason for no availability first. For a person who
+  is available to work but did not look for work, it codes the reason for
+  no job search.
+
 **Version constants**
 - Each version constant goes with its classification variable, on one card,
   and [c] shows the code of both: "the version constants should be in
@@ -124,8 +149,8 @@ each card as it comes (confirmed 2026-09-30: "yes").
 - "everything after weight, we should give weighted": after the weight is
   approved, every later card adds weighted shares.
 
-**Cards**: see CARD-RULES.md. Rulings added on 2026-09-30 that must go into
-CARD-RULES.md when the household-fill build lands:
+**Cards**: see CARD-RULES.md. The rulings below from 2026-09-30 are in
+CARD-RULES.md sections 3 and 4:
 - firmsize_l and firmsize_u form their own band (the survey's lower-upper
   pairs with counts): "firmsize_l and _u jointly create the band btw, so we
   dont need a predefined band for that unlike in others, age, hsize hours."
@@ -144,9 +169,9 @@ CARD-RULES.md when the household-fill build lands:
 
 | Build | Status | Contents |
 |---|---|---|
-| A. Household fill | Running (branch feat/hh-fill) | The household fill for subnatid1 and urban; the universe rule on every card; subnatidsurvey deferred |
-| B. The whole-survey run | Next | All 9 agents in order, each with a find and a fill; approved results feed later sections (for example lstatus sets the LAB universe); every variable gets a card, and a variable that cannot be run yet gets an unresolved card with the reason; the automatic variables; SUR by code (constants, hhid, pid), the ID join and date strategies, the weight card; the deferrals above; the two-digit rule and the code lists for the industry and occupation agents |
-| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment); calculations (hsize per household); the band and summary-statistics cards; the version pairs on one card; the crosswalk step; the weighted column |
+| A. Household fill | Landed (f27a5e3) | The household fill for subnatid1 and urban; the universe rule on every card; subnatidsurvey deferred |
+| B. The whole-survey run | Next | All 9 agents in order, each with a find and a fill; approved results feed later sections (for example lstatus sets the LAB universe); every variable gets a card, except the four that wait for D (nlfreason, potential_lf, underemployment, hsize), which the summary line names; a variable whose proposal needs a construction that cannot run yet gets an unresolved card with the reason; the automatic variables; SUR by code (constants, hhid, pid), the ID join and date strategies, the weight card; the deferrals above; the two-digit rule and the code lists for the industry and occupation agents |
+| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the band and summary-statistics cards; the version pairs on one card; the crosswalk step; the weighted column |
 
 Each build is one planner, one plan check, one builder and one verifier, and
 it ends on the verifier. After B and after D, a free simulation runs the
@@ -159,7 +184,7 @@ whole test survey before any paid run.
 
 ## 7. Open questions
 
-1. Unresolved cards acceptable today for the hard variables (default: yes).
+1. Settled: hold the four variables back until D ("Yes lets just do Option B").
 2. Settled: one pass through all cards ("yes").
 3. Settled: min and max on the summary-statistics cards ("min and max").
 4. The ISIC study: approve the four schema changes and then the survey list.
