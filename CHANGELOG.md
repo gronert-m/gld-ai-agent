@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: the GEO section run finds, trims and fills (hash: pending)
+## 2026-09-30: the GEO section run finds, trims and fills (hash: d13729c)
 
 What changed: `harmonization "<survey folder>" --section GEO` runs the
 GEO section after the same plan page and the same yes. The run builds the
