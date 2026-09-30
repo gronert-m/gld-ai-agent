@@ -16,7 +16,9 @@ gld_audit.py         run_gld_audit (seven deterministic checks across survey
 stata_analysis.py    static analysis of Stata do-files: how a variable is
                      built, GLD marker blocks, placeholders, hardcoded paths
 classifications.py   analyze_gld_classification: the ISIC/ISCO code-shape
-                     sweep against the helper code lists
+                     sweep against the official code lists
+resources/           isic_codes.txt and isco_codes.txt, the GLD code lists
+                     (see resources/README.md)
 nesstar.py           convert_nesstar_to_dta: a .Nesstar container becomes one
                      validated .dta per dataset. The only tool here that
                      writes, so it is gated
@@ -78,6 +80,46 @@ wba.bat "C:\GLD" --pack gld --pack nesstar
 In the readiness chat both packs mount automatically whenever a survey root
 is given, bound to that survey. The chat refuses to start when `Codes/tools`
 is present but broken, and prints one line when the folder is absent.
+
+## Testing ISIC and ISCO codes
+
+`analyze_gld_classification` tests how the codes of a column match the
+official list of each version. It reports a match rate for each format and
+each version. It never chooses the version. A person decides.
+
+Every format except `raw` pads the code on the left with zeros to its full
+width first. The width comes from the documentation, for example 4 for a
+four-digit NACE Rev.2 or ISCO-08 code. Give it as `width` (2 to 6).
+
+| Format | Rule | Tested when |
+|---|---|---|
+| `raw` | The code as stored | Always |
+| `padded` | Pad to the width | Always |
+| `two_digit` | Pad, then the first two digits and `00` | Always |
+| `first4` | Pad, then the first four digits | The width is 5 or 6 |
+| `group_plus_0` | Pad to 3, then add `0` | The width is 3 |
+
+The pad comes first because a stored number loses its leading zero. The
+code 0111 (cereals, division 01) is stored as 111. The first two digits of
+111 give 1100 (beverages, division 11), and 1100 is also a valid code, so
+a match rate of 100% hides the error. Padded to width 4, 111 is 0111, and
+the two-digit rule gives 0100. `two_digit` is the owner's rule for now,
+until the crosswalk step exists.
+
+Without `width`, the tool uses the length of the longest observed code
+and reports `width_source: "inferred"`. When the codes have mixed lengths,
+the `pad_direction_warning` counts the codes whose division (the first two
+digits) changes when the tool pads them to the width, with their cases and
+at most 20 example codes. The text is "the pad direction decides the
+division for N codes (M cases): use the documented width". With `width`,
+`width_source` is `"documented"` and the warning does not show.
+
+Without `helper_path`, the tool reads the one `isic_codes.txt` or
+`isco_codes.txt` in the workspace. When the workspace has none, it reads
+its own copy in `resources/`. It never downloads a list.
+
+A code or a case count is a data value. The result sends the codes that
+match no list, with their counts, and the example codes of the warning.
 
 ## Converting a Nesstar container
 

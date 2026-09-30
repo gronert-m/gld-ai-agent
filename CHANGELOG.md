@@ -61,6 +61,50 @@ with two values gives a flagged line with its count. `c` shows the fill as
 asked" lines. A count of people who answered anyway above zero is flagged.
 A result saved before this change shows "not counted" there.
 
+## 2026-09-30: the ISIC and ISCO tool pads every code first and has its own code lists (hash: d678729)
+
+What changed: `analyze_gld_classification` (in `Codes/tools`, the tool of
+the readiness chat and of wba) now pads every code on the left with zeros
+to its **code width** before it tests a format. The call can give the
+width as `width` (2 to 6). Without it, the tool uses the length of the
+longest code and says the width is "inferred". The formats are `raw`,
+`padded`, `two_digit` (the **two-digit rule**), `first4` (width 5 or 6)
+and `group_plus_0` (width 3). The old formats `first2`, `first2p`,
+`pad4`, `first4` with no pad and `pad3t0` are gone. A new
+**pad-direction warning** counts the codes whose **division** depends on
+the pad direction, when the codes have mixed lengths and the call gives
+no width. The GLD **code lists** `isic_codes.txt` and `isco_codes.txt`
+are now in `Codes/tools/resources`, byte-identical to the GLD files. The
+tool reads them when the workspace has no list. It never downloads one.
+The Stata script of the skill `gld-classification-code-report`
+(`code_shape_and_match.do`) now tests the same formats. It takes the
+width of each code as `industry_width` and `occupation_width`. It also
+loads the survey data again before the ISIC sweep. Before, the ISIC
+sweep ran on the code-shape table and wrote an empty file. The readiness
+chat and the harmonization prep now say that the tool also sends the
+smallest and largest code and at most 20 example codes.
+
+Why: the owner said "Yes the flaw about first2 needs fixes." The old
+`first2` took the first two digits with no pad. A code that lost its
+leading zero, such as 111 for 0111 (cereals, division 01), became 1100
+(beverages, division 11). 1100 is also a valid code, so the match rate
+showed 100% and hid the error. On GEO_2024_LFS, 28 of 375 industry codes
+and 3 of 374 occupation codes have 3 digits. The owner also said "the
+github gld ai agent should have the isic and isco tool along with the isic
+and isco txts there so it can be used".
+
+What you will see: the result of `analyze_gld_classification` shows
+`width`, `width_source` ("documented" or "inferred"), the formats it
+tested, and `pad_direction_warning`. The warning reads "the pad direction
+decides the division for N codes (M cases): use the documented width",
+with at most 20 example codes. `helper_source` says "bundled" when the
+tool read its own list. The version decision stays with a person, and the
+1% unmatched flag stays. On GEO_2024_LFS with width 4, `two_digit` matches
+all 83 industry divisions in `isic_4` and all 42 occupation groups in
+`isco_2008`. The old `first2` also showed 100%, but it put the 28 short
+industry codes (6392 cases) and the 3 short occupation codes (238 cases)
+in a wrong division.
+
 ## 2026-09-30: the GEO section run finds, trims and fills (hash: d13729c)
 
 What changed: `harmonization "<survey folder>" --section GEO` runs the

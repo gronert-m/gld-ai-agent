@@ -1,3 +1,11 @@
+"""The ISIC and ISCO code-format sweep: analyze_gld_classification.
+
+The sweep tests how the codes of a column match the official code lists.
+Every format except raw pads the code on the left to its full width first.
+A code that lost its leading zero (111 for 0111, cereals, division 01)
+must never become 1100 (beverages, division 11). 1100 is also a valid
+code, so the match rate would show 100% and hide the error.
+"""
 from __future__ import annotations
 
 import csv
@@ -9,14 +17,38 @@ from typing import Any, Callable, Iterable
 from safety import resolve_inside_workspace
 
 
-CANDIDATES: tuple[tuple[str, Callable[[str], str]], ...] = (
-    ("raw", lambda value: value),
-    ("pad4", lambda value: value.zfill(4)),
-    ("first4", lambda value: value[:4]),
-    ("first2", lambda value: value[:2] + "00"),
-    ("first2p", lambda value: value.zfill(4)[:2] + "00"),
-    ("pad3t0", lambda value: value.zfill(3) + "0"),
-)
+# The lists that come with the tool. See resources/README.md.
+RESOURCES = Path(__file__).resolve().parent / "resources"
+RESOURCES_SHOWN = "Codes/tools/resources"
+MIN_WIDTH = 2
+MAX_WIDTH = 6
+MAX_PAD_EXAMPLES = 20
+UNMATCHED_SHARE_FLAG = 0.01
+
+
+def formats_for_width(width: int) -> tuple[tuple[str, Callable[[str], str]], ...]:
+    """The formats the sweep tests for codes of the full width ``width``.
+
+    raw is the code as stored. padded pads it on the left with zeros to
+    the width. two_digit pads, then keeps the first two digits and adds
+    "00" (the owner's rule for now). first4 pads, then keeps the first
+    four digits, only when the width is more than 4. group_plus_0 pads to
+    3, then adds "0", only when the width is 3.
+    """
+
+    def pad(value: str) -> str:
+        return value.zfill(width)
+
+    formats: list[tuple[str, Callable[[str], str]]] = [
+        ("raw", lambda value: value),
+        ("padded", pad),
+        ("two_digit", lambda value: pad(value)[:2] + "00"),
+    ]
+    if width > 4:
+        formats.append(("first4", lambda value: pad(value)[:4]))
+    if width == 3:
+        formats.append(("group_plus_0", lambda value: value.zfill(3) + "0"))
+    return tuple(formats)
 
 
 def analyze_gld_classification(
@@ -29,9 +61,15 @@ def analyze_gld_classification(
     data_path: str | None = None,
     variable: str | None = None,
     documented_version: str | None = None,
+    width: int | None = None,
     max_unmatched: int = 20,
 ) -> dict[str, Any]:
-    """Run the GLD ISIC/ISCO code-shape and candidate match sweep."""
+    """Run the GLD ISIC/ISCO code-shape and format match sweep.
+
+    ``width`` is the full width of the code (2 to 6), from the
+    documentation. When it is not given, the sweep uses the length of the
+    longest observed code and reports width_source "inferred".
+    """
 
     workspace = Path(workspace).resolve()
     classification = classification.lower()
@@ -39,6 +77,15 @@ def analyze_gld_classification(
         raise ValueError("classification must be 'isic' or 'isco'")
     if max_unmatched < 1 or max_unmatched > 100:
         raise ValueError("max_unmatched must be between 1 and 100")
+    if isinstance(width, float) and width.is_integer():
+        # JSON Schema counts 4.0 as an integer, so a chat can send it.
+        width = int(width)
+    if width is not None and (
+        isinstance(width, bool)
+        or not isinstance(width, int)
+        or not MIN_WIDTH <= width <= MAX_WIDTH
+    ):
+        raise ValueError(f"width must be a whole number from {MIN_WIDTH} to {MAX_WIDTH}")
     if data_path and codes is not None:
         raise ValueError("Provide either data_path or codes, not both")
     if data_path and not variable:
@@ -46,7 +93,9 @@ def analyze_gld_classification(
     if not data_path and codes is None and counts is None:
         raise ValueError("Provide codes, counts, or a data_path and variable")
 
-    helper = _resolve_helper(workspace, classification, helper_path)
+    helper, helper_shown, helper_source = _resolve_helper(
+        workspace, classification, helper_path
+    )
     universes, labels = _read_helper(helper)
     raw_counts, storage = _load_raw_counts(
         workspace=workspace,
@@ -60,10 +109,16 @@ def analyze_gld_classification(
 
     total_cases = sum(raw_counts.values())
     lengths = sorted({len(code) for code in raw_counts})
+    if width is None:
+        width = max(lengths)
+        width_source = "inferred"
+    else:
+        width_source = "documented"
+    formats = formats_for_width(width)
     sweep: list[dict[str, Any]] = []
     details: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for version, universe in sorted(universes.items()):
-        for config, transform in CANDIDATES:
+        for config, transform in formats:
             formatted = {raw: transform(raw) for raw in raw_counts}
             distinct = set(formatted.values())
             matched = distinct & universe
@@ -77,7 +132,9 @@ def analyze_gld_classification(
             )
             unmatched_cases = sum(row["cases"] for row in unmatched_rows)
             unmatched_share = unmatched_cases / total_cases if total_cases else 0.0
-            any_code_over_threshold = any(row["share"] > 0.01 for row in unmatched_rows)
+            any_code_over_threshold = any(
+                row["share"] > UNMATCHED_SHARE_FLAG for row in unmatched_rows
+            )
             row = {
                 "version": version,
                 "configuration": config,
@@ -86,7 +143,8 @@ def analyze_gld_classification(
                 "match_rate": round(100 * len(matched) / len(distinct), 3),
                 "unmatched_cases": unmatched_cases,
                 "unmatched_share": round(unmatched_share, 6),
-                "human_review": any_code_over_threshold or unmatched_share > 0.01,
+                "human_review": any_code_over_threshold
+                or unmatched_share > UNMATCHED_SHARE_FLAG,
             }
             sweep.append(row)
             details[(version, config)] = unmatched_rows
@@ -127,7 +185,8 @@ def analyze_gld_classification(
     return {
         "ok": True,
         "classification": classification,
-        "helper_path": helper.relative_to(workspace).as_posix(),
+        "helper_path": helper_shown,
+        "helper_source": helper_source,
         "source": {
             "data_path": data_path,
             "variable": variable,
@@ -140,6 +199,12 @@ def analyze_gld_classification(
             "minimum_code": min(raw_counts),
             "maximum_code": max(raw_counts),
         },
+        "width": width,
+        "width_source": width_source,
+        "formats": [name for name, _ in formats],
+        "pad_direction_warning": _pad_direction_warning(
+            raw_counts, width, width_source, lengths
+        ),
         "candidate_sweep": sweep,
         "best_match_rate": best_rate,
         "best_matches": best_matches,
@@ -149,7 +214,9 @@ def analyze_gld_classification(
         "decision_note": (
             "Match rates are code-level evidence, not an automatic version choice. "
             "Confirm documentation, labels, detailed-code shape, and broad-variable "
-            "triangulation before choosing a version or coding level."
+            "triangulation before choosing a version or coding level. Every "
+            "format except raw pads the code on the left to the width first, "
+            "so give the documented width."
         ),
     }
 
@@ -158,12 +225,17 @@ def _resolve_helper(
     workspace: Path,
     classification: str,
     helper_path: str | None,
-) -> Path:
+) -> tuple[Path, str, str]:
+    """The code list to read, the path to show, and where it came from.
+
+    A given helper_path wins. Else exactly one list in the workspace wins.
+    Else the tool reads its own list in resources/. It never downloads.
+    """
     if helper_path:
         helper = resolve_inside_workspace(workspace, helper_path)
         if not helper.is_file():
             raise FileNotFoundError(f"Helper file does not exist: {helper_path}")
-        return helper
+        return helper, helper.relative_to(workspace).as_posix(), "workspace"
 
     filename = f"{classification}_codes.txt"
     matches = [
@@ -171,14 +243,18 @@ def _resolve_helper(
         for path in workspace.rglob(filename)
         if path.is_file() and workspace in path.resolve().parents
     ]
-    if not matches:
-        raise FileNotFoundError(
-            f"Could not find {filename} inside the workspace; provide helper_path"
-        )
     if len(matches) > 1:
         relative = [path.relative_to(workspace).as_posix() for path in matches[:20]]
         raise ValueError(f"Multiple {filename} files found; choose helper_path: {relative}")
-    return matches[0]
+    if matches:
+        return matches[0], matches[0].relative_to(workspace).as_posix(), "workspace"
+    bundled = RESOURCES / filename
+    if not bundled.is_file():
+        raise FileNotFoundError(
+            f"Could not find {filename} inside the workspace or in "
+            f"{RESOURCES_SHOWN}; provide helper_path"
+        )
+    return bundled, f"{RESOURCES_SHOWN}/{filename}", "bundled"
 
 
 def _read_helper(
@@ -293,3 +369,39 @@ def _canonical_version(value: str) -> str:
     if normalized == "isic_31":
         return "isic_3.1"
     return normalized
+
+
+def _pad_direction_warning(
+    raw_counts: Counter[str],
+    width: int,
+    width_source: str,
+    lengths: list[int],
+) -> dict[str, Any] | None:
+    """The codes whose division depends on the pad direction.
+
+    Only for mixed lengths with an inferred width. The division is the
+    first two digits. It is compared as stored (padded to its own length,
+    so unchanged) and padded on the left to the width. The examples are
+    codes only, at most MAX_PAD_EXAMPLES of them.
+    """
+    if width_source != "inferred" or len(lengths) < 2:
+        return None
+    shifted = {
+        code: cases
+        for code, cases in raw_counts.items()
+        if code[:2] != code.zfill(width)[:2]
+    }
+    if not shifted:
+        return None
+    distinct = len(shifted)
+    cases = sum(shifted.values())
+    examples = sorted(shifted, key=lambda code: (-shifted[code], code))
+    return {
+        "message": (
+            f"the pad direction decides the division for {distinct} codes "
+            f"({cases} cases): use the documented width"
+        ),
+        "distinct_codes": distinct,
+        "cases": cases,
+        "examples": examples[:MAX_PAD_EXAMPLES],
+    }

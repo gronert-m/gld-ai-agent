@@ -79,10 +79,18 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
         name="analyze_gld_classification",
         function=lambda **kw: classifications.analyze_gld_classification(workspace=ws, **kw),
         description=(
-            "Inspect ISIC or ISCO raw code shape and compare the GLD-prescribed "
-            "padding, truncation, and fallback candidates against a helper code "
-            "list. Reports match rates and human-review flags; never picks the "
-            "version by itself. Read-only."
+            "Inspect ISIC or ISCO raw code shape and compare code formats "
+            "against the official code list of each version. The formats are "
+            "raw, padded, two_digit (the first two digits and 00), first4 "
+            "(width 5 or 6) and group_plus_0 (width 3). Every format except "
+            "raw pads the code on the left to its full width first. Give "
+            "width from the documentation. Without it the tool uses the "
+            "length of the longest code, and for mixed lengths a "
+            "pad_direction_warning counts the codes whose division depends "
+            "on the pad direction. Without helper_path the tool reads the one "
+            "list in the workspace, else its own copy of the GLD lists. It "
+            "never downloads. Reports match rates and human-review flags; "
+            "never picks the version by itself. Read-only."
         ),
         parameters={
             "type": "object",
@@ -91,7 +99,8 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
                 "helper_path": {
                     "type": "string",
                     "description": "Workspace path to isic_codes.txt or "
-                                   "isco_codes.txt; auto-discovered when unique.",
+                                   "isco_codes.txt; auto-discovered when unique, "
+                                   "else the tool's own copy of the GLD lists.",
                 },
                 "codes": {"type": "array", "items": {"type": "string"}},
                 "counts": {
@@ -103,6 +112,13 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
                 "variable": {"type": "string",
                              "description": "Column name when data_path is given"},
                 "documented_version": {"type": "string"},
+                "width": {"type": "integer", "minimum": 2, "maximum": 6,
+                          "description": "The full width of the code from "
+                                         "the documentation, for example 4 "
+                                         "for a four-digit NACE or ISCO "
+                                         "code. Without it the tool uses "
+                                         "the length of the longest "
+                                         "observed code."},
                 "max_unmatched": {"type": "integer", "minimum": 1,
                                   "maximum": 100, "default": 20},
             },

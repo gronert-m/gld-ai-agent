@@ -1645,6 +1645,36 @@ it and types it out. `main` is refused unless a setting allows it.
 program sign in as a person or a service. A file that holds a secret is
 never shown to the chat agent, not even in part.
 
+## Industry and occupation codes
+
+**Code list.** The official list of the codes of one classification
+version, such as `isic_4` or `isco_2008`. The pipeline uses the GLD
+quality-check lists `isic_codes.txt` and `isco_codes.txt`. A copy is in
+`Codes/tools/resources`, byte-identical to the GLD files.
+
+**Code width.** The number of digits of a full code, from the survey's
+documentation: 4 for a four-digit NACE Rev.2 or ISCO-08 code. A number
+loses its leading zeros when it is stored, so the code 0111 is stored as
+111. `analyze_gld_classification` pads every code on the left with zeros
+to the code width before it tests a format. The call gives the width as
+`width`. Without it, the tool uses the length of the longest code and
+calls the width "inferred".
+
+**Division.** The first two digits of an ISIC code, such as 01 (crop and
+animal production) in 0111. For ISCO the same two digits are the
+sub-major group.
+
+**Two-digit rule.** The owner's rule for now, until the crosswalk step
+exists: pad the code to its code width, take the first two digits, and
+add "00". The format `two_digit` of `analyze_gld_classification` tests it.
+With width 4, 111 gives 0100, and 1234 gives 1200.
+
+**Pad-direction warning.** The warning of `analyze_gld_classification`
+when the codes have mixed lengths and the call gives no width. It counts
+the codes whose division changes when the tool pads them to the width:
+"the pad direction decides the division for N codes (M cases): use the
+documented width". It shows at most 20 of those codes.
+
 ## What a model may see
 
 **Bank gateway.** The World Bank's model service (maifactory). It is the
@@ -1669,7 +1699,8 @@ shape of a dataset.
 **Tools that send values.** The chat tools whose answers hold data values.
 `preview_rows` sends the first rows of a dataset. `tabulate_column` sends
 a column's values with their counts, and `analyze_gld_classification`
-sends the ISIC or ISCO codes that match no code list. `profile_dataset` and
+sends the ISIC or ISCO codes that match no code list, and at most 20
+example codes of its **pad-direction warning**. `profile_dataset` and
 `compare_datasets` send the smallest, largest, mean and median of a column.
 `variable_profile` sends each variable's mean, smallest and largest value,
 and the codes of each categorical variable with their counts.

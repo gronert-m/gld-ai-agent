@@ -257,7 +257,8 @@ a column holds. Other tools do send values. preview_rows sends the first
 rows of a dataset with actual values, at most 15 rows and 25 columns.
 tabulate_column sends a column's values with their counts, and
 analyze_gld_classification sends the ISIC or ISCO codes of a column that
-match no code list. profile_dataset and compare_datasets send the
+match no code list, its smallest and largest code, and at most 20 codes
+whose division depends on the pad direction. profile_dataset and compare_datasets send the
 smallest, largest, mean and median of a column. variable_profile sends
 the mean, the smallest and the largest value of each variable, and the
 codes of each categorical variable with their counts. read_document sends a
