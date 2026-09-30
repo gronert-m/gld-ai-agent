@@ -40,8 +40,10 @@ class ProposalRuntimeTests(unittest.TestCase):
 
     def test_only_lstatus_is_connected_to_the_console_review_runtime(self):
         root = runtime.proposal_transport.schema_catalog.ROOT / "output schema"
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
         paths = sorted(root.glob("output_*.json"))
-        self.assertEqual(len(paths), 65)
+        self.assertEqual(len(paths), 64)
         states = {
             path.stem.removeprefix("output_"):
                 json.loads(path.read_text(encoding="utf-8"))["x-contract"]

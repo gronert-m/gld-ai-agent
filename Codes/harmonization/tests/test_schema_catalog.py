@@ -224,24 +224,48 @@ class SchemaCatalogTests(unittest.TestCase):
         deferred=set(sources['deferred_variables'])
         restorations=set(sources['catalog_scope_restorations'])
         variables=(historical-deferred)|restorations
-        self.assertEqual(deferred,{'educat_isced','isced_version'})
-        self.assertEqual(restorations,{'subnatidsurvey','t_hours_others','t_hours_total','njobs'})
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
+        self.assertEqual(deferred,{'educat_isced','isced_version','subnatidsurvey'})
+        self.assertEqual(restorations,{'t_hours_others','t_hours_total','njobs'})
         self.assertEqual(len(historical),63)
-        self.assertEqual(len(variables),65)
+        self.assertEqual(len(variables),64)
         for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
             paths=list((catalog.ROOT/folder).glob('*.json'))
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)
             for path in paths:
                 with self.subTest(file=path.name):Draft7Validator.check_schema(json.loads(path.read_text()))
 
+    def test_the_build_scope_check_accepts_a_deferral_with_a_guidance_file(self):
+        # Added (2026-09-30, household fill): the owner deferred
+        # subnatidsurvey, which is not in the historical table. A deferred
+        # variable needs a historical row or a deferred guidance file.
+        sources=json.loads((catalog.ROOT/'schema-sources.json').read_text())
+        policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
+        with (catalog.ROOT/'construction-strategies.csv').open() as f:
+            historical={r['gld_variable']:r for r in csv.DictReader(f)}
+        self.assertNotIn('subnatidsurvey',historical)
+        catalog._check_build_scope(sources,policies,historical)
+        without=copy.deepcopy(sources)
+        del without['deferred_guidance_files']['subnatidsurvey']
+        with self.assertRaisesRegex(ValueError,'no deferred guidance file'):
+            catalog._check_build_scope(without,policies,historical)
+        # A deferred variable with an active policy is refused.
+        active=copy.deepcopy(policies)
+        active['subnatidsurvey']=copy.deepcopy(policies['subnatid1'])
+        with self.assertRaises(ValueError):
+            catalog._check_build_scope(sources,active,historical)
+
     def test_catalog_scopes_are_the_single_disjoint_73_variable_inventory(self):
         scopes=catalog.catalog_scopes()
         self.assertEqual(tuple(scopes),('active','automatic','deferred'))
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
         self.assertEqual({name:len(values) for name,values in scopes.items()},
-                         {'active':65,'automatic':6,'deferred':2})
+                         {'active':64,'automatic':6,'deferred':3})
         self.assertTrue(all(tuple(sorted(values))==values for values in scopes.values()))
         self.assertEqual(len(set().union(*(set(values) for values in scopes.values()))),73)
-        self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version'})
+        self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version','subnatidsurvey'})
         self.assertEqual(set(scopes['automatic']),{
             'educat4','educat5','industrycat4','industrycat4_2','occup_skill','occup_skill_2'})
 

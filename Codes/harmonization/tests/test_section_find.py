@@ -3,6 +3,9 @@
 Added (2026-09-30, GEO section run). No model call and no network call
 happen: the runners are scripted. Each check is tested in both directions:
 it accepts correct work and it refuses a fault.
+
+CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey, so
+GEO has two variables. The no_source cases use urban.
 """
 from __future__ import annotations
 
@@ -116,9 +119,8 @@ class SectionFindTests(unittest.TestCase):
              "/shortlist/urban/columns (maxItems)"),
             (lambda f: f["questions"][1].update(id="Q10"),
              "/questions/1/id (repeated id)"),
-            (lambda f: f["shortlist"]["subnatidsurvey"].update(
-                reason=VALUE_SENTINEL * 20),
-             "/shortlist/subnatidsurvey/reason (maxLength)"),
+            (lambda f: geo.no_source(f, "urban", VALUE_SENTINEL * 20),
+             "/shortlist/urban/reason (maxLength)"),
             (lambda f: f["shortlist"].update({VALUE_SENTINEL: {
                 "no_source": True, "reason": "x"}}),
              "/shortlist (additionalProperties)"),
@@ -326,8 +328,7 @@ class SectionFindTests(unittest.TestCase):
         build = self.build(questionnaires=False)
         find = {"questions": [], "shortlist": {
             "subnatid1": {"columns": ["Region"], "question_ids": []},
-            "subnatidsurvey": {"no_source": True, "reason": "No column."},
-            "urban": {"columns": ["Urban_Rural"], "question_ids": []}}}
+            "urban": {"no_source": True, "reason": "No column."}}}
         result, runners = self.run_find(build, [submit(find)])
         self.assertEqual(find, result)
         runner = runners[0]

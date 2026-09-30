@@ -3,6 +3,9 @@
 Added (2026-09-30, GEO section run). The fill sees the profiles of the
 shortlisted columns and the listed questions only, but its tools keep every
 column name. No model call happens.
+
+CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey, so
+the no_source cases mark urban no_source.
 """
 from __future__ import annotations
 
@@ -59,11 +62,11 @@ class SectionTrimTests(unittest.TestCase):
                          self.trim(find)["columns_shown"])
 
     def test_a_no_source_variable_adds_nothing(self):
-        evidence = self.trim(variables=["subnatidsurvey"])
+        evidence = self.trim(geo.no_source(geo.good_find()), variables=["urban"])
         self.assertEqual([], evidence["columns"])
         self.assertEqual({}, evidence["categories"])
         self.assertEqual([], evidence["questions"])
-        self.assertTrue(evidence["shortlist"]["subnatidsurvey"]["no_source"])
+        self.assertTrue(evidence["shortlist"]["urban"]["no_source"])
 
     def test_the_slice_of_one_variable(self):
         evidence = self.trim(variables=["urban"])
@@ -77,7 +80,8 @@ class SectionTrimTests(unittest.TestCase):
     def test_an_empty_slice_reads_no_profile(self):
         with mock.patch.object(section_session.ColumnProfileStore, "read",
                                side_effect=AssertionError("read")) as read:
-            evidence = self.trim(variables=["subnatidsurvey"])
+            evidence = self.trim(geo.no_source(geo.good_find()),
+                                 variables=["urban"])
         read.assert_not_called()
         self.assertEqual("columns shown: 0 of 6", evidence["columns_shown"])
 

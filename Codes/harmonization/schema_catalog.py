@@ -276,7 +276,32 @@ def definitions(variable, value):
     return result
 
 
-def strategy_shapes(variable):
+# CHANGED (2026-09-30, household fill): the owner ruled on 2026-09-30,
+# "subnatid1 and urban ... should be coded at the household level, so if the
+# same member dont have it then we should impute it." A variable whose policy
+# has household_level gets the optional household fill step in its copy and
+# recode shapes.
+HOUSEHOLD_FILL_RULE = 'single_household_value'
+
+
+def household_fill_shape():
+    """The optional household fill step of a household-level variable."""
+    return obj({
+        'key_source_ids': {**refs(1), 'description': (
+            'The exact assembled columns that identify the household, usually '
+            'the row key without the person line number. List each column in '
+            'sources with the kind raw_answer.')},
+        'rule': {'const': HOUSEHOLD_FILL_RULE, 'description': (
+            'A member with no value takes the one value that the other members '
+            'of the household share. A member\'s own value never changes. A '
+            'household whose members hold two or more values fills no member.')},
+    }, description=(
+        'Fill from the household after the copy or the recode. Use it when the '
+        'variable is coded at the household level and some members have no '
+        'value.'))
+
+
+def strategy_shapes(variable, policy=None):
     common = {'evidence_refs':refs(1), 'explanation':TEXT}
     def shape(strategy, fields):
         return obj({'strategy':{'const':strategy}, **fields, **common})
@@ -319,6 +344,10 @@ def strategy_shapes(variable):
     imputation['allOf']=[{'if':{'properties':{'method':{'const':'donor_mean'}}},'then':{'required':['donors']},
                          'else':{'not':{'required':['donors']}}}]
     shapes['imputation']=imputation
+    if isinstance(policy, dict) and policy.get('household_level') is True:
+        # The step is optional, so it stays out of each shape's required list.
+        for strategy in ('direct_copy', 'recode_or_standardize'):
+            shapes[strategy]['properties']['household_fill'] = household_fill_shape()
     return shapes
 
 
@@ -345,6 +374,9 @@ def domain_shape(variable, policy):
         # restated ICLS fields.
         return obj({'own_use_production':obj({'treatment':TEXT})})
     if variable == 'subnatidsurvey':
+        # CHANGED (2026-09-30, household fill): the owner deferred
+        # subnatidsurvey, so no build uses this branch now. It stays for the
+        # day the owner restores the variable.
         intersection = obj({
             'used':{'type':'boolean'},
             'supported_by_design':{'type':'boolean'},
@@ -569,8 +601,10 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'enforcement_note':'Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.'}}
     if metadata_overrides:
         contract['x-gld']['guidance_metadata_overrides'] = metadata_overrides
+    if policy.get('household_level') is True:
+        contract['x-gld']['household_level'] = True
     defs=definitions(variable,value)
-    available_shapes=strategy_shapes(variable)
+    available_shapes=strategy_shapes(variable, policy)
     domain=domain_shape(variable,policy)
     input_revision = obj({
         'assembly_manifest': obj({'ref': TEXT, 'sha256': SHA256}),
@@ -640,22 +674,35 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
     return contract,output
 
 
-def build():
-    sources=json.loads((ROOT/'schema-sources.json').read_text())
-    policies=json.loads((ROOT/'schema-policies.json').read_text())
+def _check_build_scope(sources, policies, historical_rows):
+    """Check the catalog scopes before a build writes any file.
+
+    CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey
+    on 2026-09-30. It is not in the 63-row historical table, because it was
+    a restored variable. A deferred variable must now be in the historical
+    table or have an entry in deferred_guidance_files.
+    """
     scopes=catalog_scopes()
-    with (ROOT/'construction-strategies.csv').open() as stream:
-        historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
     deferred=set(scopes['deferred'])
     restorations=set(sources.get('catalog_scope_restorations',{}))
-    if not deferred <= set(historical_rows):
-        raise ValueError('Deferred variable is absent from construction table')
+    guidance=set(sources.get('deferred_guidance_files',{}))
+    if not deferred <= set(historical_rows) | guidance:
+        raise ValueError('Deferred variable is absent from construction table '
+                         'and has no deferred guidance file')
     if set(policies) != set(scopes['active']) or set(policies) != set(sources['files']):
         raise ValueError('Scope mismatch between sources and policies')
     if deferred & set(policies):
         raise ValueError('Deferred variables cannot have active policies')
     if set(policies) - set(historical_rows) != restorations:
         raise ValueError('Only audited scope restorations may sit outside the historical table')
+
+
+def build():
+    sources=json.loads((ROOT/'schema-sources.json').read_text())
+    policies=json.loads((ROOT/'schema-policies.json').read_text())
+    with (ROOT/'construction-strategies.csv').open() as stream:
+        historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
+    _check_build_scope(sources, policies, historical_rows)
     rows={}
     for variable in policies:
         rows[variable]=historical_rows.get(variable,{
@@ -929,6 +976,20 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         raise ProposalReferenceError('. '.join(sentences),
                                      [_json_pointer(location) for location in locations])
     construction=proposal['construction']
+    # CHANGED (2026-09-30, household fill): each household key is an
+    # assembled column of kind raw_answer. A provided_classification key would
+    # join the provided comparison of a recode, and a derived_source key is
+    # not an assembled column. The walk above already refuses a key outside
+    # sources, and the assembly check refuses a column that does not exist.
+    fill=construction.get('household_fill') if isinstance(construction,dict) else None
+    if isinstance(fill,dict):
+        keys=set(fill.get('key_source_ids') or [])
+        wrong=[index for index,source in enumerate(source_list)
+               if source['id'] in keys and source['kind']!='raw_answer']
+        if wrong:
+            _refuse('A household key must be a raw_answer source',
+                    [('sources',index,'kind') for index in wrong],
+                    [source_list[index]['id'] for index in wrong])
     routes=construction.get('routes') if isinstance(construction,dict) else None
     for route_index,route in enumerate(routes or []):
         for substitute_index,substitute in enumerate(route.get('substitutes',[])):

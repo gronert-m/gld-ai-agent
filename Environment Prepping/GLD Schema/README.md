@@ -64,20 +64,23 @@ The module folders contain many more narrative pages than the current generated
 catalog. There are 176 VAR pages across the repository, while this catalog covers
 an audited 73-variable priority inventory:
 
-- **65 active variables** have both a contract and an output schema.
+- **64 active variables** have both a contract and an output schema.
 - **6 automatic derivatives** are calculated by closed formulas in the official
   template and do not need an agent proposal: educat4, educat5, industrycat4,
   industrycat4_2, occup_skill, and occup_skill_2.
-- **2 variables are deferred**: educat_isced and isced_version. The second stays
-  blank while educat_isced is deferred.
+- **3 variables are deferred**: educat_isced, isced_version and
+  subnatidsurvey. The second stays blank while educat_isced is deferred. The
+  owner deferred subnatidsurvey on 2026-09-30, because it needs the official
+  report to see how the results were disaggregated.
 
 The active list is defined by schema-policies.json. The automatic and deferred
 lists are defined by schema-sources.json. The generator refuses overlapping
 groups or a total other than 73.
 
-Four variables that were once treated as automatic are active because the
+Three variables that were once treated as automatic are active because the
 official template contains placeholders rather than complete formulas:
-subnatidsurvey, t_hours_others, t_hours_total, and njobs.
+t_hours_others, t_hours_total, and njobs. A fourth, subnatidsurvey, was
+restored in the same way and then deferred by the owner on 2026-09-30.
 
 ## File map
 
@@ -269,7 +272,7 @@ summarizes the design but does not replace the JSON Schema.
 ## Output schema anatomy
 
 The output schema is the complete format for one agent proposal. Every one of
-the 65 output schemas requires the same 17 top-level fields. Arrays may be empty
+the 64 output schemas requires the same 17 top-level fields. Arrays may be empty
 and some objects may be empty when that is the honest answer, but the fields
 must still be present.
 
@@ -656,7 +659,19 @@ requirement that unitwage be missing when the wage amount is missing.
 subnatidsurvey records the representative level and dimensions, design
 evidence, component sources, and whether a multidimensional intersection is
 supported by the survey design. An identifiable geography is not automatically
-representative.
+representative. The owner deferred subnatidsurvey on 2026-09-30, so the build
+writes no schema for it now. The domain stays in schema_catalog.py for the day
+the owner restores it.
+
+### Household-level geography
+
+The policies of subnatid1 and urban have `household_level: true`. Their
+contracts copy the mark into `x-gld`, and their `direct_copy` and
+`recode_or_standardize` shapes get the optional `household_fill` step: the
+household key columns (`key_source_ids`) and the rule
+`single_household_value`. A member with no value takes the one value that the
+other members of the household share; a household with two or more values
+fills no member. No other variable has the step.
 
 ### Total and other-job hours
 
@@ -727,7 +742,7 @@ remains. ISCO does not use a section-letter fallback.
 
 ## Questionnaire behavior
 
-All 65 output schemas include questions and bindings arrays.
+All 64 output schemas include questions and bindings arrays.
 
 Eight variables may use question_id directly in executable conditions or
 expressions:
@@ -846,7 +861,7 @@ schema_catalog.py performs these steps:
 6. add the allowed strategy shapes and any specialized domain;
 7. compile contract guards into the standalone output schema;
 8. remove stale generated schemas for inactive variables; and
-9. write the 65 contract/output pairs.
+9. write the 64 contract/output pairs.
 
 The payload builder later:
 

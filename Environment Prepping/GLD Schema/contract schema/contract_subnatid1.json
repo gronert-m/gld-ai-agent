@@ -149,6 +149,11 @@
         "id": "boundaries",
         "statement": "Use classification at survey date and flag boundary changes; do not populate subnatid1_prev merely because a change was detected.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "household_level",
+        "statement": "Code the variable at the household level: every member of a household has the same value. When some members have no value, add the household fill with the exact household key columns. A member's own value never changes.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -176,6 +181,7 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "household_level": true
   }
 }

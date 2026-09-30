@@ -173,9 +173,11 @@ class VariableCardTests(unittest.TestCase):
         self.assertIn("copy Region to subnatid1 (lossless string)", text)
 
     def test_a_fixed_value_shows_its_basis(self):
+        # CHANGED (2026-09-30, household fill): the fixed value is a value of
+        # survey, because the owner deferred subnatidsurvey.
         text = "\n".join(self.card(self.attempt(fixed_proposal())))
-        self.assertIn('every row in scope gets "subnatid1"', text)
-        self.assertIn("basis: The invented design note names the first level.", text)
+        self.assertIn('every row in scope gets "LFS"', text)
+        self.assertIn("basis: The invented cover page names the survey type.", text)
 
     def test_an_unresolved_card_cannot_be_approved(self):
         root = self.attempt(unresolved("urban"))
@@ -192,15 +194,22 @@ class VariableCardTests(unittest.TestCase):
             (root / review.SKIP_RECORD).read_text())["variable"])
 
     def test_the_numbers_follow_the_summary_form(self):
+        # CHANGED (2026-09-30, universe rule): the owner approved the universe rule for every card: "Yes thats
+        # good, that should apply for all".
+        # "Missing" became "Blank", the "rows checked" line became the
+        # universe line, and the shares are of the people asked. The scope
+        # here is everyone, so the numbers stay the same.
         codes = "\n".join(self.card(self.attempt(geo.urban_recode())))
+        self.assertIn("universe: everyone, 5 people asked", codes)
+        self.assertNotIn("rows checked", codes)
         self.assertRegex(codes, r"0 Rural\s+2\s+40.0%")
-        self.assertRegex(codes, r"Missing\s+1\s+20.0%")
+        self.assertRegex(codes, r"Blank\s+1\s+20.0%")
         values = "\n".join(self.card(self.attempt(geo.subnatid1_recode())))
         self.assertRegex(values, r"1 - Alpha\s+1\s+20.0%")
         self.assertIn("Observed source code was not mapped: 1 rows", values)
         counts = "\n".join(self.card(self.attempt(copy_proposal(), name="a-2")))
         self.assertRegex(counts, r"distinct values\s+4")
-        self.assertRegex(counts, r"Missing\s+1\s+20.0%")
+        self.assertRegex(counts, r"Blank\s+1\s+20.0%")
 
     def test_a_bad_summary_is_refused_on_read(self):
         root = self.attempt(geo.subnatid1_recode())

@@ -146,8 +146,10 @@ def result(variable, values, *, columns=None, p=None, ctx=None, before=None):
 
 class RegistryTests(unittest.TestCase):
     def test_exact_catalog_and_handler_coverage(self):
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
         counts = checks.check_registry()
-        self.assertEqual(counts, {'active': 65, 'automatic': 6, 'deferred': 2})
+        self.assertEqual(counts, {'active': 64, 'automatic': 6, 'deferred': 3})
         scopes = {scope: set(variables)
                   for scope, variables in checks.schema_catalog.catalog_scopes().items()}
         for scope, variables in scopes.items():

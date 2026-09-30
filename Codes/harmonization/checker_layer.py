@@ -27,7 +27,9 @@ GROUPS = {
     'survey_metadata': 'countrycode survname survey vermast veralt harmonization year int_year int_month icls_v isco_version isic_version',
     'ids_panel': 'hhid pid wave panel',
     'weight': 'weight weight_q',
-    'geography': 'urban subnatid1 subnatidsurvey',
+    # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey.
+    # The deferred loop below registers it with the deferred rule.
+    'geography': 'urban subnatid1',
     'age': 'age',
     'relationship_hsize': 'relationharm relationcs hsize',
     'demography': 'male',
@@ -281,6 +283,97 @@ def question_state(evaluator, question, row) -> str:
     if applies is None:
         return 'unresolved_applicability'
     return 'unknown_answer' if applies is True else 'structural_skip'
+
+
+def stata_missing(value: Any) -> bool:
+    """Stata's missing() of one value: None, NaN, pandas NA or exactly "".
+
+    CHANGED (2026-09-30, household fill): the executor, the checker replay
+    and the household fill use this one rule. A text of spaces is a value,
+    as in Stata. ``missing`` above also reads a text of spaces as blank,
+    which is the blank reading of a condition.
+    """
+    if isinstance(value, str):
+        return value == ""
+    return missing(value)
+
+
+# The counts of one household fill, after the key names.
+HOUSEHOLD_FILL_COUNTS = ('filled_rows', 'conflict_households',
+                         'conflict_blank_rows')
+
+
+def _household_part(value: Any) -> tuple:
+    """The comparison form of one key part or one value.
+
+    A number compares by value, so 1 and 1.0 are the same. A text compares
+    exactly. Stata compares a double key and a string key the same way.
+    """
+    if isinstance(value, str):
+        return ('text', value)
+    if isinstance(value, Real) and not isinstance(value, bool):
+        return ('number', float(value))
+    return ('other', value)
+
+
+def household_fill(values: Sequence[Any], key_columns: Mapping[str, Sequence[Any]],
+                   in_scope: Sequence[Any]) -> tuple[list, dict]:
+    """Fill each member with no value from the one value of its household.
+
+    CHANGED (2026-09-30, household fill): the owner ruled that subnatid1
+    and urban are coded at the household level: "if the same member dont
+    have it then we should impute it." The executor and the checker replay
+    call this one function. The Stata block is the independent form.
+
+    A row joins a household when ``in_scope`` is True for it and no key part
+    is missing (``stata_missing``). The household values are the distinct
+    values of its rows that are not missing. With one value, each member
+    with a missing value takes it. With two or more values, no member
+    changes, and the household counts once. A member's own value never
+    changes. The function never changes its inputs. It returns the new
+    values and the counts: the key names, the filled rows, the households
+    with two or more values, the members with no value in those households,
+    and key_unique. key_unique is True when at least one household exists
+    and no household has two rows. The counts hold no data value.
+    """
+    keys = list(key_columns)
+    columns = [key_columns[name] for name in keys]
+    count = len(values)
+    if not keys or len(in_scope) != count or any(len(column) != count
+                                                 for column in columns):
+        raise ValueError('The household fill needs key columns of the result length')
+    households: dict[tuple, dict] = {}
+    for row in range(count):
+        if in_scope[row] is not True:
+            continue
+        parts = [column[row] for column in columns]
+        if any(stata_missing(part) for part in parts):
+            continue
+        entry = households.setdefault(
+            tuple(_household_part(part) for part in parts),
+            {'rows': [], 'values': {}})
+        entry['rows'].append(row)
+        value = values[row]
+        if not stata_missing(value):
+            entry['values'].setdefault(_household_part(value), value)
+    filled = list(values)
+    filled_rows = conflict_households = conflict_blank_rows = 0
+    for entry in households.values():
+        blanks = [row for row in entry['rows'] if stata_missing(values[row])]
+        if len(entry['values']) == 1:
+            (value,) = entry['values'].values()
+            for row in blanks:
+                filled[row] = value
+            filled_rows += len(blanks)
+        elif len(entry['values']) > 1:
+            conflict_households += 1
+            conflict_blank_rows += len(blanks)
+    key_unique = bool(households) and all(len(entry['rows']) == 1
+                                          for entry in households.values())
+    return filled, {'keys': keys, 'filled_rows': filled_rows,
+                    'conflict_households': conflict_households,
+                    'conflict_blank_rows': conflict_blank_rows,
+                    'key_unique': key_unique}
 
 
 class RouteDiagnostics:
@@ -921,11 +1014,29 @@ def _mapping(run, states):
     if strategy not in ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize', 'fixed_value_or_metadata', 'multi_question_construction'):
         run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
         return
+    # CHANGED (2026-09-30, household fill): the replay has two passes. The
+    # first pass gives the expected value of each in-scope row. For a
+    # proposal with a household fill, the shared rule then fills the expected
+    # values, and the comparison runs last. A row with an error is neither a
+    # household value nor filled, and it stays one error.
+    fill = construction.get('household_fill')
+    fill = fill if isinstance(fill, Mapping) and strategy in (
+        'direct_copy', 'recode_or_standardize') else None
+    keys = []
+    if fill is not None:
+        keys = [key for key in fill.get('key_source_ids') or [] if isinstance(key, str)]
+        absent = [key for key in keys if key not in run.before]
+        if absent or not keys:
+            run.add('mapping', 'blocked', 'A household key column is unavailable.',
+                    columns=absent)
+            return
     errors = unmapped = 0
     trace = None
     if strategy == 'multi_question_construction':
         trace, outcomes = run.route_trace()
         routes = trace.routes
+    expected_rows = [None] * run.n
+    compared = [False] * run.n
     for row, actual in enumerate(run.values):
         if states is not None and states[row] is not True: continue
         if strategy == 'multi_question_construction':
@@ -956,7 +1067,12 @@ def _mapping(run, states):
                         'The declared mapping source is unavailable.', source=source)
                 return
             value = run.source_value(source, row)
-            if missing(value): value = None
+            # CHANGED (2026-09-30, household fill): a copy reads a blank as
+            # Stata does (None, NaN or ""), as the executor's copy does. A
+            # text of spaces is a value. The recode keeps the blank reading.
+            blank = (missing(value) if strategy == 'recode_or_standardize'
+                     else stata_missing(value))
+            if blank: value = None
             elif strategy == 'recode_or_standardize':
                 matches = [m['target'] for m in construction.get('mapping', []) if _has(value, m['source_codes'])]
                 if len(matches) > 1: errors += 1; continue
@@ -969,7 +1085,14 @@ def _mapping(run, states):
                 except (ValueError, TypeError): errors += 1; continue
             elif construction.get('conversion') == 'lossless_string':
                 value = _lossless_string(value)
-        errors += not equal(value, actual)
+        expected_rows[row] = value
+        compared[row] = True
+    if fill is not None:
+        expected_rows, _counts = household_fill(
+            expected_rows, {key: run.before[key] for key in keys}, compared)
+    for row, actual in enumerate(run.values):
+        if compared[row]:
+            errors += not equal(expected_rows[row], actual)
     run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
     if trace is not None:
         run.add('route_states', 'pass',

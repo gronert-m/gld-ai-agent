@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent):
@@ -101,20 +102,21 @@ def survey_domain() -> dict:
     }
 
 
-def fixed_proposal(value="subnatid1") -> dict:
-    """An invented fixed value of subnatidsurvey.
+def fixed_proposal(value="LFS") -> dict:
+    """An invented fixed value of survey.
 
-    The schema needs a full domain object for a proposal that is not
-    unresolved, so domain None or {} is refused (plan fix C-9 said None)."""
-    proposal = base("subnatidsurvey")
+    CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+    so the fixed value moves to the active string variable survey. Its
+    domain is the empty object."""
+    proposal = base("survey")
     proposal["sources"] = []
     proposal["evidence"] = [{"id": "e1", "kind": "survey_document",
                              "reference": "invented:design", "page": None,
                              "quote": None}]
-    proposal["domain"] = survey_domain()
+    proposal["domain"] = {}
     proposal["construction"] = {
         "strategy": "fixed_value_or_metadata", "value": value,
-        "context_basis": "The invented design note names the first level.",
+        "context_basis": "The invented cover page names the survey type.",
         "evidence_refs": ["e1"], "explanation": "One value for every row.",
     }
     return proposal
@@ -203,8 +205,8 @@ class VariableExecutorTests(unittest.TestCase):
         proposal["scope"]["applies_if"] = {
             "input": {"source_id": "Urban_Rural"}, "operator": "eq", "value": 1}
         result = run(proposal)
-        self.assertEqual(["subnatid1", None, "subnatid1", None, None],
-                         result.result.after["subnatidsurvey"])
+        self.assertEqual(["LFS", None, "LFS", None, None],
+                         result.result.after["survey"])
         self.assertEqual(3, result.display["out_of_scope_rows"])
 
     def test_an_unresolved_proposal_gives_missing_rows(self):
@@ -245,10 +247,13 @@ class VariableExecutorTests(unittest.TestCase):
     def test_no_labor_age_gate_outside_lstatus(self):
         result = run(geo.urban_recode())
         self.assertNotIn("labor_age_gate", result.display)
+        # CHANGED (2026-09-30, universe rule): the display also holds the
+        # count of answered_anyway_rows. The owner approved the universe
+        # rule for every card: "Yes thats good, that should apply for all".
         self.assertEqual(
             {"variable", "strategy", "total_rows", "summary",
              "out_of_scope_rows", "scope_unknown_rows", "unmapped_rows",
-             "result_revision"}, set(result.display))
+             "answered_anyway_rows", "result_revision"}, set(result.display))
 
     def test_lstatus_goes_to_the_lstatus_executor(self):
         import test_proposal_executor as lstatus_tests
@@ -444,13 +449,21 @@ class VariableExecutorTests(unittest.TestCase):
             (copy_proposal(), 'strtrim(strofreal(Region, "%24.17g"))'),
             (copy_proposal(column="Region_name", conversion="identity"),
              "gen strL subnatid1 = Region_name if !missing(Region_name)"),
-            (fixed_proposal(), 'gen strL subnatidsurvey = "subnatid1"'),
         ]
         for proposal, line in readable:
             with self.subTest(case=line):
                 block = render(proposal, column_types=TYPES)
                 self.assertIn(line, block)
                 self.assertNotIn("tempvar", block)
+        # CHANGED (2026-09-30, household fill): no active GEO variable has a
+        # fixed value now. The readable fixed-value branch keeps its test on
+        # survey, which the patch adds to the readable variables.
+        with mock.patch.object(template_adapter, "_SECTION_READABLE",
+                               template_adapter._SECTION_READABLE | {"survey"}):
+            block = render(fixed_proposal(), column_types=TYPES)
+        self.assertIn('gen strL survey = "LFS"', block)
+        self.assertNotIn("tempvar", block)
+        self.assertIn("tempvar", render(fixed_proposal(), column_types=TYPES))
         scoped = geo.urban_recode()
         scoped["scope"]["applies_if"] = {
             "input": {"source_id": "Urban_Rural"}, "operator": "ne", "value": 9}
@@ -460,11 +473,23 @@ class VariableExecutorTests(unittest.TestCase):
             {"source_id": "urban", "name": "urban_supplied"}]
         missing_code = geo.urban_recode()
         missing_code["sources"][0]["missing_codes"] = [2]
+        # CHANGED (2026-09-30, household fill): a fill is readable, unless an
+        # assembled column has the name of a helper column of the fill.
+        filled = geo.urban_recode()
+        filled["sources"].append(source("hhid"))
+        filled["construction"]["household_fill"] = {
+            "key_source_ids": ["hhid"], "rule": "single_household_value"}
+        block = render(filled, column_types=TYPES,
+                       available_columns={"Urban_Rural", "hhid"})
+        self.assertIn("bysort hhid (urban): replace urban = urban[1] if", block)
+        self.assertIn("drop _hh_row _hh_first _hh_values", block)
+        self.assertNotIn("tempvar", block)
         compiled = [
             (scoped, None),
             (preserved, {"Urban_Rural", "urban"}),
             (missing_code, None),
             (retained_proposal(), {"urban"}),
+            (filled, {"Urban_Rural", "hhid", "_hh_row"}),
         ]
         for proposal, available in compiled:
             with self.subTest(compiled=proposal["construction"]["strategy"]):

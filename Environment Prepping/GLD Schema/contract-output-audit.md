@@ -10,20 +10,20 @@ Authority order: approved decisions and explicit overrides; pinned official manu
 ## Scope result
 
 - Initial inventory: **73** variables.
-- Active contract/output pairs: **65**.
+- Active contract/output pairs: **64**.
 - Closed automatic formula derivatives: **6**.
-- Deferred/dependent blanks: **2**.
-- Constructive active-schema probes passed: **65/65**.
-- Forbidden-strategy probes rejected: **65/65**.
-- Unsupported-operation probes rejected: **65/65**.
+- Deferred/dependent blanks: **3**.
+- Constructive active-schema probes passed: **64/64**.
+- Forbidden-strategy probes rejected: **64/64**.
+- Unsupported-operation probes rejected: **64/64**.
 
-- Missing dependency-revision maps rejected: **65/65**.
-- Extra dependency-revision entries rejected: **65/65**.
-- Malformed dependency-revision entries rejected: **65/65**.
+- Missing dependency-revision maps rejected: **64/64**.
+- Extra dependency-revision entries rejected: **64/64**.
+- Malformed dependency-revision entries rejected: **64/64**.
 
 The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.
 
-The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence.
+The three former exclusions `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence. The owner deferred the fourth former exclusion, `subnatidsurvey`, on 2026-09-30: it needs the official report to see how the results were disaggregated.
 
 Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.
 
@@ -33,7 +33,7 @@ Proposal schema `3.4` separates documentary `related_variables` from executable 
 
 Every one of the 73 variables has exactly one `**variable**` heading in its mapped official manual and exactly one `<_variable_>` block in the official template. These checks are generated from the pinned bytes; missing or duplicate headings/tags stop audit generation.
 
-The pre-correction guidance comparison reproduces the prior result: among the original 62 active pairs, **55** canonical labels differ exactly from the template and **7** match. After applying approved semantic overrides, **56** of 65 active canonical labels differ and **9** match. `canonical_label` describes schema semantics; the exact template `label var` remains execution scaffolding. Adapter commit `9211703` pins that scaffolding, so display differences never authorize rewriting standard GLD labels.
+The pre-correction guidance comparison reproduces the prior result: among the original 62 active pairs, **55** canonical labels differ exactly from the template and **7** match. After applying approved semantic overrides, **55** of 64 active canonical labels differ and **9** match. `canonical_label` describes schema semantics; the exact template `label var` remains execution scaffolding. Adapter commit `9211703` pins that scaffolding, so display differences never authorize rewriting standard GLD labels.
 
 Exact canonical/template label differences:
 
@@ -92,7 +92,6 @@ Exact canonical/template label differences:
 | `occup_isco_2` | ISCO code of the classification, secondary job (7-day ref period) | ISCO code of secondary job 7 day recall |
 | `occup_2` | 1 digit occupational classification, secondary job (7-day ref period) | 1 digit occupational classification secondary job 7 day recall |
 | `whours_2` | Hours of work in last week, secondary job (7-day ref period) | Hours of work in last week secondary job 7 day recall |
-| `subnatidsurvey` | Lowest level of Subnational ID | Administrative level at which survey is representative |
 | `t_hours_others` | Total hours of work in the last 12 months in other jobs excluding the primary and secondary ones | Annualized hours worked in all but primary and secondary jobs 7 day recall |
 | `t_hours_total` | Annualized hours worked in all jobs (7-day ref period) | Annualized hours worked in all jobs 7 day recall |
 
@@ -186,7 +185,7 @@ Value-label comparisons use code-to-text sets, not only display order. `display_
 | `occup_2` | structural_alignment_no_confirmed_incompatibility | No structural label, literal-domain, scope, or template incompatibility was confirmed. Semantic requirement prose was not audited. | Retain the structurally reviewed contract and output schema; use targeted semantic tests and domain review for substantive rules. |
 | `whours_2` | structural_alignment_no_confirmed_incompatibility | No structural label, literal-domain, scope, or template incompatibility was confirmed. Semantic requirement prose was not audited. | Retain the structurally reviewed contract and output schema; use targeted semantic tests and domain review for substantive rules. |
 | `njobs` | false_automatic_exclusion_fixed | The template is blank; GEO 2024 derives one or two jobs from lstatus and Second_Job, which is survey-specific rather than a closed formula. | Restore an active integer-count schema requiring an exhaustive job definition, reference period, and double-count check. |
-| `subnatidsurvey` | false_automatic_exclusion_fixed | The template is a blank placeholder; GEO 2024 uses subnatid1 and urban, but the old strategy list could not express that documented route construction. | Restore an active schema requiring design evidence and permit explicit multi-question routes that concatenate geography with documented dimension labels. |
+| `subnatidsurvey` | approved_deferral | The owner deferred it on 2026-09-30: it needs the official report to see how the results were disaggregated. | Keep subnatidsurvey missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at acff499. |
 | `t_hours_others` | false_automatic_exclusion_fixed | The template is blank and official text conflicts on period. GEO 2024 equates it to secondary-job hours, which conflicts with the other-than-primary-and-secondary definition. | Restore an active schema that requires other-job coverage plus explicit reference-period and annualization evidence; flag the official ambiguity. |
 | `t_hours_total` | false_automatic_exclusion_fixed | The template is blank and official text conflicts on period. GEO 2024 adds weekly primary and secondary hours without annualization or other jobs. | Restore an active schema requiring all-job coverage, no double counting, and explicit reference-period and annualization evidence. |
 
@@ -266,7 +265,7 @@ The CSV and JSON artifacts contain all 73 rows, strategy lists, constructive res
 | `njobs` | active_contract_output_pair | exact_match | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
 | `occup_skill` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
 | `occup_skill_2` | closed_automatic_derivative | display_text_difference | exact_match | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
-| `subnatidsurvey` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
+| `subnatidsurvey` | deferred_or_dependency_blank | display_text_difference | not_applicable_no_value_labels | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE | NOT_APPLICABLE/NOT_APPLICABLE/NOT_APPLICABLE | NOT_APPLICABLE |
 | `t_hours_others` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
 | `t_hours_total` | active_contract_output_pair | display_text_difference | not_applicable_no_value_labels | PASS | PASS_REJECTED | PASS_REJECTED | PASS_REJECTED/PASS_REJECTED/PASS_REJECTED | REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES |
 

@@ -42,6 +42,10 @@ Put one entry for each assigned variable in `shortlist`:
 - When no column of the index can give the variable, send
   `{"no_source": true, "reason": "..."}` in place of the two lists. Write the
   reason in one short sentence with names only and no data value.
+- When the brief marks a variable `household_level`, you may add the columns
+  that identify a household to its `columns`, after the columns that can give
+  the variable. A key column never takes the place of a source column in the
+  limit of 5.
 
 Copy the text exactly. Never invent a question, a page, an option, a code, a
 skip rule or a column name. If a page is not legible, leave its questions

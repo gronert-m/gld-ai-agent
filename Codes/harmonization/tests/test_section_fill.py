@@ -4,6 +4,10 @@ Added (2026-09-30, GEO section run). One conversation fills the variables of
 a batch. Each variable has its own slot, with its own draft, repair budget
 and attempt folder. The runners are scripted, and the proposal drafts use
 the real ProposalDraftSession. No model call happens.
+
+CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+so GEO has two variables. The batch tests keep three slots: the third slot
+is the active variable survey (geo.BATCH), in place of subnatidsurvey.
 """
 from __future__ import annotations
 
@@ -36,13 +40,13 @@ class SectionFillCase(unittest.TestCase):
     def setUp(self):
         session_tests.SectionSessionCase.setUp(self)
         self.work = self.root / "Work" / "harmonization"
-        self.build = geo.write_geo_payload(self)
+        self.build = geo.write_geo_payload(self, variables=geo.BATCH)
 
-    def fill(self, requests, *, variables=geo.GEO, find=None, **options):
+    def fill(self, requests, *, variables=geo.BATCH, find=None, **options):
         runners: list = []
         result = section_session.run_section_fill(
             self.root, self.build, section="GEO", variables=list(variables),
-            find=find or geo.good_find(), batch_id=options.pop("batch", "b1"),
+            find=find or geo.batch_find(), batch_id=options.pop("batch", "b1"),
             runner_factory=geo.factory(runners, requests), **options)
         return result, runners
 
@@ -51,7 +55,7 @@ class SectionFillCase(unittest.TestCase):
 
     def three_good(self):
         return [geo.call("subnatid1", geo.subnatid1_recode()),
-                geo.call("subnatidsurvey", geo.subnatidsurvey_unresolved()),
+                geo.call("survey", geo.survey_unresolved()),
                 geo.call("urban", geo.urban_recode())]
 
 
@@ -126,12 +130,12 @@ class SectionFillTests(SectionFillCase):
                          runner.system)
         tasks = opening["tasks"]
         self.assertEqual(section_session.PACKING_RULE, tasks["packing_rule"])
-        for name in geo.GEO:
+        for name in geo.BATCH:
             self.assertEqual(
                 proposal_transport.load_output_schema(name),
                 section_session.unpack_output_schema(tasks["output_schemas"],
                                                      name))
-        self.assertEqual(list(geo.GEO), [task["variable"]
+        self.assertEqual(list(geo.BATCH), [task["variable"]
                                          for task in tasks["variables"]])
         self.assertEqual("Binary - Individual in urban area",
                          tasks["variables"][2]["contract"]["canonical_label"])
@@ -139,14 +143,14 @@ class SectionFillTests(SectionFillCase):
                          opening["runtime"]["executable_strategies"])
         self.assertLess(len(runner.texts[0]), sum(
             len(json.dumps(proposal_transport.load_output_schema(name)))
-            for name in geo.GEO) + 60000)
+            for name in geo.BATCH) + 60000)
 
     def test_one_reply_with_three_calls_saves_three_attempts(self):
         result, runners = self.fill([self.three_good()])
         self.assertEqual(1, runners[0].requests)
-        self.assertEqual(sorted(geo.GEO), sorted(result.accepted))
+        self.assertEqual(sorted(geo.BATCH), sorted(result.accepted))
         self.assertEqual({}, result.failed)
-        for name in geo.GEO:
+        for name in geo.BATCH:
             attempt = self.attempt(name)
             self.assertEqual(attempt.resolve(), result.attempts[name].resolve())
             self.assertEqual({"task.json", "proposal.json", "acceptance.json"},
@@ -188,17 +192,17 @@ class SectionFillTests(SectionFillCase):
             [(REPAIR, {"variable": "urban", "base_revision": 1, "patch": [
                 {"op": "replace",
                  "path": "/construction/mapping/0/target", "value": 1}]}),
-             geo.call("subnatidsurvey", geo.subnatidsurvey_unresolved())],
+             geo.call("survey", geo.survey_unresolved())],
         ])
         replies = runners[0].replies
         self.assertEqual("repair_required", replies[0][0]["status"])
         self.assertEqual("accepted", replies[0][1]["status"])
         self.assertEqual("accepted", replies[1][0]["status"])
-        self.assertEqual(sorted(geo.GEO), sorted(result.accepted))
+        self.assertEqual(sorted(geo.BATCH), sorted(result.accepted))
         session = runners[0].dispatch.__self__
         self.assertEqual(1, session.slots["urban"].repair_attempts)
         self.assertEqual(0, session.slots["subnatid1"].repair_attempts)
-        self.assertEqual(0, session.slots["subnatidsurvey"].repair_attempts)
+        self.assertEqual(0, session.slots["survey"].repair_attempts)
         self.assertIs(session.slots["urban"].draft.__class__,
                       proposal_transport.ProposalDraftSession)
         self.assertIsNot(session.slots["urban"].draft,
@@ -208,7 +212,7 @@ class SectionFillTests(SectionFillCase):
 
     def test_validation_uses_the_full_schema_of_each_variable(self):
         schemas = {name: proposal_transport.load_output_schema(name)
-                   for name in geo.GEO}
+                   for name in geo.BATCH}
         packed = section_session.pack_output_schemas(schemas)
         from jsonschema import Draft7Validator
 
@@ -268,7 +272,7 @@ class SectionFillTests(SectionFillCase):
         result, runners = self.fill(reads)
         self.assertEqual(4, runners[0].requests)
         self.assertEqual({}, result.accepted)
-        for name in geo.GEO:
+        for name in geo.BATCH:
             failure = json.loads((self.attempt(name) / "failure.json").read_text())
             self.assertEqual(("failed", "SectionSessionError", False),
                              (failure["status"], failure["error_type"],
@@ -293,11 +297,11 @@ class SectionFillTests(SectionFillCase):
         bad = geo.urban_recode(urban_target=2)
         result, _runners = self.fill([
             [geo.call("subnatid1", geo.subnatid1_recode()),
-             geo.call("subnatidsurvey", geo.subnatidsurvey_unresolved()),
+             geo.call("survey", geo.survey_unresolved()),
              geo.call("urban", bad)],
             [read(["income"])],
         ])
-        self.assertEqual(["subnatid1", "subnatidsurvey"], sorted(result.accepted))
+        self.assertEqual(["subnatid1", "survey"], sorted(result.accepted))
         self.assertEqual(["urban"], list(result.failed))
         failure = json.loads((self.attempt("urban") / "failure.json").read_text())
         self.assertIn("local schema", failure["reason"])
@@ -360,12 +364,12 @@ class SectionFillTests(SectionFillCase):
         result, runners = self.fill([
             [(SUBMIT, {"variable": "urban", "proposal": "not an object"}),
              geo.call("subnatid1", geo.subnatid1_recode()),
-             geo.call("subnatidsurvey", geo.subnatidsurvey_unresolved())],
+             geo.call("survey", geo.survey_unresolved())],
             [geo.call("urban", geo.urban_recode())],
         ])
         self.assertEqual(1, runners[0].requests)
         self.assertEqual("failed", runners[0].replies[0][0]["status"])
-        self.assertEqual(["subnatid1", "subnatidsurvey"], sorted(result.accepted))
+        self.assertEqual(["subnatid1", "survey"], sorted(result.accepted))
         self.assertEqual("The agent sent no valid proposal for this variable.",
                          result.failed["urban"])
 

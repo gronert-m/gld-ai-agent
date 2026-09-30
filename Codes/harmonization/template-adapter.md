@@ -182,6 +182,37 @@ line also keeps the four-state form. The limits were measured on Stata 19.0 MP
 513 distinct strings fail with "too many string literals", and about 1,200
 tokens fail with "expression too long".
 
+### The household fill block
+
+Added (2026-09-30, household fill). The owner ruled that `subnatid1` and
+`urban` are coded at the household level. A copy or a recode with a
+`household_fill` gets the fill after its own lines. The readable form (scope
+"always") writes:
+
+```stata
+* fill from the household (hhid)
+* a member with no value takes the household's one value
+gen long _hh_row = _n
+bysort hhid subnatid1: gen byte _hh_first = _n == 1 & !missing(subnatid1) ///
+    & !missing(hhid)
+bysort hhid: egen _hh_values = total(_hh_first)
+bysort hhid (subnatid1): replace subnatid1 = subnatid1[_N] if ///
+    missing(subnatid1) & _hh_values == 1 & !missing(hhid)
+sort _hh_row
+drop _hh_row _hh_first _hh_values
+```
+
+`_hh_values` counts the distinct values of each household. A household with
+one value fills its members that have no value. A text target takes `[_N]`,
+because `""` sorts first; a number takes `[1]`, because `.` sorts last. A row
+with a blank key part is not filled and gives no value. `sort _hh_row` brings
+back the row order. The compiled form writes the same commands with tempvars
+and adds the scope guard, so a row outside the scope is neither filled nor
+counted. An assembled column named `_hh_row`, `_hh_first` or `_hh_values`
+keeps the compiled form. The rule is the one of `checker_layer.household_fill`,
+and `tests/test_geo_stata_parity.py` runs both forms in Stata against the
+Python rows.
+
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`
@@ -208,7 +239,8 @@ the schema source registry. Each record carries the pinned template provenance,
 an exact formula hash, parsed parent variables and `has_formula`. The separate
 `derivative_diagnostics()` helper also describes the four historical placeholder
 blocks (`njobs`, `subnatidsurvey`, `t_hours_others`, and `t_hours_total`) without
-promoting them to automatic constructions.
+promoting them to automatic constructions. The owner deferred `subnatidsurvey` on
+2026-09-30, so it has no active schema now; its template block stays a placeholder.
 
 Run unit tests with Python containing `jsonschema`:
 

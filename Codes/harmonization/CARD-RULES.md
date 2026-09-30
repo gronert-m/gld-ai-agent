@@ -90,7 +90,12 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (757909d): the lstatus card with the route
   table, the questionnaire chain, the data logic, the NSO comparison and
   the readable colored code under [c].
-- Being built (feat/geo-section): a card for any variable, starting with
-  GEO (subnatid1, subnatidsurvey, urban).
-- Not built yet: rule 1 on every card (next, after the GEO build),
-  rules 2, 4 and 5 (with the SUR, DEM and LAB builds).
+- Built on harmonization-2 (d13729c): a card for any variable, starting
+  with GEO.
+- Built (feat/hh-fill, 2026-09-30): rule 1 on every card, the lstatus card
+  included. GEO has `subnatid1` and `urban`: the owner deferred
+  `subnatidsurvey`, because it needs the official report to see how the
+  results were disaggregated. `subnatid1` and `urban` are coded at the
+  household level: a proposal can add the household fill, and the card
+  shows it in LOGIC and in NUMBERS.
+- Not built yet: rules 2, 4 and 5 (with the SUR, DEM and LAB builds).

@@ -40,7 +40,9 @@ INITIAL_AUTOMATIC = (
 )
 CATALOG_SCOPES = catalog.catalog_scopes()
 TRUE_AUTOMATIC = CATALOG_SCOPES['automatic']
-RESTORED = ('subnatidsurvey', 't_hours_others', 't_hours_total', 'njobs')
+# CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+# so three restored variables stay active.
+RESTORED = ('t_hours_others', 't_hours_total', 'njobs')
 DEFERRED = CATALOG_SCOPES['deferred']
 
 FINDINGS = {
@@ -80,9 +82,9 @@ FINDINGS = {
         'Keep educat_isced missing and generate no active proposal schema until the decision is revisited.',
     ),
     'subnatidsurvey': (
-        'false_automatic_exclusion_fixed',
-        'The template is a blank placeholder; GEO 2024 uses subnatid1 and urban, but the old strategy list could not express that documented route construction.',
-        'Restore an active schema requiring design evidence and permit explicit multi-question routes that concatenate geography with documented dimension labels.',
+        'approved_deferral',
+        'The owner deferred it on 2026-09-30: it needs the official report to see how the results were disaggregated.',
+        'Keep subnatidsurvey missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at acff499.',
     ),
     't_hours_others': (
         'false_automatic_exclusion_fixed',
@@ -293,6 +295,10 @@ def _module_for(variable, contracts):
         return 'MOD-EDU'
     if variable == 'isced_version':
         return 'MOD-SUR'
+    # CHANGED (2026-09-30, household fill): subnatidsurvey is deferred, so it
+    # has no contract. It belongs to the geography module.
+    if variable == 'subnatidsurvey':
+        return 'MOD-GEO'
     return 'MOD-LAB'
 
 
@@ -750,7 +756,7 @@ def build_document(alignment=None):
             'enriched variable guidance at the pinned catalog-guidance revision',
             'historical 50-survey construction frequencies (descriptive only)',
         ],
-        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 65 active + 6 true closed-form derivatives + 2 deferred/dependent blanks.',
+        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 64 active + 6 true closed-form derivatives + 3 deferred/dependent blanks.',
         'summary': summary,
         'rows': rows,
     }
@@ -786,12 +792,12 @@ def render_markdown(document):
         f"- Extra dependency-revision entries rejected: **{s['active_extra_dependency_revision_rejected']}/{s['active_pairs']}**.",
         f"- Malformed dependency-revision entries rejected: **{s['active_malformed_dependency_revision_rejected']}/{s['active_pairs']}**.", '',
         'The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
-        'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence.', '',
+        'The three former exclusions `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence. The owner deferred the fourth former exclusion, `subnatidsurvey`, on 2026-09-30: it needs the official report to see how the results were disaggregated.', '',
         'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.', '',
         f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',
         'Every one of the 73 variables has exactly one `**variable**` heading in its mapped official manual and exactly one `<_variable_>` block in the official template. These checks are generated from the pinned bytes; missing or duplicate headings/tags stop audit generation.', '',
-        f"The pre-correction guidance comparison reproduces the prior result: among the original 62 active pairs, **{s['initial_guidance_template_label_mismatch']}** canonical labels differ exactly from the template and **{s['initial_guidance_template_label_exact']}** match. After applying approved semantic overrides, **{s['post_audit_active_template_label_mismatch']}** of 65 active canonical labels differ and **{s['post_audit_active_template_label_exact']}** match. `canonical_label` describes schema semantics; the exact template `label var` remains execution scaffolding. Adapter commit `9211703` pins that scaffolding, so display differences never authorize rewriting standard GLD labels.", '',
+        f"The pre-correction guidance comparison reproduces the prior result: among the original 62 active pairs, **{s['initial_guidance_template_label_mismatch']}** canonical labels differ exactly from the template and **{s['initial_guidance_template_label_exact']}** match. After applying approved semantic overrides, **{s['post_audit_active_template_label_mismatch']}** of {s['active_pairs']} active canonical labels differ and **{s['post_audit_active_template_label_exact']}** match. `canonical_label` describes schema semantics; the exact template `label var` remains execution scaffolding. Adapter commit `9211703` pins that scaffolding, so display differences never authorize rewriting standard GLD labels.", '',
         'Exact canonical/template label differences:', '',
         '| Variable | Canonical semantic label | Exact template label |',
         '| --- | --- | --- |',

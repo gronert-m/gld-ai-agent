@@ -35,11 +35,14 @@
 
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
 
-11:23:45 NUMBERS    5 rows checked
+11:23:45 NUMBERS    universe: everyone, 5 people asked
 11:23:45            Employed                           2   40.0%
 11:23:45            Unemployed                         1   20.0%
 11:23:45            Outside the labor force            1   20.0%
-11:23:45            Missing                            1   20.0%
+11:23:45            No status (no route fits)          1   20.0%
+11:23:45            ---------------------------------------------
+11:23:45            not asked (outside the universe)       0
+11:23:45              of which answered anyway   not counted
            
 11:23:45            route  result         people
 11:23:45            -      no route fits       0

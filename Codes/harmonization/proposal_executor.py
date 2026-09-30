@@ -385,6 +385,106 @@ class _Interpreter:
         )
 
 
+def _condition_source_ids(condition: Any) -> set[str]:
+    """The source ids that one condition reads directly."""
+    found: set[str] = set()
+    stack = [condition]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            for key in ("input", "left", "right"):
+                reference = node.get(key)
+                if isinstance(reference, Mapping) \
+                        and isinstance(reference.get("source_id"), str):
+                    found.add(reference["source_id"])
+            stack.extend(node.get(key) for key in ("all", "any", "not"))
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _answered_anyway_columns(
+    proposal: Mapping[str, Any],
+) -> dict[str, tuple[list[Any], list[Any] | None]]:
+    """The columns that count for "answered anyway", once per run.
+
+    CHANGED (2026-09-30, universe rule): the owner asked on 2026-09-30, "lets
+    also show asked but outside the universe and show it under not asked."
+    A column counts when it is a source of kind raw_answer. A provided
+    classification is the NSO's own code, often filled for every person, and
+    a derived source is a GLD output, so neither counts. Every column that the
+    scope reads is left out: the source ids of the scope, the bound columns of
+    each question of the scope, and, in turn, those of each question in the
+    usable skip rule of such a question. The household keys are left out too.
+
+    Each column maps to its declared missing codes and, for a column that a
+    matched binding maps with a non-empty code map, the stored codes that the
+    map lists (else None).
+    """
+    sources = [item for item in proposal.get("sources") or []
+               if isinstance(item, Mapping) and isinstance(item.get("id"), str)]
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    bindings = [item for item in proposal.get("bindings") or []
+                if isinstance(item, Mapping)]
+    scope = (proposal.get("scope") or {}).get("applies_if")
+    left_out = _condition_source_ids(scope)
+    queue = list(checker_layer.route_question_ids(scope))
+    seen: set[Any] = set()
+    while queue:
+        question_id = queue.pop(0)
+        if question_id in seen:
+            continue
+        seen.add(question_id)
+        for binding in bindings:
+            if binding.get("question_id") == question_id:
+                left_out.update(str(name) for name in binding.get("source_ids") or [])
+        question = questions.get(question_id)
+        if isinstance(question, Mapping):
+            rule = checker_layer.usable_applies_if(question, bindings)
+            left_out |= _condition_source_ids(rule)
+            queue += checker_layer.route_question_ids(rule)
+    construction = proposal.get("construction")
+    fill = construction.get("household_fill") \
+        if isinstance(construction, Mapping) else None
+    if isinstance(fill, Mapping):
+        left_out.update(str(name) for name in fill.get("key_source_ids") or [])
+    listed: dict[str, list[Any]] = {}
+    for binding in bindings:
+        code_map = binding.get("code_map")
+        if binding.get("status") != "matched" or not code_map:
+            continue
+        for name in binding.get("source_ids") or []:
+            listed.setdefault(name, [])
+        for link in code_map:
+            if isinstance(link, Mapping) and link.get("source_id") in listed:
+                listed[link["source_id"]].extend(link.get("stored_codes") or [])
+    return {
+        item["id"]: (list(item.get("missing_codes") or []), listed.get(item["id"]))
+        for item in sources
+        if item.get("kind") == "raw_answer" and item["id"] not in left_out
+    }
+
+
+def _answered(counted: Mapping[str, tuple[list[Any], list[Any] | None]],
+              columns: Mapping[str, Sequence[Any]], row: int) -> bool:
+    """True when one counted column of the row holds a value.
+
+    The blank reading of the data logic: a checker-missing value, a declared
+    missing code and a stored code outside the code map read as blank."""
+    for name, (missing_codes, stored) in counted.items():
+        column = columns.get(name)
+        if column is None:
+            continue
+        value = column[row]
+        if _missing(value) or _has(value, missing_codes):
+            continue
+        if stored is not None and not _has(value, stored):
+            continue
+        return True
+    return False
+
+
 def _build_display(
     values: Sequence[Any],
     *,
@@ -400,6 +500,7 @@ def _build_display(
     labor_age_gate_status: str,
     labor_age_rows_set_missing: int,
     route_states: Optional[Mapping[str, int]] = None,
+    answered_anyway_rows: Optional[int] = None,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -455,6 +556,8 @@ def _build_display(
             "status": labor_age_gate_status,
             "rows_set_missing": labor_age_rows_set_missing,
         },
+        **({} if answered_anyway_rows is None
+           else {"answered_anyway_rows": answered_anyway_rows}),
         "result_revision": revision,
     }
 
@@ -569,11 +672,16 @@ def execute_lstatus(
     out_of_scope_rows = scope_unknown_rows = 0
     unresolved_route_rows = no_true_route_rows = unmapped_rows = 0
     scope = proposal_copy.get("scope", {}).get("applies_if", {"always": True})
+    # CHANGED (2026-09-30, universe rule): the people outside the universe
+    # with a value in a counted source column.
+    counted = _answered_anyway_columns(proposal_copy)
+    answered_anyway_rows = 0
 
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
+            answered_anyway_rows += _answered(counted, base_columns, row)
             continue
         if applicable is None:
             scope_unknown_rows += 1
@@ -669,6 +777,7 @@ def execute_lstatus(
         labor_age_gate_status=labor_age_gate_status,
         labor_age_rows_set_missing=labor_age_rows_set_missing,
         route_states=route_walk.counts,
+        answered_anyway_rows=answered_anyway_rows,
     )
     return LstatusExecution(result=result, display=display)
 
@@ -764,10 +873,10 @@ def _target_kind(variable: str) -> str:
 
 
 def _stata_missing(value: Any) -> bool:
-    """Stata's missing() of one value: a numeric missing value or ""."""
-    if isinstance(value, str):
-        return value == ""
-    return _missing(value)
+    """Stata's missing() of one value: a numeric missing value or "".
+
+    CHANGED (2026-09-30, household fill): checker_layer holds the one rule."""
+    return checker_layer.stata_missing(value)
 
 
 def _whole_text(value: Any, variable: str) -> str:
@@ -1107,18 +1216,38 @@ def execute_variable(
     if strategy == "fixed_value_or_metadata" and "value" not in construction:
         raise ProposalExecutionError(f"The {variable} fixed value is missing")
 
+    # CHANGED (2026-09-30, household fill): the fill runs after the copy or
+    # the recode. Each key must be an assembled column.
+    fill = construction.get("household_fill") if construction else None
+    fill_keys: list[str] = []
+    if fill is not None:
+        if strategy not in {"direct_copy", "recode_or_standardize"}:
+            raise ProposalExecutionError(
+                f"The {variable} household fill needs a copy or a recode")
+        fill_keys = [str(name) for name in fill.get("key_source_ids") or []]
+        absent = [name for name in fill_keys if name not in base_columns]
+        if absent or not fill_keys:
+            raise ProposalExecutionError(
+                f"A household key column of {variable} is unavailable: "
+                + ", ".join(absent))
+
     interpreter = _Interpreter(proposal_copy, base_columns, dependency_values)
     scope = proposal_copy.get("scope", {}).get("applies_if", {"always": True})
     values: list[Any] = [None] * row_count
+    in_scope = [False] * row_count
     out_of_scope_rows = scope_unknown_rows = unmapped_rows = 0
+    counted = _answered_anyway_columns(proposal_copy)
+    answered_anyway_rows = 0
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
+            answered_anyway_rows += _answered(counted, base_columns, row)
             continue
         if applicable is None:
             scope_unknown_rows += 1
             continue
+        in_scope[row] = applicable is True
         if strategy is None:
             continue
         if strategy == "fixed_value_or_metadata":
@@ -1152,6 +1281,12 @@ def execute_variable(
         else:
             values[row] = copy.deepcopy(value)
 
+    fill_counts = None
+    if fill is not None:
+        # unmapped_rows keeps the count before the fill.
+        values, fill_counts = checker_layer.household_fill(
+            values, {name: base_columns[name] for name in fill_keys}, in_scope)
+
     revision = _result_revision(values, variable)
     after[variable] = values
     result = proposal_runtime.ExecutionResult(
@@ -1169,8 +1304,11 @@ def execute_variable(
         "out_of_scope_rows": out_of_scope_rows,
         "scope_unknown_rows": scope_unknown_rows,
         "unmapped_rows": unmapped_rows,
+        "answered_anyway_rows": answered_anyway_rows,
         "result_revision": revision,
     }
+    if fill_counts is not None:
+        display["household_fill"] = fill_counts
     return VariableExecution(result=result, display=display)
 
 

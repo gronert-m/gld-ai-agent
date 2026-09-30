@@ -6,9 +6,16 @@ each case the Python executor gives the values, and the do-file asserts each
 row from those values after it runs the rendered block. A readable block
 also runs next to its compiled block on the same data. The test fails when
 Stata and Python differ in one row.
+
+CHANGED (2026-09-30, household fill): the same Stata run adds the household
+fill cases, each with its own invented rows (fill_data): a subnatid1 and an
+urban recode, a Region_name copy with "" and " " rows, a key of two columns
+with a text part, and an urban recode with the scope Age >= 15. The scoped
+case has the compiled form only, so it runs the scope guard of the fill.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import os
@@ -30,6 +37,8 @@ import template_adapter  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 from test_schema_catalog import unresolved  # noqa: E402
 from test_template_adapter import render  # noqa: E402
+from test_household_fill import with_fill  # noqa: E402
+from test_schema_catalog import source  # noqa: E402
 from test_variable_executor import (  # noqa: E402
     TYPES, copy_proposal, fixed_proposal, name_recode, profile,
     retained_proposal,
@@ -57,12 +66,12 @@ def _literal(value) -> str:
     return str(int(number)) if number.is_integer() else repr(number)
 
 
-def setup_lines(columns: dict) -> list[str]:
+def setup_lines(columns: dict, types: dict = TYPES) -> list[str]:
     """Stata lines that make the columns exactly, row by row."""
     rows = len(next(iter(columns.values())))
     lines = ["clear", f"set obs {rows}"]
     for name, values in columns.items():
-        text = TYPES.get(name) == "string"
+        text = types.get(name) == "string"
         lines.append(f'gen strL {name} = ""' if text else f"gen byte {name} = .")
         for row, value in enumerate(values, start=1):
             if text and value != "":
@@ -104,6 +113,57 @@ def declared_missing_recode():
     return proposal
 
 
+# The invented key columns and the age of the household fill cases. Each
+# number stays between 0 and 100, so it fits a byte.
+FILL_TYPES = {**TYPES, "hhid": "numeric", "hhtext": "string", "Age": "numeric"}
+
+
+def fill_data() -> dict:
+    """Invented rows of the fill cases. The households of hhid:
+
+    1: two members with one value and a blank member (a child). 2: two
+    values and a blank member. 3: one blank member. 4: one member with a
+    value. 5: a child with a value and a member with the unmapped code 99.
+    One row has a blank hhid. The last row shares hhid 1 but not hhtext.
+    """
+    return {
+        "hhid":   [1, 1, 1, 2, 2, 2, 3, 4, 5, 5, NAN, 6, 1],
+        "hhtext": ["a", "a", "a", "b", "b", "b", "c", "d", "e", "e", "f",
+                   "a", "z"],
+        "Region": [1.0, 1.0, NAN, 1.0, 2.0, NAN, NAN, 3.0, 2.0, 99.0, NAN,
+                   NAN, NAN],
+        "Urban_Rural": [1.0, 1.0, NAN, 1.0, 2.0, NAN, NAN, 2.0, 2.0, NAN,
+                        NAN, NAN, NAN],
+        "Region_name": ["Alpha", "Alpha", "", "Alpha", " ", "", "", "Gämma",
+                        "Beta", "", "", "", ""],
+        "Age": [30, 40, 10, 35, 36, 50, 20, 60, 12, 45, 33, 70, 25],
+    }
+
+
+def scoped_urban_fill():
+    proposal = with_fill(geo.urban_recode())
+    proposal["sources"].append(source("Age"))
+    proposal["scope"]["applies_if"] = {
+        "input": {"source_id": "Age"}, "operator": "ge", "value": 15}
+    return proposal
+
+
+# (name, proposal, whether the block must be readable)
+FILL_CASES = [
+    ("subnatid1 recode with a household fill",
+     lambda: with_fill(geo.subnatid1_recode(("1 - Alpha", "2 - Beta",
+                                             "3 - Gämma"))), True),
+    ("urban recode with a household fill",
+     lambda: with_fill(geo.urban_recode()), True),
+    ("Region_name copy with a household fill",
+     lambda: with_fill(copy_proposal(column="Region_name",
+                                     conversion="identity")), True),
+    ("a household key of two columns with a text part",
+     lambda: with_fill(geo.subnatid1_recode(), ("hhid", "hhtext")), True),
+    ("urban recode with a household fill and the scope Age >= 15",
+     scoped_urban_fill, False),
+]
+
 # (name, proposal, extra columns, whether the block must be readable)
 CASES = [
     ("subnatid1 recode to text",
@@ -113,7 +173,10 @@ CASES = [
     ("urban recode 1 to 1 and 2 to 0", geo.urban_recode, {}, True),
     ("urban retained", retained_proposal,
      {"urban": [1.0, 0.0, NAN, 1.0, 0.0, 1.0]}, False),
-    ("subnatidsurvey fixed value", fixed_proposal, {}, True),
+    # CHANGED (2026-09-30, household fill): the fixed value is a value of
+    # survey, because the owner deferred subnatidsurvey. The test adds survey
+    # to the readable variables, so Stata still runs the readable line.
+    ("survey fixed value", fixed_proposal, {}, True),
     ("Region 99 declared missing in a copy", declared_missing_copy, {}, True),
     ("Region 99 declared missing in a recode", declared_missing_recode, {}, True),
     ("a mapped code that is declared missing", mapped_missing_code, {}, False),
@@ -148,36 +211,55 @@ class GeoStataParityTests(unittest.TestCase):
                 time.sleep(.1)
             return output
 
+    def add_case(self, text, name, proposal, columns, readable, types=TYPES):
+        """Add the lines of one case. Return True for a readable block."""
+        variable = proposal["variable"]
+        values = executor.execute_variable(
+            proposal, columns, column_types=types,
+            categorical_profiles=profile(),
+        ).result.after[variable]
+        readable_set = (mock.patch.object(
+            template_adapter, "_SECTION_READABLE",
+            template_adapter._SECTION_READABLE | {"survey"})
+            if variable == "survey" else contextlib.nullcontext())
+        with readable_set:
+            block = render(proposal, column_types=types,
+                           available_columns=set(columns))
+        self.assertEqual(readable, "tempvar" not in block
+                         and "Unresolved" not in block, name)
+        text += [f"* case: {name}", *setup_lines(columns, types),
+                 block.rstrip("\n"), *assertion_lines(variable, values)]
+        if readable:
+            with mock.patch.object(template_adapter, "_section_readable_lines",
+                                   return_value=None):
+                compiled = render(proposal, column_types=types,
+                                  available_columns=set(columns))
+            self.assertIn("tempvar", compiled, name)
+            text += [f"* case: {name}, the compiled block",
+                     # The template block defines its value label again.
+                     f"drop {variable}", "label drop _all",
+                     compiled.rstrip("\n"),
+                     *assertion_lines(variable, values)]
+        return readable
+
     def test_python_and_stata_give_the_same_rows(self):
         text = ["clear all", "set more off"]
         seen_readable = 0
         for name, build, extra, readable in CASES:
-            proposal = build()
-            variable = proposal["variable"]
-            columns = data(**copy.deepcopy(extra))
-            values = executor.execute_variable(
-                proposal, columns, column_types=TYPES,
-                categorical_profiles=profile(),
-            ).result.after[variable]
-            block = render(proposal, column_types=TYPES,
-                           available_columns=set(columns))
-            self.assertEqual(readable, "tempvar" not in block
-                             and "Unresolved" not in block, name)
-            text += [f"* case: {name}", *setup_lines(columns), block.rstrip("\n"),
-                     *assertion_lines(variable, values)]
-            if readable:
-                seen_readable += 1
-                with mock.patch.object(template_adapter, "_section_readable_lines",
-                                       return_value=None):
-                    compiled = render(proposal, column_types=TYPES,
-                                      available_columns=set(columns))
-                self.assertIn("tempvar", compiled, name)
-                text += [f"* case: {name}, the compiled block",
-                         # The template block defines its value label again.
-                         f"drop {variable}", "label drop _all",
-                         compiled.rstrip("\n"),
-                         *assertion_lines(variable, values)]
+            seen_readable += self.add_case(text, name, build(),
+                                           data(**copy.deepcopy(extra)), readable)
         self.assertGreaterEqual(seen_readable, 8)
+        fills = []
+        for name, build, readable in FILL_CASES:
+            proposal = build()
+            self.add_case(text, name, proposal, fill_data(), readable, FILL_TYPES)
+            fills.append(executor.execute_variable(
+                proposal, fill_data(), column_types=FILL_TYPES,
+            ).display["household_fill"])
+        # Each fill case fills a member, and the unscoped cases meet the
+        # household with two values.
+        self.assertTrue(all(counts["filled_rows"] for counts in fills[:4]))
+        self.assertTrue(all(counts["conflict_households"] for counts in fills[:3]))
 
         # A numeric identity copy into the text subnatid1: Python refuses it,
         # and the compiled Stata block stops at its confirm line.

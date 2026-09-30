@@ -925,7 +925,8 @@ builds the section payload, which has its own current pointer
 (`payloads/current-GEO.json`), so the labor-status payload stays. Then the
 **find session** runs, the evidence is trimmed to the **shortlist**, and
 the **fill session** runs. After that the run shows one card per variable
-in catalog order: `subnatid1`, `subnatidsurvey`, `urban`. `a` or `k` moves
+in catalog order: `subnatid1`, `urban`. The owner deferred `subnatidsurvey`
+on 2026-09-30, so the run does not propose it. `a` or `k` moves
 to the next variable. `s` asks for a note and starts one small fill
 session for that variable alone. A rerun makes no request for a saved step
 and starts at the first variable with no decision. The last line gives the
@@ -965,6 +966,42 @@ variable has its own repair budget and its own attempt folder
 (`variables/<variable>/attempts/<id>`). The session has at most 4
 requests and stops after 3 requests with no progress. A variable with no
 accepted proposal gets an unresolved card with its last check message.
+
+> Added on 2026-09-30 (household fill and universe rule). The owner
+> ruled: "As for subnatid and urban, you are right that it should be
+> coded at the household level, so if the same member dont have it then
+> we should impute it." On the universe: "Yes thats good, that should
+> apply for all".
+
+**Household fill.** An optional step after the copy or the recode of a
+household-level variable (for now `subnatid1` and `urban`). The proposal
+names the household key: the exact assembled columns that identify the
+household, usually the row key without the person line number, for
+example `DiaryID QuarterNo`. A member with no value takes the one value
+that the other members of the household share. A member's own value never
+changes. A household whose members hold two or more different values
+fills no member, and the card counts those households and their blank
+members. A member with a blank key part, and a member outside the
+**universe**, is neither filled nor counted as a household value. The
+executor, the checker replay and the Stata block (`bysort` on the key)
+use the same rule, and a test runs Python against Stata. The card shows
+the fill in LOGIC and "filled from the household: N" in NUMBERS.
+
+**Universe (of a variable).** The rule of who is asked: the scope of the
+proposal, which comes from the printed "asked if" rule or the printed
+filter of the questionnaire. In NUMBERS each row inside the universe gets
+its share of the people asked, and the shares add up to 100%. "Blank" is
+a person inside the universe with no value. **Not asked** counts the
+people outside the universe. **Answered anyway** counts the people outside
+the universe who still have a value in a counted source column. A counted
+column is a source of kind `raw_answer` that the scope does not read (not
+the scope columns, not the columns bound to a question of the scope or of
+its skip rules) and that is not a household key. A value counts when it is
+not blank under the blank reading of the data logic, so a declared
+missing code and a stored code outside a code map do not count. A count
+above zero is flagged, because it points to a wrong universe rule or to
+data-entry errors. The rule is section 1 of
+`Codes/harmonization/CARD-RULES.md`.
 
 ## The review loop and the simulator
 

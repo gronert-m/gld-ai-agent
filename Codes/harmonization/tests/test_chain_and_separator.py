@@ -173,7 +173,11 @@ class SeparatorTests(CardFixture, unittest.TestCase):
                 lines = self.numbers(True, self.comparison_checker(employed))
                 text = "\n".join(lines)
                 self.assertFalse(ORPHAN.search(text), text)
-                self.assertEqual(3, text.count(DIM_SEP))
+                # CHANGED (2026-09-30, universe rule): the universe line of
+                # NUMBERS holds one dim separator. The comparison keeps 3.
+                self.assertEqual(1, lines[0].count(DIM_SEP))
+                self.assertTrue(ESCAPE.sub("", lines[0]).startswith("universe: "))
+                self.assertEqual(3, "\n".join(lines[1:]).count(DIM_SEP))
                 shown = " ".join(ESCAPE.sub("", text).split())
                 self.assertIn(f"(employed {employed} · unemployed 0 · outside 0 · "
                               "missing 0)", shown)
@@ -186,9 +190,13 @@ class SeparatorTests(CardFixture, unittest.TestCase):
     def test_a_separator_glyph_in_a_column_name_keeps_its_form(self):
         checker = self.comparison_checker()
         checker["report"]["findings"][0]["metrics"]["sources"] = ["emp·a", "unemp"]
-        text = "\n".join(self.numbers(True, checker))
+        lines = self.numbers(True, checker)
+        text = "\n".join(lines)
         self.assertIn("emp·a, unemp", text)
-        self.assertEqual(3, text.count(DIM_SEP))
+        # CHANGED (2026-09-30, universe rule): the universe line holds one
+        # dim separator. The comparison keeps 3.
+        self.assertEqual(1, lines[0].count(DIM_SEP))
+        self.assertEqual(3, "\n".join(lines[1:]).count(DIM_SEP))
 
     def test_no_card_line_loses_an_escape_byte(self):
         result = self.checked("review")

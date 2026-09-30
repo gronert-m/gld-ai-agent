@@ -17,6 +17,50 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: household fill, subnatidsurvey deferred, the universe on every card (hash: pending)
+
+What changed: three things.
+
+1. `subnatid1` and `urban` are coded at the household level. A proposal of
+   either variable can add a **household fill** after its copy or its
+   recode. It names the columns that identify the household, for example
+   `DiaryID QuarterNo`. A member with no value then takes the one value
+   that the other members of the household share. A member's own value
+   never changes. A household whose members hold two different values
+   fills no member, and the card counts it. The Python executor, the
+   checker and the Stata block use the same rule. On the GEO_2024_LFS
+   scratch copy, Python and Stata agree on all 70,816 rows, and the fill
+   gives a region and a settlement type to the 13,270 people who had none.
+2. `subnatidsurvey` is deferred. It has no active schema now, and the GEO
+   run proposes `subnatid1` and `urban` only. The catalog keeps 73
+   variables: 64 active, 6 automatic and 3 deferred.
+3. NUMBERS follows the **universe** on every card, the labor-status card
+   too. The first line names the universe and the count of people asked.
+   The percentages are shares of the people asked, and they add up to
+   100%. "Blank" (for labor status, "No status") is a row inside the
+   universe. Below a line, "not asked (outside the universe)" gives the
+   people outside the universe, and "of which answered anyway" gives the
+   people among them who still have an answer in a source column.
+
+Why: the owner ruled on 2026-09-30, "As for subnatid and urban, you are
+right that it should be coded at the household level, so if the same
+member dont have it then we should impute it." On `subnatidsurvey`: "I
+think we should leave subnatidsurvey missing for now because that requires
+looking into the official report to determine how they disaggregated the
+results." On the universe: "Yes thats good, that should apply for all",
+and "lets also show asked but outside the universe and show it under not
+asked." The rule is section 1 of `Codes/harmonization/CARD-RULES.md`.
+
+What you will see: the plan page says "GEO variables: subnatid1, urban."
+A card with a fill has one more LOGIC line, "then fill from the household
+(DiaryID, QuarterNo): a member with no value takes the household's one
+value", and NUMBERS says "filled from the household: 13,270". A household
+with two values gives a flagged line with its count. `c` shows the fill as
+`bysort` lines. On every card NUMBERS starts with a line such as
+"universe: Age >= 15 · 58,978 people asked" and ends with the two "not
+asked" lines. A count of people who answered anyway above zero is flagged.
+A result saved before this change shows "not counted" there.
+
 ## 2026-09-30: the GEO section run finds, trims and fills (hash: d13729c)
 
 What changed: `harmonization "<survey folder>" --section GEO` runs the

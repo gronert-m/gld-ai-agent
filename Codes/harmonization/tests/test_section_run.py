@@ -5,6 +5,13 @@ with invented Region and Urban_Rural columns. A scripted runner answers the
 find task and the fill task, so no model call and no network call happen.
 Payload construction, the find, the trim, the fill, the executor, the
 Stata render, the checks, the cards and the decisions all stay real.
+
+CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+"I think we should leave subnatidsurvey missing for now because that
+requires looking into the official report to determine how they
+disaggregated the results." GEO has two variables, so each answer list
+loses the answer of the subnatidsurvey card and each end line counts two
+variables. The no_source and unresolved cases use urban (Script.no_source).
 """
 from __future__ import annotations
 
@@ -34,10 +41,11 @@ import section_run  # noqa: E402
 import section_session  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
+from test_household_fill import with_fill  # noqa: E402
 from test_schema_catalog import source  # noqa: E402
 from test_variable_executor import copy_proposal  # noqa: E402
 
-GEO = ("subnatid1", "subnatidsurvey", "urban")
+GEO = ("subnatid1", "urban")
 NOTE = "Use the region labels of the dataset."
 
 
@@ -49,10 +57,11 @@ class Script:
         self.sessions: list[dict] = []
         self.find_calls = None
         self.skip_fill: set[str] = set()
+        # The variables that the find marks no_source.
+        self.no_source: set[str] = set()
         self.stop_fill_with = None
         self.proposals = {
             "subnatid1": geo.subnatid1_recode,
-            "subnatidsurvey": geo.subnatidsurvey_unresolved,
             "urban": geo.urban_recode,
         }
 
@@ -60,7 +69,10 @@ class Script:
         if self.find_calls is not None:
             return self.find_calls(opening)
         document = opening["questionnaires"][0]["document_id"]
-        return [("submit_section_find", geo.good_find(document))]
+        find = geo.good_find(document)
+        for variable in sorted(self.no_source):
+            geo.no_source(find, variable)
+        return [("submit_section_find", find)]
 
     def fill(self, opening):
         if self.stop_fill_with is not None \
@@ -184,11 +196,11 @@ class SectionRunTests(unittest.TestCase):
         return [item for item in script.sessions
                 if item.get("kind") == "section_fill_task"]
 
-    FULL = ("yes", "a", "reviewed", "k", "a", "reviewed")
+    FULL = ("yes", "a", "reviewed", "a", "reviewed")
 
     # -- the whole run ---------------------------------------------------
 
-    def test_yes_runs_find_fill_and_three_cards(self):
+    def test_yes_runs_find_fill_and_two_cards(self):
         script = Script()
         code, lines = self.front_door(script, *self.FULL)
         text = "\n".join(lines)
@@ -200,9 +212,9 @@ class SectionRunTests(unittest.TestCase):
         for variable in GEO:
             self.assertIn(f"GLD HARMONIZATION - TST_2024_LFS - {variable}", text)
         self.assertIn("subnatid1 approved", text)
-        self.assertIn("subnatidsurvey skipped for now", text)
         self.assertIn("urban approved", text)
-        self.assertIn("GEO: 2 approved, 1 skipped, 0 open, 2 requests, "
+        self.assertNotIn("subnatidsurvey", text)
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 open, 2 requests, "
                       "2,400 tokens", text)
         approval = json.loads((self.current("subnatid1")
                                / proposal_review.APPROVAL_RECORD).read_text())
@@ -212,22 +224,38 @@ class SectionRunTests(unittest.TestCase):
         self.assertFalse((self.work / "payloads" / "current.json").exists())
         self.assertTrue((self.work / "payloads" / "current-GEO.json").is_file())
 
+    def test_the_geo_run_has_no_subnatidsurvey_task(self):
+        # Added (2026-09-30, household fill): the owner deferred
+        # subnatidsurvey, so no find entry, fill task or attempt names it.
+        script = Script()
+        code, lines = self.front_door(script, *self.FULL)
+        self.assertEqual(0, code, "\n".join(lines))
+        find = script.sessions[0]["opening"]
+        fill = self.fills(script)[0]["opening"]
+        self.assertEqual(list(GEO), [entry["variable"]
+                                     for entry in find["section_brief"]])
+        self.assertEqual(list(GEO), [task["variable"]
+                                     for task in fill["tasks"]["variables"]])
+        self.assertEqual(sorted(GEO),
+                         sorted(fill["tasks"]["output_schemas"]["own"]))
+        self.assertFalse((self.work / "variables" / "subnatidsurvey").exists())
+        self.assertEqual(list(GEO), sorted(self.payload().task_paths))
+
     def test_a_rerun_makes_no_request_and_prints_the_end_line(self):
         code, _ = self.front_door(Script(), *self.FULL)
         self.assertEqual(0, code)
         code, lines = self.run_section(None)
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(["ok    GEO: 2 approved, 1 skipped, 0 open, 0 requests, "
+        self.assertEqual(["ok    GEO: 2 approved, 0 skipped, 0 open, 0 requests, "
                           "0 tokens"], lines)
 
     def test_a_rerun_starts_at_the_first_open_variable(self):
         code, _ = self.front_door(Script(), "yes", "a", "reviewed", None)
         self.assertEqual(2, code)
-        code, lines = self.run_section(None, "k", "a", "reviewed")
+        code, lines = self.run_section(None, "a", "reviewed")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("TST_2024_LFS - subnatid1", text)
-        self.assertIn("TST_2024_LFS - subnatidsurvey", text)
         self.assertIn("TST_2024_LFS - urban", text)
 
     def test_end_of_input_pauses_with_exit_2(self):
@@ -235,14 +263,14 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertIn("The GEO review is waiting for your decision.", text)
-        self.assertIn("GEO: 0 approved, 0 skipped, 3 open", text)
+        self.assertIn("GEO: 0 approved, 0 skipped, 2 open", text)
 
     # -- [s], no_source and failures ---------------------------------------
 
     def test_s_runs_one_small_fill_with_the_note(self):
         script = Script()
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "reviewed",
-                                      "k", "a", "reviewed")
+                                      "a", "reviewed")
         self.assertEqual(0, code, "\n".join(lines))
         fills = self.fills(script)
         self.assertEqual(2, len(fills))
@@ -259,11 +287,12 @@ class SectionRunTests(unittest.TestCase):
 
     def test_s_on_a_no_source_card_runs_with_an_empty_slice(self):
         script = Script()
+        script.no_source = {"urban"}
         code, lines = self.front_door(script, "yes", "a", "reviewed", "s", NOTE,
-                                      "k", "a", "reviewed")
+                                      "k")
         self.assertEqual(0, code, "\n".join(lines))
         small = self.fills(script)[1]["opening"]
-        self.assertEqual(["subnatidsurvey"],
+        self.assertEqual(["urban"],
                          [task["variable"] for task in small["tasks"]["variables"]])
         self.assertEqual([], small["evidence"]["columns"])
         self.assertTrue(small["evidence"]["columns_shown"].startswith(
@@ -271,24 +300,25 @@ class SectionRunTests(unittest.TestCase):
 
     def test_a_no_source_variable_gets_no_model_call(self):
         script = Script()
-        code, lines = self.front_door(script, *self.FULL)
+        script.no_source = {"urban"}
+        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
         self.assertEqual(0, code)
         batch = self.fills(script)[0]["opening"]
-        self.assertEqual(["subnatid1", "urban"],
+        self.assertEqual(["subnatid1"],
                          [task["variable"] for task in batch["tasks"]["variables"]])
-        attempt = self.current("subnatidsurvey")
+        attempt = self.current("urban")
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual("no_source", task["origin"])
         self.assertTrue((attempt / proposal_review.SKIP_RECORD).is_file())
         proposal = json.loads((attempt / "proposal.json").read_text())
         self.assertEqual("unresolved", proposal["status"])
-        self.assertEqual("No column names a lower level.",
+        self.assertEqual(geo.NO_SOURCE_REASON,
                          proposal["limitations"][0]["issue"])
 
     def test_a_failed_fill_variable_gets_an_unresolved_card(self):
         script = Script()
         script.skip_fill = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "k", "k")
+        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("GEO proposals received: 1 of 2", text)
@@ -326,7 +356,7 @@ class SectionRunTests(unittest.TestCase):
             "evidence_refs": ["e1"], "explanation": "Invented.",
         }
         script.proposals["urban"] = lambda: bad
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "k", "k")
+        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("local failure", text)
@@ -351,7 +381,7 @@ class SectionRunTests(unittest.TestCase):
         first = self.current("subnatid1")
         self.assertTrue((first / proposal_review.RETRY_RECORD).is_file())
         script = Script()
-        code, lines = self.run_section(script, "a", "reviewed", "k", "a",
+        code, lines = self.run_section(script, "a", "reviewed", "a",
                                        "reviewed")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["section_fill_task"],
@@ -381,7 +411,7 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual("interrupted", json.loads(
             (stopped / "failure.json").read_text())["status"])
         script = Script()
-        code, lines = self.run_section(script, "a", "reviewed", "k", "a",
+        code, lines = self.run_section(script, "a", "reviewed", "a",
                                        "reviewed")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(script.sessions))
@@ -396,36 +426,38 @@ class SectionRunTests(unittest.TestCase):
         saved = list((self.work / "sections" / "GEO" / "find").glob("*.json"))
         self.assertEqual(1, len(saved))
         saved[0].unlink()
-        code, lines = self.run_section(None, "a", "reviewed", "k", "a", "reviewed")
+        code, lines = self.run_section(None, "a", "reviewed", "a", "reviewed")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn("TST_2024_LFS - urban", "\n".join(lines))
 
     def test_an_unresolved_attempt_has_its_task_and_pointer(self):
-        code, _ = self.front_door(Script(), "yes", None)
+        script = Script()
+        script.no_source = {"urban"}
+        code, _ = self.front_door(script, "yes", None)
         self.assertEqual(2, code)
-        attempt = self.current("subnatidsurvey")
+        attempt = self.current("urban")
         self.assertIsNotNone(attempt)
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual({"schema_version", "attempt_id", "agent", "variable",
                           "payload_revision", "shared_payload", "variable_task",
                           "started_at_utc", "section", "origin"}, set(task))
         self.assertIsNone(section_session.load_review_feedback(
-            attempt, variable="subnatidsurvey",
+            attempt, variable="urban",
             payload_revision=self.payload().revision))
         held = proposal_review._shared_payload(attempt)
         self.assertIsNotNone(held)
         self.assertEqual("GEO", held[0]["section"])
-        code, lines = self.run_section(None, "a", "reviewed", "k", "k")
+        code, lines = self.run_section(None, "a", "reviewed", "k")
         text = "\n".join(lines)
         self.assertIn("questionnaire  Labor Form.pdf", text)
 
     def test_the_end_line_sums_every_session(self):
         script = Script(tokens=(3000, 250))
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "reviewed",
-                                      "k", "a", "reviewed")
+                                      "a", "reviewed")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(3, sum(item["requests"] for item in script.sessions))
-        self.assertIn("GEO: 2 approved, 1 skipped, 0 open, 3 requests, "
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 open, 3 requests, "
                       "9,750 tokens", "\n".join(lines))
 
     # -- the screen, the files and the entry --------------------------------
@@ -470,7 +502,7 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertIn("find the GEO sources", text)
         self.assertIn("fill the GEO variables", text)
-        self.assertIn("GEO variables: subnatid1, subnatidsurvey, urban.", text)
+        self.assertIn("GEO variables: subnatid1, urban.", text)
         self.assertIn("Type yes to build the GEO payload", page.prompt())
         plain: list[str] = []
         lstatus_page = plan_page.PlanPage(plan_page.Screen(say=plain.append), tasks,
@@ -478,6 +510,35 @@ class SectionRunTests(unittest.TestCase):
         lstatus_page.show()
         self.assertIn("propose lstatus", "\n".join(plain))
         self.assertNotIn("GEO", "\n".join(plain))
+
+    def test_a_household_fill_runs_to_the_card_and_approval(self):
+        # Added (2026-09-30, household fill): household 1 has a member with
+        # no Region. The fill gives it the one value of the other member.
+        self.case.plant(
+            extra_columns={"Region": [1, None, 3, 3], "Urban_Rural": [1, 2, 1, 1]},
+            extra_labels={"Region": "Region of residence",
+                          "Urban_Rural": "Type of settlement"},
+            extra_value_labels={"Region": {1: "Alpha", 2: "Beta", 3: "Gamma"},
+                                "Urban_Rural": {1: "Urban", 2: "Rural"}})
+        script = Script()
+        script.proposals["subnatid1"] = lambda: with_fill(geo.subnatid1_recode())
+        code, lines = self.front_door(script, "yes", "c", "a", "reviewed",
+                                      "a", "reviewed")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("then fill from the household (hhid): a member with no "
+                      "value takes", text)
+        self.assertIn("filled from the household: 1", text)
+        self.assertNotIn("households with two values", text)
+        self.assertIn("bysort hhid subnatid1: gen byte _hh_first", text)
+        self.assertIn("bysort hhid (subnatid1): replace subnatid1 = "
+                      "subnatid1[_N] if", text)
+        self.assertIn("subnatid1 approved", text)
+        result = json.loads((self.current("subnatid1")
+                             / proposal_review.RESULT_RECORD).read_text())
+        self.assertEqual(1, result["diagnostics"]["household_fill"]["filled_rows"])
+        # The urban card has no fill.
+        self.assertEqual(1, text.count("filled from the household:"))
 
     def test_main_connects_the_section_flag(self):
         with mock.patch.object(harmonize, "run", return_value=0) as entry:

@@ -67,6 +67,16 @@ blank. `eq null` and `ne null` test the blank. A stored code that a recode
 does not map becomes missing, and the check counts it. Map each stored code
 of the source, or declare it a missing code of the source.
 
+A variable whose contract knowledge has `household_level` true is coded at
+the household level. Every member of a household has the same value. If some
+members have no value, add `household_fill` to the construction. Put the
+exact assembled columns that identify the household in `key_source_ids`. The
+row key of the dataset is in `shared_payload.scope.row_key`, and the household
+key is usually the row key without the person line number. List each key
+column in `sources` with the kind `raw_answer`. The runtime gives a member
+with no value the one value of the other members. It never changes a
+member's own value, and it fills no member of a household with two values.
+
 A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
 remainder.

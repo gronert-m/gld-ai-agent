@@ -1,4 +1,10 @@
-"""The GEO checks (2026-09-30, GEO section run). All data here is invented."""
+"""The GEO checks (2026-09-30, GEO section run). All data here is invented.
+
+CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+"I think we should leave subnatidsurvey missing for now because that
+requires looking into the official report to determine how they
+disaggregated the results." The deferred rule now checks it.
+"""
 from __future__ import annotations
 
 import copy
@@ -12,11 +18,13 @@ for _folder in (HERE, HERE.parent):
         sys.path.insert(0, str(_folder))
 
 import checker_layer  # noqa: E402
+import payload_builder  # noqa: E402
 import proposal_executor as executor  # noqa: E402
+import schema_catalog  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 from test_schema_catalog import unresolved  # noqa: E402
 from test_variable_executor import (  # noqa: E402
-    TYPES, columns, copy_proposal, fixed_proposal,
+    TYPES, columns, copy_proposal,
 )
 
 
@@ -70,8 +78,11 @@ class GeoCheckTests(unittest.TestCase):
         self.assertEqual("pass", found["status"])
 
     def test_a_copy_gets_no_coverage_check(self):
+        # CHANGED (2026-09-30, household fill): the fixed-value assertion is
+        # gone. No active GEO variable allows a fixed value now, and the
+        # survey fixed value is outside the geography group, so the
+        # assertion would pass without a test.
         self.assertNotIn("geography_code_coverage", findings(copy_proposal()))
-        self.assertNotIn("geography_code_coverage", findings(fixed_proposal()))
 
     def test_an_empty_proposal_gets_no_coverage_check(self):
         self.assertNotIn("geography_code_coverage", findings(unresolved("urban")))
@@ -89,10 +100,53 @@ class GeoCheckTests(unittest.TestCase):
         self.assertEqual("fail", findings(all_mapped(), after_values=changed)[
             "mapping"][0]["status"])
 
-    def test_subnatidsurvey_is_blocked_without_a_trusted_design(self):
-        found = findings(fixed_proposal())["subnatidsurvey_design"][0]
-        self.assertEqual("blocked", found["status"])
 
+class DeferredSubnatidsurveyTests(unittest.TestCase):
+    """CHANGED (2026-09-30, household fill): this class replaces
+    test_subnatidsurvey_is_blocked_without_a_trusted_design. The owner
+    deferred subnatidsurvey, so the run checks it with the deferred rule."""
+
+    def test_the_deferred_rule_checks_subnatidsurvey(self):
+        self.assertEqual("deferred",
+                         checker_layer.REGISTRY["subnatidsurvey"]["scope"])
+        self.assertNotIn("subnatidsurvey", checker_layer.GROUPS["geography"].split())
+        before = columns()
+
+        def report(values):
+            return checker_layer.check_result(
+                "subnatidsurvey", before, {**before, "subnatidsurvey": values},
+                context={"row_ids_before": list(range(5)),
+                         "row_ids_after": list(range(5))})
+
+        blank = report([None] * 5)
+        self.assertEqual("pass", blank["status"])
+        self.assertEqual("deferred", blank["scope"])
+        one = report([None, None, "1 - Alpha", None, None])
+        self.assertEqual("fail", one["status"])
+        deferred = next(item for item in one["findings"]
+                        if item["check"] == "deferred")
+        self.assertEqual(1, deferred["metrics"]["affected_rows"])
+        self.assertNotIn("1 - Alpha", str(one))
+
+    def test_a_subnatidsurvey_proposal_is_refused_everywhere(self):
+        proposal = unresolved("urban")
+        proposal["variable"] = "subnatidsurvey"
+        with self.assertRaisesRegex(ValueError, "Unknown GLD variable"):
+            schema_catalog.validate_proposal(proposal)
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "active catalog variable only"):
+            executor.execute_variable(proposal, columns(), column_types=TYPES)
+        with self.assertRaisesRegex(payload_builder.PayloadBuildError,
+                                    "not active: subnatidsurvey"):
+            payload_builder._schema_packet("subnatidsurvey")
+        # The two active GEO variables pass the same three steps.
+        for variable in geo.GEO:
+            with self.subTest(variable=variable):
+                schema_catalog.validate_proposal(unresolved(variable))
+                executor.execute_variable(unresolved(variable), columns(),
+                                          column_types=TYPES)
+                payload_builder._schema_packet(variable)
+        self.assertEqual(geo.GEO, schema_catalog.section_variables("GEO"))
 
 if __name__ == "__main__":
     unittest.main()

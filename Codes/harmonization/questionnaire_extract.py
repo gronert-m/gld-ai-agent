@@ -702,20 +702,27 @@ def column_index(shared_payload: Mapping[str, Any],
 def section_brief(task_payloads: Mapping[str, Mapping[str, Any]],
                   variables: Sequence[str]) -> list[dict[str, Any]]:
     """For each variable: its label, data type, value labels and allowed
-    strategies, from the contract knowledge of its task."""
+    strategies, from the contract knowledge of its task.
+
+    CHANGED (2026-09-30, household fill): a variable whose contract marks it
+    household_level gets ``household_level: true``. No other entry has the
+    key."""
     brief = []
     for variable in variables:
         contract = task_payloads[variable].get("contract")
         knowledge = contract.get("knowledge") if isinstance(contract, Mapping) \
             else None
         knowledge = knowledge if isinstance(knowledge, Mapping) else {}
-        brief.append({
+        entry = {
             "variable": variable,
             "canonical_label": knowledge.get("canonical_label"),
             "data_type": knowledge.get("data_type"),
             "value_labels": knowledge.get("value_labels"),
             "allowed_strategies": knowledge.get("allowed_strategies"),
-        })
+        }
+        if knowledge.get("household_level") is True:
+            entry["household_level"] = True
+        brief.append(entry)
     return brief
 
 

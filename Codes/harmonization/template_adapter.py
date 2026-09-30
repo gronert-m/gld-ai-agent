@@ -776,6 +776,41 @@ class _Compiler:
         else:
             raise UnsupportedConstruction("Unsupported conversion: " + conversion)
 
+    def household_fill(self, target: str, keys: list[str], guard: str) -> None:
+        """Fill each member with no value from the one value of its household.
+
+        CHANGED (2026-09-30, household fill): the same rule as
+        checker_layer.household_fill. A row counts only in the scope and
+        with every key part present. A household with one distinct value
+        fills its members that have no value. The row order comes back at
+        the end. A text target takes [_N], because "" sorts first; a number
+        takes [1], because . sorts last.
+        """
+        names = [_name(key) for key in keys]
+        if not names:
+            raise UnsupportedConstruction("A household fill needs a key column")
+        absent = [name for name in names if name not in self.available_columns]
+        if absent:
+            raise UnsupportedConstruction(
+                "Household key is absent from the approved assembly: " + ", ".join(absent))
+        by = " ".join(names)
+        complete = " & ".join(f"!missing({name})" for name in names)
+        order = self.temp("hh_row", "long", "_n")
+        self.serial += 1
+        first = f"gld_hh_first{self.serial}"
+        self.serial += 1
+        count = f"gld_hh_values{self.serial}"
+        pick = "[_N]" if self.kind == "string" else "[1]"
+        self.lines.extend([
+            f"tempvar {first} {count}",
+            f"bysort {by} {target}: generate byte `{first}' = _n == 1 & "
+            f"!missing({target}) & ({guard}) & {complete}",
+            f"bysort {by}: egen `{count}' = total(`{first}')",
+            f"bysort {by} ({target}): replace {target} = {target}{pick} if "
+            f"missing({target}) & `{count}' == 1 & ({guard}) & {complete}",
+            f"sort {order}",
+        ])
+
     def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
         from jsonschema import Draft7Validator
         value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
@@ -869,6 +904,12 @@ class _Compiler:
                 previous.append(condition)
         else:
             raise UnsupportedConstruction("Unsupported construction strategy: " + strategy)
+        fill = c.get("household_fill")
+        if fill is not None:
+            if strategy not in {"direct_copy", "recode_or_standardize"}:
+                raise UnsupportedConstruction(
+                    "A household fill needs a copy or a recode: " + self.variable)
+            self.household_fill(target, fill["key_source_ids"], guard)
 
         preservation = {entry["source_id"]: _name(entry["name"]) for entry in p["preserve_and_compare"]["preserved_names"]}
         if len(set(preservation.values())) != len(preservation):
@@ -1341,7 +1382,50 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
 
 # CHANGED (2026-09-30, GEO section run): the GEO variables get a readable
 # form too. B7 asks that the key [c] shows the Stata code in a readable form.
-_SECTION_READABLE = frozenset({"subnatid1", "subnatidsurvey", "urban"})
+# CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+# so GEO has subnatid1 and urban. The fixed-value branch of
+# _section_readable_lines stays for a later section.
+_SECTION_READABLE = frozenset({"subnatid1", "urban"})
+
+
+# CHANGED (2026-09-30, household fill): the helper columns of the readable
+# household fill. A block with an assembled column of one of these names
+# keeps the compiled form, which uses tempvars.
+_HOUSEHOLD_HELPERS = ("_hh_row", "_hh_first", "_hh_values")
+
+
+def _household_fill_lines(compiler: "_Compiler",
+                          construction: Mapping[str, Any]) -> list[str]:
+    """The readable household fill lines, or [] for a proposal without one.
+
+    The readable form runs only when the scope is "always", so the lines
+    need no scope test. _NotReadable keeps the compiled form."""
+    fill = construction.get("household_fill")
+    if fill is None:
+        return []
+    if any(name in compiler.available_columns for name in _HOUSEHOLD_HELPERS):
+        raise _NotReadable("helper name")
+    names = [_name(key) for key in fill["key_source_ids"]]
+    variable = compiler.variable
+    by = " ".join(names)
+    complete = " & ".join(f"!missing({name})" for name in names)
+    pick = "[_N]" if compiler.kind == "string" else "[1]"
+    head = f"* fill from the household ({', '.join(names)})"
+    if len(head) > _READABLE_WIDTH:
+        head = "* fill from the household (the key columns below)"
+    return [
+        head,
+        "* a member with no value takes the household's one value",
+        "gen long _hh_row = _n",
+        *_wrap(f"bysort {by} {variable}: gen byte _hh_first = _n == 1 & "
+               f"!missing({variable}) & {complete}"),
+        *_wrap(f"bysort {by}: egen _hh_values = total(_hh_first)"),
+        *_wrap(f"bysort {by} ({variable}): replace {variable} = "
+               f"{variable}{pick} if missing({variable}) & _hh_values == 1 & "
+               f"{complete}"),
+        "sort _hh_row",
+        "drop _hh_row _hh_first _hh_values",
+    ]
 
 
 def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
@@ -1354,6 +1438,9 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
     gives one gen line with the conversion and the missing-value guard of
     the compiled form. A fixed value gives one gen line. The compiler runs
     first, so every validation and every refusal stays.
+
+    CHANGED (2026-09-30, household fill): a copy or a recode with a
+    household fill adds the fill lines of _household_fill_lines.
     """
     proposal = compiler.proposal
     construction = proposal.get("construction") or {}
@@ -1394,7 +1481,7 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
                 _check_limits(test)
                 lines += _wrap(f"replace {variable} = {_literal(row['target'])} "
                                f"if {test}")
-            return lines
+            return lines + _household_fill_lines(compiler, construction)
         conversion = construction.get("conversion", "identity")
         source_kind = compiler.types.get(source)
         if source_kind not in {"string", "numeric"}:
@@ -1402,23 +1489,29 @@ def _section_readable_lines(compiler: "_Compiler") -> list[str] | None:
         guard = " & ".join([f"!missing({source})",
                             *(f"{source} != {_literal(code)}" for code in codes)])
         _check_limits(guard)
+        fill = _household_fill_lines(compiler, construction)
         if conversion == "identity":
             if source_kind != compiler.kind:
                 return None
-            return [new, *_wrap(f"gen {kind} {variable} = {source} if {guard}")]
+            return [new, *_wrap(f"gen {kind} {variable} = {source} if {guard}"),
+                    *fill]
         if conversion == "lossless_numeric" and not string:
             if source_kind == "numeric":
-                return [new, *_wrap(f"gen double {variable} = {source} if {guard}")]
+                return [new, *_wrap(f"gen double {variable} = {source} if {guard}"),
+                        *fill]
             return [new,
                     *_wrap(f"assert !missing(real({source})) if {guard}"),
-                    *_wrap(f"gen double {variable} = real({source}) if {guard}")]
+                    *_wrap(f"gen double {variable} = real({source}) if {guard}"),
+                    *fill]
         if conversion == "lossless_string" and string:
             if source_kind == "string":
-                return [new, *_wrap(f"gen strL {variable} = {source} if {guard}")]
+                return [new, *_wrap(f"gen strL {variable} = {source} if {guard}"),
+                        *fill]
             return [new,
                     *_wrap(f"gen strL {variable} = "
                            f'strtrim(strofreal({source}, "%24.17g")) if {guard}'),
-                    *_wrap(f"assert real({variable}) == {source} if {guard}")]
+                    *_wrap(f"assert real({variable}) == {source} if {guard}"),
+                    *fill]
         return None
     except (_NotReadable, UnsupportedConstruction, KeyError, TypeError):
         return None

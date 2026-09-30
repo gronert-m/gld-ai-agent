@@ -75,7 +75,13 @@ execution prerequisites. A `derived_source` must be named in the proposal's
 `dependency_revisions`, and have a materialized, approved column.
 
 Direct copy, retention, recoding, fixed values and literal questionnaire routes
-have local independent checks. Complex calculations require `expected_values`
+have local independent checks. CHANGED (2026-09-30, household fill): the
+mapping replay has two passes. The first gives the expected value of each
+in-scope row; for a proposal with a `household_fill`, the shared rule
+`household_fill` then fills the expected values, and the comparison runs last.
+A replay error row is neither a household value nor filled. An absent key
+column blocks the mapping check. A copy reads a blank as Stata does (None, NaN
+or `""`), so a text of spaces is a value. Complex calculations require `expected_values`
 from an independent implementation. The data logic uses the owner's blank
 reading (2026-09-29). A blank is its own value and equals only a blank. A test
 for a listed answer (`eq`, `in`), a range or `contains` is false on a blank. A
@@ -187,7 +193,7 @@ overwrite a source or silently reconcile them.
 | ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result |
 | Weights | Finite positive weights, weight sum and documented population/normalization benchmark |
 | Identifiers/panel | Missingness and unique documented person/person-period keys |
-| Geography | Documented code lookup; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted); `subnatidsurvey` claims exactly compared with trusted sampling-design context |
+| Geography | Documented code lookup; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
 | Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review |
 
@@ -250,7 +256,7 @@ result therefore goes to a person, also when every limit passes.
   proposal's own candidate list.
 - `weight_population_total`, `weight_population_tolerance`, `geography_codes`,
   `metadata_expected`: independently sourced benchmarks.
-- `sampling_design`: trusted `subnatidsurvey` record containing
+- `sampling_design` (not used while `subnatidsurvey` is deferred): trusted `subnatidsurvey` record containing
   `representative_level`, `representative_dimensions`, `component_source_ids`,
   and `intersection` (`used`, `supported_by_design`, `dimensions`). These core
   claims must exactly equal the proposal domain; evidence references are checked
@@ -263,9 +269,10 @@ Both records must match exactly and contain `formula`, `parents`,
 (`repository`, `commit`, `path`, `sha256`). The adapter obtains these from the
 pinned official GLD template. The audit baseline is
 `worldbank/gld@29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca`. The checker does not invent
-parent lists or duplicate the template formulas. The four formerly excluded blank
-template placeholders (`njobs`, `subnatidsurvey`, `t_hours_others`,
-`t_hours_total`) require active survey-specific proposals.
+parent lists or duplicate the template formulas. Three formerly excluded blank
+template placeholders (`njobs`, `t_hours_others`, `t_hours_total`) require
+active survey-specific proposals. The fourth, `subnatidsurvey`, is deferred by
+the owner (2026-09-30) and must stay missing.
 
 The labor-status controller calls this checker and shows its findings in the
 console before a human decision. Because the current front door has not

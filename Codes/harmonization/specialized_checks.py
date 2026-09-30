@@ -410,6 +410,9 @@ def _geography_code_coverage(run):
 
 
 def _geography(run):
+    # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
+    # so the run does not use this branch now. The deferred rule checks it.
+    # The branch stays for the day the owner restores the variable.
     if run.variable == 'subnatidsurvey':
         keys = ('representative_level', 'representative_dimensions',
                 'component_source_ids', 'intersection')

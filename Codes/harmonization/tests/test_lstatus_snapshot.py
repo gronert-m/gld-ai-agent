@@ -9,6 +9,15 @@ same fixtures and compares it with its file.
 Never change a golden file to make a change pass. A difference means that
 the change touched the lstatus path.
 
+CHANGED (2026-09-30, universe rule): the owner approved the universe rule
+for every card, lstatus included: "Yes thats good, that should apply for
+all". The NUMBERS block of the lstatus cards and of the front-door run
+changed. The golden files were made again from build_texts(); no other line
+of a card changed. The front-door run is a new run, so its executor saves
+the new count answered_anyway_rows (0): the saved result.json of
+lstatus-front-door-say.txt has one more line, and the saved diagnostics in
+the opening of its automatic revision session hold the same key.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

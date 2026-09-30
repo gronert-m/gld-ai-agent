@@ -427,8 +427,13 @@ class ProposalReviewTests(unittest.TestCase):
 
     def test_numbers_show_the_comparison_with_the_provided_variables(self):
         screen, _ = self.screen()
-        result = {"summary": {"total_rows": 70816, "distribution": [],
-                              "unexpected_rows": 0}, "diagnostics": {}}
+        # CHANGED (2026-09-30, universe rule): the summary holds its Missing
+        # row, so its counts add up. The universe block gives a fail line
+        # for counts that do not add up, and this test checks that the
+        # comparison alone gives no fail line.
+        result = {"summary": {"total_rows": 70816, "distribution": [
+            {"code": None, "label": "Missing", "rows": 70816, "percent": 100.0}],
+            "unexpected_rows": 0}, "diagnostics": {}}
         lines = review._number_lines(screen, self.proposal, result,
                                      self.comparison_checker())
         text = " ".join(" ".join(lines).split())

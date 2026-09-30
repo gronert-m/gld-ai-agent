@@ -954,13 +954,19 @@
         "id": "no_proxy",
         "statement": "Do not infer urban status from population size, administrative level, occupation, industry or place name alone.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "household_level",
+        "statement": "Code the variable at the household level: every member of a household has the same value. When some members have no value, add the household fill with the exact household key columns. A member's own value never changes.",
+        "source_heading": "User decision"
       }
     ],
     "family": "geography",
     "related_variables": [],
     "cautions": [
       "Boolean expressions implementing category mapping remain recodes; they do not authorize deriving urbanity from unrelated variables."
-    ]
+    ],
+    "household_level": true
   },
   "subnatid1": {
     "allowed_strategies": [
@@ -1000,74 +1006,19 @@
         "id": "boundaries",
         "statement": "Use classification at survey date and flag boundary changes; do not populate subnatid1_prev merely because a change was detected.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "household_level",
+        "statement": "Code the variable at the household level: every member of a household has the same value. When some members have no value, add the household fill with the exact household key columns. A member's own value never changes.",
+        "source_heading": "User decision"
       }
     ],
     "family": "geography",
     "related_variables": [],
     "cautions": [
       "Household-wave invariance is a review diagnostic when hhid exists, not a mandatory identifier prerequisite."
-    ]
-  },
-  "subnatidsurvey": {
-    "allowed_strategies": [
-      "verified_gld_variable_retained",
-      "direct_copy",
-      "recode_or_standardize",
-      "multi_question_construction",
-      "calculation_or_derivation",
-      "fixed_value_or_metadata"
     ],
-    "strategy_notes": {
-      "verified_gld_variable_retained": "Retain an existing subnatidsurvey only after verifying that it expresses the lowest geography at which the survey design is representative.",
-      "direct_copy": "Copy a documented source field that already expresses the lowest representative geographic level.",
-      "recode_or_standardize": "Standardize documented representative-area codes and labels while preserving their meaning, width and hierarchy.",
-      "multi_question_construction": "Use documented routes to combine a geography string with literal urban/rural or other supported dimension labels when the sample design establishes representation at that intersection.",
-      "calculation_or_derivation": "Combine supported geography dimensions, such as subnatid1 and urban, only when survey-design documentation establishes representation at their intersection.",
-      "fixed_value_or_metadata": "Assign a survey-wide representation level only when the sample design documents one common level for every record."
-    },
-    "requirements": [
-      {
-        "id": "design_evidence",
-        "statement": "Identify the lowest statistically representative level from the survey sampling design or another authoritative survey document; observed geography columns alone do not establish representativeness.",
-        "source_heading": "Official GLD Geography manual"
-      },
-      {
-        "id": "identification_vs_representation",
-        "statement": "Keep geographic identifiability separate from representativeness. A detailed subnatid may exist even when estimates are not representative at that level.",
-        "source_heading": "Official GLD Geography manual"
-      },
-      {
-        "id": "intersection",
-        "statement": "Combine subnational and urban/rural labels only when the sample design supports estimates at that exact intersection; do not infer the intersection from their separate availability.",
-        "source_heading": "Official GLD Geography manual"
-      },
-      {
-        "id": "format",
-        "statement": "Return a nonempty string preserving meaningful code width and labels for the documented representative geography.",
-        "source_heading": "Official GLD Geography manual"
-      },
-      {
-        "id": "survey_invariance",
-        "statement": "The chosen rule must be consistent with the survey-wide sample design while allowing the resulting label to vary by represented geography.",
-        "source_heading": "Official GLD Geography manual"
-      }
-    ],
-    "family": "survey_representativeness",
-    "related_variables": [
-      "subnatid1",
-      "urban"
-    ],
-    "cautions": [
-      "GEO 2024 constructs subnatid1-by-urban labels, but that survey-specific implementation is evidence that the variable requires reviewed logic, not a universal formula."
-    ],
-    "literal_constraints": {
-      "schema": {
-        "type": "string",
-        "minLength": 1
-      },
-      "source_heading": "Official GLD Geography manual",
-      "reason": "A constructed representative-geography label must be nonempty; inapplicable or missing records remain missing rather than using an empty claimed value."
-    }
+    "household_level": true
   },
   "hsize": {
     "allowed_strategies": [

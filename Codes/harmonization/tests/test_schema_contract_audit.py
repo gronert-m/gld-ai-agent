@@ -40,28 +40,32 @@ class ContractOutputAuditTests(unittest.TestCase):
             catalog.validate_proposal(proposal, available_columns={'raw_value'})
 
     def test_generated_audit_is_current_and_complete(self):
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "I think we should leave subnatidsurvey missing for now because that
+        # requires looking into the official report to determine how they
+        # disaggregated the results." 64 active, 3 deferred.
         document = audit.write_or_check(check=True)
         expected_core = {
             'initial_total': 73,
-            'active_pairs': 65,
+            'active_pairs': 64,
             'closed_automatic_derivatives': 6,
-            'deferred_or_dependency_blank': 2,
-            'active_constructive_pass': 65,
-            'active_unsupported_strategy_rejected': 65,
-            'active_unsupported_operation_rejected': 65,
-            'active_missing_dependency_revisions_rejected': 65,
-            'active_extra_dependency_revision_rejected': 65,
-            'active_malformed_dependency_revision_rejected': 65,
+            'deferred_or_dependency_blank': 3,
+            'active_constructive_pass': 64,
+            'active_unsupported_strategy_rejected': 64,
+            'active_unsupported_operation_rejected': 64,
+            'active_missing_dependency_revisions_rejected': 64,
+            'active_extra_dependency_revision_rejected': 64,
+            'active_malformed_dependency_revision_rejected': 64,
         }
         self.assertEqual(
             {key: document['summary'][key] for key in expected_core}, expected_core)
         self.assertEqual(document['summary']['initial_guidance_template_label_exact'], 7)
         self.assertEqual(document['summary']['initial_guidance_template_label_mismatch'], 55)
         self.assertEqual(document['summary']['post_audit_active_template_label_exact'], 9)
-        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 56)
+        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 55)
         active = [row for row in document['rows']
                   if row['post_audit_status'] == 'active_contract_output_pair']
-        self.assertEqual(len(active), 65)
+        self.assertEqual(len(active), 64)
         self.assertTrue(all(row['constructive_probe'] == 'PASS' for row in active))
         self.assertTrue(all(row['unsupported_strategy_probe'] == 'PASS_REJECTED' for row in active))
         self.assertTrue(all(row['unsupported_operation_probe'] == 'PASS_REJECTED' for row in active))
@@ -73,7 +77,7 @@ class ContractOutputAuditTests(unittest.TestCase):
                             for row in active))
         self.assertEqual(document['proposal_schema_version'], '3.4')
         self.assertEqual({name: len(values) for name, values in document['catalog_scopes'].items()},
-                         {'active': 65, 'automatic': 6, 'deferred': 2})
+                         {'active': 64, 'automatic': 6, 'deferred': 3})
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
@@ -92,7 +96,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen'}
         self.assertEqual(set(sources['source_overrides']), corrected)
-        for variable in corrected:
+        # CHANGED (2026-09-30, household fill): the owner deferred
+        # subnatidsurvey. Its override stays, because the audit reads its
+        # guidance for the deferred row, but it has no contract now.
+        self.assertFalse((catalog.ROOT / 'contract schema' /
+                          'contract_subnatidsurvey.json').exists())
+        for variable in corrected - {'subnatidsurvey'}:
             contract = json.loads((catalog.ROOT / 'contract schema' /
                                    f'contract_{variable}.json').read_text())
             self.assertEqual(contract['x-gld']['source']['commit'],
@@ -106,7 +115,8 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assert_valid_values('survey', ['LFS', 'LSMS'], ['', None])
         self.assert_valid_values('int_month', [1, 12], [0, 13, 2.5])
         self.assert_valid_values('minlaborage', [0, 15, 20], [-1, 20.5, 21])
-        self.assert_valid_values('subnatidsurvey', ['Province A', '1 - North urban'], ['', 1])
+        # CHANGED (2026-09-30, household fill): the subnatidsurvey line is
+        # gone. The owner deferred it, so it has no contract.
         self.assert_valid_values('njobs', [0, 1, 7], [-1, 1.5])
 
     def test_high_risk_semantic_rules_are_pinned(self):
@@ -148,77 +158,46 @@ class ContractOutputAuditTests(unittest.TestCase):
             self.assertIn('Map every apprentice to code 2',
                           contracts[variable]['x-gld']['guidance']['Construction notes'])
 
-    def test_subnatidsurvey_supports_documented_province_urban_routes(self):
+    def test_a_subnatidsurvey_proposal_is_refused_while_deferred(self):
+        # CHANGED (2026-09-30, household fill): this test replaces
+        # test_subnatidsurvey_supports_documented_province_urban_routes. The
+        # owner deferred subnatidsurvey: "I think we should leave
+        # subnatidsurvey missing for now because that requires looking into
+        # the official report to determine how they disaggregated the
+        # results." So no proposal of it validates.
         policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
-        self.assertIn('multi_question_construction',
-                      policies['subnatidsurvey']['allowed_strategies'])
+        self.assertNotIn('subnatidsurvey', policies)
+        with self.assertRaisesRegex(ValueError, 'Unknown GLD variable'):
+            catalog.validate_proposal(audit.constructive_proposal('subnatidsurvey'),
+                                      available_columns={'raw_value'})
+        # An active GEO variable still validates.
+        catalog.validate_proposal(audit.constructive_proposal('subnatid1'),
+                                  available_columns={'raw_value'})
 
-        proposal = audit.constructive_proposal('subnatidsurvey')
-        proposal['sources'] = [
-            {'id': 'province', 'kind': 'raw_answer', 'missing_codes': []},
-            {'id': 'urban', 'kind': 'raw_answer', 'missing_codes': []},
-        ]
-        proposal['construction'] = {
-            'strategy': 'multi_question_construction',
-            'routes': [
-                {
-                    'when': {'input': {'source_id': 'urban'}, 'operator': 'eq', 'value': 1},
-                    'assign': {
-                        'variable': 'subnatidsurvey',
-                        'expression': {
-                            'operator': 'concatenate',
-                            'arguments': [
-                                {'input': {'source_id': 'province'}},
-                                {'literal': ' urban'},
-                            ],
-                            'parameters': [],
-                        },
-                    },
-                    'evidence_refs': ['e1'],
-                    'explanation': 'The documented urban route adds the text label.',
-                },
-                {
-                    'when': {'input': {'source_id': 'urban'}, 'operator': 'eq', 'value': 0},
-                    'assign': {
-                        'variable': 'subnatidsurvey',
-                        'expression': {
-                            'operator': 'concatenate',
-                            'arguments': [
-                                {'input': {'source_id': 'province'}},
-                                {'literal': ' rural'},
-                            ],
-                            'parameters': [],
-                        },
-                    },
-                    'evidence_refs': ['e1'],
-                    'explanation': 'The documented rural route adds the text label.',
-                },
-            ],
-            'assignment_policy': 'first_conclusive_route',
-            'otherwise': 'unresolved_missing',
-            'unknown_conditions': 'preserve_unknown',
-            'evidence_refs': ['e1'],
-            'explanation': 'The sample design supports province by urban/rural.',
-        }
-        proposal['domain'].update(
-            representative_dimensions=['province', 'urban'],
-            component_source_ids=['province', 'urban'],
-            intersection={
-                'used': True, 'supported_by_design': True,
-                'dimensions': ['province', 'urban'], 'evidence_refs': ['e1'],
-            },
-        )
-        catalog.validate_proposal(
-            proposal, available_columns={'province', 'urban'})
+    def test_the_deferred_subnatidsurvey_row_names_the_owner_decision(self):
+        rows = {row['variable']: row for row in audit.build_document()['rows']}
+        row = rows['subnatidsurvey']
+        self.assertEqual('deferred_or_dependency_blank', row['post_audit_status'])
+        self.assertEqual('approved_deferral', row['authority'])
+        self.assertEqual('MOD-GEO', row['module'])
+        self.assertEqual('no', row['pair_present'])
+        self.assertIn('2026-09-30', row['issue'])
+        self.assertEqual('active_contract_output_pair',
+                         rows['subnatid1']['post_audit_status'])
 
     def test_deferred_dependency_and_false_automatic_exclusion_fix(self):
+        # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+        # "I think we should leave subnatidsurvey missing for now because that
+        # requires looking into the official report to determine how they
+        # disaggregated the results." 64 active, 3 deferred.
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
-        self.assertEqual(set(sources['deferred_variables']), {'educat_isced', 'isced_version'})
+        self.assertEqual(set(sources['deferred_variables']),
+                         {'educat_isced', 'isced_version', 'subnatidsurvey'})
         for variable in sources['deferred_variables']:
             self.assertFalse((catalog.ROOT / 'contract schema' / f'contract_{variable}.json').exists())
             self.assertFalse((catalog.ROOT / 'output schema' / f'output_{variable}.json').exists())
         restored = set(sources['catalog_scope_restorations'])
-        self.assertEqual(restored, {'subnatidsurvey', 't_hours_others', 't_hours_total', 'njobs'})
+        self.assertEqual(restored, {'t_hours_others', 't_hours_total', 'njobs'})
         for variable in restored:
             self.assertTrue((catalog.ROOT / 'contract schema' / f'contract_{variable}.json').exists())
             self.assertTrue((catalog.ROOT / 'output schema' / f'output_{variable}.json').exists())
@@ -226,19 +205,9 @@ class ContractOutputAuditTests(unittest.TestCase):
             'educat4', 'educat5', 'industrycat4', 'industrycat4_2', 'occup_skill', 'occup_skill_2'})
 
     def test_restored_domains_bind_review_decisions(self):
-        p = audit.constructive_proposal('subnatidsurvey')
-        catalog.validate_proposal(p, available_columns={'raw_value'})
-        p['domain']['intersection'].update(used=True, supported_by_design=False,
-                                           dimensions=['province', 'urban'], evidence_refs=['e1'])
-        self.reject(p)
-        p = audit.constructive_proposal('subnatidsurvey')
-        p['construction'] = {
-            'strategy': 'fixed_value_or_metadata', 'value': '',
-            'context_basis': 'Synthetic design.', 'evidence_refs': ['e1'],
-            'explanation': 'Deliberately empty.',
-        }
-        self.reject(p)
-
+        # CHANGED (2026-09-30, household fill): the subnatidsurvey part is
+        # gone. The owner deferred it, so no proposal of it validates
+        # (test_a_subnatidsurvey_proposal_is_refused_while_deferred).
         for variable in ('t_hours_others', 't_hours_total'):
             p = audit.constructive_proposal(variable)
             catalog.validate_proposal(p, available_columns={'raw_value'})
@@ -267,7 +236,9 @@ class ContractOutputAuditTests(unittest.TestCase):
             'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
             'lstatus', 'wage_no_compen', 'unitwage',
         })
-        for variable in ('subnatidsurvey', 't_hours_others', 't_hours_total', 'njobs'):
+        # CHANGED (2026-09-30, household fill): the three restored variables
+        # that stay active. The owner deferred subnatidsurvey.
+        for variable in ('t_hours_others', 't_hours_total', 'njobs'):
             schema = json.loads((catalog.ROOT / 'output schema' / f'output_{variable}.json').read_text())
             self.assertIn('questions', schema['properties'])
             self.assertIn('bindings', schema['properties'])

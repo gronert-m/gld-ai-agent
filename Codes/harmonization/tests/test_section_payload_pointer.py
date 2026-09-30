@@ -19,7 +19,8 @@ for _folder in (HERE, HERE.parent):
 import payload_builder as builder  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 
-GEO = ("subnatid1", "subnatidsurvey", "urban")
+# CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey.
+GEO = ("subnatid1", "urban")
 
 
 class SectionPayloadPointerTests(unittest.TestCase):

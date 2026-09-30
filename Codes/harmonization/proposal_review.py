@@ -157,6 +157,15 @@ COMPLETE_RESULT = "complete_result"
 # The diagnostics of a result of another variable, and its summary forms.
 _VARIABLE_DIAGNOSTICS = ("out_of_scope_rows", "scope_unknown_rows",
                          "unmapped_rows")
+# CHANGED (2026-09-30, household fill): the counts of a household fill. A
+# result of a proposal with a fill holds them, and no other result does.
+_HOUSEHOLD_FILL = "household_fill"
+# CHANGED (2026-09-30, universe rule): the people outside the universe with
+# a value in a counted source column. A result saved before the rule has no
+# count, and its card says "not counted".
+_ANSWERED_ANYWAY = "answered_anyway_rows"
+_HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
+                                  *checker_layer.HOUSEHOLD_FILL_COUNTS})
 _SUMMARY_KEYS = {
     "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
     "values": {"form", "total_rows", "distribution", "missing_rows"},
@@ -494,6 +503,38 @@ def _check_variable_summary(summary: Any, variable: str,
         raise problem
 
 
+def _fill_keys(proposal: Mapping[str, Any]) -> list[Any] | None:
+    """The household key names of the proposal, or None without a fill."""
+    construction = proposal.get("construction")
+    fill = construction.get("household_fill") \
+        if isinstance(construction, Mapping) else None
+    if not isinstance(fill, Mapping):
+        return None
+    keys = fill.get("key_source_ids")
+    return list(keys) if isinstance(keys, list) else []
+
+
+def _check_household_fill(diagnostics: Mapping[str, Any],
+                          proposal: Mapping[str, Any]) -> None:
+    """The fill counts exist exactly when the proposal has a fill.
+
+    They hold the key names of the proposal, three counts and key_unique."""
+    keys = _fill_keys(proposal)
+    held = diagnostics.get(_HOUSEHOLD_FILL)
+    problem = ProposalReviewError(
+        "result.json does not contain valid household fill counts")
+    if keys is None:
+        if _HOUSEHOLD_FILL in diagnostics:
+            raise problem
+        return
+    if not isinstance(held, Mapping) or set(held) != _HOUSEHOLD_FILL_KEYS \
+            or held.get("keys") != keys \
+            or type(held.get("key_unique")) is not bool \
+            or not all(_summary_count(held.get(name))
+                       for name in checker_layer.HOUSEHOLD_FILL_COUNTS):
+        raise problem
+
+
 def _read_variable_result(root: Path, result: Mapping[str, Any],
                           variable: str) -> dict[str, Any]:
     """Check the result summary of a variable other than lstatus."""
@@ -508,12 +549,16 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     proposal = _read_json(_artifact_path(root, "proposal.json"))
     _check_variable_summary(result.get("summary"), variable, proposal)
     diagnostics = result.get("diagnostics")
+    counted = [*_VARIABLE_DIAGNOSTICS,
+               *([_ANSWERED_ANYWAY] if _ANSWERED_ANYWAY in diagnostics else [])] \
+        if isinstance(diagnostics, Mapping) else []
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) != set(_VARIABLE_DIAGNOSTICS) \
-            or not all(_summary_count(diagnostics[name])
-                       for name in _VARIABLE_DIAGNOSTICS):
+            or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY} \
+            != set(_VARIABLE_DIAGNOSTICS) \
+            or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics")
+    _check_household_fill(diagnostics, proposal)
     return dict(result)
 
 
@@ -548,13 +593,14 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     expected_diagnostics = {
         "route_counts", "labor_age_gate", *_DIAGNOSTIC_COUNTS
     }
+    optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY}
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) - set(_ROUTE_STATE_COUNTS) != expected_diagnostics:
+            or set(diagnostics) - optional != expected_diagnostics:
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics"
         )
     for name in (*_DIAGNOSTIC_COUNTS,
-                 *(item for item in _ROUTE_STATE_COUNTS if item in diagnostics)):
+                 *(item for item in optional if item in diagnostics)):
         count = diagnostics.get(name)
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise ProposalReviewError(
@@ -921,6 +967,10 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         value = display[name]
         counts[name] = value if isinstance(value, int) and not isinstance(value, bool) \
             and value >= 0 else 0
+    # CHANGED (2026-09-30, universe rule): the count is saved only when the
+    # display holds one. A 0 for a count that was not made would be false.
+    if _summary_count(display.get(_ANSWERED_ANYWAY)):
+        counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
     routes: list[dict[str, Any]] = []
     seen_routes: set[int] = set()
     for item in display.get("route_counts") or []:
@@ -963,11 +1013,23 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, int]:
-    """The aggregate executor counts of a variable other than lstatus."""
+def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The aggregate executor counts of a variable other than lstatus.
+
+    CHANGED (2026-09-30, household fill): the counts of a household fill
+    come from the display. persist_checked_attempt checks them."""
     display = display if isinstance(display, Mapping) else {}
-    return {name: display[name] if _summary_count(display.get(name)) else 0
-            for name in _VARIABLE_DIAGNOSTICS}
+    counts: dict[str, Any] = {
+        name: display[name] if _summary_count(display.get(name)) else 0
+        for name in _VARIABLE_DIAGNOSTICS}
+    if _summary_count(display.get(_ANSWERED_ANYWAY)):
+        counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
+    fill = display.get(_HOUSEHOLD_FILL)
+    if isinstance(fill, Mapping):
+        counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
+                                   for key in sorted(_HOUSEHOLD_FILL_KEYS)
+                                   if key in fill}
+    return counts
 
 
 def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> None:
@@ -1029,6 +1091,11 @@ def persist_checked_attempt(
             raise ProposalReviewError(
                 "The result summary belongs to another execution")
         diagnostics = _variable_diagnostics(display)
+        try:
+            _check_household_fill(diagnostics, checked.prepared.proposal)
+        except ProposalReviewError:
+            raise ProposalReviewError(
+                "The household fill counts do not match the proposal") from None
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
 
@@ -1950,33 +2017,128 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     summary = result["summary"]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
-    lines = [f"{summary['total_rows']:,} rows checked"]
-    for item in summary["distribution"]:
-        lines.append(f"{str(item['label']):<26}{item['rows']:>10,}  "
-                     f"{item['percent']:>5.1f}%")
+    # CHANGED (2026-09-30, universe rule): the owner approved the universe
+    # rule for every card: "Yes thats good, that should apply for all", and
+    # "Make sure that employed, unemployed and outside the labor force and no
+    # status are within the universe of 15 and above." The block of
+    # CARD-RULES section 1 replaces the rows-checked line and the four rows,
+    # and "not asked" replaces the line of the people outside the universe.
+    categories = [(_terminal_text(item.get("label")), _count(item.get("rows")))
+                  for item in summary["distribution"]
+                  if isinstance(item, Mapping) and item.get("code") is not None]
+    missing = sum(_count(item.get("rows")) for item in summary["distribution"]
+                  if isinstance(item, Mapping) and item.get("code") is None)
+    construction = proposal.get("construction")
+    routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    gate = diagnostics.get("labor_age_gate")
+    gate_missing = (_count(gate.get("rows_set_missing"))
+                    if isinstance(gate, Mapping) else 0)
+    blank_label = ("No status (no route fits)"
+                   if isinstance(routes, list) and routes
+                   and not _count(diagnostics.get("unresolved_route_rows"))
+                   and not gate_missing else "No status")
+    lines = _universe_numbers(
+        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        categories=categories, other=_count(summary["unexpected_rows"]),
+        missing=missing, blank_label=blank_label)
     if summary["unexpected_rows"]:
         lines.append(_flagged(screen, "fail",
                               f"Unexpected labor-status values: "
                               f"{summary['unexpected_rows']:,} rows"))
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
     # result and people table". The route table replaces the line of the
-    # route rows and the line of the people outside the universe. A copy or
-    # a recode has no routes, so it keeps the outside line.
-    table = _route_table(proposal, diagnostics)
-    if table:
-        lines += table
-    else:
-        outside = _count(diagnostics.get("out_of_scope_rows"))
-        if outside:
-            lines += _fold(f"{_people(outside, proposal)} "
-                           f"{'is' if outside == 1 else 'are'} outside the labor "
-                           "universe (not asked the labor questions)")
+    # route rows.
+    lines += _route_table(proposal, diagnostics)
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
     lines += _comparison_lines(screen, proposal, checker)
     return lines + _route_lines(screen, proposal, diagnostics)
+
+
+# CHANGED (2026-09-30, universe rule): the NUMBERS block of CARD-RULES
+# section 1, on every card. The rows inside the universe carry the shares of
+# the people asked, and they add up to 100%. Below a line, "not asked" gives
+# the people outside the universe and, under it, the people among them who
+# still have a value in a counted source column.
+_UNIVERSE_WIDTH = 26
+_UNIVERSE_WIDEST = 46
+_OTHER_VALUES = "Other values (not a GLD code)"
+_NOT_ASKED = "not asked (outside the universe)"
+_ANSWERED_WORDS = "of which answered anyway"
+
+
+def _universe_words(proposal: Mapping[str, Any]) -> str:
+    """The scope in Stata-like words, or "everyone" for the scope always."""
+    scope = proposal.get("scope")
+    condition = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    if isinstance(condition, Mapping) and condition.get("always") is True:
+        return "everyone"
+    codes, columns = _stata_codes(proposal)
+    return _stata_text(condition, codes, columns)[0]
+
+
+def _share(count: int, asked: int) -> float:
+    return round(100 * count / asked, 1) if asked else 0.0
+
+
+def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
+                      total: Any, diagnostics: Mapping[str, Any],
+                      categories: Sequence[tuple[str, int]], other: int,
+                      missing: int, blank_label: str,
+                      between: Sequence[str] = (),
+                      head: Sequence[str] = ()) -> list[str]:
+    """The universe block: the universe line, the rows inside the universe,
+    the ``between`` lines, the line, "not asked" and "answered anyway".
+
+    ``categories`` holds the label and the count of each category row.
+    ``other`` counts the values outside the GLD codes. ``missing`` is the
+    Missing count of the summary, which also holds the rows outside the
+    universe and the undecided rows. A count below 0, or rows inside the
+    universe that do not add up to the people asked, give 0 and one fail
+    line. ``head`` lines come right after the universe line.
+    """
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    undecided = _count(diagnostics.get("scope_unknown_rows"))
+    total = _count(total)
+    asked = total - outside - undecided
+    blank = missing - outside - undecided
+    broken = asked < 0 or blank < 0
+    asked, blank = max(asked, 0), max(blank, 0)
+    rows = [(label, _count(count)) for label, count in categories]
+    if other:
+        rows.append((_OTHER_VALUES, _count(other)))
+    rows.append((blank_label, blank))
+    if sum(count for _, count in rows) != asked:
+        broken = True
+    longest = max(len(label) for label, _ in rows)
+    width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
+             else min(longest + 2, _UNIVERSE_WIDEST))
+    words = _terminal_text(_universe_words(proposal)).strip() or "unknown"
+    glyph = f" {_SEP_GLYPH} " if screen.styled else ", "
+    first = (f"universe: {words}{glyph}"
+             f"{_people(asked, proposal)} asked")
+    skip = f"universe: {words}".count(_SEP_GLYPH)
+    lines = _dimmed(screen, _fold(first, _TABLE_WIDTH), skip)
+    lines += list(head)
+    for label, count in rows:
+        # A label keeps at least one space before its count column.
+        lines.append(f"{_cut(label, width - 1):<{width}}{count:>10,}  "
+                     f"{_share(count, asked):>5.1f}%")
+    lines += list(between)
+    lines.append("-" * (width + 19))
+    lines.append(f"{_NOT_ASKED}{outside:>8,}")
+    answered = diagnostics.get(_ANSWERED_ANYWAY)
+    if not _summary_count(answered):
+        lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
+    elif answered:
+        lines.append(_flagged(screen, "flag", f"{_ANSWERED_WORDS}{answered:>14,}"))
+    else:
+        lines.append(f"  {_ANSWERED_WORDS}{answered:>14,}")
+    if broken:
+        lines.append(_flagged(screen, "fail", "The saved counts do not add up"))
+    return lines
 
 
 def _condition_sources(condition: Any) -> set[str]:
@@ -2353,7 +2515,8 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     shown = _terminal_text(source or "unknown")
     if strategy == "direct_copy":
         conversion = _words(construction.get("conversion") or "identity")
-        return lines + [f"copy {shown} to {variable} ({conversion})"]
+        return lines + [f"copy {shown} to {variable} ({conversion})",
+                        *_fill_logic_lines(proposal)]
     if strategy == "verified_gld_variable_retained":
         return lines + [f"keep the supplied column {shown} as {variable} "
                         "(verified GLD variable)"]
@@ -2386,7 +2549,47 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         rows = rows[:LOGIC_ROW_LIMIT] + [
             f"  ({len(rows) - LOGIC_ROW_LIMIT} more rows in proposal.json)"]
     return lines + [f"recode {shown} to {variable}", *rows,
-                    f"  {'otherwise':<{width}}-> missing"]
+                    f"  {'otherwise':<{width}}-> missing",
+                    *_fill_logic_lines(proposal)]
+
+
+def _fill_keys_text(keys: Sequence[Any]) -> str:
+    return ", ".join(_terminal_text(key) for key in keys)
+
+
+def _fill_logic_lines(proposal: Mapping[str, Any]) -> list[str]:
+    """CHANGED (2026-09-30, household fill): the LOGIC line of a fill."""
+    keys = _fill_keys(proposal)
+    if keys is None:
+        return []
+    return _fold(f"then fill from the household ({_fill_keys_text(keys)}): a "
+                 "member with no value takes the household's one value")
+
+
+def _fill_number_lines(screen: plan_page.Screen,
+                       diagnostics: Mapping[str, Any]) -> list[str]:
+    """CHANGED (2026-09-30, household fill): the NUMBERS lines of a fill.
+
+    The filled count always shows. A household with two values and a key
+    that is unique for every row each give a flagged line."""
+    fill = diagnostics.get(_HOUSEHOLD_FILL)
+    if not isinstance(fill, Mapping):
+        return []
+    lines = [f"filled from the household: {_count(fill.get('filled_rows')):,}"]
+    households = _count(fill.get("conflict_households"))
+    if households:
+        blank = _count(fill.get("conflict_blank_rows"))
+        lines.append(_flagged(
+            screen, "flag",
+            f"households with two values: {households:,} ({blank:,} "
+            f"{'member' if blank == 1 else 'members'} left blank)"))
+    if fill.get("key_unique") is True:
+        pieces = _fold(f"the household key ({_fill_keys_text(fill.get('keys') or [])}) "
+                       "is unique for every row, so no member was filled",
+                       LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
 
 
 def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -2397,43 +2600,43 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     total = summary["total_rows"]
-    lines = [f"{total:,} rows checked"]
     form = summary.get("form")
+    # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
+    # replaces the rows-checked line and the rows, and "not asked" replaces
+    # the line of the people outside the scope. "Blank" is a row inside the
+    # universe. The household fill lines sit before the line.
+    head: list[str] = []
+    other = 0
     if form == "counts":
-        lines.append(f"{'distinct values':<26}{summary['distinct_values']:>10,}")
+        head = [f"{'distinct values':<{_UNIVERSE_WIDTH}}"
+                f"{summary['distinct_values']:>10,}"]
         missing = summary["missing_rows"]
-        percent = round(100 * missing / total, 1) if total else 0.0
-        lines.append(f"{'Missing':<26}{missing:>10,}  {percent:>5.1f}%")
+        categories = [("with a value", total - missing)]
+    elif form == "codes":
+        categories = [(f"{_scalar_text(item['code'])} "
+                       f"{_terminal_text(item['label']).strip()}", item["rows"])
+                      for item in summary["distribution"]
+                      if item["code"] is not None]
+        missing = sum(item["rows"] for item in summary["distribution"]
+                      if item["code"] is None)
+        other = _count(summary["unexpected_rows"])
     else:
-        if form == "codes":
-            items = [("Missing" if item["code"] is None else
-                      f"{_scalar_text(item['code'])} "
-                      f"{_terminal_text(item['label']).strip()}",
-                      item["rows"], item["percent"])
-                     for item in summary["distribution"]]
-        else:
-            missing = summary["missing_rows"]
-            items = [(_terminal_text(item["value"]), item["rows"], item["percent"])
-                     for item in summary["distribution"]]
-            items.append(("Missing", missing,
-                          round(100 * missing / total, 1) if total else 0.0))
-        width = min(max([26, *(len(text) + 2 for text, _, _ in items)]), 46)
-        for text, rows, percent in items:
-            lines.append(f"{_cut(text, width - 2):<{width}}{rows:>10,}  "
-                         f"{percent:>5.1f}%")
-        if form == "codes" and summary["unexpected_rows"]:
-            lines.append(_flagged(screen, "fail",
-                                  f"Unexpected {variable} values: "
-                                  f"{summary['unexpected_rows']:,} rows"))
+        categories = [(_terminal_text(item["value"]), item["rows"])
+                      for item in summary["distribution"]]
+        missing = summary["missing_rows"]
+    lines = _universe_numbers(
+        screen, proposal, total=total, diagnostics=diagnostics,
+        categories=categories, other=other, missing=missing,
+        blank_label="Blank", between=_fill_number_lines(screen, diagnostics),
+        head=head)
+    if form == "codes" and summary["unexpected_rows"]:
+        lines.append(_flagged(screen, "fail",
+                              f"Unexpected {variable} values: "
+                              f"{summary['unexpected_rows']:,} rows"))
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
-    outside = _count(diagnostics.get("out_of_scope_rows"))
-    if outside:
-        lines += _fold(f"{_people(outside, proposal)} "
-                       f"{'is' if outside == 1 else 'are'} outside the scope "
-                       f"of {variable}")
     return lines
 
 

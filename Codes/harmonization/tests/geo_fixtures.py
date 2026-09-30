@@ -21,7 +21,14 @@ import payload_builder  # noqa: E402
 from test_schema_catalog import base, source, unresolved  # noqa: E402
 from test_section_session import REVISION, _shared_sha  # noqa: E402
 
-GEO = ("subnatid1", "subnatidsurvey", "urban")
+# CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
+# "I think we should leave subnatidsurvey missing for now because that
+# requires looking into the official report to determine how they
+# disaggregated the results." GEO has two active variables.
+GEO = ("subnatid1", "urban")
+# A fill batch with three slots, for the tests of the batch mechanics. The
+# third variable is the active string variable survey (not a GEO variable).
+BATCH = ("subnatid1", "survey", "urban")
 SURVEY_ID = "GEO_2024_LFS"
 # A category value of an enumerated string column. It must never reach the
 # column index, a location or a saved file of the find.
@@ -172,11 +179,28 @@ def good_find(document_id="labor-form") -> dict:
                       question("Q11", 2, document_id)],
         "shortlist": {
             "subnatid1": {"columns": ["Region"], "question_ids": ["Q10"]},
-            "subnatidsurvey": {"no_source": True,
-                               "reason": "No column names a lower level."},
             "urban": {"columns": ["Urban_Rural"], "question_ids": ["Q11"]},
         },
     }
+
+
+NO_SOURCE_REASON = "No column names the settlement type."
+
+
+def no_source(find, variable="urban", reason=NO_SOURCE_REASON) -> dict:
+    """The find with one variable marked no_source (the find is changed)."""
+    find["shortlist"][variable] = {"no_source": True, "reason": reason}
+    return find
+
+
+def batch_find(document_id="labor-form") -> dict:
+    """The find of the three-slot batch: good_find and a survey entry.
+
+    survey is no_source, so the fill evidence shows the GEO columns only."""
+    find = good_find(document_id)
+    find["shortlist"]["survey"] = {"no_source": True,
+                                   "reason": "No column names the survey type."}
+    return find
 
 
 def _evidence(column):
@@ -215,8 +239,13 @@ def urban_recode(urban_target=1) -> dict:
     return proposal
 
 
-def subnatidsurvey_unresolved() -> dict:
-    return unresolved("subnatidsurvey")
+def survey_unresolved() -> dict:
+    """An unresolved proposal of the third slot of the batch."""
+    return unresolved("survey")
+
+
+def urban_unresolved() -> dict:
+    return unresolved("urban")
 
 
 def call(variable, proposal):
