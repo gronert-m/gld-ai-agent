@@ -572,7 +572,7 @@ def _classification_report(
         (
             "isic_version",
             isic_version,
-            {"isic_2", "isic_3", "isic_3_1", "isic_4"},
+            {"isic_2", "isic_3", "isic_3.1", "isic_4"},
         ),
         (
             "isco_version",

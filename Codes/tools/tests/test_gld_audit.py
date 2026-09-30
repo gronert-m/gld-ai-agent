@@ -117,6 +117,29 @@ class GldAuditToolTests(unittest.TestCase):
         self.assertEqual(report["variables"]["occup_isco"]["status"], "coded")
         self.assertTrue(report["features"]["isic_zero_padding_present"])
 
+    def _audit_with_isic_version(self, token: str) -> set:
+        text = self.do_file.read_text(encoding="utf-8")
+        self.do_file.write_text(
+            text.replace('gen strL isic_version = "isic_4"',
+                         f'gen strL isic_version = "{token}"'),
+            encoding="utf-8")
+        result = gld_audit.run_gld_audit(workspace=self.workspace,
+            root="GFFS",
+            checks=["classification_coding"],
+        )
+        return {issue["code"] for issue in result["issues"]}
+
+    def test_isic_3_1_is_written_with_a_dot(self) -> None:
+        # The GLD manual (Survey & ID module) and the Q-check helper list
+        # write isic_3.1, and so do 135 of the 144 GLD do-files that set it
+        # (worldbank/gld main, 2026-09-30).
+        self.assertNotIn("invalid_isic_version",
+                         self._audit_with_isic_version("isic_3.1"))
+
+    def test_isic_3_1_with_an_underscore_is_flagged(self) -> None:
+        self.assertIn("invalid_isic_version",
+                      self._audit_with_isic_version("isic_3_1"))
+
     def test_isic_match_sweep_restores_leading_zeros_and_flags_review(self) -> None:
         helper = self.workspace / "isic_codes.txt"
         helper.write_text(

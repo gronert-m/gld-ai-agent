@@ -18,7 +18,7 @@ gen str2 __isic2 = substr(__isic, 1, 2)
 destring __isic1, gen(__isic1n) force
 destring __isic2, gen(__isic2n) force
 
-if inlist("`isic_version_value'", "isic_3", "isic_3_1") {
+if inlist("`isic_version_value'", "isic_3", "isic_3.1") {
 	replace industrycat10 = 1 if __isic1n == 0
 	replace industrycat10 = 2 if inrange(__isic2n, 10, 14)
 	replace industrycat10 = 3 if inrange(__isic2n, 15, 37)
@@ -54,7 +54,7 @@ else if "`isic_version_value'" == "isic_4" {
 	replace industrycat10 = 10 if inlist(__isic, "R", "S", "T", "U")
 }
 else {
-	di as error "Set local isic_version_value to isic_3, isic_3_1, or isic_4."
+	di as error "Set local isic_version_value to isic_3, isic_3.1, or isic_4."
 	exit 198
 }
 
