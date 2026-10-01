@@ -33,6 +33,15 @@ CHANGED (2026-10-01, B3 short fixes, F5): the deferred count says "18
 deferred by the plan". The 18 are the deferred variables of BUILD-PLAN.md
 section 2. They are not the variables of the dim line, which wait for
 build D. Owner: "On the short-fix: yes do them".
+
+CHANGED (2026-10-01, B4a items 1 to 3): ``run`` takes the start check of
+the command (run_start.StartCheck): the agents to rebuild and the saved
+run. A gateway error stops the run with one flag line that names the
+agent, the step and the status, then the summary line, and exit 1. The
+line "The run stopped safely before review was completed." does not come,
+because nothing failed: the rerun repeats the interrupted step. Owner (the
+investigation fixes 1 and 2, approved with "yes approve"): "Run the
+command again to retry it."
 """
 from __future__ import annotations
 
@@ -147,15 +156,21 @@ def run(
     ask: Callable[[str], str | None] | None = None,
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    start: Any = None,
     **injectables: Any,
 ) -> int:
     """Run or resume the 9 agents in order. The return value is the exit
     code: 0 when every carded variable has a decision, 2 for a pause, 1 for
     a safe failure and 130 after a Ctrl-C. ``injectables`` go to
-    section_run.run_agent() for every agent."""
+    section_run.run_agent() for every agent.
+
+    CHANGED (2026-10-01, B4a items 1 to 3): ``start`` is the start check of
+    the command. None (a direct call) keeps the old silent rebuild."""
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
     state = section_run.RunState()
+    state.rebuild = start.rebuild if start is not None else None
+    state.resume = start.scan if start is not None else None
     try:
         try:
             schema_catalog.check_agent_table()
@@ -184,6 +199,16 @@ def run(
         summary_line(screen, survey, state)
         return INTERRUPTED
     except Exception as error:  # the command must never print a false completion
+        # CHANGED (2026-10-01, B4a item 2): a gateway error is an
+        # interruption (decision D6): the flag line, then the summary line.
+        stop = section_run.gateway_stop_text(state, error)
+        if stop is not None:
+            if screen.asking:
+                screen.end_prompt_line()
+            screen.asking = False
+            screen.mark("flag", stop, whole=True)
+            summary_line(screen, survey, state)
+            return 1
         screen.mark("fail", lstatus_pilot._safe_error(error, run="harmonization"),
                     whole=True)
         if state.attempt is not None:

@@ -19,6 +19,18 @@ MAX_READ_REQUESTS = 3
 MAX_FILL_REQUESTS = 4
 # One variable session (the lstatus session), per attempt.
 MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
+# CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
+# The approved default: "retry a server error once at once, inside the
+# request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
+# request counts against the ceiling of the session above.
+SERVER_RETRIES = 1
+# CHANGED (2026-10-01, B4a item 11): the soft read budget of one model
+# session, in characters of whole-file text. Owner's item (SPEC.md): "A soft
+# read budget per session for whole-file reads only, never for searches.
+# Start at about 60,000 characters per session (an estimate to tune from the
+# request logs)." A whole read starts only while the count is below the
+# budget, so the read that crosses it returns in full.
+FILE_READ_BUDGET_CHARS = 60_000
 
 
 def max_requests(agents: Iterable | None = None) -> int:

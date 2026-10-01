@@ -17,6 +17,16 @@ evidence of the find (``trim_evidence``) and the packed output schemas
 ``VariableAgentSession`` slot with its own hash checks, draft, repair budget
 and acceptance files. ``VariableAgentSession`` and ``LstatusSession`` do not
 change.
+
+CHANGED (2026-10-01, B4a items 8 to 11): the reads are cheaper. Owner,
+2026-10-01: "shouldnt find agent, once seeing that, just do an extract of
+that as well, i mean the excel file?" and "Yes!". On THA the lstatus
+specialist made 35 read_questionnaire_file calls, and one request grew from
+about 25,000 to 195,000 input tokens. The file tool now searches the rows of
+a file, reads one part of at most 20,000 characters at a time, reads each
+part once per session, and refuses whole-file reads after about 60,000
+characters (session_limits.FILE_READ_BUDGET_CHARS). The trim passes the
+layout variables of the find whose names are shortlisted columns.
 """
 from __future__ import annotations
 
@@ -70,6 +80,25 @@ ACCEPTANCE_RECEIPT = "acceptance.json"
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
 FILL_AGENT_NAME = "section-fill"
 MAX_FILL_REQUESTS = session_limits.MAX_FILL_REQUESTS
+# CHANGED (2026-10-01, B4a item 5): the two stops of a fill, by their key.
+# Owner, 2026-10-01: "we need to know if the variable is missing because its
+# not looked at." A variable whose slot is still open when the fill stops
+# gets "not looked at" (no submission) or "not finished" (a submission).
+FILL_STOPS = {
+    "request_limit": f"the fill reached its {MAX_FILL_REQUESTS}-request limit",
+    "no_progress": (f"the fill stopped after {MAX_CONSECUTIVE_NO_PROGRESS} "
+                    "requests with no progress"),
+}
+
+
+def fill_stop_logic(stop: str, looked_at: bool) -> str:
+    """The LOGIC text of a variable that a stopped fill left open, for
+    example "not looked at: the fill reached its 4-request limit".
+
+    Added (2026-10-01, B4a item 5)."""
+    return ("not finished: " if looked_at else "not looked at: ") + FILL_STOPS[stop]
+
+
 # The strategies that the local runtime runs for a section variable.
 EXECUTABLE_STRATEGIES = (
     "verified_gld_variable_retained",
@@ -500,6 +529,58 @@ class QuestionnaireLibrary:
 
 
 FILE_TOOL = "read_questionnaire_file"
+# CHANGED (2026-10-01, B4a items 9 to 11): the search, the parts and the read
+# budget of the file tool. Owner's items (SPEC.md): "read_questionnaire_file
+# takes an optional search text and returns only the matching rows, with a
+# few rows around them." "A second read of the same file and the same part
+# returns 'already read in request N'. A different sheet, or the next part of
+# a file that the 20,000-character limit cut, stays allowed." "A soft read
+# budget per session for whole-file reads only, never for searches." On THA
+# the lstatus specialist made 35 read_questionnaire_file calls, and one
+# request grew from about 25,000 to 195,000 input tokens.
+# The size of one part: the cap of survey_tools.MAX_TEXT_CHARS (a test keeps
+# the two equal).
+FILE_PART_CHARS = 20_000
+# The rows before and after a match of a search.
+FILE_SEARCH_AROUND = 3
+# The matches that one search shows (the default of search_questionnaire).
+FILE_SEARCH_MATCHES = 12
+FILE_READ_BUDGET_CHARS = session_limits.FILE_READ_BUDGET_CHARS
+WORKBOOK_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".xls"})
+FILE_ALREADY_READ = "already read in request {request}"
+FILE_ALREADY_READ_CALL = "already read in an earlier call"
+FILE_BUDGET_REFUSAL = (
+    "The whole-file reads of this session reached {budget:,} characters. "
+    "Search the file for the variable name or the question id.")
+FILE_UNKNOWN_SHEET = "This file has no sheet with that name. Its sheets are: {names}."
+FILE_NOT_A_WORKBOOK = "This file has no sheets. Leave out sheet."
+FILE_NO_PART = "Part {part} does not exist: the text has {parts}."
+FILE_NEXT = ("Part {part} of {parts}. Ask for part {following} to read "
+             "further, or search the file.")
+FILE_SEARCH_MORE = "More rows match. Search with more words, or name a sheet."
+
+
+@dataclass(frozen=True)
+class FileRead:
+    """One call of the file tool (Added 2026-10-01, B4a items 9 to 11).
+
+    ``reply`` is the JSON text for the model. ``key`` names what the call
+    read: a search, or one part of a file or of a sheet. ``fresh`` is False
+    for a refusal and for a part that the session already read."""
+
+    reply: str
+    key: tuple[Any, ...]
+    fresh: bool
+
+
+def _file_citation(document_id: str) -> str:
+    return (f"Cite this file as document_id {document_id!r}, page 1. "
+            "When the text shows a sheet name, write the evidence "
+            f"reference as {document_id}:<sheet name>.")
+
+
+def _file_refusal(reason: str) -> str:
+    return _canonical_json({"status": "refused", "reason": reason})
 
 
 class QuestionnaireToolProvider:
@@ -510,8 +591,14 @@ class QuestionnaireToolProvider:
     Empty manifests deliberately produce no tools or attachments.
 
     The PDFs are attached and searchable. A listed file that is not a PDF
-    (a sheet, a Word file or a text file) is read whole through
-    ``read_questionnaire_file``, which reuses survey_tools.read_document.
+    (a sheet, a Word file or a text file) is read through
+    ``read_questionnaire_file``, which gets the rows of the file from
+    survey_tools.document_rows.
+
+    CHANGED (2026-10-01, B4a items 9 to 11): the file tool searches the rows
+    of a file, or reads one part of at most FILE_PART_CHARS characters of
+    whole rows. Each session makes its provider once, so the ledger of the
+    parts read and the count of the whole-file reads belong to one session.
     """
 
     TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages",
@@ -531,7 +618,12 @@ class QuestionnaireToolProvider:
              if key not in file_ids},
         )
         self._files: dict[str, Path] = {}
-        self._file_text: dict[str, str] = {}
+        self._rows: dict[str, Any] = {}
+        self._parts: dict[tuple[str, str | None], list[str]] = {}
+        # The read key of each part read, with the request of its first read.
+        self._reads: dict[tuple[Any, ...], int | None] = {}
+        # The characters of the whole-file parts that this session read.
+        self.whole_read_chars = 0
         for entry in self.file_manifest:
             document_id = entry.get("id")
             if (not isinstance(document_id, str)
@@ -584,18 +676,25 @@ class QuestionnaireToolProvider:
             return bool(self._files)
         return name in self.TOOL_NAMES and bool(self.document_ids)
 
-    def file_text(self, document_id: str) -> str:
-        """The text of one listed non-PDF file, read once and cached."""
-        if document_id not in self._files:
+    def rows(self, document_id: str) -> Any:
+        """The rows of one listed non-PDF file (survey_tools.DocumentRows),
+        read once and cached."""
+        if not isinstance(document_id, str) or document_id not in self._files:
             raise SectionSessionError("Unknown questionnaire file id")
-        if document_id not in self._file_text:
+        if document_id not in self._rows:
             import survey_tools  # noqa: PLC0415
 
-            path = self._files[document_id]
-            self._file_text[document_id] = survey_tools.SurveyTools(
-                path.parent
-            ).read_document(path.name)
-        return self._file_text[document_id]
+            self._rows[document_id] = survey_tools.document_rows(
+                self._files[document_id])
+        return self._rows[document_id]
+
+    def file_text(self, document_id: str) -> str:
+        """The whole text of one listed non-PDF file: one line per row, with
+        no cap. A file that does not read gives the reason."""
+        found = self.rows(document_id)
+        if found.problem is not None:
+            return found.problem
+        return "\n".join(row.line() for row in found.rows)
 
     def page_text(self, document_id: str, page: int) -> str | None:
         """Page text of a PDF, or the whole text of a file (its page 1)."""
@@ -607,21 +706,183 @@ class QuestionnaireToolProvider:
             return self.file_text(document_id)
         return self.library.page_text(document_id, page)
 
+    def sheet_names(self) -> dict[str, tuple[str, ...]]:
+        """The sheets of each listed workbook, in order. A workbook that
+        does not read has none."""
+        return {
+            document_id: tuple(dict.fromkeys(
+                row.sheet for row in self.rows(document_id).rows
+                if row.sheet is not None))
+            for document_id, path in sorted(self._files.items())
+            if path.suffix.lower() in WORKBOOK_EXTENSIONS
+        }
+
+    def parts(self, document_id: str, sheet: str | None) -> list[str]:
+        """The text of one sheet, or of the whole file, in parts of whole
+        rows of at most FILE_PART_CHARS characters. A single row longer than
+        a part is cut to fit."""
+        key = (document_id, sheet)
+        if key not in self._parts:
+            found: list[str] = []
+            current: list[str] = []
+            size = 0
+            for row in self.rows(document_id).rows:
+                if sheet is not None and row.sheet != sheet:
+                    continue
+                line = row.line()[:FILE_PART_CHARS]
+                cost = len(line) + (1 if current else 0)
+                if current and size + cost > FILE_PART_CHARS:
+                    found.append("\n".join(current))
+                    current, size, cost = [], 0, len(line)
+                current.append(line)
+                size += cost
+            if current:
+                found.append("\n".join(current))
+            self._parts[key] = found
+        return self._parts[key]
+
+    def file_read(self, arguments: Mapping[str, Any], *,
+                  request: int | None = None) -> FileRead:
+        """One call of the file tool: a search, or one part of the text.
+
+        A search is always allowed and never counts toward the read budget.
+        A part is read once per session: a second read of the same file,
+        sheet and part returns "already read in request N" with no text.
+        A whole-file read starts only while the session has read fewer than
+        FILE_READ_BUDGET_CHARS characters of whole-file text."""
+        if not isinstance(arguments, Mapping):
+            raise SectionSessionError("Unknown questionnaire file id")
+        document_id = arguments.get("document_id")
+        found = self.rows(document_id)
+        sheet = arguments.get("sheet")
+        search = arguments.get("search")
+        if found.problem is not None:
+            return FileRead(_canonical_json({
+                "document_id": document_id, "status": "unreadable",
+                "reason": found.problem}), (document_id, None, 1), True)
+        if sheet is not None:
+            if not isinstance(sheet, str) or not sheet:
+                raise SectionSessionError("A sheet must be a sheet name")
+            refused = (document_id, sheet, None)
+            if self._files[document_id].suffix.lower() not in WORKBOOK_EXTENSIONS:
+                return FileRead(_file_refusal(FILE_NOT_A_WORKBOOK), refused,
+                                False)
+            names = self.sheet_names()[document_id]
+            if sheet not in names:
+                return FileRead(_file_refusal(FILE_UNKNOWN_SHEET.format(
+                    names=", ".join(names))), refused, False)
+        if search is not None:
+            return self._search(document_id, sheet, search)
+        part = arguments.get("part", 1)
+        if part is None:
+            part = 1
+        if isinstance(part, bool) or not isinstance(part, int) or part < 1:
+            raise SectionSessionError("A part must be a whole number of 1 or more")
+        parts = self.parts(document_id, sheet)
+        if part > len(parts):
+            count = f"{len(parts)} part" + ("" if len(parts) == 1 else "s")
+            return FileRead(_file_refusal(FILE_NO_PART.format(
+                part=part, parts=count)), (document_id, sheet, part), False)
+        key = (document_id, sheet, part)
+        if key in self._reads:
+            first = self._reads[key]
+            reason = (FILE_ALREADY_READ_CALL if first is None
+                      else FILE_ALREADY_READ.format(request=first))
+            return FileRead(_canonical_json({
+                "status": "already_read", "document_id": document_id,
+                "sheet": sheet, "part": part, "reason": reason}), key, False)
+        if self.whole_read_chars >= FILE_READ_BUDGET_CHARS:
+            return FileRead(_file_refusal(FILE_BUDGET_REFUSAL.format(
+                budget=FILE_READ_BUDGET_CHARS)), key, False)
+        text = parts[part - 1]
+        self._reads[key] = request
+        self.whole_read_chars += len(text)
+        reply: dict[str, Any] = {
+            "document_id": document_id, "sheet": sheet, "part": part,
+            "parts": len(parts), "citation": _file_citation(document_id),
+            "text": text,
+        }
+        if self._files[document_id].suffix.lower() in WORKBOOK_EXTENSIONS:
+            reply["sheets"] = list(self.sheet_names()[document_id])
+        if part < len(parts):
+            reply["next"] = FILE_NEXT.format(part=part, parts=len(parts),
+                                             following=part + 1)
+        return FileRead(_canonical_json(reply), key, True)
+
+    def _search(self, document_id: str, sheet: str | None,
+                search: Any) -> FileRead:
+        """The rows of one file or sheet that hold every word of the search,
+        each with FILE_SEARCH_AROUND rows before and after it inside its
+        sheet, for at most FILE_SEARCH_MATCHES matches and FILE_PART_CHARS
+        characters."""
+        if not isinstance(search, str) or not search.strip():
+            raise SectionSessionError("A questionnaire search needs text")
+        if len(search) > MAX_QUERY_CHARS:
+            raise SectionSessionError("The questionnaire search text is too long")
+        terms = [term for term in re.split(r"\s+", search.casefold().strip())
+                 if term]
+        scope = [row for row in self.rows(document_id).rows
+                 if sheet is None or row.sheet == sheet]
+        matches = [index for index, row in enumerate(scope)
+                   if all(term in row.text.casefold() for term in terms)]
+        windows: list[list[int]] = []
+        for index in matches[:FILE_SEARCH_MATCHES]:
+            low = high = index
+            while (low > 0 and index - low < FILE_SEARCH_AROUND
+                   and scope[low - 1].sheet == scope[index].sheet):
+                low -= 1
+            while (high < len(scope) - 1 and high - index < FILE_SEARCH_AROUND
+                   and scope[high + 1].sheet == scope[index].sheet):
+                high += 1
+            if windows and low <= windows[-1][1] + 1:
+                windows[-1][1] = max(windows[-1][1], high)
+            else:
+                windows.append([low, high])
+        lines: list[str] = []
+        size = 0
+        shown_rows: set[int] = set()
+        full = False
+        for low, high in windows:
+            for index in range(low, high + 1):
+                line = scope[index].line()
+                # A line "..." separates two windows. Each line after the
+                # first costs its line break too.
+                extra = ["..."] if lines and index == low else []
+                cost = sum(len(item) for item in [*extra, line]) \
+                    + len(extra) + (1 if lines else 0)
+                if size + cost > FILE_PART_CHARS:
+                    if lines:
+                        full = True
+                        break
+                    line = line[:FILE_PART_CHARS]
+                    cost = len(line)
+                lines += [*extra, line]
+                size += cost
+                shown_rows.add(index)
+            if full:
+                break
+        # A match counts as shown when it is one of the first
+        # FILE_SEARCH_MATCHES and its row is in the text. A row around it can
+        # match too; it shows as a row around a match.
+        shown = sum(1 for index in matches[:FILE_SEARCH_MATCHES]
+                    if index in shown_rows)
+        reply: dict[str, Any] = {
+            "document_id": document_id, "sheet": sheet, "search": search,
+            "matches": len(matches), "shown": shown,
+            "citation": _file_citation(document_id),
+            "text": "\n".join(lines),
+        }
+        if shown < len(matches):
+            reply["note"] = FILE_SEARCH_MORE
+        key = ("search", document_id, sheet, " ".join(terms))
+        return FileRead(_canonical_json(reply), key, True)
+
     def dispatch(
-        self, name: str, arguments: Mapping[str, Any]
+        self, name: str, arguments: Mapping[str, Any], *,
+        request: int | None = None,
     ) -> str | ToolResult:
         if name == FILE_TOOL and self._files:
-            document_id = arguments.get("document_id")
-            text = self.file_text(document_id)
-            return _canonical_json({
-                "document_id": document_id,
-                "citation": (
-                    f"Cite this file as document_id {document_id!r}, page 1. "
-                    "When the text shows a sheet name, write the evidence "
-                    f"reference as {document_id}:<sheet name>."
-                ),
-                "text": text,
-            })
+            return self.file_read(arguments, request=request).reply
         if name == "search_questionnaire" and self.document_ids:
             return _canonical_json(self.library.search(
                 arguments.get("query"), arguments.get("document_ids"),
@@ -1064,6 +1325,38 @@ def set_prompt_cache_key(runner: Any, key: str) -> None:
         setter(key)
 
 
+# CHANGED (2026-10-01, B4a item 2): the gateway errors. Owner (the
+# investigation fixes 1 and 2, approved with "yes approve"): "A 429, 500,
+# 502, 503 or 504, a connection error or a timeout is saved as an
+# interruption, not as a model failure, so the rerun repeats the
+# interrupted fill by itself."
+gateway_fault = readiness_chat.gateway_fault
+
+
+def set_server_retries(runner: Any, count: int) -> None:
+    """Give the server retries to a runner that can use them (Added
+    2026-10-01, B4a item 2). Other runners ignore them."""
+    setter = getattr(runner, "set_server_retries", None)
+    if callable(setter):
+        setter(count)
+
+
+def _interruption(error: BaseException) -> dict[str, str]:
+    """The receipt fields of a gateway error, or {} for another error
+    (Added 2026-10-01, B4a item 2)."""
+    fault = gateway_fault(error)
+    if fault is None:
+        return {}
+    return {"interruption": "gateway", "gateway_status": fault}
+
+
+def _receipt_status(error: BaseException) -> str:
+    """"interrupted" for a Ctrl-C or a gateway error, else "failed"."""
+    if isinstance(error, KeyboardInterrupt) or gateway_fault(error) is not None:
+        return "interrupted"
+    return "failed"
+
+
 def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
     return {
         "name": "read_column_profiles",
@@ -1130,16 +1423,32 @@ def _questionnaire_tool_schemas(document_ids: Sequence[str]) -> list[dict[str, A
 
 
 def _file_tool_schema(file_ids: Sequence[str]) -> dict[str, Any]:
+    """The file tool. CHANGED (2026-10-01, B4a items 9 to 11): the optional
+    search, sheet and part. The description takes its numbers from the
+    constants, so a prompt cannot drift from the code."""
     return {
         "name": FILE_TOOL,
         "description": (
-            "Read the text of one listed questionnaire file that is not a PDF, "
-            "such as a sheet, a Word file or a text file. Cite it as page 1."
+            "Read one listed questionnaire file that is not a PDF, such as a "
+            "sheet, a Word file or a text file. With search, it returns only "
+            "the rows that hold every word of the search text, with "
+            f"{FILE_SEARCH_AROUND} rows before and after each, at most "
+            f"{FILE_SEARCH_MATCHES} matches. A search is always allowed, and "
+            "part is then ignored. Without search, it returns one part of the "
+            f"text of at most {FILE_PART_CHARS:,} characters; part 2 and on "
+            "hold the rest, and sheet reads one sheet of a workbook. Each part "
+            "is read once per session, and the whole-file reads of a session "
+            f"stop at about {FILE_READ_BUDGET_CHARS:,} characters. Cite the "
+            "file as page 1."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "document_id": {"type": "string", "enum": list(file_ids)},
+                "search": {"type": "string", "minLength": 1,
+                           "maxLength": MAX_QUERY_CHARS},
+                "sheet": {"type": "string", "minLength": 1},
+                "part": {"type": "integer", "minimum": 1},
             },
             "required": ["document_id"],
             "additionalProperties": False,
@@ -1408,6 +1717,8 @@ class VariableAgentSession:
             self.tools, self.dispatch, observer=self._observe_request,
         )
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, variable))
+        # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
+        set_server_retries(self.runner, session_limits.SERVER_RETRIES)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -1527,10 +1838,21 @@ class VariableAgentSession:
         if name in {"read_questionnaire_pages", FILE_TOOL}:
             document = self._document_names.get(
                 str(arguments.get("document_id")), "a questionnaire")
+            if name == FILE_TOOL:
+                # CHANGED (2026-10-01, B4a items 9 and 10): a search and a
+                # later part have their own words. The live line never shows
+                # the search text.
+                part = arguments.get("part")
+                if arguments.get("search") is not None:
+                    return f"searching {document}"
+                if isinstance(part, int) and not isinstance(part, bool) \
+                        and part > 1:
+                    return f"reading part {part} of {document}"
+                return f"reading {document}"
             pages = arguments.get("pages")
             pages = [page for page in pages if isinstance(page, int)
                      and not isinstance(page, bool)] if isinstance(pages, list) else []
-            if name == FILE_TOOL or not pages:
+            if not pages:
                 return f"reading {document}"
             import progress  # noqa: PLC0415
 
@@ -1584,8 +1906,6 @@ class VariableAgentSession:
                 tuple(sorted(str(item) for item in document_ids)),
                 int(max_results),
             )
-        if name == FILE_TOOL:
-            return (name, str(arguments.get("document_id", "")))
         if name == CLASSIFICATION_TOOL:
             return (name, str(arguments.get("classification", "")),
                     str(arguments.get("column", "")), str(arguments.get("width")),
@@ -1603,12 +1923,37 @@ class VariableAgentSession:
         self, name: str, arguments: Mapping[str, Any]
     ) -> None:
         """Count a new successful evidence read as progress exactly once."""
-        key = self._evidence_read_key(name, arguments)
+        self._record_evidence_key(self._evidence_read_key(name, arguments))
+
+    def _record_evidence_key(self, key: tuple[Any, ...]) -> None:
+        """A new key is progress; a known key is no progress."""
         if key in self._evidence_reads:
             self._made_no_progress()
             return
         self._evidence_reads.add(key)
         self._made_progress()
+
+    def _questionnaire_call(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> str | ToolResult:
+        """One questionnaire tool call, with its progress.
+
+        CHANGED (2026-10-01, B4a items 9 and 10): the file tool gets the
+        number of the current request, because the transport reports a
+        request after its tool calls. A fresh read records the key of the
+        provider: a new search or a new part is progress, and a repeat is
+        not. A refusal and an "already read" reply are no progress."""
+        if name != FILE_TOOL:
+            result = self.questionnaire_tools.dispatch(name, arguments)
+            self._record_evidence_read(name, arguments)
+            return result
+        read = self.questionnaire_tools.file_read(
+            arguments, request=self.observed_requests + 1)
+        if read.fresh:
+            self._record_evidence_key((FILE_TOOL, *read.key))
+        else:
+            self._made_no_progress()
+        return read.reply
 
     def _refresh_valid_path(self) -> None:
         if self.accepted_persisted:
@@ -1721,9 +2066,7 @@ class VariableAgentSession:
             self._record_evidence_read(name, arguments)
             return result
         if self.questionnaire_tools.handles(name):
-            result = self.questionnaire_tools.dispatch(name, arguments)
-            self._record_evidence_read(name, arguments)
-            return result
+            return self._questionnaire_call(name, arguments)
         if name == proposal_transport.TOOL_NAME:
             if self.submission_attempted:
                 self._made_no_progress()
@@ -1910,6 +2253,15 @@ def trim_evidence(
     ``labor_universe``. Spec R4: "The extract's printed labor universe goes
     into the evidence." With None the evidence has no such key, so the
     evidence of another agent does not change.
+
+    CHANGED (2026-10-01, B4a item 8): the layout variables of the find pass
+    too. Owner, 2026-10-01: "shouldnt find agent, once seeing that, just do
+    an extract of that as well, i mean the excel file?" and "Yes!". SPEC.md
+    item 8: "The trim passes these variables to the fill, as it passes the
+    questions." An item passes when its name, without case, is a
+    shortlisted column of the batch. With no such item the evidence has no
+    ``layout_variables`` key, so the evidence of a find with no layout part
+    keeps its bytes.
     """
     columns = shared_payload.get("columns")
     if not isinstance(columns, list):
@@ -1952,6 +2304,14 @@ def trim_evidence(
         "questions": questions,
         "shortlist": entries,
     }
+    folded = {str(name).casefold() for name in names}
+    layout = [copy.deepcopy(dict(item))
+              for item in find.get("layout_variables") or []
+              if isinstance(item, Mapping)
+              and isinstance(item.get("name"), str)
+              and item["name"].casefold() in folded]
+    if layout:
+        evidence["layout_variables"] = layout
     if labor_universe is not None:
         evidence["labor_universe"] = copy.deepcopy(dict(labor_universe))
     return evidence
@@ -2049,12 +2409,20 @@ class _SlotRunner:
 
 @dataclass(frozen=True)
 class SectionFillResult:
-    """The accepted proposals and the failed variables of one fill batch."""
+    """The accepted proposals and the failed variables of one fill batch.
+
+    CHANGED (2026-10-01, B4a item 5): ``stop`` is the key of FILL_STOPS when
+    the fill stopped with a variable still open, else None. ``stopped`` maps
+    each variable that the stop left open to its LOGIC text
+    (fill_stop_logic). Each of them is in ``failed`` too, with its reason as
+    before."""
 
     accepted: dict[str, SessionResult]
     failed: dict[str, str]
     usage: dict[str, Any]
     attempts: dict[str, Path] = field(default_factory=dict)
+    stop: str | None = None
+    stopped: dict[str, str] = field(default_factory=dict)
 
 
 class SectionFillSession(VariableAgentSession):
@@ -2189,6 +2557,8 @@ class SectionFillSession(VariableAgentSession):
             self.tools, self.dispatch, observer=self._observe_request,
         )
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
+        # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
+        set_server_retries(self.runner, session_limits.SERVER_RETRIES)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -2299,9 +2669,7 @@ class SectionFillSession(VariableAgentSession):
             return result
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
-            result = self.questionnaire_tools.dispatch(name, arguments)
-            self._record_evidence_read(name, arguments)
-            return result
+            return self._questionnaire_call(name, arguments)
         if name == CLASSIFICATION_TOOL and self.classification_offered:
             self._tell(action=self._action_words(name, arguments))
             try:
@@ -2419,6 +2787,18 @@ class SectionFillSession(VariableAgentSession):
             )
         accepted: dict[str, SessionResult] = {}
         failed: dict[str, str] = {}
+        # CHANGED (2026-10-01, B4a item 5): the stop of the fill. The stall
+        # wins over the request limit when both hold. A fill that closed
+        # every slot did not stop at a limit, so it has no stop. Owner,
+        # 2026-10-01: "we need to know if the variable is missing because
+        # its not looked at."
+        if self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS:
+            stop: str | None = "no_progress"
+        elif self.observed_requests >= MAX_FILL_REQUESTS:
+            stop = "request_limit"
+        else:
+            stop = None
+        stopped: dict[str, str] = {}
         for name, slot in self.slots.items():
             if (slot.accepted_persisted and slot._accepted_proposal is not None
                     and slot._accepted_validation is not None):
@@ -2430,7 +2810,12 @@ class SectionFillSession(VariableAgentSession):
                 )
             else:
                 failed[name] = self._failure_reason(slot)
-        return SectionFillResult(accepted=accepted, failed=failed, usage=usage)
+                if stop is not None and self._slot_open(slot):
+                    stopped[name] = fill_stop_logic(
+                        stop, bool(slot.submission_attempted))
+        return SectionFillResult(accepted=accepted, failed=failed, usage=usage,
+                                 stop=stop if stopped else None,
+                                 stopped=stopped)
 
 
 def _load_json(path: Path) -> Any:
@@ -2686,13 +3071,15 @@ def run_variable_agent(
         proposal_path = attempt_root / "proposal.json"
         acceptance_path = attempt_root / ACCEPTANCE_RECEIPT
         proposal_saved = proposal_path.is_file()
+        # CHANGED (2026-10-01, B4a item 2): a gateway error is saved as an
+        # interruption with its status, so the rerun repeats the session.
         failure = {
             "schema_version": "1.0",
             "attempt_id": attempt,
             "agent": agent_name,
             "variable": variable,
-            "status": "interrupted" if isinstance(error, KeyboardInterrupt)
-            else "failed",
+            "status": _receipt_status(error),
+            **_interruption(error),
             "error_type": _safe_error_type(error),
             "proposal_saved": proposal_saved,
             # A plain reason. A SectionSessionError holds runtime text only.
@@ -2791,11 +3178,25 @@ def _section_output_root(survey: Path, payload_build: Any,
 
 def _section_failure(attempt_root: Path, harmonization_root: Path, *,
                      attempt_id: str, variable: str, status: str,
-                     error_type: str, reason: str | None) -> None:
+                     error_type: str, reason: str | None,
+                     stop: str | None = None,
+                     looked_at: bool | None = None,
+                     interruption: str | None = None,
+                     gateway_status: str | None = None) -> None:
     """The value-free failure receipt of one variable of a batch.
 
     It has the fields of the run_variable_agent receipt. ``reason`` is
     runtime text only: a check message or a SectionSessionError text.
+
+    CHANGED (2026-10-01, B4a item 5): a variable that a stopped fill left
+    open also gets ``stop`` (a key of FILL_STOPS) and ``looked_at`` (True
+    after a submission). The status stays "failed", so a rerun does not
+    repeat the fill by itself, and the card says "not looked at" or "not
+    finished".
+
+    CHANGED (2026-10-01, B4a item 2): a gateway error also gives
+    ``interruption`` ("gateway") and ``gateway_status`` (for example "HTTP
+    500"), with the status "interrupted".
     """
     proposal_path = attempt_root / "proposal.json"
     acceptance_path = attempt_root / ACCEPTANCE_RECEIPT
@@ -2809,6 +3210,9 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
         "error_type": error_type,
         "proposal_saved": proposal_saved,
         **({"reason": " ".join(reason.split())[:500]} if reason else {}),
+        **({"stop": stop, "looked_at": bool(looked_at)} if stop else {}),
+        **({"interruption": interruption, "gateway_status": gateway_status}
+           if interruption else {}),
         "failed_at_utc": datetime.now(timezone.utc).isoformat(),
         "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
     }
@@ -3005,20 +3409,29 @@ def run_section_fill(
                       and slot.last_check_message else None)
             if reason is None and isinstance(error, SectionSessionError):
                 reason = str(error)
+            # CHANGED (2026-10-01, B4a item 2): a gateway error is an
+            # interruption, so the rerun repeats the fill of the open
+            # variables by itself.
             _section_failure(
                 attempt_root, harmonization_root, attempt_id=attempt_root.name,
-                variable=name,
-                status="interrupted" if isinstance(error, KeyboardInterrupt)
-                else "failed",
-                error_type=_safe_error_type(error), reason=reason)
+                variable=name, status=_receipt_status(error),
+                error_type=_safe_error_type(error), reason=reason,
+                **_interruption(error))
         raise
     for name, reason in result.failed.items():
+        # CHANGED (2026-10-01, B4a item 5): a stopped variable's receipt
+        # names the stop and whether the fill looked at it.
+        stopped = name in result.stopped
         _section_failure(
             roots[name], harmonization_root, attempt_id=roots[name].name,
             variable=name, status="failed",
-            error_type="SectionSessionError", reason=reason)
+            error_type="SectionSessionError", reason=reason,
+            stop=result.stop if stopped else None,
+            looked_at=(bool(session.slots[name].submission_attempted)
+                       if stopped else None))
     return SectionFillResult(accepted=result.accepted, failed=result.failed,
-                             usage=result.usage, attempts=dict(roots))
+                             usage=result.usage, attempts=dict(roots),
+                             stop=result.stop, stopped=dict(result.stopped))
 
 
 def restore_current_attempt(

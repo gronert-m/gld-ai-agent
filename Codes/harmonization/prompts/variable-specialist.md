@@ -26,7 +26,8 @@ reference periods, universes, or routing.
 <!-- tool: read_questionnaire_file -->
 Use `read_questionnaire_file` to read a listed file that is not a PDF,
 such as a sheet. Cite such a file as page 1. When its text shows a sheet
-name, write the evidence reference as <document id>:<sheet name>.
+name, write the evidence reference as <document id>:<sheet name>. Search the
+file for the variable name or the question id before you read a whole part.
 <!-- end tool -->
 The reference period of a question is the recall period printed in it.
 Use `cross_tabulate_columns` to see how 2 to 4 categorical columns

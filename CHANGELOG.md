@@ -17,6 +17,135 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: stopping, resuming and reading (build B4a) (hash: pending)
+
+What changed: twelve changes make the saved work of a harmonization run
+stable, the cards honest, a stop safe to resume, and the reads of the
+agents cheaper.
+
+1. **Office owner files.** The questionnaire list skips an **Office owner
+   file** ("~$<name>.docx"). Word and Excel write one while a file is
+   open. Before, the list took it as a questionnaire, so every saved
+   payload stopped loading, and the run built every payload again with
+   no message and started again at SUR.
+2. **No crosswalk candidates until build D.** A payload no longer lists
+   the crosswalk and lookup datasets of prep, and a payload build or load
+   no longer reads them. Before, a locked lookup file (for example one
+   that the assembly merged) stopped the run with "A payload source
+   changed or disappeared". The owner said: "yes lets remove that". A
+   saved payload that lists a candidate is built again once.
+3. **The questionnaire check.** The plan page of a run and of one agent
+   lists the questionnaires that each find attaches, with their pages. A
+   copy (the same bytes, or a PDF with the same text) is attached once,
+   and the page names it. The original stays the kept file when the copy
+   has a default copy name, such as "X - Copy.pdf", "X copy.pdf",
+   "X (1).pdf" or "Copy of X.pdf", so a new copy leaves the saved work
+   free. With two or more files, a separate question comes after the yes
+   of the page and before any paid step. Only "yes" goes on. Any other
+   answer stops the run and says how to leave a file out. The owner said:
+   "there are multiple questionnaires, please confirm they will be used?
+   PLease ensure no duplicate questionnaire to avoid token waste", and
+   "separate prompt".
+4. **"Not looked at".** When a fill stops at its request limit or after 3
+   requests with no progress, each variable that it did not finish gets
+   an unresolved card that says so: "not looked at" when the agent sent no
+   proposal for it, and "not finished" when it sent one that did not pass.
+   Before, the card said "the fill gave no valid proposal", which blamed
+   the model. The owner said: "we need to know if the variable is missing
+   because its not looked at."
+5. **No silent rebuild.** When the saved payload of an agent no longer
+   loads, the run names the agent and the cause before any paid step: a
+   code update, the files in Doc/Questionnaires (with the names of the new,
+   gone and changed files), a new prep run or a moved survey folder, the
+   reviewed labels, or the period keys of prep. It also says how many
+   decided cards the rebuild does not reuse, and it asks for a typed yes.
+   Any other answer stops the run and keeps the saved work. Before, the
+   run built every such payload again with no message, and the decided
+   cards came again. Decisions made before a code update are not carried
+   over (the approved default).
+6. **The resume prompt.** With a saved run, the plan page lists the
+   **saved run**: for each agent, its decided cards and whether its find
+   is saved, or "nothing" and the cause when its saved payload no longer
+   loads. It then asks "Continue where you left off at <variable>?". With
+   no saved run, the page does not change. On the rerun, the live line
+   says "replaying, free" while the run loads a saved payload and replays
+   each approved card. The owner said: "continue where you left off at
+   [variable]. If no previous run, no need to mention anything".
+7. **Gateway errors.** A **gateway error** (HTTP 429, 500, 502, 503 or
+   504, a connection error or a timeout) is saved as an **interruption**,
+   not as a model failure. A server error (500, 502, 503 or 504) is sent
+   once more at once, inside the request limit of the session. When the
+   error stays, the run stops with one line that names the agent, the step
+   and the status, and says "Run the command again to retry it." The rerun
+   repeats the interrupted step by itself and sends no request for decided
+   work. A gateway error in a find stops the run in place of the
+   unresolved cards of a failed find. Before, the card of the interrupted
+   variable said "the fill gave no valid proposal", and the run said
+   "failed safely (InternalServerError)" with no agent and no step.
+8. **The layout variables.** When the find or the questionnaire read of
+   the labor-status agent meets a data layout or a codebook (a sheet or a
+   document that lists variables), it also records each **layout
+   variable** that the agent needs: the name, the label, the codes and
+   their labels, the file and the sheet or page. The trim passes a layout
+   variable to the fill when its name is a shortlisted column. The owner
+   said: "shouldnt find agent, once seeing that, just do an extract of
+   that as well, i mean the excel file?" and "Yes!".
+9. **A search inside a file.** `read_questionnaire_file` takes an
+   optional search text. It returns only the rows that hold every word of
+   the search, with 3 rows before and after each match, for at most 12
+   matches. A row is a sheet row, a .csv row or a line.
+10. **One read per part.** A file reads in **file parts** of at most
+    20,000 characters of whole rows. A second read of the same part in
+    the same session returns "already read in request N" and no text. The
+    next part, another sheet and a search stay allowed.
+11. **A read budget.** The whole-file reads of one session stop after
+    about 60,000 characters (the **read budget**, an estimate to tune from
+    the request logs). The read that crosses the budget still returns in
+    full. Then a whole read gets "Search the file for the variable name or
+    the question id." A search never counts toward the budget.
+12. **Work from the extract first.** The prompts of the fill and of the
+    lstatus session say to work from the evidence or the extract first,
+    and to open a file only for something that it does not hold. The find
+    and read prompts ask for the layout variables and say to search a file
+    first. The tool description gives the numbers of items 9 to 11.
+
+Why: the owner's rerun on the laptop rebuilt every payload because of an
+Office owner file, a locked lookup file stopped the run, the THA run
+attached copied questionnaires to every find, and a variable that the fill
+never reached looked like a model failure. In the same rerun, a gateway 500
+in the DEM fill gave relationharm a failed card, the rerun showed no sign
+that it reused the saved work for free, and a changed payload was rebuilt
+with no question. On THA the lstatus specialist made 35
+read_questionnaire_file calls, each of which sent the first 20,000
+characters of the whole file again, and one request grew from about 25,000
+to 195,000 input tokens.
+
+What you will see: the plan page has the block "the questionnaires that
+each find attaches", with one row per file and the line "<n> files and <p>
+pages go to every find. After yes, a separate question asks you to confirm
+them." After the yes, the run asks "Type yes to use all <n> files; any
+other answer stops the run." Another answer prints "The run stopped before
+any paid step." and the folders of the files. A fill that stops at its
+limit ends with "<agent> proposals received: <k> of <n>. The fill reached
+its 4-request limit.", and the card of each variable that it did not reach
+says "not looked at: the fill reached its 4-request limit". [s] on the card
+runs a new fill for that variable. A rerun shows the block "the saved run"
+and the prompt "Continue where you left off at <variable>?". A payload that
+no longer loads gives "The saved work of <n> agents no longer loads, so
+their find and fill run again (billable):", one line per agent with its
+cause, and "Type yes to rebuild and run them again; any other answer stops
+the run." A gateway error ends the run with, for example, "The DEM fill
+stopped: the gateway gave HTTP 500. Run the command again to retry it."
+A request that reads a file is smaller: the live line says "searching
+<file>" or "reading part 2 of <file>", and one session reads at most about
+80,000 characters of whole-file text. The saved find and the fill evidence
+hold the layout variables of a data layout or a codebook. The prompts and
+the tool schemas changed, so the prompt cache of each agent misses once on
+the next run. These prompt changes alone build no saved work again. A
+survey whose saved payload lists a crosswalk candidate, or whose folder
+holds a questionnaire copy, still builds its payload again once, as items
+2 and 3 say.
+
 ## 2026-10-01: a survey delivered as one Stata file is assembled (hash: 4a16a95)
 
 What changed: a survey with one relevant dataset now gets a complete

@@ -690,11 +690,40 @@ class EntryTests(unittest.TestCase):
         entry.assert_not_called()
 
     def test_continue_with_run_calls_the_whole_run(self):
-        with mock.patch.object(survey_run, "run", return_value=0) as whole:
+        # CHANGED (2026-10-01, B4a item 6): continue_with_run now calls the
+        # start check (run_start.check) first, which asks the questionnaire
+        # question. The test patches it to go on, asserts its one call with
+        # the codes of the agent table, and asserts the same call of
+        # survey_run.run as before. Owner, 2026-10-01: "separate prompt".
+        # CHANGED (2026-10-01, B4a items 1 and 3): survey_run.run also gets
+        # the start check (start=), so the run rebuilds only the agents that
+        # the person named and replays the saved work for free. Before, the
+        # call had no start keyword. Owner (the investigation fix 3, approved
+        # with "yes approve"): "the run names the agent and the cause before
+        # any paid find".
+        import run_start
+
+        held = run_start.StartCheck(rebuild=frozenset({"GEO"}), scan="scan")
+        with mock.patch.object(run_start, "check",
+                               return_value=held) as start, \
+                mock.patch.object(survey_run, "run", return_value=0) as whole:
             self.assertEqual(0, harmonize.continue_with_run(
                 Path("/survey"), "screen", "confirmation"))
+        start.assert_called_once_with(Path("/survey"), "screen", "confirmation",
+                                      codes=schema_catalog.AGENT_CODES)
         whole.assert_called_once_with(Path("/survey"), screen="screen",
-                                      confirmation="confirmation")
+                                      confirmation="confirmation", start=held)
+
+    def test_a_stop_at_the_start_check_runs_nothing(self):
+        # Added (2026-10-01, B4a item 6): the other direction. A stop at the
+        # start check returns 0 and never calls the whole run.
+        import run_start
+
+        with mock.patch.object(run_start, "check", return_value=None), \
+                mock.patch.object(survey_run, "run", return_value=0) as whole:
+            self.assertEqual(0, harmonize.continue_with_run(
+                Path("/survey"), "screen", "confirmation"))
+        whole.assert_not_called()
 
     def test_lstatus_pilot_has_no_direct_command(self):
         self.assertFalse(hasattr(lstatus_pilot, "main"))

@@ -855,5 +855,49 @@ class TestTheBlockShow(unittest.TestCase):
                          "\r\x1b[Jrun 4%\ntask\x1b[1A\r\x1b[J")
 
 
+class TestOfficeOwnerFiles(WithSurvey):
+    """B4a item 4: the questionnaire walk skips "~$..." files.
+
+    Word and Excel write an owner file "~$<name>" while a file is open.
+    It is not a document, and before B4a it changed the questionnaire
+    manifest, so every saved payload stopped loading. The names and the
+    bytes are invented.
+    """
+
+    stage = "empty"
+
+    @property
+    def folder(self) -> Path:
+        return (self.survey / "GEO_2024_LFS_V01_M" / "Doc"
+                / "Questionnaires")
+
+    def test_an_owner_file_is_not_listed(self):
+        (self.folder / "~$GEO_2024_Q_HH.docx").write_bytes(b"lock")
+        paths, _ = progress.questionnaire_documents(self.survey)
+        self.assertEqual([path.name for path in paths], list(PDF_NAMES))
+
+    def test_a_real_document_with_the_same_suffix_is_listed(self):
+        (self.folder / "GEO_2024_Q_HH.docx").write_bytes(b"some text")
+        paths, _ = progress.questionnaire_documents(self.survey)
+        self.assertIn("GEO_2024_Q_HH.docx", [path.name for path in paths])
+        self.assertEqual(len(paths), 3)
+
+    def test_the_folders_are_listed_in_root_order(self):
+        self.assertEqual(progress.questionnaire_folders(self.survey),
+                         [self.folder])
+        derived = (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
+                   / "Questionnaires")
+        derived.mkdir(parents=True)
+        self.assertEqual(progress.questionnaire_folders(self.survey),
+                         [self.folder, derived])
+        self.assertEqual(progress.questionnaire_folders(str(self.survey)),
+                         [self.folder, derived])
+
+    def test_a_survey_with_no_questionnaire_folder_lists_none(self):
+        empty = Path(self._tmp.name) / "THA_2020_LFS"
+        empty.mkdir()
+        self.assertEqual(progress.questionnaire_folders(empty), [])
+
+
 if __name__ == "__main__":
     unittest.main()

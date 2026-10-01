@@ -3473,6 +3473,11 @@ _UNRESOLVED_LOGIC = {
     # CHANGED (2026-10-01, B2 new constructions): spec S2. The card names the
     # problem of prep's key from task.json logic; this text is the default.
     "keys_unclear": "the confirmed key of harmonization-prep is not clear",
+    # CHANGED (2026-10-01, B4a item 5): a variable that a stopped fill left
+    # open. The card names the stop from task.json logic; this text is the
+    # default. Owner, 2026-10-01: "we need to know if the variable is
+    # missing because its not looked at."
+    "fill_stopped": "not looked at: the fill stopped",
 }
 _NO_CONSTRUCTION = "the agent found no construction that runs today"
 UNRESOLVED_FLAG = "Unresolved: approval is unavailable"
@@ -3520,14 +3525,16 @@ def unresolved_logic(proposal: Mapping[str, Any],
     origin = task.get("origin")
     if origin == "waits_for":
         return f"waits for {_terminal_text(task.get('waits_for') or 'its parent')}", False
-    if origin in {"cannot_run", "keys_unclear"}:
+    if origin in {"cannot_run", "keys_unclear", "fill_stopped"}:
         # CHANGED (2026-10-01, B2 new constructions): the reason of an
         # operation that cannot run, or the problem of prep's key, which code
         # wrote in task.json.
+        # CHANGED (2026-10-01, B4a item 5): also the stop of a fill ("not
+        # looked at" or "not finished"), which code wrote in task.json.
         logic = task.get("logic")
         if isinstance(logic, str) and logic.strip():
             return _terminal_text(logic).strip(), False
-        if origin == "keys_unclear":
+        if origin in {"keys_unclear", "fill_stopped"}:
             return _UNRESOLVED_LOGIC[origin], False
         strategy = task.get("strategy")
         words, build = schema_catalog.STRATEGY_BUILDS.get(

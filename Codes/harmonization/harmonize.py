@@ -50,6 +50,23 @@ survey. The lstatus-only default goes." The plan page shows the run page
   exit 1. A GLD Schema folder with no VAR page: the lines of c104cea,
   and exit 1.
 
+CHANGED (2026-10-01, B4a item 6): after yes, the questionnaire question
+comes before any paid step (run_start.py). With two or more files in
+Doc/Questionnaires, the run names the count and the pages and asks for a
+typed yes. Any other answer and the end of input stop the run with "The
+run stopped before any paid step." and exit 0. Owner, 2026-10-01: "please
+confirm they will be used?" and "separate prompt".
+
+CHANGED (2026-10-01, B4a items 1 to 3): the page of the whole run lists the
+saved work that the run reuses for free and asks "Continue where you left
+off at <variable>?". After the questionnaire question, the rebuild question
+names each agent whose saved payload no longer loads, with its cause, and
+asks for a typed yes before any paid step. A gateway error (HTTP 429, 500,
+502, 503 or 504, a connection error or a timeout) stops the run with one
+line that names the agent, the step and the status, and the rerun repeats
+the interrupted step. Owner (the investigation fixes 1 to 3, approved with
+"yes approve"): "Run the command again to retry it."
+
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
 session, the trim, one fill session, then one card per GEO variable in
@@ -350,10 +367,24 @@ def continue_with_run(
 ) -> int:
     """The whole harmonization run after one ``yes`` (the ordinary command).
 
-    Added (2026-09-30, B1 run loop)."""
+    Added (2026-09-30, B1 run loop).
+
+    CHANGED (2026-10-01, B4a item 6): the start check asks the
+    questionnaire question first. A stop there returns 0 and starts no
+    paid step. Owner, 2026-10-01: "separate prompt"."""
+    import run_start  # noqa: PLC0415
+    import schema_catalog  # noqa: PLC0415
     import survey_run  # noqa: PLC0415
 
-    return survey_run.run(survey, screen=screen, confirmation=confirmation)
+    start = run_start.check(survey, screen, confirmation,
+                            codes=schema_catalog.AGENT_CODES)
+    if start is None:
+        return 0
+    # CHANGED (2026-10-01, B4a items 1 and 3): the run gets the start check,
+    # so it rebuilds only the agents that the person named and replays the
+    # saved work for free.
+    return survey_run.run(survey, screen=screen, confirmation=confirmation,
+                          start=start)
 
 
 def continue_with_lstatus(
@@ -379,12 +410,19 @@ def continue_with_section(
     *,
     section: str,
 ) -> int:
-    """The section run (for example GEO) after one ``yes``."""
+    """The section run (for example GEO) after one ``yes``.
+
+    CHANGED (2026-10-01, B4a item 6): the start check asks the
+    questionnaire question first, as for the whole run."""
+    import run_start  # noqa: PLC0415
     import section_run  # noqa: PLC0415
 
+    start = run_start.check(survey, screen, confirmation, codes=(section,))
+    if start is None:
+        return 0
     return section_run.run(
-        survey, section=section, screen=screen, confirmation=confirmation
-    )
+        survey, section=section, screen=screen, confirmation=confirmation,
+        start=start)
 
 
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,

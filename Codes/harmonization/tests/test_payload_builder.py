@@ -41,11 +41,16 @@ HARMONIZED = "TST_2024_LFS_V01_M_V01_A_GLD"
 PRIVATE_DRAFT_VALUE = "PRIVATE_MODEL_DRAFT_83017"
 
 
-def _write_pdf(path: Path, pages: int = 2) -> None:
+def _write_pdf(path: Path, pages: int = 2, *, title: str | None = None) -> None:
+    """A blank PDF. CHANGED (2026-10-01, B4a item 6): the optional
+    ``title`` writes a /Title, so two blank PDFs can have other bytes.
+    Without it the bytes stay as they were."""
     path.parent.mkdir(parents=True, exist_ok=True)
     writer = PdfWriter()
     for _ in range(pages):
         writer.add_blank_page(width=612, height=792)
+    if title is not None:
+        writer.add_metadata({"/Title": title})
     with path.open("wb") as handle:
         writer.write(handle)
 
@@ -175,8 +180,15 @@ class PayloadBuilderTests(unittest.TestCase):
             json.dumps(plan, indent=2) + "\n", encoding="utf-8"
         )
         _write_pdf(self.master / "Doc" / "Questionnaires" / "Labor Form.pdf")
-        # A tempting filename is deliberately not enough to become a candidate.
-        _write_pdf(self.master / "Doc" / "Questionnaires" / "ISIC Questionnaire.pdf")
+        # CHANGED (2026-10-01, B4a items 6 and 7): before, the comment said
+        # that a tempting filename was not enough to become a crosswalk
+        # candidate. After item 7 no payload holds a candidate. The two blank
+        # PDFs were byte copies (the same sha256), and item 6 attaches a copy
+        # once, so this PDF gets a title and other bytes. The tests mean two
+        # questionnaires. Owner, 2026-10-01: "PLease ensure no duplicate
+        # questionnaire to avoid token waste".
+        _write_pdf(self.master / "Doc" / "Questionnaires" / "ISIC Questionnaire.pdf",
+                   title="ISIC")
         plan_choices.save_dataset(self.survey, self.dataset)
 
     def build(self, **kwargs) -> builder.PayloadBuild:
@@ -468,13 +480,13 @@ class PayloadBuilderTests(unittest.TestCase):
         documents = shared["questionnaires"]["documents"]
         self.assertEqual(2, len(documents))
         self.assertTrue(all(document["pages"] == 2 for document in documents))
-        self.assertEqual(1, len(shared["crosswalk_candidates"]))
-        crosswalk = shared["crosswalk_candidates"][0]
-        self.assertEqual("industry-lookup", crosswalk["semantic_role"])
-        self.assertEqual("merge", crosswalk["assembly_use"])
-        self.assertEqual("unapproved_candidate", crosswalk["status"])
-        self.assertNotIn("ISIC Questionnaire.pdf",
-                         json.dumps(shared["crosswalk_candidates"]))
+        # CHANGED (2026-10-01, B4a item 7): before, six statements asserted
+        # one crosswalk candidate (the industry lookup that the assembly
+        # merges, status unapproved_candidate, and no questionnaire name in
+        # it). Now the payload holds no candidate until build D, so the test
+        # asserts an empty list. Owner, 2026-10-01: "yes lets remove that".
+        # The questionnaire documents above stay asserted.
+        self.assertEqual([], shared["crosswalk_candidates"])
 
     def test_routing_only_approval_cannot_become_a_dependency(self) -> None:
         self.plant()

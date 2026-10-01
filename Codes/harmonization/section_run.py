@@ -44,6 +44,19 @@ decided and not approved gets an unresolved card from code, with no model
 call (decision D3). On a rerun, each approval is replayed for free and
 compared with approval.json. The one-agent command replays the approvals of
 the earlier agents and writes nothing for them.
+
+CHANGED (2026-10-01, B4a items 1 to 3): stopping and resuming. Owner (the
+investigation fixes 1 to 3, approved with "yes approve"). With the start
+check of the command (run_start.StartCheck), a saved payload that no longer
+loads is rebuilt only for an agent that the person named in the rebuild
+question; another one stops the run with its cause (decision D8). A direct
+call with no start check keeps the old silent rebuild. A rerun shows
+"replaying, free" while it loads the saved payload and replays each
+approved card. A gateway error (HTTP 429, 500, 502, 503 or 504, a
+connection error or a timeout) in a paid step stops the run with one line
+that names the agent, the step and the status: "Run the command again to
+retry it." The receipt of the interrupted fill says "interrupted", so the
+rerun repeats that fill by itself.
 """
 from __future__ import annotations
 
@@ -75,6 +88,7 @@ import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
+import resume_scan  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
 
@@ -101,6 +115,11 @@ _NEEDED = {
     # card that names the problem."
     "keys_unclear": ("A confirmed unique key from harmonization-prep with a "
                      "household part and one person-line part."),
+    # CHANGED (2026-10-01, B4a item 5): a fill that stopped at its request
+    # limit, or after 3 requests with no progress, before it finished this
+    # variable. Owner, 2026-10-01: "we need to know if the variable is
+    # missing because its not looked at."
+    "fill_stopped": "A fill that reaches this variable ([s] on the card).",
 }
 # CHANGED (2026-10-01, B2 new constructions): the variables whose checker
 # context takes the keys of the B2 key plan (decision B2-D32).
@@ -111,12 +130,47 @@ _KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q")
 # S7). A cannot_run card counts only when the gate wrote it for a model
 # construction (task.json "strategy"), so a card that the derivation step
 # writes itself never starts the step again.
-_DERIVE_FROM = (None, "no_source", "fill_failed", "find_failed", "result_changed")
+# CHANGED (2026-10-01, B4a item 5): fill_stopped counts as fill_failed did,
+# because a stopped fill now writes fill_stopped in place of fill_failed.
+_DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
+                "result_changed")
 _FAILED_FILL = "The fill gave no valid proposal for this variable."
+# CHANGED (2026-10-01, B4a item 2): the stop line of a gateway error. Owner
+# (the investigation fixes 1 and 2, approved with "yes approve"): "The stop
+# line names the agent, the step and the HTTP status, and says "Run the
+# command again to retry it.""
+GATEWAY_STOP = ("The {agent} {step} stopped: the gateway gave {fault}. Run the "
+                "command again to retry it.")
+GATEWAY_STOP_NO_STEP = ("The run stopped: the gateway gave {fault}. Run the "
+                        "command again to retry it.")
+# Decision D4: the error types of a receipt written before B4a that a
+# gateway error caused. Such a receipt counts as an interruption, so the
+# rerun repeats its fill.
+_LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
+                                    "APIConnectionError", "APITimeoutError"})
+# CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
+REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
 
 
 class SectionRunError(lstatus_pilot.LstatusPilotError):
     """The section run cannot continue safely. The message is value-free."""
+
+
+class RebuildNotConfirmed(SectionRunError):
+    """A saved payload stopped loading after the start check, and the
+    person did not agree to rebuild it (B4a item 3, decision D8)."""
+
+
+def _failed_receipt(failure: Mapping[str, Any] | None) -> bool:
+    """Whether a failure receipt gives the card fill_failed.
+
+    Added (2026-10-01, B4a item 2). A receipt with the status "failed"
+    does, except a receipt written before B4a whose error type is a gateway
+    error (decision D4): that one is an interruption, and the rerun repeats
+    the fill. An "interrupted" receipt never does."""
+    if not isinstance(failure, Mapping) or failure.get("status") != "failed":
+        return False
+    return failure.get("error_type") not in _LEGACY_GATEWAY_ERRORS
 
 
 class RunState:
@@ -131,6 +185,12 @@ class RunState:
 
     CHANGED (2026-09-30, B1 run loop): ``approved`` holds the approved result
     columns of the run in memory (spec R5, approved_columns.py).
+
+    CHANGED (2026-10-01, B4a items 1 to 3): ``rebuild`` holds the agents
+    whose saved payload the person agreed to rebuild (None: a direct call,
+    which keeps the silent rebuild). ``resume`` is the saved run of the
+    start check (resume_scan.ResumeScan). ``paid_step`` is (agent, step)
+    while a paid step runs, so a gateway stop can name them.
     """
 
     def __init__(self) -> None:
@@ -138,6 +198,23 @@ class RunState:
         self.payloads: dict[str, payload_builder.PayloadBuild] = {}
         self.attempt: Path | None = None
         self.approved = approved_columns.ApprovedColumns()
+        self.rebuild: frozenset[str] | None = None
+        self.resume: Any = None
+        self.paid_step: tuple[str, str] | None = None
+
+
+def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
+    """The stop line of a gateway error, or None for another error.
+
+    Added (2026-10-01, B4a item 2). It names the agent and the step of
+    ``state.paid_step`` and the fault (for example "HTTP 500")."""
+    fault = section_session.gateway_fault(error)
+    if fault is None:
+        return None
+    if state.paid_step is None:
+        return GATEWAY_STOP_NO_STEP.format(fault=fault)
+    agent, step = state.paid_step
+    return GATEWAY_STOP.format(agent=agent, step=step, fault=fault)
 
 
 def _agent(section: str) -> schema_catalog.Agent:
@@ -161,9 +238,18 @@ def _load_or_build_payload(
     section: str,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
+    rebuild: Any = None,
 ) -> payload_builder.PayloadBuild:
     """The current payload of the agent, or a new build when it is stale
     or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-01, B4a item 3): ``rebuild`` is the set of agents
+    that the person agreed to rebuild at the start check. When a saved
+    pointer exists and its payload does not load (or its tasks differ), an
+    agent outside the set stops the run with REBUILD_MIDRUN and its cause.
+    Nothing is rebuilt (decision D8). With ``rebuild`` None (a direct call)
+    the old silent rebuild stays. A missing pointer is a first build and
+    needs no yes.
 
     CHANGED (2026-09-30, B1 run loop): the variables come from the agent
     table, without the route variable. A new build holds the identities of
@@ -184,8 +270,16 @@ def _load_or_build_payload(
             survey, confirmation=confirmation, section=section)
         if tuple(current.task_paths) == variables:
             return current
-    except payload_builder.PayloadBuildError:
-        pass
+        problem = payload_builder.PayloadBuildError(
+            "The payload tasks differ from the agent variables.", cause="code",
+            detail=resume_scan.VARIABLES_CHANGED)
+    except payload_builder.PayloadBuildError as error:
+        problem = error
+    if rebuild is not None and section not in rebuild \
+            and resume_scan.pointer_exists(survey, section):
+        raise RebuildNotConfirmed(REBUILD_MIDRUN.format(
+            code=section, cause=resume_scan.cause_text(
+                getattr(problem, "cause", None), getattr(problem, "detail", None))))
     return payload_builder.build_and_persist_payload(
         survey, section=section, assigned_variables=variables,
         approved_dependencies=dict(approved_dependencies or {}),
@@ -1076,6 +1170,10 @@ def run_agent(
         if "read_error" in held:
             raise held["read_error"]
         if "extract" not in held:
+            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
+            # stop. The earlier step comes back after a normal return.
+            earlier = state.paid_step
+            state.paid_step = (section, "questionnaire read")
             try:
                 held["extract"] = read_questionnaire(
                     survey, held["route_payload"], runner_factory=runner_factory,
@@ -1085,11 +1183,15 @@ def run_agent(
             except Exception as error:
                 held["read_error"] = error
                 raise
+            state.paid_step = earlier
         return held["extract"]
 
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
             live.label = section
+            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
+            # stop, cleared after a normal return.
+            state.paid_step = (section, "find")
             if route is None:
                 held["find"] = find(
                     survey, payload, section=section,
@@ -1101,6 +1203,7 @@ def run_agent(
                 held["find"] = extract_find(
                     survey, payload, extract, section=section,
                     extract_revision=held["route_payload"].revision)
+            state.paid_step = None
         return held["find"]
 
     def unresolved(variable: str, origin: str, reason: str | None,
@@ -1155,13 +1258,21 @@ def run_agent(
         """The find, or None after the unresolved cards of a failed find.
 
         A saved find or a saved extract that does not validate stops the
-        run, so a second paid step never runs without the person knowing."""
+        run, so a second paid step never runs without the person knowing.
+
+        CHANGED (2026-10-01, B4a item 2): a gateway error stops the run in
+        place of the D5 unresolved cards. The approved default: "a gateway
+        error in a find stops the run, in place of the D5 unresolved
+        cards"."""
         try:
             return the_find()
         except (questionnaire_extract.SavedFindError,
                 questionnaire_extract.SavedExtractError):
             raise
-        except Exception:  # noqa: BLE001 - D5: unresolved cards, then go on
+        except Exception as error:  # noqa: BLE001 - D5: unresolved cards, then go on
+            if section_session.gateway_fault(error) is not None:
+                raise
+            state.paid_step = None
             find_failed(names)
             return None
 
@@ -1169,8 +1280,34 @@ def run_agent(
         _found, state_record = state_of(variable)
         return state_record is None or state_record.next_action == "proposal"
 
-    def the_fill(names: list[str], note: str | None = None) -> dict[str, str]:
-        """Run one fill; return the variables with no proposal and why."""
+    def failed_fill_card(variable: str, failure: Mapping[str, Any]) -> None:
+        """The card of a failed fill from its receipt.
+
+        CHANGED (2026-10-01, B4a item 5): a receipt with a stop (a rerun
+        after a stop between the receipt and the card) gives the card
+        fill_stopped, "not looked at" or "not finished". Another failed
+        receipt gives fill_failed, as before."""
+        stop = failure.get("stop")
+        if isinstance(stop, str) and stop in section_session.FILL_STOPS:
+            stopped_card(variable, section_session.fill_stop_logic(
+                stop, bool(failure.get("looked_at"))))
+            return
+        unresolved(variable, "fill_failed", failure.get("reason"))
+
+    def stopped_card(variable: str, logic: str) -> None:
+        """B4a item 5: the unresolved card of a variable that a stopped fill
+        left open. The LOGIC line is the logic text, and the limitation is
+        the same text as a sentence."""
+        unresolved(variable, "fill_stopped", f"{logic[:1].upper()}{logic[1:]}.",
+                   logic=logic)
+
+    def the_fill(names: list[str], note: str | None = None
+                 ) -> tuple[dict[str, str], str | None, dict[str, str]]:
+        """Run one fill; return the variables with no proposal and why.
+
+        CHANGED (2026-10-01, B4a item 5): it also returns the stop of the
+        fill (a key of section_session.FILL_STOPS, or None) and the
+        variables that the stop left open, with their LOGIC text."""
         found = the_find()
         live.label = section
         live.step("fill", child_screen.WAITING)
@@ -1180,31 +1317,55 @@ def run_agent(
             universe = (held.get("extract") or {}).get("labor_universe")
             if universe is not None:
                 options["labor_universe"] = universe
+        # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
+        state.paid_step = (section, "fill")
         try:
             result = fill(survey, payload, section=section, variables=names,
                           find=found, runner_factory=runner_factory,
                           column_loader=held["columns"], review_feedback=note,
                           status=tell, **options)
-            return dict(result.failed)
+            state.paid_step = None
+            stop = getattr(result, "stop", None)
+            stopped = dict(getattr(result, "stopped", None) or {})
+            if stop not in section_session.FILL_STOPS:
+                stop, stopped = None, {}
+            return dict(result.failed), stop, stopped
         except section_session.SectionSessionError as error:
+            state.paid_step = None
             if any(state_of(name)[0] == before[name] for name in names):
                 # The fill stopped before its attempts existed, so another
                 # fill would stop in the same way.
                 raise
             # Each variable of the batch has its failure.json. An accepted
             # proposal stays; the others get an unresolved card.
-            return {name: str(error) for name in names
-                    if open_without_proposal(name)}
+            return ({name: str(error) for name in names
+                     if open_without_proposal(name)}, None, {})
 
     def fill_and_mark(names: list[str], note: str | None = None) -> None:
         if found_or_failed(names) is None:
             return
-        failed = the_fill(names, note)
+        failed, stop, stopped = the_fill(names, note)
         for name, reason in failed.items():
-            unresolved(name, "fill_failed", reason)
-        if note is None:
+            # CHANGED (2026-10-01, B4a item 5): a variable that the stop left
+            # open gets the card fill_stopped ("not looked at" or "not
+            # finished"). Another failed variable gets fill_failed as before.
+            if name in stopped:
+                stopped_card(name, stopped[name])
+            else:
+                unresolved(name, "fill_failed", reason)
+        # CHANGED (2026-10-01, B4a item 5): with a stop, the end line of the
+        # fill is a flag that says which limit stopped it.
+        limit = (section_session.FILL_STOPS[stop] if stop is not None else None)
+        if note is None and limit is not None:
+            screen.mark("flag", f"{section} proposals received: "
+                        f"{len(names) - len(failed)} of {len(names)}. "
+                        f"{limit[:1].upper()}{limit[1:]}.", whole=True)
+        elif note is None:
             screen.mark("done", f"{section} proposals received: "
                         f"{len(names) - len(failed)} of {len(names)}", whole=True)
+        elif limit is not None:
+            screen.mark("flag", f"No revised {names[0]} proposal: {limit}.",
+                        whole=True)
         elif not failed:
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
 
@@ -1269,8 +1430,11 @@ def run_agent(
             action = state_record.next_action
             if action == "proposal":
                 failure = _failure_record(attempt)
-                if failure is not None and failure.get("status") == "failed":
-                    unresolved(variable, "fill_failed", failure.get("reason"))
+                # CHANGED (2026-10-01, B4a item 2): an interrupted receipt
+                # (and a receipt of a gateway error before B4a) repeats the
+                # fill; only a failed one gives the card (decision D4).
+                if _failed_receipt(failure):
+                    failed_fill_card(variable, failure)
                 else:
                     fill_and_mark([variable], load_review_feedback(
                         attempt, variable=variable,
@@ -1607,7 +1771,8 @@ def run_agent(
             if found is not None and state_record is not None \
                     and state_record.next_action == "proposal":
                 failure = _failure_record(found)
-                if failure is not None and failure.get("status") == "failed":
+                # CHANGED (2026-10-01, B4a item 2): decision D4, as in the_card.
+                if _failed_receipt(failure):
                     unresolved(route, "fill_failed", failure.get("reason"))
                     continue
             if found is not None and state_record is not None \
@@ -1620,6 +1785,8 @@ def run_agent(
                 _copied_attempt(survey, held["route_payload"], found)
                 continue
             live.close()
+            # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
+            state.paid_step = (section, "lstatus session")
             try:
                 code = route_step(
                     survey, screen=screen,
@@ -1627,7 +1794,9 @@ def run_agent(
                     runner_factory=runner_factory, confirmation=confirmation,
                     in_run=True, usage=usage, read_questionnaire=read_for_route,
                     approved=store)
+                state.paid_step = None
             except section_session.SectionSessionError:
+                state.paid_step = None
                 # The check above writes the card of a failed session that
                 # saved its attempt. A session that stopped before its
                 # attempt existed would stop in the same way again, so the
@@ -1647,10 +1816,22 @@ def run_agent(
                 raise SectionRunError(f"The {route} step ended with no decision.")
 
     try:
-        live.step("building the payload", "reading the assembled dataset")
+        # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
+        # current says "replaying, free". Owner, 2026-10-01: "The replay
+        # lines say "replaying, free"."
+        resumed = state.resume.agent(section) if state.resume is not None else None
+        if resumed is not None and resumed.payloads \
+                and resumed.payloads[0].state == "current":
+            live.step("replaying, free", "loading the saved payload")
+        else:
+            live.step("building the payload", "reading the assembled dataset")
         options: dict[str, Any] = {"approved_dependencies": store.complete()}
         if confirmation is not None:
             options["confirmation"] = confirmation
+        # CHANGED (2026-10-01, B4a item 3): the agents that the person agreed
+        # to rebuild (decision D8). A custom builder gets no new keyword.
+        if build_payload is _load_or_build_payload and state.rebuild is not None:
+            options["rebuild"] = state.rebuild
         payload = build_payload(survey, section=section, **options)
         for name in own:
             state.payloads[name] = payload
@@ -1658,9 +1839,13 @@ def run_agent(
         if route is not None:
             # The lstatus payload (section LAB, current.json) never gets an
             # approved dependency, so the saved lstatus attempts stay valid.
-            held["route_payload"] = (
-                build_route_payload(survey) if confirmation is None
-                else build_route_payload(survey, confirmation=confirmation))
+            route_options: dict[str, Any] = {}
+            if confirmation is not None:
+                route_options["confirmation"] = confirmation
+            if build_route_payload is lstatus_pilot._load_or_build_payload \
+                    and state.rebuild is not None:
+                route_options["rebuild"] = section in state.rebuild
+            held["route_payload"] = build_route_payload(survey, **route_options)
             state.payloads[route] = held["route_payload"]
             held["route_columns"] = (
                 held["columns"]
@@ -1668,9 +1853,16 @@ def run_agent(
                 else lstatus_pilot._column_loader(held["route_payload"]))
 
         # The approvals of an earlier pass, in card order (free).
-        for variable in variables:
+        # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
+        # approved card, "<variable>, approved card <i> of <n>".
+        replayed = [variable for variable in variables
+                    if variable not in store
+                    and decided(state_of(variable)[1]) == "approve"]
+        for number, variable in enumerate(replayed, 1):
             attempt, state_record = state_of(variable)
             if variable not in store and decided(state_record) == "approve":
+                live.step("replaying, free", f"{variable}, approved card "
+                          f"{number} of {len(replayed)}")
                 adopt(variable, attempt)
 
         # Step 6 (B2): the code attempts, before the pre-pass, so a variable
@@ -1720,9 +1912,12 @@ def run_agent(
                     batch.append(variable)
                 continue
             failure = _failure_record(attempt)
-            if failure is not None and failure.get("status") == "failed":
+            # CHANGED (2026-10-01, B4a item 2): an interrupted receipt goes
+            # back into the fill batch, so the rerun repeats the interrupted
+            # fill (decision D4).
+            if _failed_receipt(failure):
                 # The model attempt keeps its failure.json with the reason.
-                unresolved(variable, "fill_failed", failure.get("reason"))
+                failed_fill_card(variable, failure)
                 continue
             note = load_review_feedback(attempt, variable=variable,
                                         payload_revision=payload.revision)
@@ -1834,6 +2029,7 @@ def run(
     ask: Callable[[str], str | None] | None = None,
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    start: Any = None,
     **injectables: Any,
 ) -> int:
     """Run or resume one agent (``--section <code>``). The return value is
@@ -1842,7 +2038,11 @@ def run(
 
     CHANGED (2026-09-30, B1 run loop): the body is run_agent(), which the
     whole run also uses. ``injectables`` are the keyword injectables of
-    run_agent()."""
+    run_agent().
+
+    CHANGED (2026-10-01, B4a items 1 to 3): ``start`` is the start check of
+    the command (run_start.StartCheck). A gateway error prints one flag
+    line that names the agent, the step and the status, and returns 1."""
     section = str(section).upper()
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
@@ -1851,6 +2051,8 @@ def run(
                     whole=True)
         return 1
     state = RunState()
+    state.rebuild = start.rebuild if start is not None else None
+    state.resume = start.scan if start is not None else None
     try:
         # CHANGED (2026-09-30, B1 run loop): the approved results of the
         # earlier agents, for free and with no write (spec R5).
@@ -1872,6 +2074,15 @@ def run(
                     "work was kept.", whole=True)
         return INTERRUPTED
     except Exception as error:  # the command must never print a false completion
+        # CHANGED (2026-10-01, B4a item 2): a gateway error is an
+        # interruption, not a failure of the model (decision D6).
+        stop = gateway_stop_text(state, error)
+        if stop is not None:
+            if screen.asking:
+                screen.end_prompt_line()
+            screen.asking = False
+            screen.mark("flag", stop, whole=True)
+            return 1
         screen.mark("fail", lstatus_pilot._safe_error(error, run=section),
                     whole=True)
         if state.attempt is not None:

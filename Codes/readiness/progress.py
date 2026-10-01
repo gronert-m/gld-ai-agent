@@ -405,6 +405,14 @@ def _pdfs_under(survey: Path, *tail: str,
     wins. Two different files that share a name both stay, because a
     name proves nothing. The rule is the one of the removed
     harmonize.py (_files_under).
+
+    CHANGED (2026-10-01, B4a item 4): the walk skips an Office owner
+    file ("~$<name>.docx"). Word and Excel write one while a file is
+    open, and it is not a document. Before, the manifest listed it, so
+    every saved payload stopped loading and the run rebuilt them with
+    no message. The rule is the one of run_harmonization_prep.py and
+    docreview/doc_check.py. Owner, 2026-10-01 (approved spec, item 4):
+    "The questionnaire walk skips "~$..." files."
     """
     found: list[Path] = []
     seen: dict[str, bytes] = {}
@@ -415,6 +423,7 @@ def _pdfs_under(survey: Path, *tail: str,
         try:
             batch = sorted(p for p in folder.iterdir()
                            if p.is_file() and not p.name.startswith(".")
+                           and not p.name.startswith("~$")
                            and p.suffix.lower() in extensions)
         except OSError:
             continue
@@ -445,6 +454,25 @@ def questionnaire_documents(survey: Path | str) -> tuple[list[Path], bool]:
     """
     return _pdfs_under(Path(survey), "Doc", "Questionnaires",
                        extensions=QUESTIONNAIRE_EXTENSIONS), False
+
+
+def questionnaire_folders(survey: Path | str) -> list[Path]:
+    """Every Doc/Questionnaires folder of the survey, in root order.
+
+    The roots are those of the walk: the survey folder, then its master
+    and harmonized folders. Only folders that exist are listed. The
+    questionnaire check names these folders when it tells the person
+    how to leave a file out.
+
+    CHANGED (2026-10-01, B4a item 6): new. Owner, 2026-10-01: "there
+    are multiple questionnaires, please confirm they will be used?"
+    """
+    held: list[Path] = []
+    for root in _roots(Path(survey)):
+        folder = root / "Doc" / "Questionnaires"
+        if folder.is_dir():
+            held.append(folder)
+    return held
 
 
 def questionnaire_pdfs(survey: Path | str) -> list[Path]:

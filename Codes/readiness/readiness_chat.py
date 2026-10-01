@@ -41,7 +41,7 @@ import survey_tools as survey_tools_mod
 import ui
 import usage_ledger
 import wb_auth
-from transport_control import RequestControl, ToolResult, document_message
+from transport_control import BudgetExceeded, RequestControl, ToolResult, document_message
 from short_paths import (display_path_text, durable_screen, durable_text,
                          shown_as)
 from survey_paths import survey_folder_of
@@ -1493,8 +1493,25 @@ def to_openai_tools(tools) -> list[dict]:
     ]
 
 
+def _create_completion(client, kwargs, control, observer, names):
+    """Send one chat-completions request. A failed request gets an error
+    record (Added 2026-10-01, B4a item 2: the body of turn_openai's create,
+    so a server error can be sent once more)."""
+    request_client = control.client_for_request(client) if control else client
+    started = time.monotonic()
+    try:
+        return (request_client.chat.completions.create(**kwargs),
+                time.monotonic() - started)
+    except Exception as exc:
+        _notify(observer, request_record(
+            request_no=_request_number(control), status="error",
+            elapsed_seconds=time.monotonic() - started,
+            tool_names=names, error_type=type(exc).__name__))
+        raise
+
+
 def turn_openai(client, model, messages, tools, dispatch, *, control=None,
-                observer=None) -> str:
+                observer=None, retries=None) -> str:
     """One user turn against the OpenAI protocol (the bank gateway).
 
     ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
@@ -1505,6 +1522,12 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     stopped at the output limit (finish_reason "length") is cut off:
     no call in it runs, and each call gets CUT_OFF_OUTPUT. Without an
     observer the turn behaves exactly as before.
+
+    CHANGED (2026-10-01, B4a item 2): ``retries`` is the holder of the
+    server retries of the session (``{"server_retries": n}``). A request
+    that fails with HTTP 500, 502, 503 or 504 goes once more at once, while
+    the holder has a retry left and the request ceiling allows it. Without
+    a holder the turn behaves exactly as before.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
@@ -1515,21 +1538,15 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     for _ in range(MAX_TOOL_ROUNDS):
         if control is not None and not control.begin_request():
             return "(the session has finished)"
-        request_client = control.client_for_request(client) if control else client
-        started = time.monotonic()
+        kwargs = dict(model=model, messages=messages, tools=oa_tools)
         try:
-            resp = request_client.chat.completions.create(
-                model=model,
-                messages=messages,
-                tools=oa_tools,
-            )
+            resp, elapsed = _create_completion(
+                client, kwargs, control, observer, names)
         except Exception as exc:
-            _notify(observer, request_record(
-                request_no=_request_number(control), status="error",
-                elapsed_seconds=time.monotonic() - started,
-                tool_names=names, error_type=type(exc).__name__))
-            raise
-        elapsed = time.monotonic() - started
+            if not _take_server_retry(retries, exc, control):
+                raise
+            resp, elapsed = _create_completion(
+                client, kwargs, control, observer, names)
         choice = resp.choices[0]
         msg = choice.message
         # The reply goes into the history before anything else runs, so an
@@ -1701,7 +1718,7 @@ def _create_response(client, kwargs, control, observer, names):
 
 
 def turn_responses(client, model, state, tools, dispatch, *, control=None,
-                   observer=None, prompt_cache_key=None) -> str:
+                   observer=None, prompt_cache_key=None, retries=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -1724,6 +1741,13 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     body. If the gateway refuses the field, the same request goes once
     more without it, and the run stops sending it. The refused request
     counts as one request.
+
+    CHANGED (2026-10-01, B4a item 2): ``retries`` is the holder of the
+    server retries of the session (``{"server_retries": n}``). A request
+    that fails with HTTP 500, 502, 503 or 504 goes once more at once, with
+    the same body, while the holder has a retry left and the request
+    ceiling allows it. The retried request counts as one request. A second
+    failure raises. Without a holder the turn behaves exactly as before.
     """
     oa_tools = to_responses_tools(tools)
     names = _tool_names(tools)
@@ -1749,14 +1773,18 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
             resp, elapsed = _create_response(
                 client, kwargs, control, observer, names)
         except Exception as exc:
-            if "extra_body" not in kwargs or not _cache_key_refused(exc):
+            if "extra_body" in kwargs and _cache_key_refused(exc):
+                _PROMPT_CACHE_KEY["refused"] = True
+                del kwargs["extra_body"]
+                if control is not None and not control.begin_request():
+                    return "(the session has finished)"
+                resp, elapsed = _create_response(
+                    client, kwargs, control, observer, names)
+            elif _take_server_retry(retries, exc, control):
+                resp, elapsed = _create_response(
+                    client, kwargs, control, observer, names)
+            else:
                 raise
-            _PROMPT_CACHE_KEY["refused"] = True
-            del kwargs["extra_body"]
-            if control is not None and not control.begin_request():
-                return "(the session has finished)"
-            resp, elapsed = _create_response(
-                client, kwargs, control, observer, names)
         items = list(getattr(resp, "output", None) or [])
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         replay = [] if server_state else _sanitized_replay(items)
@@ -1923,6 +1951,90 @@ def _expired_sign_in(exc: Exception) -> bool:
     return type(exc).__name__ == "AuthenticationError"
 
 
+# CHANGED (2026-10-01, B4a item 2): gateway errors. Owner (the investigation
+# fixes 1 and 2, approved with "yes approve"): "A 429, 500, 502, 503 or 504,
+# a connection error or a timeout is saved as an interruption, not as a
+# model failure". The approved default: "retry a server error once at once,
+# inside the request ceiling". The retry is off by default: only a holder
+# with "server_retries" turns it on, so the prep chat and the readiness
+# tools keep their behavior.
+GATEWAY_STATUSES = frozenset({429, 500, 502, 503, 504})
+SERVER_STATUSES = frozenset({500, 502, 503, 504})
+_CHAIN_STEPS = 5
+
+
+def _error_chain(exc: BaseException):
+    """The error, then its causes and contexts: at most five, no cycle."""
+    seen: list[BaseException] = []
+    queue = [exc]
+    while queue and len(seen) < _CHAIN_STEPS:
+        item = queue.pop(0)
+        if item is None or any(item is held for held in seen):
+            continue
+        seen.append(item)
+        queue += [getattr(item, "__cause__", None),
+                  getattr(item, "__context__", None)]
+    return seen
+
+
+def _class_names(exc: BaseException) -> set:
+    return {klass.__name__ for klass in type(exc).__mro__}
+
+
+def _status_code(exc: BaseException) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    return None
+
+
+def gateway_fault(exc: BaseException) -> str | None:
+    """The gateway fault of an error, or None.
+
+    "HTTP <code>" for a status 429, 500, 502, 503 or 504; "a timeout" for
+    APITimeoutError or TimeoutError; "a connection error" for
+    APIConnectionError or ConnectionError. The check walks the error, its
+    causes and its contexts (at most five errors). It reads class names
+    and status codes only, so it imports no openai module and never reads
+    an error message."""
+    for item in _error_chain(exc):
+        status = _status_code(item)
+        if status in GATEWAY_STATUSES:
+            return f"HTTP {status}"
+        names = _class_names(item)
+        if "APITimeoutError" in names or isinstance(item, TimeoutError):
+            return "a timeout"
+        if "APIConnectionError" in names or isinstance(item, ConnectionError):
+            return "a connection error"
+    return None
+
+
+def _take_server_retry(holder, exc, control) -> bool:
+    """Whether a failed request goes once more: the holder has a server
+    retry left, the status is 500, 502, 503 or 504, and the request
+    ceiling allows one more request (the retry counts against it). It
+    takes one retry from the holder. A spent budget gives False."""
+    if not isinstance(holder, dict):
+        return False
+    try:
+        left = int(holder.get("server_retries") or 0)
+    except (TypeError, ValueError):
+        return False
+    if left < 1:
+        return False
+    statuses = [_status_code(item) for item in _error_chain(exc)]
+    if not any(status in SERVER_STATUSES for status in statuses):
+        return False
+    if control is not None:
+        try:
+            if not control.begin_request():
+                return False
+        except BudgetExceeded:
+            return False
+    holder["server_retries"] = left - 1
+    return True
+
+
 class ChatRunner:
     """One provider session: the client, the transport, and the history.
 
@@ -1979,6 +2091,17 @@ class ChatRunner:
         if self._watch is None:
             return False
         self._watch["prompt_cache_key"] = key
+        return True
+
+    def set_server_retries(self, count: int) -> bool:
+        """Retry a server error (HTTP 500, 502, 503 or 504) at most
+        ``count`` times in this session, inside the request ceiling.
+
+        Added (2026-10-01, B4a item 2). Returns False when this runner has
+        no holder for it (a custom runner); nothing changes then."""
+        if self._watch is None:
+            return False
+        self._watch["server_retries"] = max(int(count), 0)
         return True
 
     def queue_documents(self, documents) -> int:
@@ -2099,13 +2222,16 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
 
     model = wb_auth.company_model()
     control = RequestControl()
-    watch = {"observer": observer, "prompt_cache_key": None}
+    # CHANGED (2026-10-01, B4a item 2): "server_retries" is 0 by default,
+    # so a runner retries a server error only after set_server_retries.
+    watch = {"observer": observer, "prompt_cache_key": None,
+             "server_retries": 0}
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
         run_turn = lambda text: turn_openai(
             box["client"], model, messages, tools, dispatch, control=control,
-            observer=watch["observer"]
+            observer=watch["observer"], retries=watch,
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -2122,6 +2248,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
             box["client"], model, state, tools, dispatch, control=control,
             observer=watch["observer"],
             prompt_cache_key=watch.get("prompt_cache_key"),
+            retries=watch,
         )
         repair = lambda: repair_responses(state)
 

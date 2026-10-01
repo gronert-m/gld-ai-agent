@@ -1,0 +1,185 @@
+"""The questions after the plan page's yes and before any paid step.
+
+Added (2026-10-01, B4a item 6). harmonize.continue_with_run and
+harmonize.continue_with_section call ``check`` after the yes of the plan
+page. A direct call of survey_run.run or section_run.run (the tests)
+asks nothing.
+
+The questionnaire question. Owner, 2026-10-01: "Can we add a
+questionnaire checker -- that if there is multiple questionnaires, we
+should flag that in the beginning of harmonization and say, there are
+multiple questionnaires, please confirm they will be used?", and
+"separate prompt". With two or more questionnaire files
+(questionnaire_set.read_set), the run names the count and the pages,
+names each copy that it attaches once, and asks for a typed yes. "yes"
+in any case goes on. Any other answer and the end of input stop the run
+before any paid step, and the page says how to leave a file out. An
+empty line shows the prompt again. The run keeps no memory of an earlier
+yes, so the question comes on every run of a command.
+
+CHANGED (2026-10-01, B4a item 3): the rebuild question. Owner (the
+investigation fix 3, approved with "yes approve"): "when a saved payload
+no longer loads (a code update, a new file in Doc/Questionnaires, a new
+prep run), the run names the agent and the cause before any paid find",
+and "asks for a typed yes". The approved default: "no carry-over of
+approvals after a code update". After the questionnaire question, the
+check reads the saved run (resume_scan.scan). Each agent whose saved
+payload no longer loads gets one line with its cause and the number of
+decided cards that the rebuild does not reuse. "yes" goes on, and the run
+rebuilds those agents only. Any other answer and the end of input stop
+the run before any paid step and keep the saved work. ``StartCheck`` then
+holds the agents to rebuild and the scan, so the run can say "replaying,
+free" (item 1) and can stop when another payload stops loading during the
+run (decision D8).
+
+No model call, no network call and no file write happens here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+import plan_page
+import progress
+import questionnaire_set
+import resume_scan
+
+QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
+                      "Confirm that they all belong to {survey}.")
+QUESTIONNAIRE_PROMPT = ("Type yes to use all {count} files; any other answer "
+                        "stops the run. ")
+STOPPED = "The run stopped before any paid step."
+LEAVE_OUT = ("To leave a file out, move it out of these folders and run the "
+             "command again:")
+# CHANGED (2026-10-01, B4a item 3): the texts of the rebuild question.
+REBUILD_LEAD = ("The saved work of {agents} no longer loads, so {its} find "
+                "and fill run again (billable):")
+REBUILD_PROMPT = ("Type yes to rebuild and run them again; any other answer "
+                  "stops the run. ")
+STOPPED_KEPT = ("The run stopped before any paid step. The saved work was "
+                "kept.")
+
+
+@dataclass(frozen=True)
+class StartCheck:
+    """What the person confirmed before the run starts.
+
+    CHANGED (2026-10-01, B4a items 1 and 3): ``rebuild`` holds the codes
+    of the agents whose saved payload the person agreed to rebuild, and
+    ``scan`` is the saved run (resume_scan.ResumeScan). None keeps the
+    old behavior of a direct call."""
+
+    rebuild: frozenset[str] | None = None
+    scan: Any = None
+
+
+def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
+    """One answer without its end spaces, or None at the end of input.
+    An empty line shows the prompt again."""
+    while True:
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.asking = False
+            return None
+        if answer.strip():
+            return answer.strip()
+
+
+def _stop(screen: plan_page.Screen, folders: Iterable[Path]) -> None:
+    """The stop lines of the questionnaire question."""
+    screen.mark("flag", STOPPED, whole=True)
+    screen.line(LEAVE_OUT)
+    for folder in folders:
+        screen.dim(plan_page.durable(str(folder)), 4)
+
+
+def confirm_questionnaires(survey: Path, screen: plan_page.Screen) -> bool:
+    """The questionnaire question. True when the run goes on: one file or
+    none, or a typed yes."""
+    held = questionnaire_set.read_set(survey)
+    if held.count < 2:
+        return True
+    screen.blank()
+    screen.mark("flag", QUESTIONNAIRE_LEAD.format(
+        count=held.count, pages=progress.count(held.pages, "page"),
+        survey=Path(survey).name), whole=True)
+    for copy in held.duplicates:
+        screen.dim(plan_page.COPY_LINE.format(
+            name=copy.name, kept=copy.kept_name, how=copy.how), 4)
+    answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
+    if answer is not None and answer.casefold() == "yes":
+        return True
+    _stop(screen, held.folders)
+    return False
+
+
+def rebuild_lines(scan: resume_scan.ResumeScan) -> list[str]:
+    """One line per stale agent: its cause, and the decided cards that
+    the rebuild does not reuse."""
+    lines: list[str] = []
+    for agent in scan.stale_agents():
+        stale = agent.first_stale()
+        line = f"{agent.code}: {stale.text if stale is not None else resume_scan.cause_text(None)}"
+        held = agent.stale_decided
+        if held > 0:
+            line += (f"; {progress.count(held, 'decided card')} "
+                     f"{'is' if held == 1 else 'are'} not reused")
+        lines.append(line)
+    return lines
+
+
+def confirm_rebuild(scan: resume_scan.ResumeScan,
+                    screen: plan_page.Screen) -> bool:
+    """The rebuild question. True when the run goes on: no stale agent,
+    or a typed yes."""
+    stale = scan.stale_agents()
+    if not stale:
+        return True
+    count = len(stale)
+    screen.blank()
+    screen.mark("flag", REBUILD_LEAD.format(
+        agents=progress.count(count, "agent"),
+        its="its" if count == 1 else "their"), whole=True)
+    for line in rebuild_lines(scan):
+        screen.line(line, 4)
+    answer = _answer(screen, REBUILD_PROMPT)
+    if answer is not None and answer.casefold() == "yes":
+        return True
+    screen.mark("flag", STOPPED_KEPT, whole=True)
+    return False
+
+
+def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
+          *, codes: Iterable[str]) -> StartCheck | None:
+    """The questions before any paid step. None stops the run (exit 0).
+
+    CHANGED (2026-10-01, B4a item 3): after the questionnaire question,
+    the rebuild question names each agent of ``codes`` whose saved
+    payload no longer loads, with its cause. The returned StartCheck
+    holds those agents and the scan."""
+    survey = Path(survey)
+    if not confirm_questionnaires(survey, screen):
+        return None
+    scan = resume_scan.scan(survey, confirmation=confirmation, codes=tuple(codes))
+    if not confirm_rebuild(scan, screen):
+        return None
+    return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
+                      scan=scan)
+
+
+__all__ = [
+    "LEAVE_OUT",
+    "QUESTIONNAIRE_LEAD",
+    "QUESTIONNAIRE_PROMPT",
+    "REBUILD_LEAD",
+    "REBUILD_PROMPT",
+    "STOPPED",
+    "STOPPED_KEPT",
+    "StartCheck",
+    "check",
+    "confirm_questionnaires",
+    "confirm_rebuild",
+    "rebuild_lines",
+]

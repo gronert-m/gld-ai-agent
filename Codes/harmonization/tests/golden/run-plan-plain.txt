@@ -16,6 +16,12 @@
 11:23:45 4 automatic variables, by code after their parent
 11:23:45 waiting for build D: 4 variables
 
+-- the questionnaires that each find attaches ----------------------
+11:23:45 LFS-Household-Roster.pdf    9 pages
+11:23:45 LFS-Main-Questionnaire.pdf  8 pages
+11:23:45 LFS-Refusal-Sheet.pdf       6 pages
+11:23:45 3 files and 23 pages go to every find. After yes, a separate question asks you to confirm them.
+
 -- the assembled dataset -------------------------------------------
 11:23:45 The harmonization uses this assembled dataset:
 11:23:45 70,816 rows, 141 columns, one row per person

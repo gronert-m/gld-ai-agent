@@ -91,14 +91,6 @@ _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
 _PERIOD_WORDS = re.compile(
     r"(?:^|[^a-z])(period|month|quarter|round|wave|visit|panel|time)(?:$|[^a-z])"
 )
-_CROSSWALK_ROLES = {
-    "crosswalk",
-    "lookup",
-    "geography-lookup",
-    "industry-lookup",
-    "occupation-lookup",
-    "education-lookup",
-}
 CATEGORY_ENUMERATION_MAX = 40
 _DIGIT_CODE = re.compile(r"^[+-]?\d+(?:\.0+)?$")
 QUESTIONNAIRE_CAPTURES = (
@@ -113,7 +105,21 @@ QUESTIONNAIRE_CAPTURES = (
 
 
 class PayloadBuildError(ValueError):
-    """A trusted payload cannot be built from the current survey state."""
+    """A trusted payload cannot be built from the current survey state.
+
+    CHANGED (2026-10-01, B4a item 3): ``cause`` names why a saved payload
+    no longer loads, and ``detail`` adds the names (for example the new
+    questionnaire files). resume_scan.CAUSES gives the text of each cause.
+    A refusal with no cause is "other". Owner (the investigation fix 3,
+    approved with "yes approve"): "the run names the agent and the cause
+    before any paid find". Every existing raise stays valid.
+    """
+
+    def __init__(self, message: str = "", *, cause: str | None = None,
+                 detail: str | None = None) -> None:
+        super().__init__(message)
+        self.cause = cause
+        self.detail = detail
 
 
 def current_name(section: str) -> str:
@@ -211,6 +217,16 @@ def _validate(name: str, value: Mapping[str, Any]) -> None:
             f"The {name} payload failed local validation at {location}: "
             f"{first.validator}."
         )
+
+
+def _validate_saved(name: str, value: Mapping[str, Any]) -> None:
+    """The schema check of a saved payload artifact, with the cause
+    "format" (Added 2026-10-01, B4a item 3): a saved file that no longer
+    passes its schema was written by an earlier payload format."""
+    try:
+        _validate(name, value)
+    except PayloadBuildError as error:
+        raise PayloadBuildError(str(error), cause="format") from None
 
 
 def _relative_ref(path: Path, root: Path) -> str:
@@ -982,11 +998,18 @@ def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
     ``files`` without a page count, and read_questionnaire_file reads it.
     The ``files`` key is present only when such a file exists, so a
     PDF-only manifest keeps its earlier shape.
+
+    CHANGED (2026-10-01, B4a item 6): the list is the kept files of
+    questionnaire_set.read_set. A copy (the same bytes, or a PDF with the
+    same text) is listed once, and an Office owner file is not listed
+    (item 4). Owner, 2026-10-01: "PLease ensure no duplicate questionnaire
+    to avoid token waste". The manifest gets no new key, so a survey with
+    no copy keeps its manifest and its payload revisions.
     """
-    import progress  # noqa: PLC0415
+    import questionnaire_set  # noqa: PLC0415
     from pypdf import PdfReader  # noqa: PLC0415
 
-    paths, _ = progress.questionnaire_documents(survey)
+    paths = [item.path for item in questionnaire_set.read_set(survey).files]
     documents: list[dict[str, Any]] = []
     files: list[dict[str, Any]] = []
     ids: set[str] = set()
@@ -1049,69 +1072,40 @@ def questionnaire_manifest(survey: Path | str) -> dict[str, Any]:
     return _questionnaire_manifest(Path(survey))
 
 
-def _assembly_use(plan: Mapping[str, Any], dataset: str) -> str:
-    if str(plan.get("master") or "") == dataset:
-        return "master"
-    for step in plan.get("steps") or []:
-        if isinstance(step, dict) and str(step.get("input") or "") == dataset:
-            operation = str(step.get("operation") or "")
-            return operation if operation in {"merge", "append"} else "not_in_plan"
-    for field in ("left_out", "no_join"):
-        if any(isinstance(item, dict) and str(item.get("dataset") or "") == dataset
-               for item in plan.get(field) or []):
-            return field
-    return "not_in_plan"
+def questionnaire_change(saved: Any, current: Any, *, most: int = 3) -> str:
+    """The files that differ between two questionnaire manifests.
 
+    Added (2026-10-01, B4a item 3): "new: a.pdf; gone: b.pdf; changed:
+    c.pdf", with at most ``most`` names in each part, then "and N more".
+    A file is the same file when its survey-relative ref is the same. It
+    gives names only, never a file's content.
+    """
+    def records(manifest: Any) -> dict[str, str]:
+        held: dict[str, str] = {}
+        if not isinstance(manifest, Mapping):
+            return held
+        for key in ("documents", "files"):
+            for item in manifest.get(key) or []:
+                if isinstance(item, Mapping) and isinstance(item.get("ref"), str):
+                    held[item["ref"]] = str(item.get("sha256"))
+        return held
 
-def _crosswalk_manifest(inputs: _AssemblyInputs) -> list[dict[str, Any]]:
-    """Use only semantic roles already recorded by prep; never filename guesses."""
-    import survey_paths  # noqa: PLC0415
-
-    classification_path = inputs.prep / "dataset-classification.json"
-    try:
-        classification = json.loads(classification_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return []
-    rows = classification.get("rows") if isinstance(classification, dict) else None
-    if not isinstance(rows, list) and isinstance(classification, dict):
-        # Older fixtures and cached model answers used the pre-publication
-        # names.  Current prep reports publish rows/dataset.
-        rows = classification.get("datasets")
-    if not isinstance(rows, list):
-        return []
-    stata_dir = survey_paths.find_stata_dir(inputs.survey)
-    if stata_dir is None:
-        return []
-
-    found: list[dict[str, Any]] = []
-    identifiers: set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
+    before, after = records(saved), records(current)
+    order = lambda refs: sorted(refs, key=str.casefold)  # noqa: E731
+    parts: list[str] = []
+    for word, refs in (
+            ("new", order(set(after) - set(before))),
+            ("gone", order(set(before) - set(after))),
+            ("changed", order(ref for ref in set(before) & set(after)
+                              if before[ref] != after[ref]))):
+        if not refs:
             continue
-        role = re.sub(r"[\s_]+", "-",
-                      str(row.get("classification") or "").strip().casefold())
-        name = str(row.get("dataset") or row.get("file") or "")
-        if role not in _CROSSWALK_ROLES or not name or _safe_name(name) != name:
-            continue
-        path = Path(stata_dir) / name
-        if not path.is_file():
-            continue
-        ref = _relative_ref(path, inputs.survey)
-        size, sha = _fingerprint(path)
-        identifier = f"crosswalk-{_slug(path.stem)}-{sha[:12]}"
-        if identifier in identifiers:
-            identifier += "-" + _sha256(ref.encode("utf-8"))[:8]
-        identifiers.add(identifier)
-        found.append({
-            "id": identifier,
-            "ref": ref,
-            "sha256": sha,
-            "size": size,
-            "semantic_role": role,
-            "assembly_use": _assembly_use(inputs.plan, name),
-            "status": "unapproved_candidate",
-        })
-    return sorted(found, key=lambda item: item["ref"].casefold())
+        names = [PurePosixPath(ref).name for ref in refs]
+        text = ", ".join(names[:most])
+        if len(names) > most:
+            text += f" and {len(names) - most} more"
+        parts.append(f"{word}: {text}")
+    return "; ".join(parts)
 
 
 def _approved_dependencies(
@@ -1208,9 +1202,20 @@ def _shared_payload(*, inputs: _AssemblyInputs, section: str,
                     columns: list[dict[str, Any]], categories_sha: str,
                     reviewed_labels_sha: str,
                     questionnaires: Mapping[str, Any],
-                    crosswalks: list[dict[str, Any]],
                     dependencies: Mapping[str, Mapping[str, Any]],
                     assembly: Mapping[str, Any]) -> dict[str, Any]:
+    """The shared payload of one section.
+
+    CHANGED (2026-10-01, B4a item 7): the payload holds no crosswalk
+    candidate until build D. Owner, 2026-10-01: "yes lets remove that".
+    Before, every file that prep classified as a crosswalk or a lookup
+    went into every payload, also a lookup that the assembly merged, and
+    the build and every load hashed it. A locked lookup file then
+    stopped the run. The key stays as an empty list, because the shared
+    schema requires it, and the instruction text stays, so a GEO payload
+    keeps its bytes. The crosswalk step of build D brings the
+    candidates back with a reason.
+    """
     survey_id = str(inputs.plan.get("survey") or inputs.survey.name)
     return {
         "schema_version": SHARED_SCHEMA_VERSION,
@@ -1230,7 +1235,7 @@ def _shared_payload(*, inputs: _AssemblyInputs, section: str,
             "sha256": reviewed_labels_sha,
         },
         "questionnaires": dict(questionnaires),
-        "crosswalk_candidates": crosswalks,
+        "crosswalk_candidates": [],
         "approved_dependencies": dict(dependencies),
         "agent_role": (
             "Prepare evidence-grounded GLD variable proposals for the assigned section."
@@ -1635,7 +1640,6 @@ def build_and_persist_payload(
     categories_bytes = _json_bytes(categories_payload)
 
     questionnaires = questionnaire_manifest(inputs.survey)
-    crosswalks = _crosswalk_manifest(inputs)
     categories_sha = _sha256(categories_bytes)
     reviewed_labels_sha = _sha256(reviewed_bytes)
     assembly = _assembly_summary(inputs.plan)
@@ -1653,7 +1657,6 @@ def build_and_persist_payload(
         categories_sha=categories_sha,
         reviewed_labels_sha=reviewed_labels_sha,
         questionnaires=questionnaires,
-        crosswalks=crosswalks,
         dependencies=dependencies,
         assembly=assembly,
     )
@@ -1890,7 +1893,7 @@ def load_current_payload(
     if current.get("manifest_sha256") != _sha256(manifest_bytes) \
             or manifest.get("revision") != revision:
         raise PayloadBuildError("The current payload manifest identity does not match.")
-    _validate("manifest", manifest)
+    _validate_saved("manifest", manifest)
     artifacts = manifest["artifacts"]
     if _sha256(_canonical_bytes(artifacts)) != revision:
         raise PayloadBuildError("The payload revision does not match its artifacts.")
@@ -1907,9 +1910,9 @@ def load_current_payload(
     reviewed = _decode_artifact(
         loaded[REVIEWED_LABELS_NAME], "reviewed labels"
     )
-    _validate("shared", shared)
-    _validate("categories", categories)
-    _validate("reviewed", reviewed)
+    _validate_saved("shared", shared)
+    _validate_saved("categories", categories)
+    _validate_saved("reviewed", reviewed)
     if shared.get("section") != section:
         raise PayloadBuildError(
             f"The current {section} payload belongs to another section.")
@@ -1949,9 +1952,15 @@ def load_current_payload(
             "The shared payload dependency identities are not canonical."
         )
 
-    current_inputs = _assembly_inputs(survey, confirmation)
+    # CHANGED (2026-10-01, B4a item 3): the causes of a stale payload.
+    try:
+        current_inputs = _assembly_inputs(survey, confirmation)
+    except PayloadBuildError as error:
+        raise PayloadBuildError(str(error), cause="assembly") from None
     if shared.get("input_revision") != current_inputs.input_revision:
-        raise PayloadBuildError("The current payload belongs to a different assembly revision.")
+        raise PayloadBuildError(
+            "The current payload belongs to a different assembly revision.",
+            cause="assembly")
     if reviewed.get("status") == "missing":
         # An immutable payload with an empty overlay stays usable even when an
         # external workbook is locked, stale or malformed.  If a valid ready
@@ -1971,8 +1980,8 @@ def load_current_payload(
         if isinstance(current_reviewed, Mapping) \
                 and current_reviewed.get("status") == "ready":
             raise PayloadBuildError(
-                "Verified reviewed labels became available after this payload was built."
-            )
+                "Verified reviewed labels became available after this payload was built.",
+                cause="labels")
     else:
         try:
             published_path = reviewed_labels.artifact_path(survey)
@@ -1991,12 +2000,12 @@ def load_current_payload(
         except Exception as error:
             raise PayloadBuildError(
                 "The reviewed-label source or artifact is no longer readable "
-                f"({type(error).__name__})."
+                f"({type(error).__name__}).", cause="labels"
             ) from None
         if published_reviewed != reviewed or current_reviewed != reviewed:
             raise PayloadBuildError(
-                "The reviewed labels changed after this payload was built."
-            )
+                "The reviewed labels changed after this payload was built.",
+                cause="labels")
     expected_tasks = {f"tasks/{variable}.json" for variable in shared["assigned_variables"]}
     expected_artifacts = {
         SHARED_NAME, CATEGORIES_NAME, REVIEWED_LABELS_NAME, *expected_tasks,
@@ -2008,7 +2017,7 @@ def load_current_payload(
     shared_sha = artifacts[SHARED_NAME]["sha256"]
     for ref in expected_tasks:
         task = _decode_artifact(loaded[ref], "variable task")
-        _validate("task", task)
+        _validate_saved("task", task)
         variable = PurePosixPath(ref).stem
         if task.get("variable") != variable \
                 or task.get("survey_id") != shared["survey"]["id"] \
@@ -2025,12 +2034,25 @@ def load_current_payload(
         output_ref = _confined_repo_ref(task["output"]["ref"])
         if _fingerprint(contract_ref)[1] != task["contract"]["sha256"] \
                 or _fingerprint(output_ref)[1] != task["output"]["sha256"]:
-            raise PayloadBuildError("A GLD contract or output schema changed after this payload.")
+            raise PayloadBuildError(
+                "A GLD contract or output schema changed after this payload.",
+                cause="code")
 
-    if questionnaire_manifest(survey) != shared["questionnaires"]:
-        raise PayloadBuildError("The questionnaire set changed after this payload.")
-    if _crosswalk_manifest(current_inputs) != shared["crosswalk_candidates"]:
-        raise PayloadBuildError("The crosswalk candidate set changed after this payload.")
+    held_questionnaires = questionnaire_manifest(survey)
+    if held_questionnaires != shared["questionnaires"]:
+        detail = questionnaire_change(shared["questionnaires"], held_questionnaires)
+        raise PayloadBuildError(
+            "The questionnaire set changed after this payload."
+            + (f" ({detail})" if detail else ""),
+            cause="questionnaires", detail=detail)
+    # CHANGED (2026-10-01, B4a item 7): a load reads no crosswalk file.
+    # A saved payload that holds a candidate was built before item 7, so
+    # it no longer loads, and the run builds it again once. Owner,
+    # 2026-10-01: "yes lets remove that".
+    if shared["crosswalk_candidates"]:
+        raise PayloadBuildError(
+            "The current payload holds crosswalk candidates, which wait for build D.",
+            cause="format")
     # CHANGED (2026-10-01, B3, R4): a payload that assigns wave is stale when
     # the period keys of prep differ from its scope, so the run builds a new
     # payload that shows the period codes. The payloads of the other agents
@@ -2039,7 +2061,8 @@ def load_current_payload(
         scope = shared["scope"]
         held = list(scope.get("period_keys") or [])
         if held != period_key_columns(prep_master_records(survey), scope["row_key"]):
-            raise PayloadBuildError("The period keys of prep changed after this payload.")
+            raise PayloadBuildError(
+                "The period keys of prep changed after this payload.", cause="prep")
     return _build_result(
         root, revision, shared,
         dataset_path=current_inputs.dataset,
@@ -2056,4 +2079,5 @@ __all__ = [
     "current_name",
     "load_verified_payload_records",
     "load_current_payload",
+    "questionnaire_change",
 ]

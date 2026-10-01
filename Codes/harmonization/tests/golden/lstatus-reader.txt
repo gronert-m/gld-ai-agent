@@ -37,6 +37,13 @@ Write the "asked if" rule of the question in questionnaire terms in
 `universe`. Write the printed skip instruction in `routing`. Write the recall
 period printed in the question in `reference_period`.
 
+When a listed file or an attached PDF lists the variables of the data (a data
+layout or a codebook), also put in `layout_variables` each listed variable
+that the labor-status agent needs: its name and its label as printed, every
+code with its label, the document id, the page (1 for a file that is not a
+PDF) and the sheet name (null when the document is not a workbook). Copy the
+text exactly. Leave `layout_variables` out when no document lists variables.
+
 Put the universe filter that the questionnaire prints for the labor module,
 for example "persons aged 15 and older", in `labor_universe`, with its
 document id and page. People outside this filter were not asked the labor
@@ -53,7 +60,7 @@ after the runtime accepts the extract.
 == tools ==
 [
   {
-    "description": "Submit the questionnaire extract for the labor-status agent. The runtime checks the document ids, the pages and the required fields.",
+    "description": "Submit the questionnaire extract for the labor-status agent and, when a document lists variables, the layout_variables. The runtime checks the document ids, the pages, the sheets and the required fields.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -95,6 +102,74 @@ after the runtime accepts the extract.
               "type": "null"
             }
           ]
+        },
+        "layout_variables": {
+          "items": {
+            "additionalProperties": false,
+            "description": "One variable that a data layout or a codebook lists.",
+            "properties": {
+              "codes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    },
+                    "label": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "document_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "label": {
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "page": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "sheet": {
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "label",
+              "codes",
+              "document_id",
+              "page",
+              "sheet"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "questions": {
           "items": {

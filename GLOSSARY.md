@@ -950,7 +950,31 @@ checks the **agent table**, then runs the 9 **agents** in order and shows
 one card per variable in one pass. `a` and `k` move to the next card. A
 rerun skips every saved step and starts at the first card with no
 decision. A skipped card is not shown again. The run ends with the
-**summary line**. The code is `survey_run.py`.
+**summary line**. The code is `survey_run.py`. Build B4a adds the start
+questions and the resume: with a **saved run**, the page lists it and asks
+"Continue where you left off at <variable>?". After the yes, the
+**questionnaire check** and the rebuild question come before any paid step.
+The rebuild question names each agent whose saved payload no longer loads,
+with its cause and the decided cards that a rebuild does not reuse, and
+only "yes" rebuilds them. A payload that stops loading later in the run,
+for an agent that the question did not name, stops the run with its cause.
+A **gateway error** stops the run with one line that names the agent, the
+step and the status.
+
+**Saved run.** The saved work that a rerun of the **whole run** reuses for
+free. The **plan page** shows it in the block "the saved run" when a
+variable of the 9 **agents** has a saved attempt: one row per agent with a
+saved payload, with its decided cards and ", a saved find", or "nothing:"
+and the cause when the saved payload no longer loads (for example "the
+files in Doc/Questionnaires changed (new: Extra.pdf)"), and one dim line
+for the agents with no saved work. The prompt is then "Continue where you
+left off at <variable>?", where the variable is the first agent variable,
+in run order and card order, with no decision that the run can reuse. With
+every variable decided, the prompt asks to replay the run for free. During
+the rerun, the live line says "replaying, free". The code is
+`resume_scan.py`; it imports no model module. Added in build B4a (owner,
+2026-10-01: "continue where you left off at [variable]. If no previous run,
+no need to mention anything").
 
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
@@ -982,7 +1006,8 @@ open counts, the **stale approvals** when there are some, the deferred
 count, and the requests and tokens of the whole run. One counter serves
 all agents, and a reused saved step counts 0 requests. The counts cover the
 47 agent variables and the 4 **automatic variables**. A dim line below it
-names the **waiting list** of build D.
+names the **waiting list** of build D. After a **gateway error**, the stop
+line of the error comes first and the summary line follows it (build B4a).
 
 **Unresolved card.** The short card of a variable with no runnable result:
 WHAT, SOURCE when a column is named, one LOGIC line with the reason, NOTES
@@ -994,7 +1019,23 @@ closed operations (build D)"), an **operation** that code builds only, a
 date **operation** on a column that is no Stata date, a confirmed key of
 prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
 problem), and an approved result that changed. The counts keep unresolved
-apart from skipped.
+apart from skipped. Build B4a adds one reason: a fill that stopped before
+it finished the variable ("not looked at" or "not finished", see **Not
+looked at**).
+
+**Not looked at.** The reason on the **unresolved card** of a variable that
+a **fill session** did not finish, because the fill stopped at its request
+limit or after 3 requests with no progress. "not looked at" means that the
+agent sent no proposal for the variable. "not finished" means that it sent
+one that did not pass and had repairs left. The LOGIC line names the stop,
+for example "not looked at: the fill reached its 4-request limit", and
+NOTES says "needed: A fill that reaches this variable ([s] on the card)."
+The card origin is `fill_stopped`. The receipt status stays "failed", so a
+rerun does not repeat the fill by itself; `s` on the card runs a new fill.
+Code still derives `industrycat10` and `occup` after this card when their
+detailed variable and its version are approved. Added in build B4a (owner,
+2026-10-01: "we need to know if the variable is missing because its not
+looked at.").
 
 **Parent (of a variable).** A variable whose approved result another
 variable needs: an input of a **fixed template line**, a GLD column that a
@@ -1179,7 +1220,8 @@ version, at most 12. It does not list every stored code.
 the saved lstatus questionnaire extract, with no second read of the PDFs.
 `minlaborage` and `icls_v` get every question of the extract and no column,
 and the printed labor universe of the extract goes into the evidence of the
-fill.
+fill. Build B4a: the extract find also copies the **layout variables** of
+the extract, when it has some.
 
 **Find session.** The first model session of a **section run**. It gets
 the section brief (the label, the data type, the value labels and the
@@ -1189,7 +1231,39 @@ and a **shortlist** for each variable. It does not classify and does not
 code. Code checks each column name, question id, document and page. The
 session has at most 3 requests and stops after 3 requests with no
 progress. Its result is saved once per section and payload revision in
-`sections/<SECTION>/find/<revision>.json`, and a rerun reuses it.
+`sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
+**gateway error** in a find stops the run (build B4a), in place of the
+unresolved cards of a failed find, so the rerun runs the find again. The
+questionnaire read of the labor-status agent follows the same rule. Build
+B4a: when a listed file or an attached PDF is a data layout or a codebook,
+the find also records the **layout variables** that the section needs, and
+code checks their documents, pages and sheets.
+
+**Office owner file.** A file "~$<name>" that Word or Excel writes beside a
+document while the document is open. It is not a document. The
+questionnaire list of a survey skips it, as prep and doc-review do, so it
+never changes the questionnaire manifest of a payload. Added in build B4a:
+before, it made every saved payload stale, and the run built every payload
+again with no message.
+
+**Questionnaire check.** The list of the questionnaire files that each
+**find session** attaches, and the question that confirms them. The **plan
+page** of a run and of one agent lists the files with their pages. A copy
+is attached once, and the page names it: a file with the same bytes under
+another name, or a PDF with the same page count and the same text. The
+kept file is the first file in the order of the manifest (the
+survey-relative path, without case) whose name does not hold the name of
+another copy. A default copy name holds the name of the original
+("X - Copy.pdf", "X copy.pdf", "X (1).pdf", "Copy of X.pdf"), so the
+original stays the kept file, and a new copy leaves the saved work
+current. With two or more files, a separate question comes after the yes
+of the page and before any paid step: "Type yes to use all <n> files; any
+other answer stops the run." Another answer stops the run with "The
+run stopped before any paid step." and names the Doc/Questionnaires
+folders, so the person can move a file out. The question comes on every
+run. Added in build B4a (owner, 2026-10-01: "please confirm they will be
+used? PLease ensure no duplicate questionnaire to avoid token waste", and
+"separate prompt").
 
 **Column index.** One line per column of the assembled dataset: the
 name, the variable label, the storage type, the count of distinct values
@@ -1206,7 +1280,9 @@ still accept every column name, so the agent can read a column that the
 shortlist missed. The classification tool is the exception (build B3): it
 accepts only a column that the find shortlisted for an industry or
 occupation variable. A `no_source` variable gets no model call. It gets an
-unresolved card with the reason.
+unresolved card with the reason. Build B4a: the trim also keeps each
+**layout variable** of the find whose name, without case, is a shortlisted
+column.
 
 **Fill session.** The second model session of a **section run**. One
 conversation fills the variables of the section batch. The parts of the
@@ -1216,6 +1292,39 @@ variable has its own repair budget and its own attempt folder
 (`variables/<variable>/attempts/<id>`). The session has at most 4
 requests and stops after 3 requests with no progress. A variable with no
 accepted proposal gets an unresolved card with its last check message.
+Build B4a: when the session stops at its limit or after the 3 requests
+with no progress, each variable that it did not finish gets the card **Not
+looked at**, and the end line of the fill says which limit stopped it, for
+example "GEO proposals received: 0 of 2. The fill reached its 4-request
+limit." Build B4a: the file tool of the session searches a listed file or
+reads one **file part** at a time, within the **read budget**.
+
+**Layout variable.** A variable that a data layout or a codebook lists,
+with its label, its codes and their labels, the document and the page or
+sheet. The **find session** and the questionnaire read of the labor-status
+agent record the layout variables that the agents need, in
+`layout_variables` next to the questions. The fill gets the layout
+variables whose names are shortlisted columns. A quote of a layout label
+counts as a quote of the find. Added in build B4a (owner, 2026-10-01:
+"shouldnt find agent, once seeing that, just do an extract of that as
+well, i mean the excel file?" and "Yes!").
+
+**File part.** At most 20,000 characters of whole rows of a listed
+questionnaire file that is not a PDF, or of one sheet of it. A row is a
+sheet row, a .csv row or a line. `read_questionnaire_file` reads one part
+per call, and each part once per session: a second read returns "already
+read in request N" and no text. A search of the file returns only the rows
+that hold every word, with 3 rows before and after each match. Added in
+build B4a.
+
+**Read budget.** About 60,000 characters of whole-file text per model
+session (`FILE_READ_BUDGET_CHARS`, an estimate to tune from the request
+logs). A whole read starts only while the session has read less, so the
+read that crosses the budget returns in full and a session reads at most
+about 80,000 characters. Then a whole read gets "Search the file for the
+variable name or the question id." A search never counts toward the
+budget. Added in build B4a: on THA one request grew from about 25,000 to
+195,000 input tokens after 35 whole reads of one file.
 
 > Added on 2026-09-30 (household fill and universe rule). The owner
 > ruled: "As for subnatid and urban, you are right that it should be
@@ -1932,6 +2041,26 @@ documented width". It shows at most 20 of those codes.
 only place a model question goes. It needs `WB_TEAM_NAME`; without it no
 model call is made. Its address must be `https` on `worldbank.org` or on a
 host that ends in `.worldbank.org`. No personal API key is read anywhere.
+
+**Gateway error.** An error of the **bank gateway**, not of the model: HTTP
+429, 500, 502, 503 or 504, a connection error or a timeout. Code reads the
+status code and the class names of the error and its causes. A server
+error (500, 502, 503 or 504) in a harmonization session is sent once more
+at once, inside the request limit of the session; a 429, a connection error
+and a timeout are not. The prep chat and the readiness tools do not retry.
+An error that stays is saved as an **interruption**, and the run stops with
+one line, for example "The DEM fill stopped: the gateway gave HTTP 500. Run
+the command again to retry it." Added in build B4a (owner: "Run the command
+again to retry it.").
+
+**Interruption.** The status "interrupted" of the receipt (failure.json) of
+a model attempt that a Ctrl-C or a **gateway error** stopped. A gateway
+error also writes `interruption` ("gateway") and `gateway_status` (for
+example "HTTP 500"). An interrupted attempt gets no unresolved card: the
+rerun repeats its fill or session by itself. A receipt with the status
+"failed" whose error type is a gateway error of the openai library
+(written before build B4a) counts as an interruption too. Added in build
+B4a.
 
 **Value shape.** What `value_shapes` shows instead of a value: every letter
 becomes A, every digit becomes 9, a symbol that stands for a letter or a

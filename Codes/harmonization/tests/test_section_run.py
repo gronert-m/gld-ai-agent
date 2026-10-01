@@ -173,6 +173,14 @@ class SectionRunTests(unittest.TestCase):
         return ask, lines
 
     def front_door(self, script, *answers):
+        # CHANGED (2026-10-01, B4a item 6): the fixture has two questionnaire
+        # files (Labor Form.pdf and ISIC Questionnaire.pdf), so after the yes
+        # of the page the run asks the questionnaire question. Before, the
+        # answers went to the cards right after the page's yes. Now a second
+        # "yes" answers the questionnaire question, and the answers of the
+        # cards stay as they were. Owner, 2026-10-01: "separate prompt".
+        if answers and answers[0] == "yes":
+            answers = ("yes", "yes", *answers[1:])
         ask, lines = self.answers(*answers)
         with mock.patch.object(section_session.readiness_chat, "build_runner",
                                side_effect=script.factory):

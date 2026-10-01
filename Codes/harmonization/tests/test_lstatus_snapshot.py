@@ -27,6 +27,29 @@ passage. lstatus-reader.txt, lstatus-session.txt and
 lstatus-front-door-say.txt were made again from build_texts(); the diff
 holds only the sentences of that tool and their new line breaks.
 
+CHANGED (2026-10-01, B4a items 6 and 7): lstatus-front-door-say.txt was made
+again once from build_texts(). Item 7: the payload holds no crosswalk
+candidate until build D (owner, 2026-10-01: "yes lets remove that"), so the
+shared payload in the openings of sessions 1 and 2 has
+"crosswalk_candidates":[] in place of the industry lookup record. Item 6: the
+fixture writes "ISIC Questionnaire.pdf" with a title, because the two blank
+PDFs were byte copies and a copy is attached once (owner: "PLease ensure no
+duplicate questionnaire to avoid token waste"), so its size is 565 in place of
+551. With every <sha-N> made <sha>, the diff of the old and the new file holds
+only these two changes, on lines 289 and 419. No other golden changed.
+
+CHANGED (2026-10-01, B4a items 8 and 12): lstatus-reader.txt,
+lstatus-session.txt and lstatus-front-door-say.txt were made again once from
+build_texts(). Owner, 2026-10-01: "shouldnt find agent, once seeing that,
+just do an extract of that as well, i mean the excel file?" and "Yes!". The
+reader prompt asks for `layout_variables` (one new paragraph), the extract
+schema of submit_questionnaire_extract has the optional `layout_variables`
+property and new description words, and the lstatus prompt says to open a
+questionnaire file only for something that the extract does not hold (two
+new sentences and their new line breaks). With every <sha-N> made <sha>, the
+diff of the old and the new files holds only these lines. The lstatus
+fixtures list PDFs only, so no file-tool passage shows.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

@@ -23,6 +23,16 @@ match of the codes set isic_version". The model still proposes industrycat10
 and occup (the broad map, B2-D10), so they count as model variables. The new
 goldens were made from the page and checked by eye: only the lines 9 to 11
 (plain) and 11 to 13 (styled) differ.
+
+CHANGED (2026-10-01, B4a item 6): the two goldens changed once more. The
+page lists the questionnaires that each find attaches, above the assembled
+dataset: one row per file with its pages, and the flag line "3 files and 23
+pages go to every find. After yes, a separate question asks you to confirm
+them." Owner, 2026-10-01: "if there is multiple questionnaires, we should
+flag that in the beginning of harmonization", and "separate prompt". The new
+goldens were made with write_golden_files() and checked by eye and by diff:
+only the 6 lines of the new block differ (lines 19 to 24 of the plain file
+and 21 to 26 of the styled file).
 """
 from __future__ import annotations
 
@@ -130,21 +140,43 @@ class RunPlanPageTests(unittest.TestCase):
                       f"the harmonization run starts for {fx.SURVEY}", text)
         self.assertIn("run 9 agents in order", text)
 
-    def test_the_resumed_form_is_one_line(self):
+    def test_the_resumed_form_shows_the_saved_run(self):
+        # CHANGED (2026-10-01, B4a item 1): this test was
+        # test_the_resumed_form_is_one_line. It asserted the one line "A saved
+        # run exists. yes resumes it. A model request starts only when a
+        # variable needs one." Now the page shows the saved run: the planted
+        # current.json of empstat makes a resumed run with no saved payload,
+        # so every agent is named as having no saved work, and the prompt
+        # names the first variable with no decision. Owner, 2026-10-01: "it
+        # should ask: continue where you left off at [variable]".
         self.plant("empstat")
         text = self.text()
-        self.assertIn("A saved run exists. yes resumes it. A model request starts "
-                      "only when a variable needs one.", text)
+        self.assertIn("-- the saved run", text)
+        self.assertIn("No saved work for SUR, DEM, GEO, EDU, LS, JOB, IND, OCC "
+                      "and WAGE.", text)
+        self.assertIn("Continue where you left off at harmonization? Type yes to "
+                      f"continue the run for {fx.SURVEY}; any other response "
+                      "spawns an agent. ", text)
+        self.assertNotIn("A saved run exists", text)
         self.assertNotIn("run 9 agents in order", text)
         # The plan-only form shows the full page, also with a saved run.
-        self.assertIn("run 9 agents in order", self.text(confirmation_only=True))
+        plan_only = self.text(confirmation_only=True)
+        self.assertIn("run 9 agents in order", plan_only)
+        self.assertNotIn("the saved run", plan_only)
+        self.assertNotIn("Continue where you left off", plan_only)
 
     def test_a_waiting_variable_does_not_make_a_resumed_run(self):
         # The other direction: a saved attempt of a variable that waits for
         # build D is not a saved run of the 9 agents.
+        # CHANGED (2026-10-01, B4a item 1): the assertion was
+        # assertNotIn("A saved run exists", text). After item 1 that line
+        # never shows, so the test now asserts that the saved-run block and
+        # the resume prompt are absent. The meaning stays. Owner,
+        # 2026-10-01: "If no previous run, no need to mention anything".
         self.plant("hsize")
         text = self.text()
-        self.assertNotIn("A saved run exists", text)
+        self.assertNotIn("the saved run", text)
+        self.assertNotIn("Continue where you left off", text)
         self.assertIn("run 9 agents in order", text)
 
     def test_the_counts_and_the_maximum_come_from_the_constants(self):

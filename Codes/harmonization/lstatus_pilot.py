@@ -252,8 +252,18 @@ def _load_or_build_payload(
     survey: Path,
     *,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    rebuild: bool = True,
 ) -> payload_builder.PayloadBuild:
-    """Reuse a verified packet while hashing the large dataset at most once."""
+    """Reuse a verified packet while hashing the large dataset at most once.
+
+    CHANGED (2026-10-01, B4a item 3): with ``rebuild`` False (the person did
+    not agree to rebuild LS at the start check), a saved LAB pointer that
+    does not load, or a payload without lstatus, stops the run with its
+    cause (decision D8). Nothing is rebuilt. Owner (the investigation fix 3,
+    approved with "yes approve"): "the run names the agent and the cause
+    before any paid find"."""
+    import resume_scan  # noqa: PLC0415
+
     if confirmation is None:
         try:
             confirmation = plan_choices.confirmed_dataset_confirmation(survey)
@@ -265,8 +275,16 @@ def _load_or_build_payload(
         )
         if "lstatus" in current.task_paths:
             return current
-    except payload_builder.PayloadBuildError:
-        pass
+        problem = payload_builder.PayloadBuildError(
+            "The payload has no lstatus task.", cause="code",
+            detail=resume_scan.VARIABLES_CHANGED)
+    except payload_builder.PayloadBuildError as error:
+        problem = error
+    if not rebuild and resume_scan.pointer_exists(
+            survey, payload_builder.POINTER_SECTION):
+        raise LstatusPilotError(resume_scan.REBUILD_MIDRUN.format(
+            code="LS", cause=resume_scan.cause_text(
+                getattr(problem, "cause", None), getattr(problem, "detail", None))))
     return payload_builder.build_and_persist_lstatus_payload(
         survey, confirmation=confirmation
     )
@@ -1127,7 +1145,12 @@ def run(
                 )
             except questionnaire_extract.SavedExtractError:
                 raise
-            except Exception:  # noqa: BLE001 - the full PDFs replace it
+            except Exception as error:  # noqa: BLE001 - the full PDFs replace it
+                # CHANGED (2026-10-01, B4a item 2): a gateway error stops
+                # the run (decision D5). The approved default: "a gateway
+                # error in a find stops the run". The read of LS is its find.
+                if section_session.gateway_fault(error) is not None:
+                    raise
                 screen.mark("flag", READ_FAILED_MESSAGE, whole=True)
         return extract_state["value"]
 

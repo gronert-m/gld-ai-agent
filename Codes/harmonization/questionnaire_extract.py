@@ -20,6 +20,15 @@ reason. It does not classify or code anything. Code checks each column
 name, question id, document id and page, and saves the result once per
 section and payload revision. The lstatus reader keeps every text and every
 file name.
+
+CHANGED (2026-10-01, B4a items 8 and 12): the find and the lstatus read also
+record the variables of a data layout or a codebook in ``layout_variables``,
+next to ``questions``: the name, the label, the codes and their labels, the
+document and the page or sheet. Owner, 2026-10-01: "shouldnt find agent, once
+seeing that, just do an extract of that as well, i mean the excel file?" and
+"Yes!". The key is optional, so every saved find and extract stays valid.
+The runtime checks the documents, the pages and the sheets of the items, and
+a file read counts as progress once for each search and each part.
 """
 from __future__ import annotations
 
@@ -108,8 +117,38 @@ def question_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
     return question
 
 
+def layout_schema() -> dict[str, Any]:
+    """The shape of one layout variable (Added 2026-10-01, B4a item 8).
+
+    SPEC.md item 8: "the name, the label, the codes and their labels, the
+    file and the sheet or page". The file is the document id, as for a
+    question. A PDF item has its page and ``sheet`` null. A workbook item has
+    page 1 and its sheet. Any other file has page 1 and ``sheet`` null."""
+    return {
+        "type": "object",
+        "description": "One variable that a data layout or a codebook lists.",
+        "properties": {
+            "name": {"type": "string", "minLength": 1, "maxLength": 128},
+            "label": {"type": ["string", "null"], "minLength": 1},
+            "codes": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"code": {"type": ["string", "number"]},
+                               "label": {"type": "string", "minLength": 1}},
+                "required": ["code", "label"],
+                "additionalProperties": False}},
+            "document_id": {"type": "string", "minLength": 1},
+            "page": {"type": "integer", "minimum": 1},
+            "sheet": {"type": ["string", "null"], "minLength": 1},
+        },
+        "required": ["name", "label", "codes", "document_id", "page", "sheet"],
+        "additionalProperties": False,
+    }
+
+
 def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
-    """The object-root schema of one extract, from the output schema."""
+    """The object-root schema of one extract, from the output schema.
+
+    CHANGED (2026-10-01, B4a item 8): the optional ``layout_variables``."""
     question = question_schema(output_schema)
     original = _original_text()
     universe = {
@@ -131,6 +170,7 @@ def extract_schema(output_schema: Mapping[str, Any]) -> dict[str, Any]:
         "properties": {
             "questions": {"type": "array", "items": question, "minItems": 0},
             "labor_universe": {"oneOf": [universe, {"type": "null"}]},
+            "layout_variables": {"type": "array", "items": layout_schema()},
         },
         "required": ["questions", "labor_universe"],
         "additionalProperties": False,
@@ -167,11 +207,17 @@ def validate_extract(
     extract: Any,
     schema: Mapping[str, Any],
     page_counts: Mapping[str, int],
+    *,
+    sheets: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     """The value-free error locations of one extract. Empty means valid.
 
     A location names schema properties and array indexes only, with the
     schema keyword that failed. It never holds a submitted value.
+
+    CHANGED (2026-10-01, B4a item 8): the layout variables are checked too.
+    ``sheets`` (the sheets of each workbook) adds the sheet check of a
+    submission. A saved file is checked with no sheets.
     """
     from jsonschema import Draft7Validator  # noqa: PLC0415
 
@@ -187,6 +233,9 @@ def validate_extract(
     if extract["labor_universe"] is not None:
         found += _place_errors("/labor_universe", extract["labor_universe"],
                                page_counts)
+    if "layout_variables" in extract:
+        found += _layout_errors(extract["layout_variables"], page_counts,
+                                sheets)
     return found[:MAX_LOCATIONS]
 
 
@@ -214,10 +263,52 @@ def _question_errors(questions: Sequence[Mapping[str, Any]],
     return found
 
 
+def _layout_errors(items: Sequence[Mapping[str, Any]],
+                   page_counts: Mapping[str, int],
+                   sheets: Mapping[str, Sequence[str]] | None = None
+                   ) -> list[str]:
+    """The value-free errors of the layout variables (Added 2026-10-01, B4a
+    item 8): an unknown document or a page outside it; with ``sheets``, a
+    workbook item with no sheet or an unknown sheet, and a sheet on another
+    document; a variable named twice in one document and sheet; a code
+    given twice in one item. No location holds a submitted value."""
+    found: list[str] = []
+    seen: set[tuple[Any, ...]] = set()
+    for index, item in enumerate(items):
+        prefix = f"/layout_variables/{index}"
+        found += _place_errors(prefix, item, page_counts)
+        document_id = item.get("document_id")
+        sheet = item.get("sheet")
+        if sheets is not None and document_id in page_counts:
+            if document_id in sheets:
+                if sheet is None:
+                    found.append(f"{prefix}/sheet (missing sheet)")
+                elif sheet not in sheets[document_id]:
+                    found.append(f"{prefix}/sheet (unknown sheet)")
+            elif sheet is not None:
+                found.append(f"{prefix}/sheet (not a workbook)")
+        key = (document_id, sheet, str(item.get("name", "")).casefold())
+        if key in seen:
+            found.append(f"{prefix}/name (repeated variable)")
+        seen.add(key)
+        codes: set[str] = set()
+        for number, entry in enumerate(item.get("codes") or []):
+            code = json.dumps(entry.get("code"))
+            if code in codes:
+                found.append(f"{prefix}/codes/{number}/code (repeated code)")
+            codes.add(code)
+    return found
+
+
 def page_texts(extract: Mapping[str, Any] | None, document_id: str,
                page: int) -> list[str]:
     """The extract texts of one page: question and option texts, original
-    and English, and the printed labor universe filter."""
+    and English, and the printed labor universe filter.
+
+    CHANGED (2026-10-01, B4a item 8): also the name, the label and each code
+    label of the layout variables of the page. The checker then counts a
+    quote of a layout label as an extract-matched quote, so the fill can
+    work from the extract (item 12)."""
     if not isinstance(extract, Mapping):
         return []
     texts: list[str] = []
@@ -233,6 +324,13 @@ def page_texts(extract: Mapping[str, Any] | None, document_id: str,
         for option in item.get("options") or []:
             if isinstance(option, Mapping):
                 texts += [option.get("text_original"), option.get("text_en")]
+    for item in extract.get("layout_variables") or []:
+        if not isinstance(item, Mapping) or item.get("document_id") != document_id \
+                or item.get("page") != page:
+            continue
+        texts += [item.get("name"), item.get("label")]
+        texts += [code.get("label") for code in item.get("codes") or []
+                  if isinstance(code, Mapping)]
     return [text for text in texts if isinstance(text, str) and text.strip()]
 
 
@@ -240,8 +338,10 @@ def tool_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "name": TOOL_NAME,
         "description": (
-            "Submit the questionnaire extract for the labor-status agent. The "
-            "runtime checks the document ids, the pages and the required fields."
+            "Submit the questionnaire extract for the labor-status agent and, "
+            "when a document lists variables, the layout_variables. The "
+            "runtime checks the document ids, the pages, the sheets and the "
+            "required fields."
         ),
         "input_schema": dict(schema),
     }
@@ -324,7 +424,9 @@ class QuestionnaireReadSession:
         self.consecutive_no_progress = 0
         self._progress = False
         self._stalled = False
-        self._file_reads: set[str] = set()
+        # CHANGED (2026-10-01, B4a items 9 and 10): the read keys of the file
+        # tool (a search, or a part of a file or sheet), not the document ids.
+        self._file_reads: set[tuple[Any, ...]] = set()
         self.request_audit_failed = False
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
@@ -337,6 +439,10 @@ class QuestionnaireReadSession:
         section_session.set_prompt_cache_key(
             self.runner,
             section_session.prompt_cache_key(survey_id, self.cache_name))
+        # CHANGED (2026-10-01, B4a item 2): one retry of a server error, as in
+        # the fill and the lstatus session.
+        section_session.set_server_retries(self.runner,
+                                           session_limits.SERVER_RETRIES)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -368,7 +474,16 @@ class QuestionnaireReadSession:
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
         """The value-free error locations of one submission."""
-        return validate_extract(arguments, self.schema, self.page_counts)
+        return validate_extract(arguments, self.schema, self.page_counts,
+                                sheets=self._sheets(arguments))
+
+    def _sheets(self, arguments: Any) -> dict[str, tuple[str, ...]] | None:
+        """The sheets of each listed workbook, for a submission that holds
+        layout variables (Added 2026-10-01, B4a item 8). The workbooks are
+        read only then."""
+        if isinstance(arguments, Mapping) and "layout_variables" in arguments:
+            return self.provider.sheet_names()
+        return None
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:
@@ -452,14 +567,18 @@ class QuestionnaireReadSession:
             })
         if name == section_session.FILE_TOOL and self.provider.handles(name):
             self._tell(action="reading a questionnaire file")
-            result = self.provider.dispatch(name, arguments)
-            document_id = str(arguments.get("document_id", ""))
-            if document_id in self._file_reads:
-                self._stalled = True
-            else:
-                self._file_reads.add(document_id)
+            # CHANGED (2026-10-01, B4a items 9 and 10): a new search or a new
+            # part is progress. A repeat, a refusal and an "already read"
+            # reply are no progress. The request number is the current one,
+            # because the transport reports a request after its tool calls.
+            read = self.provider.file_read(
+                arguments, request=self.observed_requests + 1)
+            if read.fresh and read.key not in self._file_reads:
+                self._file_reads.add(read.key)
                 self._progress = True
-            return result
+            else:
+                self._stalled = True
+            return read.reply
         if name == self.TOOL:
             return self._submit(arguments)
         raise SectionSessionError(self.TEXTS["unknown_tool"])
@@ -616,6 +735,9 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
         "type": "object",
         "properties": {
             "questions": {"type": "array", "items": question, "minItems": 0},
+            # CHANGED (2026-10-01, B4a item 8): optional, so a saved find of
+            # before stays valid.
+            "layout_variables": {"type": "array", "items": layout_schema()},
             "shortlist": {
                 "type": "object",
                 "properties": {name: {"oneOf": branches(name)}
@@ -684,12 +806,17 @@ def validate_find(
     page_counts: Mapping[str, int],
     column_names: Sequence[str],
     variables: Sequence[str],
+    *,
+    sheets: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     """The value-free error locations of one find. Empty means valid.
 
     A location names schema properties (the variable names are properties)
     and array indexes only, with the check that failed. It never holds a
     submitted value.
+
+    CHANGED (2026-10-01, B4a item 8): the layout variables are checked as in
+    validate_extract.
     """
     from jsonschema import Draft7Validator  # noqa: PLC0415
 
@@ -703,6 +830,8 @@ def validate_find(
     if found:
         return found[:MAX_LOCATIONS]
     found = _question_errors(find["questions"], page_counts)
+    if "layout_variables" in find:
+        found += _layout_errors(find["layout_variables"], page_counts, sheets)
     known = set(column_names)
     ids = {question["id"] for question in find["questions"]}
     for variable in variables:
@@ -877,15 +1006,18 @@ class SectionFindSession(QuestionnaireReadSession):
             "description": (
                 "Submit the section find: the section questions and, for each "
                 "assigned variable, up to five columns with the related "
-                "question ids, or no_source with a reason. The runtime checks "
-                "the column names, question ids, document ids and pages."
+                "question ids, or no_source with a reason, and, when a "
+                "document lists variables, the layout_variables. The runtime "
+                "checks the column names, question ids, document ids, pages "
+                "and sheets."
             ),
             "input_schema": dict(self.schema),
         }
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
         return validate_find(arguments, self.schema, self.page_counts,
-                             self.column_names, self.variables)
+                             self.column_names, self.variables,
+                             sheets=self._sheets(arguments))
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:
@@ -1206,6 +1338,12 @@ def find_from_extract(
         "shortlist": {name: {"columns": [], "question_ids": list(ids)}
                       for name in assigned},
     }
+    # CHANGED (2026-10-01, B4a item 8): the LS find copies a nonempty layout
+    # part of the extract. With none, the LS find keeps its bytes.
+    layout = extract.get("layout_variables") if isinstance(extract, Mapping) \
+        else None
+    if isinstance(layout, list) and layout:
+        find["layout_variables"] = copy.deepcopy(layout)
     errors = validate_find(
         find, _find_schema_of(tasks, assigned),
         section_session.questionnaire_page_counts(shared),

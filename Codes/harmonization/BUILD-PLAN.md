@@ -317,6 +317,8 @@ CARD-RULES.md sections 3 and 4:
 | B1. The run loop | Landed (6b5c8e0) | One command runs the 9 agents in order, each with a find and a fill, then one card per variable in one pass; the agent table of section 3 (the version constants go with their agents); labor status inside the loop, on its route path; approved results passed to later agents (for example lstatus sets the LAB universe); the deferrals above (51 coded, 4 automatic, 18 deferred); the four variables that wait for D get no model call, and the summary line names them; the unresolved card for a variable with no source, or with a proposal that needs a construction that cannot run yet; the codes and labels rules above (the card shows the label from the code map; a code that no document explains stays missing; a flag for a clear column whose codes cannot be read); the two geography checker lines removed; only the four constructions that run today (keep a GLD column, copy, recode, fixed value) |
 | B2. The new constructions | Landed (ad1e94c) | SUR by code (the six constants on one card, hhid and pid from the prep keys on one card, the hhid contract rule); the ID join and date strategies; the weight card (the sum for the whole file and for each period, next to the WDI total population); the automatic variables; the whole numbers card (the bands, and the mean, median, min, max and SD; owner, 2026-09-30: "Yes, move the whole number card to B2."); the two-digit rule, the code lists and the tool for the industry and occupation agents, with the check that every output code is in the list; the full-match rule for the versions (the earlier version when two match fully); industrycat10 and occup derived by code from the approved detailed codes (the section letters of each ISIC version, P and Q to 10), the model's broad map only when no detailed code exists, and the count of disagreements with a broad column on the card; the short classification card |
 | B3. The rulings of 1 October | Landed (5583455) | the short fixes F1 to F5; pad_full and its Python-Stata parity (R1); the documented version wins (R2); the codes of a period key (R4); the payload numbers kept (R6); the classification tool limited to industry and occupation columns (R7) |
+| P1. A survey delivered as one Stata file | Landed (4a16a95) | a one-dataset plan: the master with its key and no step; Stata runs it after the typed yes and prep saves assembled.dta (owner, 2026-10-01: "Yes! please prioritize that one... thats super important") |
+| B4a. Stopping, resuming and reading | Landed (hash: pending) | items 1 to 12 of SPEC.md part B4a: the resume prompt, gateway errors, no silent rebuild, Office owner files, not looked at, the questionnaire checker, no crosswalk candidates, and the cheaper reads (the layout extract, the file search, one read per part, the read budget) |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -413,7 +415,8 @@ whole test survey before any paid run.
    over.
 2. wage_no_compen from earnings bands: the midpoint, the lower bound for the
    open top band, 0 for non-paid workers, and unitwage with it.
-3. The scope rule (decision 5), if the owner approves it.
+3. The scope rule (decision 5): approved (owner, 2026-10-01: "yes
+   aprpove"). It is item 19 of B4b.
 4. A variable that a session never reached says so. When a fill stops at its
    4-request limit, or after 3 requests with no progress, each variable left
    open gets the reason on its card ("not looked at: the fill reached its
@@ -508,10 +511,9 @@ whole test survey before any paid run.
       them; the crosswalk step of D brings back the crosswalks that prep left
       out, with a reason. The payload then no longer reads or hashes any
       crosswalk file.
-12. To confirm with the owner: on the THA school card, the counts looked one
-    row below their labels ("0 No" with no number, an extra row with 0).
-5. [s] on the survey constants card, if the owner wants it (it sends the
-   named variable with the note to the SUR agent for a fixed value).
+5. [s] on the survey constants card: not in B4 (the default "no" of the B4
+   spec). It would send the named variable with the note to the SUR agent
+   for a fixed value.
 
 ### D, the harder constructions
 

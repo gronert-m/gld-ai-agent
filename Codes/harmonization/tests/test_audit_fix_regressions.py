@@ -451,9 +451,18 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         build = self._persisted_build()
         proposal = self._valid_proposal()
 
+        # CHANGED (2026-10-01, B4a item 2): the timeout case asserted the
+        # status "failed". A timeout is now a gateway error, so the receipt
+        # says "interrupted" and the rerun repeats the session. The test still
+        # asserts that every case keeps the accepted proposal and its
+        # receipt. The RuntimeError case keeps "failed": it has no status code
+        # and is not a gateway error. Owner (the investigation fixes 1 and 2,
+        # approved with "yes approve"): "A 429, 500, 502, 503 or 504, a
+        # connection error or a timeout is saved as an interruption, not as a
+        # model failure".
         for attempt_id, raised, expected_status in (
             ("http-502-after-save", RuntimeError("HTTP 502 Bad Gateway"), "failed"),
-            ("timeout-after-save", TimeoutError("gateway timed out"), "failed"),
+            ("timeout-after-save", TimeoutError("gateway timed out"), "interrupted"),
             ("interrupt-after-save", KeyboardInterrupt(), "interrupted"),
         ):
             with self.subTest(attempt=attempt_id):

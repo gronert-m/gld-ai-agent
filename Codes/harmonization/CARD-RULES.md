@@ -156,6 +156,9 @@ pattern sends that variable to the SUR fill batch instead.
   derived `industrycat10` and `occup` cards with the comparison line of a
   broad column; and one LOGIC line for each fixed line of the template
   block.
+- Built on harmonization-2 (build B4a, hash pending): the unresolved card
+  of a variable that the fill did not reach ("not looked at" or "not
+  finished").
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.

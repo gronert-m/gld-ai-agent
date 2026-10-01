@@ -110,6 +110,36 @@ NOT_ASSEMBLED = ("Prep has not finished the assembled dataset, so part 1 "
 DATASET_MISSING = ("The assembled dataset file is missing, so part 1 "
                    "prepares the data first.")
 
+# CHANGED (2026-10-01, B4a item 6): the words of the questionnaire block.
+# Owner, 2026-10-01: "if there is multiple questionnaires, we should flag
+# that in the beginning of harmonization and say, there are multiple
+# questionnaires, please confirm they will be used? PLease ensure no
+# duplicate questionnaire to avoid token waste", and "separate prompt".
+QUESTIONNAIRE_RULE = "the questionnaires that each find attaches"
+QUESTIONNAIRE_OTHER = "read when the agent asks"
+QUESTIONNAIRE_UNREADABLE = "cannot be read"
+COPY_LINE = "attached once: {name} is a copy of {kept} ({how})"
+QUESTIONNAIRE_FLAG = ("{count} files and {pages} go to every find. After yes, "
+                      "a separate question asks you to confirm them.")
+QUESTIONNAIRE_FLAG_PLAN_ONLY = "{count} files and {pages} go to every find."
+QUESTIONNAIRE_NONE = "No questionnaire file: the finds read the data only."
+# CHANGED (2026-10-01, B4a item 1): the saved run on the page of the whole
+# run, and the resume prompt. Owner, 2026-10-01: "it should ask: continue
+# where you left off at [variable]. If no previous run, no need to mention
+# anything".
+SAVED_RUN_RULE = "the saved run"
+REUSE_LEAD = "The run reuses this saved work for free:"
+NO_SAVED_WORK = "No saved work for {names}."
+ALL_DECIDED = "Every variable has a decision."
+RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
+                 "continue the run for {survey}; any other response spawns an "
+                 "agent. ")
+REPLAY_PROMPT = ("Type yes to replay the run for free and show its summary for "
+                 "{survey}; any other response spawns an agent. ")
+# The line of a resumed run when the saved run cannot be read (decision D19).
+SAVED_RUN_LINE = ("A saved run exists. yes resumes it. A model request starts "
+                  "only when a variable needs one.")
+
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
 _CARDINALITY = re.compile(r"[1mM]:[1mM]")
@@ -586,6 +616,9 @@ class PlanPage:
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
         self.facts: dict[str, Any] | None = None
+        # CHANGED (2026-10-01, B4a item 1): the saved run of the page of the
+        # whole run (resume_scan.ResumeScan), or None.
+        self.scan: Any = None
 
     def show(self) -> None:
         s = self.screen
@@ -598,6 +631,12 @@ class PlanPage:
             self.section_pilot()
         else:
             self.pilot() if self.proposal_only else self.fresh()
+        # CHANGED (2026-10-01, B4a item 6): the page of a run and the page
+        # of an agent list the questionnaires that each find attaches. The
+        # labor-status page with no section and the fresh page do not
+        # change.
+        if self.whole_run or self.section:
+            self.questionnaires()
         self.assembled()
 
     def resuming(self) -> bool:
@@ -630,15 +669,16 @@ class PlanPage:
         the B1 spec (R8, "sure"). The agent counts come from the agent table,
         and the maximum comes from the session ceilings. A resumed run prints
         one line. The page imports no model module: session_limits holds the
-        ceilings."""
+        ceilings.
+
+        CHANGED (2026-10-01, B4a item 1): a resumed run shows the saved run
+        (saved_run) in place of the one line."""
         import schema_catalog  # noqa: PLC0415
         import session_limits  # noqa: PLC0415
 
         s = self.screen
         if not self.confirmation_only and self.resuming():
-            s.rule("harmonization run")
-            s.line("A saved run exists. yes resumes it. A model request starts "
-                   "only when a variable needs one.")
+            self.saved_run()
             return
         s.rule("planned harmonization run" if self.confirmation_only
                else "what this run does")
@@ -695,6 +735,58 @@ class PlanPage:
         s.dim("; ".join(f"waiting for build {build}: "
                         f"{progress.count(len(names), 'variable')}"
                         for build, names in schema_catalog.WAITING.items()))
+
+    def saved_run(self) -> None:
+        """The saved run of the whole run: what the run reuses for free,
+        per agent.
+
+        Added (2026-10-01, B4a item 1). Owner, 2026-10-01: "The idea is
+        that after harmonization, there should be a check if previous runs
+        have been done to see where it is left off". One row per agent with
+        a saved payload: its decided cards and ", a saved find", or
+        "nothing: <cause>" when its saved payload no longer loads. One dim
+        line names the agents with no saved work. The scan imports no model
+        module. Any error of the scan gives the old line (decision D19)."""
+        import resume_scan  # noqa: PLC0415
+
+        s = self.screen
+        try:
+            scan = resume_scan.scan(self.tasks.survey)
+        except Exception:  # noqa: BLE001 - the old line, decision D19
+            self.scan = None
+            s.rule("harmonization run")
+            s.line(SAVED_RUN_LINE)
+            return
+        self.scan = scan
+        s.rule(SAVED_RUN_RULE)
+        saved = [agent for agent in scan.agents if agent.saved]
+        if saved:
+            s.line(REUSE_LEAD)
+        for agent in saved:
+            stale = agent.first_stale()
+            if stale is not None and agent.wholly_stale:
+                s.line(f"{agent.code:<5} nothing: {stale.text}", 4)
+                continue
+            row = f"{agent.code:<5} {progress.count(len(agent.decided), 'decided card')}"
+            if agent.saved_find:
+                row += ", a saved find"
+            if stale is not None:
+                # Only a part of the agent's saved work loads (LS with a
+                # stale LAB payload): the rest is named with its cause.
+                names = ", ".join(agent.stale_variables)
+                row += f"; nothing for {names}: {stale.text}"
+            for piece in textwrap.wrap(row, LINE_LIMIT - 4,
+                                       subsequent_indent="      "):
+                s.line(piece, 4)
+        missing = [agent.code for agent in scan.agents if not agent.saved]
+        if missing:
+            names = (missing[0] if len(missing) == 1
+                     else ", ".join(missing[:-1]) + " and " + missing[-1])
+            for piece in textwrap.wrap(NO_SAVED_WORK.format(names=names),
+                                       LINE_LIMIT - 2):
+                s.dim(piece)
+        if scan.all_decided:
+            s.line(ALL_DECIDED)
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).
@@ -851,6 +943,55 @@ class PlanPage:
         if parts[4:]:
             s.dim(glue.join(parts[4:]))
 
+    # -- the questionnaires (B4a item 6) --------------------------------
+
+    def questionnaires(self) -> None:
+        """The files that each find attaches, one row per file, one dim
+        line per copy that is attached once, and the flag line.
+
+        Added (2026-10-01, B4a item 6). The block reads the file names,
+        the sizes and the page counts only. With two or more files, the
+        flag line says that a separate question follows the yes
+        (run_start.py). The plan-only page says the count only, because
+        no question follows."""
+        import questionnaire_set  # noqa: PLC0415
+
+        s = self.screen
+        held = questionnaire_set.read_set(self.tasks.survey)
+        s.rule(QUESTIONNAIRE_RULE)
+        if not held.files:
+            s.line(QUESTIONNAIRE_NONE)
+            return
+        # The second column starts after the longest name, at column 60 at
+        # most. A longer name folds its detail onto the next line (fit).
+        width = min(max(len(item.name) for item in held.files) + 2, 60)
+        for item in held.files:
+            if not item.pdf:
+                detail = s.c("dim", QUESTIONNAIRE_OTHER)
+            elif item.pages is None:
+                detail = s.c("y", QUESTIONNAIRE_UNREADABLE)
+            else:
+                detail = progress.count(item.pages, "page")
+            if len(item.name) + 2 <= width \
+                    and 2 + width + progress.visible_length(detail) <= LINE_LIMIT:
+                s.line(f"{item.name:<{width}}{detail}")
+                continue
+            for text in self.fit(item.name, detail):
+                s.line(text)
+        for copy in held.duplicates:
+            s.dim(COPY_LINE.format(name=copy.name, kept=copy.kept_name,
+                                   how=copy.how))
+        if held.count < 2:
+            return
+        words = {"count": held.count,
+                 "pages": progress.count(held.pages, "page")}
+        if self.confirmation_only:
+            s.line(QUESTIONNAIRE_FLAG_PLAN_ONLY.format(**words))
+            return
+        for piece in textwrap.wrap(QUESTIONNAIRE_FLAG.format(**words),
+                                   LINE_LIMIT - 2):
+            s.line(s.c("y", piece))
+
     # -- the assembled dataset (the owner's addition of 2026-09-26) -----
 
     def fit(self, head: str, detail: str) -> list[str]:
@@ -919,6 +1060,14 @@ class PlanPage:
         if self.whole_run:
             import schema_catalog  # noqa: PLC0415
 
+            # CHANGED (2026-10-01, B4a item 1): with a saved run, the prompt
+            # names the variable where the run left off. Owner, 2026-10-01:
+            # "continue where you left off at [variable]".
+            if not self.confirmation_only and self.scan is not None:
+                if self.scan.left_off is not None:
+                    return RESUME_PROMPT.format(variable=self.scan.left_off,
+                                                survey=self.survey_name)
+                return REPLAY_PROMPT.format(survey=self.survey_name)
             if self.confirmation_only:
                 return ("Type yes to confirm the assembled dataset and stop "
                         "before the harmonization run starts for "

@@ -67,6 +67,7 @@ import sys
 import tempfile
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -345,6 +346,132 @@ def _located_document(target: Path, shown: str) -> tuple[bool, str]:
         header += stopped
     header += "]"
     return True, header + "\n" + doc_readers.render(extraction, room)
+
+
+# CHANGED (2026-10-01, B4a items 9 to 11): the rows of one questionnaire
+# file, for the file tool of the harmonization sessions. Owner, 2026-10-01:
+# "read_questionnaire_file takes an optional search text and returns only the
+# matching rows, with a few rows around them" (SPEC.md item 9). The tool
+# searches rows and reads parts of whole rows, so it needs the rows of a file
+# and not one capped text. read_document does not change, so the readiness
+# chat keeps its text and its cap.
+_CELL_PLACE = re.compile(r"([A-Za-z]{1,3})([0-9]+)")
+_CSV_PLACE = re.compile(r"row ([0-9]+), column [0-9]+(?: \(header: .*\))?", re.S)
+_TEXT_PLACE = re.compile(r"lines ([0-9]+)-[0-9]+")
+
+
+@dataclass(frozen=True)
+class DocumentRow:
+    """One row of a questionnaire file: a sheet row, a .csv row or a line.
+
+    ``sheet`` is the sheet name of a workbook row, else None. ``place`` names
+    the row, such as "Record1 row 4", "row 3" or "line 7"."""
+
+    sheet: str | None
+    place: str
+    text: str
+
+    def line(self) -> str:
+        return f"[{self.place}] {self.text}"
+
+
+@dataclass(frozen=True)
+class DocumentRows:
+    """The rows of one file. A file that does not read has no rows and a
+    ``problem``. ``truncated`` is the flag of the extraction."""
+
+    rows: tuple[DocumentRow, ...]
+    problem: str | None
+    truncated: bool
+
+
+def _sheet_cell(location: str) -> tuple[str, str, int] | None:
+    """(sheet, column, row) of a cell location such as 'Data Layout'!B4.
+
+    The location splits at its last "!". A quoted sheet name loses its
+    quotes, and each doubled quote becomes one quote. None means that the
+    location is not a cell, for example a location that doc_readers cut."""
+    sheet, mark, reference = location.rpartition("!")
+    found = _CELL_PLACE.fullmatch(reference)
+    if not mark or not sheet or found is None:
+        return None
+    if len(sheet) >= 2 and sheet.startswith("'") and sheet.endswith("'"):
+        sheet = sheet[1:-1].replace("''", "'")
+    return sheet, found.group(1).upper(), int(found.group(2))
+
+
+def _unit_lines(place: str, text: str) -> list[DocumentRow]:
+    """One row for each nonblank line of a unit, at the place of the unit."""
+    return [DocumentRow(None, place, line) for line in text.split("\n")
+            if line.strip()]
+
+
+def document_rows(path: Path | str) -> DocumentRows:
+    """The rows of one questionnaire file that is not a PDF.
+
+    doc_readers reads the file, with its default text limit and the scan
+    budget of the doc check. No 20,000-character cap applies here.
+
+    - A sheet (.xlsx, .xlsm, .xls): the cells of one sheet row make one row,
+      "<column>: <text>" joined with " | ", at the place "<sheet> row <n>".
+    - A .csv: the cells of one row make one row, joined with " | ", at the
+      place "row <n>".
+    - A text file: each nonblank line is one row, at the place "line <n>".
+    - Any other file, such as a .docx: each nonblank line of a unit is one
+      row, at the location of the unit.
+
+    A file that does not read gives no rows and the reason, as read_document
+    gives it.
+    """
+    target = Path(path)
+    readers = _load_document_readers()
+    if readers is None:
+        return DocumentRows(
+            (), "the document readers could not be loaded; nothing was read.",
+            False)
+    doc_readers, readability = readers
+    extraction = doc_readers.extract(target,
+                                     max_scan_bytes=readability.SCAN_MAX_BYTES)
+    if extraction.status not in _SHOWN_STATUSES:
+        why = f"{extraction.status}: {extraction.reason}"
+        return DocumentRows((), f"{target.name!r} cannot be read: {why}.", False)
+    ext = target.suffix.lower()
+    # Each entry is a finished row, or the key of a row whose cells follow.
+    order: list[DocumentRow | tuple[str | None, str]] = []
+    cells: dict[tuple[str | None, str], list[str]] = {}
+    for unit in extraction.units:
+        location, text = str(unit.location), str(unit.text)
+        key: tuple[str | None, str] | None = None
+        piece = text
+        if ext in _SHEET_EXTENSIONS:
+            cell = _sheet_cell(location)
+            if cell is not None:
+                key = (cell[0], f"{cell[0]} row {cell[2]}")
+                piece = f"{cell[1]}: {text}"
+        elif ext in {".csv", ".tsv"}:
+            found = _CSV_PLACE.fullmatch(location)
+            if found is not None:
+                key = (None, f"row {int(found.group(1))}")
+        elif extraction.family == "text":
+            found = _TEXT_PLACE.fullmatch(location)
+            if found is not None:
+                first = int(found.group(1))
+                order.extend(DocumentRow(None, f"line {first + index}", line)
+                             for index, line in enumerate(text.split("\n"))
+                             if line.strip())
+                continue
+        if key is None:
+            order.extend(_unit_lines(location, text))
+            continue
+        if key not in cells:
+            cells[key] = []
+            order.append(key)
+        cells[key].append(piece)
+    rows = tuple(
+        item if isinstance(item, DocumentRow)
+        else DocumentRow(item[0], item[1], " | ".join(cells[item]))
+        for item in order)
+    return DocumentRows(rows, None, bool(extraction.truncated))
 
 
 def _existing_archive_folder(parent: Path) -> Path | None:

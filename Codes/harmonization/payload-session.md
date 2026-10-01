@@ -120,13 +120,16 @@ were requested. An older `variable_labels.do` is also retired when there are no
 approved variable labels to emit. Neither this step nor payload publication
 edits raw or assembled data.
 
-The payload also lists the exact questionnaire files and any crosswalk datasets
-that prep already classified as lookup material. The questionnaire list is
-every file in Doc/Questionnaires: a person filed and accepted each one, so no
-stage judges again whether it fits the survey. The PDFs are in `documents`. A
-sheet, a Word file or a text file is in the optional `files` list, and a
-proposal cites it as page 1. Filenames alone do not make a
-file a crosswalk. Every variable task contains its contract knowledge, complete
+The payload also lists the exact questionnaire files. The questionnaire list
+is every file in Doc/Questionnaires: a person filed and accepted each one, so
+no stage judges again whether it fits the survey. The list skips an Office
+owner file ("~$<name>"), and it lists each copy once: a file with the same
+bytes under another name, or a PDF with the same page count and the same text
+(questionnaire_set.py). The PDFs are in `documents`. A sheet, a Word file or
+a text file is in the optional `files` list, and a proposal cites it as page
+1. The payload lists no crosswalk dataset until build D: the key
+`crosswalk_candidates` is an empty list (B4a, owner 2026-10-01: "yes lets
+remove that"). Every variable task contains its contract knowledge, complete
 output schema, structured approved-dependency identities, questionnaire-use
 requirements, and the small submission-tool schema. All variable output
 schemas carry `questions` and `bindings` arrays. Only `ed_mod_age`, `school`,
@@ -150,7 +153,9 @@ Work/harmonization/payloads/<revision>/
 `payloads/current.json` moves only after every artifact validates and is on
 disk. Loading a revision rechecks every artifact hash, all links between the
 shared payload and tasks, the confirmed dataset recorded in `plan.json`, the
-questionnaire and crosswalk files, and the pinned contract and output schema.
+questionnaire files, and the pinned contract and output schema. A load reads
+no crosswalk file. A saved payload that lists a crosswalk candidate was built
+before B4a, so it no longer loads and is built again.
 A payload that used a verified reviewed-label overlay also rechecks that
 artifact and its source workbook. A payload with an empty overlay remains
 usable when the external workbook is unreadable; if a valid reviewed workbook
@@ -181,7 +186,11 @@ following:
 1. read cached profiles for named assembled columns;
 2. search questionnaire text;
 3. retrieve and attach exact questionnaire pages, or read a listed non-PDF
-   file whole with `read_questionnaire_file`;
+   file with `read_questionnaire_file`: by a search (the matching rows with 3
+   rows around each), or by one part of at most 20,000 characters of whole
+   rows. Each part is read once per session, and the whole-file reads of a
+   session stop after the read budget of about 60,000 characters (build
+   B4a);
 4. count the rows of 2 to 4 categorical columns with `cross_tabulate_columns`
    (the labor-status run only; the privacy gate of the categorical profiles
    decides which columns are admitted, and a table has at most 200 cells);
