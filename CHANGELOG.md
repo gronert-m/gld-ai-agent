@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: the new constructions (build B2) (hash: pending)
+## 2026-10-01: the new constructions (build B2) (hash: ad1e94c)
 
 What changed: code now builds more of the survey, with no model call.
 

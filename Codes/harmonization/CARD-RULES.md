@@ -117,14 +117,14 @@ pattern sends that variable to the SUR fill batch instead.
   results were disaggregated. `subnatid1` and `urban` are coded at the
   household level: a proposal can add the household fill, and the card
   shows it in LOGIC and in NUMBERS.
-- Built on feat/run-loop (build B1, hash: pending): the unresolved card
+- Built on harmonization-2 (build B1, 6b5c8e0): the unresolved card
   (WHAT, SOURCE when a column is named, one LOGIC line with the reason,
   NOTES, a flag, and the keys [s] and [k] only), and the label of the code
   map on the recode table of a column with no value labels, for example
   `1 "widowed" (D2) -> 5 (widowed)`. A job card reads the approved lstatus,
   and the first card of a pair has the review line "Checked with its pair
   on the next card."
-- Built on feat/new-constructions (build B2, hash: pending): the card of a
+- Built on harmonization-2 (build B2, ad1e94c): the card of a
   result that code built (WHAT ends with "computed by code", NOTES gives the
   basis, and the keys are [a] [k] [c] with no [s]); one LOGIC line for each
   operation of the closed set, for example "pad Brunch to 4 (documented:
@@ -132,7 +132,7 @@ pattern sends that variable to the SUR fill batch instead.
   variable (the recode table of the official template, the counts by code
   and the checker, with the keys [a] [k] [c]) and its "waits for <parent>"
   card with the key [k] only.
-- Built on feat/new-constructions (build B2, stage 2, hash: pending): rule 5,
+- Built on harmonization-2 (build B2, stage 2, ad1e94c): rule 5,
   the constants card (a table of variable, value and basis, one decision
   with [a] approve all, [k] skip and [c] code, and the note that a wrong
   value means a wrong folder name); the keys card of `hhid` and `pid` (the
@@ -143,7 +143,7 @@ pattern sends that variable to the SUR fill batch instead.
   ratio to the WDI total population, or a flag when `benchmarks.json` has no
   population); and the automatic cards in the run, each after the card of
   its parent.
-- Built on feat/new-constructions (build B2, stage 3, hash: pending): the
+- Built on harmonization-2 (build B2, stage 3, ad1e94c): the
   number row of rule 3 and the rows of rule 4 for `age`, `whours`, the
   pairs and `wage_no_compen` (the numbers card: one count for each value of a
   number with 12 values or fewer; else the bands, the flagged rows and
