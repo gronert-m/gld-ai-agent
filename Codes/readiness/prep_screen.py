@@ -1274,6 +1274,11 @@ class AssemblyView:
                  if str(line).startswith("    - ")]
         final = head.startswith("RUN the final")
         again = "again" in head
+        # The one-dataset line of the panel, read by the words of the
+        # assembly module, so the two never drift.
+        marker = str(getattr(self.module, "ONE_DATASET", "") or "")
+        alone = next((str(line).strip() for line in lines
+                      if marker and marker in str(line)), "")
         limit = f"Stata stops after {STATA_MINUTES} minutes at most."
         if final:
             keeps = [f"Step {n} keeps {keep}." for n, op, _, _, _, keep
@@ -1290,6 +1295,13 @@ class AssemblyView:
                      "this merge, so its counts change.",
                      f"This run saves no dataset. {limit}"]
             kind = "a second check run"
+        elif not steps and alone:
+            # A one-dataset plan: nothing to merge, so nothing to count.
+            question = ("Run assembly.do in Stata to check the one "
+                        "dataset?")
+            facts = [f"It is free and local. {alone}",
+                     f"This run saves no dataset. {limit}"]
+            kind = "check run"
         else:
             question = "Run assembly.do in Stata to count the merges?"
             if len(steps) == 1:
@@ -1329,9 +1341,18 @@ class AssemblyView:
         v = self.v
         merges = sum(1 for row in rows if len(row) > 1
                      and _cell(row[1]) == "merge")
-        v.done("Stata counted " + v.count(merges, "merge"),
-               [took(time.monotonic() - self.stata_started)
-                if self.stata_started else None])
+        appends = sum(1 for row in rows if len(row) > 1
+                      and _cell(row[1]) == "append")
+        counted = None
+        if not merges and not appends and rows and len(rows[0]) > 7 \
+                and _cell(rows[0][1]) == "master":
+            # A one-dataset plan: Stata counted the rows of the master.
+            counted = _number(rows[0][7])
+        said = ("Stata counted " + v.count(counted, "row") + " in "
+                + _cell(rows[0][2]) if counted is not None else
+                "Stata counted " + v.count(merges, "merge"))
+        v.done(said, [took(time.monotonic() - self.stata_started)
+                      if self.stata_started else None])
 
     def say(self, line: str) -> None:
         """One line of assembly.run_in_stata. The keep question lines wait

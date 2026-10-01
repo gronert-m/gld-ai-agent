@@ -25,6 +25,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -34,6 +35,7 @@ sys.path.insert(0, str(HERE.parents[1] / "readiness"))
 import agent_fakes as fakes  # noqa: E402
 import assembly  # noqa: E402
 import assembly_fixtures as fixtures  # noqa: E402
+import classification_fixtures as one_fixtures  # noqa: E402
 import dataset_classification as dc  # noqa: E402
 import key_agent  # noqa: E402
 import key_tools  # noqa: E402
@@ -125,11 +127,13 @@ class Yes:
 
 def assemble(root: Path, builder, master_folder: str, answer: dict, *,
              stata=None, keeps=(), yes=None, order=None,
-             out: Path | None = None, ui=None, joins=None):
+             out: Path | None = None, ui=None, joins=None, typist=None):
     """Build a survey, classify it, find its keys, plan it, run Stata.
 
     ``stata`` is None (Stata does not run), "real", or a script dict for
     the in-process fake. ``keeps`` are the keep rules the person types.
+    ``typist`` is a Typist the test keeps, to read the keep questions it
+    was asked; without it a new one types ``keeps``.
     Returns (result, out, stata folder).
     """
     survey = builder(root)
@@ -152,7 +156,8 @@ def assemble(root: Path, builder, master_folder: str, answer: dict, *,
     with contextlib.redirect_stdout(io.StringIO()):
         result = assembly.run(survey.name, stata_dir, out, classification,
                               runner, records=records,
-                              confirm=yes or Yes(), ask=Typist(*keeps),
+                              confirm=yes or Yes(),
+                              ask=typist or Typist(*keeps),
                               stata=runner_stata, reader=reader,
                               session=session, ui=ui or RecordingUI())
     return result, out, stata_dir
@@ -1184,9 +1189,17 @@ DUPLICATED_ANSWER = {"datasets": [
      "note": "Three rows per household."}]}
 
 
-class TestWhenNoPlanIsBuilt(unittest.TestCase):
+class TestOneDatasetThatKeepsDuplicates(unittest.TestCase):
     """One dataset, and its best key leaves 40 duplicate rows. There is
-    no step, so no note can ride on one."""
+    no step, so the note rides on the master row.
+
+    CHANGED (2026-10-01, build P1, one-file survey). This class was
+    TestWhenNoPlanIsBuilt: a survey of one dataset built no plan. The
+    owner's go-ahead: "Yes! please prioritize that one... thats super
+    important". The one dataset is now a one-dataset plan: nothing to
+    merge, and Stata saves the dataset as the assembled dataset. The
+    class runs with no Stata, so the status is planned. The tests that
+    read the duplicates did not change."""
 
     @classmethod
     def setUpClass(cls):
@@ -1199,10 +1212,21 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def test_the_run_built_no_plan(self):
-        self.assertEqual("no_plan", self.result["status"])
+    def test_the_run_builds_a_one_dataset_plan(self):
+        """CHANGED (2026-10-01, build P1). This was
+        test_the_run_built_no_plan. It asserted the status no_plan and no
+        row. The owner's go-ahead: "Yes! please prioritize that one...
+        thats super important". The plan now holds the one dataset as the
+        master row, with no step and no reason."""
+        self.assertEqual("planned", self.result["status"])
+        self.assertEqual("no_stata", self.result["stata"]["status"])
         self.assertEqual([], self.result["steps"])
-        self.assertEqual([], self.result["rows"])
+        self.assertEqual("", self.result["reason"])
+        self.assertEqual(1, len(self.result["rows"]))
+        self.assertEqual(("master", "people.dta"),
+                         (self.result["rows"][0]["operation"],
+                          self.result["rows"][0]["input"]))
+        self.assertTrue(assembly.one_dataset(self.result))
 
     def test_the_duplicates_that_remain_are_in_the_notes(self):
         self.assertEqual(1, len(self.result["notes"]))
@@ -1213,17 +1237,32 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         self.assertIn("Of those, 40 row(s) repeat another row whole.",
                       self.result["notes"][0])
 
-    def test_the_screen_shows_them_although_there_is_no_table(self):
+    def test_the_screen_shows_them_under_the_master_row(self):
+        """CHANGED (2026-10-01, build P1). This was
+        test_the_screen_shows_them_although_there_is_no_table. It asserted
+        no table and a "no plan" line. The owner's go-ahead: "Yes! please
+        prioritize that one... thats super important". The screen now
+        shows one table with the master row, the one-dataset line, and
+        the same note of 40 duplicate rows."""
         screen = RecordingUI()
         assembly.render(self.result, screen)
-        self.assertEqual([], screen.tables)
+        self.assertEqual(1, len(screen.tables))
+        self.assertEqual(1, len(screen.tables[0][1]))
         self.assertEqual(1, len(screen.notes))
         self.assertIn("40 duplicate row(s)", screen.notes[0][1][0])
-        self.assertTrue(any("no plan" in line for line in screen.lines))
+        self.assertTrue(any(assembly.ONE_DATASET in line
+                            for line in screen.lines))
+        self.assertFalse(any("no plan" in line for line in screen.lines))
 
     def test_the_markdown_shows_them_too(self):
+        """CHANGED (2026-10-01, build P1). The test asserted "No plan was
+        built". The owner's go-ahead: "Yes! please prioritize that one...
+        thats super important". The report now says the one-dataset
+        sentence. The duplicates stay in it."""
         markdown = (self.out / assembly.MD_NAME).read_text()
-        self.assertIn("No plan was built", markdown)
+        self.assertIn("One dataset: nothing to merge. The assembled dataset "
+                      "is people.dta.", markdown)
+        self.assertNotIn("No plan was built", markdown)
         self.assertIn("keeps 40 duplicate row(s)", markdown)
 
     def test_the_board_reason_names_what_a_person_must_look_at(self):
@@ -1242,10 +1281,19 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         self.assertEqual(1, len(notes))
         self.assertIn("people.dta keeps 40 duplicate row(s)", notes[0])
 
-    def test_the_do_file_saves_nothing_when_there_is_nothing_to_assemble(self):
+    def test_the_do_file_saves_the_one_dataset(self):
+        """CHANGED (2026-10-01, build P1). This was
+        test_the_do_file_saves_nothing_when_there_is_nothing_to_assemble.
+        It asserted no save and the words "nothing to assemble and
+        nothing to save". The owner's go-ahead: "Yes! please prioritize
+        that one... thats super important". The do-file now saves the one
+        dataset as the assembled dataset, with no merge."""
         text = Path(self.result["do_file"]).read_text()
-        self.assertNotIn("save ", text)
-        self.assertIn("nothing to assemble and nothing to save", text)
+        self.assertIn(stata_run.FINAL_SAVE, text)
+        self.assertIn("* " + assembly.ONE_DATASET, text)
+        self.assertNotIn("nothing to assemble and nothing to save", text)
+        self.assertFalse([line for line in commands(text)
+                          if line.startswith("merge ")])
         # CHANGED (2026-09-19, the template's locals): the raw files are
         # read through the GLD template's path_in_stata, where they were
         # read through `raw'.
@@ -1702,24 +1750,67 @@ class TestTheEdges(unittest.TestCase):
         self.assertIn("no master", result["reason"])
 
     def test_a_survey_of_one_dataset_has_nothing_to_assemble(self):
-        result, out, _ = assemble(self.root, fixtures.build_four_columns,
-                                  "FOU_2026_LFS_V01_M",
-                                  {"datasets": [
-                                      {"file": "roster.dta",
-                                       "relevant": True,
-                                       "relevance_reason": "A GLD variable "
-                                                           "can come from it.",
-                                       "classification": "all-in-one",
-                                       "concepts": ["age", "wage payment",
-                                                    "household and person "
-                                                    "keys"],
-                                       "note": "The whole survey."}]},
-                                  stata=FOUR_COUNTS)
-        self.assertEqual("no_plan", result["status"])
+        """CHANGED (2026-10-01, build P1, one-file survey). The test
+        asserted the status no_plan, the reason "nothing to assemble" and
+        no check run: Stata never ran a survey of one dataset, and no
+        assembled.dta was saved. Then the harmonization run could never
+        start on a one-file survey. The owner's go-ahead: "Yes! please
+        prioritize that one... thats super important". The one dataset is
+        now the whole plan: nothing to merge. Stata runs assembly.do as
+        for any survey: the check run, a typed yes, the final run that
+        saves assembled.dta. There is no keep question. The fake Stata
+        reports the real rows and columns of roster.dta (counts only)."""
+        import pyreadstat  # noqa: PLC0415
+
+        # The fixture is built once on its own to read its counts.
+        probe = fixtures.build_four_columns(self.root / "probe")
+        raw = probe / "FOU_2026_LFS_V01_M" / "Data" / "Stata" / "roster.dta"
+        _, meta = pyreadstat.read_dta(str(raw), metadataonly=True)
+        rows, columns = meta.number_rows, meta.number_columns
+        fake = stata_fakes.InProcessStata(
+            self.root / "fake", {"master_rows": rows,
+                                 "final": [rows, columns]})
+        yes = Yes(True, True)
+        typist = Typist()
+        result, out, _ = assemble(
+            self.root, fixtures.build_four_columns, "FOU_2026_LFS_V01_M",
+            {"datasets": [
+                {"file": "roster.dta", "relevant": True,
+                 "relevance_reason": "A GLD variable can come from it.",
+                 "classification": "all-in-one",
+                 "concepts": ["age", "wage payment",
+                              "household and person keys"],
+                 "note": "The whole survey."}]},
+            stata=fake, yes=yes, typist=typist)
+        self.assertEqual("assembled", result["status"])
         self.assertEqual([], result["steps"])
-        self.assertIn("nothing to assemble", result["reason"])
-        self.assertTrue((out / assembly.DO_NAME).is_file())
-        self.assertIsNone(result["stata"]["check_run"])
+        self.assertEqual("", result["reason"])
+        self.assertEqual("roster.dta", result["master"])
+        self.assertTrue(result["master_key"])
+        # Two typed yes: the check run, then the final run that saves.
+        self.assertEqual(2, len(yes.panels))
+        self.assertIn("check run", yes.panels[0][0])
+        self.assertIn("SAVE", yes.panels[1][0])
+        self.assertTrue(any(assembly.ONE_DATASET in line
+                            for line in yes.panels[0]))
+        # No merge, so no keep question.
+        self.assertEqual([], typist.prompts)
+        # Two Stata runs: the check run saves nothing, the final run saves
+        # in the durable assembly folder.
+        self.assertEqual(2, len(fake.codes))
+        self.assertIsNone(fake.saves[0])
+        wanted = (stata_run.durable_save_dir(self.root / "FOU_2026_LFS")
+                  / assembly.DATA_NAME)
+        self.assertEqual(wanted, Path(fake.saves[1]))
+        self.assertTrue(result["stata"]["check_run"]["ok"])
+        self.assertEqual({"rows": rows, "columns": columns},
+                         result["stata"]["final_run"]["final"])
+        self.assertTrue(Path(result["saved"]).is_file())
+        text = (out / assembly.DO_NAME).read_text()
+        self.assertIn(stata_run.FINAL_SAVE, text)
+        self.assertIn('use "`path_in_stata\'/roster.dta", clear', text)
+        self.assertFalse([line for line in commands(text)
+                          if line.startswith("merge ")])
 
     def test_a_failed_key_session_still_writes_the_plan_files(self):
         survey = fixtures.build(self.root)
@@ -1756,6 +1847,389 @@ class TestTheEdges(unittest.TestCase):
         removed = assembly.remove_stale_outputs(out)
         self.assertEqual(sorted(assembly.OUTPUT_NAMES), sorted(removed))
         self.assertFalse((out / assembly.DATA_NAME).exists())
+
+
+# ---------------------------------------------------------------------------
+# a survey delivered as one dataset (build P1, 2026-10-01)
+# ---------------------------------------------------------------------------
+#
+# NEW (2026-10-01, build P1). The owner's go-ahead: "Yes! please
+# prioritize that one... thats super important". A survey with one
+# relevant dataset gets a one-dataset plan: the master with its key and
+# no step. Stata runs it as any plan and saves assembled.dta. The other
+# stops stay as they were: no key for the master, no classification, no
+# relevant dataset. A survey of two relevant datasets still merges.
+
+ONE_FOLDER = "ONE_2026_LFS_V01_M"
+EVERYTHING = {"file": "everything.dta", "relevant": True,
+              "relevance_reason": "A GLD variable can come from it.",
+              "classification": "all-in-one",
+              "concepts": ["age", "wage payment", "household and person keys"],
+              "note": "The whole survey."}
+ONE_ANSWER = {"datasets": [EVERYTHING]}
+# An invented X dataset: interviewer notes, one row per household.
+NOTES_ANSWER = {"datasets": [EVERYTHING, {
+    "file": "notes.dta", "relevant": False,
+    "relevance_reason": "It holds interviewer notes. No GLD variable comes "
+                        "from it.",
+    "classification": "other", "concepts": ["interviewer remarks"],
+    "note": "One row per household."}]}
+# An invented U dataset: the education module of the same people.
+EDUC_ANSWER = {"datasets": [EVERYTHING, {
+    "file": "educ.dta", "relevant": True,
+    "relevance_reason": "A GLD variable can come from it.",
+    "classification": "educ",
+    "concepts": ["years of education", "education level",
+                 "household and person keys"],
+    "note": "The education module, one row per person."}]}
+NO_RELEVANT_ANSWER = {"datasets": [dict(
+    EVERYTHING, relevant=False,
+    relevance_reason="It holds no GLD variable in this invented case.")]}
+
+
+def one_with_notes(root: Path) -> Path:
+    """The one-file survey, and an X dataset of interviewer notes."""
+    import pandas as pd  # noqa: PLC0415
+    import pyreadstat  # noqa: PLC0415
+
+    survey = one_fixtures.build_one_file(root)
+    pyreadstat.write_dta(
+        pd.DataFrame([{"hhid": hhid, "remark": f"r{hhid}"}
+                      for hhid in range(1001, 1061)]),
+        str(survey / ONE_FOLDER / "Data" / "Stata" / "notes.dta"),
+        column_labels={"hhid": "Household id", "remark": "Interviewer remark"})
+    return survey
+
+
+def one_with_educ(root: Path) -> Path:
+    """The one-file survey, and the education module as a second file."""
+    import pyreadstat  # noqa: PLC0415
+
+    survey = one_fixtures.build_one_file(root)
+    pyreadstat.write_dta(
+        one_fixtures.education(),
+        str(survey / ONE_FOLDER / "Data" / "Stata" / "educ.dta"),
+        column_labels=one_fixtures.EDU_LABELS,
+        variable_value_labels=one_fixtures.EDU_VALUE_LABELS)
+    return survey
+
+
+def shape_of(path: Path) -> tuple[int, int, list[str]]:
+    """(rows, columns, column names) of a .dta, from its metadata only."""
+    import pyreadstat  # noqa: PLC0415
+
+    _, meta = pyreadstat.read_dta(str(path), metadataonly=True)
+    return meta.number_rows, meta.number_columns, list(meta.column_names)
+
+
+def prep_run(root: Path, builder, answer: dict, *, stata=None, yes=None,
+             typist=None, runner_for=None, classified=True) -> dict:
+    """Build, classify, find the keys, plan and run Stata, as the prep run
+    does: the key session holds the relevant datasets only.
+
+    ``stata`` is a fake, "real" or None. ``runner_for(session)`` builds
+    the scripted agent (GreedySearch by default). ``classified`` False
+    gives a classification that did not run."""
+    survey = builder(root)
+    stata_dir = survey / ONE_FOLDER / "Data" / "Stata"
+    out = Path(root) / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    records = dc.collect_facts(stata_dir)
+    classification = (dc.classify(survey.name, records, out,
+                                  FakeAdapter(answer)) if classified
+                      else {"status": "model_call_failed"})
+    reader = key_tools.DatasetReader(stata_dir)
+    session = key_agent.KeySession(
+        reader, dc.relevant_datasets(classification, reader.names()))
+    runner = (runner_for or fakes.GreedySearch)(session)
+    if stata == "real":
+        stata = stata_run.GuardedStata(survey, STATA, stata_dir=stata_dir)
+    yes = yes if yes is not None else Yes()
+    typist = typist if typist is not None else Typist()
+    ui = RecordingUI()
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = assembly.run(survey.name, stata_dir, out, classification,
+                              runner, records=records, confirm=yes,
+                              ask=typist, stata=stata, reader=reader,
+                              session=session, ui=ui)
+    return {"survey": survey, "stata_dir": stata_dir, "out": out,
+            "result": result, "session": session, "yes": yes,
+            "typist": typist, "ui": ui}
+
+
+class TestOneDataset(unittest.TestCase):
+    """One relevant dataset and one X dataset, with the fake Stata. The
+    fake reports the real rows and columns of everything.dta."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name)
+        probe = one_fixtures.build_one_file(root / "probe")
+        cls.rows, cls.columns, _ = shape_of(
+            probe / ONE_FOLDER / "Data" / "Stata" / "everything.dta")
+        cls.fake = stata_fakes.InProcessStata(
+            root / "fake", {"master_rows": cls.rows,
+                            "final": [cls.rows, cls.columns]})
+        cls.prep = prep_run(root / "survey", one_with_notes, NOTES_ANSWER,
+                           stata=cls.fake, yes=Yes(True, True))
+        cls.result = cls.prep["result"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_x_dataset_leaves_a_one_dataset_plan(self):
+        self.assertEqual("assembled", self.result["status"],
+                         self.result.get("errors"))
+        self.assertEqual("everything.dta", self.result["master"])
+        self.assertTrue(self.result["master_key"])
+        self.assertEqual([], self.result["steps"])
+        self.assertEqual("", self.result["reason"])
+        self.assertEqual(["notes.dta"], [gone["dataset"] for gone
+                                         in self.result["not_relevant"]])
+        self.assertTrue(assembly.one_dataset(self.result))
+
+    def test_the_key_session_held_the_relevant_dataset_only(self):
+        self.assertEqual(["everything.dta"], self.prep["session"].datasets)
+        self.assertEqual(["everything.dta"],
+                         [record["dataset"] for record
+                          in self.result["keys"]])
+
+    def test_two_typed_yes_and_no_keep_question(self):
+        panels = self.prep["yes"].panels
+        self.assertEqual(2, len(panels))
+        self.assertIn("check run", panels[0][0])
+        self.assertIn("SAVE", panels[1][0])
+        self.assertEqual([], self.prep["typist"].prompts)
+
+    def test_stata_never_opens_the_x_dataset(self):
+        self.assertEqual(2, len(self.fake.codes))
+        for code in self.fake.codes:
+            self.assertFalse([line for line in commands(code)
+                              if "notes.dta" in line])
+        self.assertIsNone(self.fake.saves[0])
+        self.assertEqual(
+            stata_run.durable_save_dir(self.prep["survey"])
+            / assembly.DATA_NAME, Path(self.fake.saves[1]))
+        self.assertTrue(Path(self.result["saved"]).is_file())
+
+    def test_the_do_file_names_the_x_dataset_and_saves(self):
+        text = (self.prep["out"] / assembly.DO_NAME).read_text()
+        self.assertIn("* notes.dta: not relevant to GLD (X): ", text)
+        self.assertIn("* " + assembly.one_dataset_sentence(self.result),
+                      text)
+        self.assertIn('use "`path_in_stata\'/everything.dta", clear', text)
+        self.assertIn(stata_run.FINAL_SAVE, text)
+        self.assertFalse([line for line in commands(text)
+                          if line.startswith(("merge ", "append "))])
+        # The save comes after the one-dataset line and the GLD_FINAL line.
+        self.assertLess(text.index(assembly.ONE_DATASET),
+                        text.index('display "GLD_FINAL'))
+        self.assertLess(text.index('display "GLD_FINAL'),
+                        text.index(stata_run.FINAL_SAVE))
+
+    def test_the_screen_and_the_report_say_it_in_plain_words(self):
+        sentence = assembly.one_dataset_sentence(self.result)
+        self.assertEqual("One dataset: nothing to merge. The assembled "
+                         "dataset is everything.dta.", sentence)
+        screen = RecordingUI()
+        assembly.render(self.result, screen)
+        self.assertIn(f"   {sentence}", screen.lines)
+        self.assertFalse(any("no plan" in line for line in screen.lines))
+        self.assertEqual(1, len(screen.tables))
+        master_row = screen.tables[0][1][0]
+        self.assertEqual("master", master_row[1])
+        self.assertEqual(str(self.rows), master_row[7])
+        markdown = (self.prep["out"] / assembly.MD_NAME).read_text()
+        self.assertIn(sentence, markdown)
+        self.assertNotIn("No plan was built", markdown)
+        self.assertIn("- Status: `assembled`", markdown)
+
+    def test_the_panels_name_no_merge_and_no_keep_question(self):
+        check, final = self.prep["yes"].panels
+        self.assertIn(f"  {assembly.one_dataset_sentence(self.result)}",
+                      check)
+        self.assertIn("  This run saves no dataset. There is no merge, so "
+                      "there is no keep question.", check)
+        self.assertIn("  The log gives the rows and the columns of the "
+                      "dataset. No data value is read.", check)
+        for panel in (check, final):
+            self.assertFalse([line for line in panel if "_merge" in line])
+        self.assertTrue(any(line.startswith("  Stata saves the assembled "
+                                            "dataset to ")
+                            for line in final))
+
+    def test_the_review_reason_is_empty(self):
+        self.assertEqual("", self.result["review_reason"])
+
+
+class TestTheOtherStopsStay(unittest.TestCase):
+    """The cases the one-dataset plan must not change, with the fake
+    Stata and a typed yes ready for every panel."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.fake = stata_fakes.InProcessStata(self.root / "fake",
+                                               FOUR_COUNTS)
+
+    def test_a_one_file_master_with_no_key_still_builds_no_plan(self):
+        run = prep_run(self.root, one_fixtures.build_one_file, ONE_ANSWER,
+                       stata=self.fake, runner_for=lambda s: fakes.Boom())
+        result = run["result"]
+        self.assertEqual("no_plan", result["status"])
+        self.assertIn("no key was found for the master", result["reason"])
+        self.assertFalse(assembly.one_dataset(result))
+        self.assertEqual([], run["yes"].panels)
+        self.assertEqual([], self.fake.codes)
+        text = (run["out"] / assembly.DO_NAME).read_text()
+        self.assertIn("nothing to assemble and nothing to save", text)
+        self.assertNotIn(stata_run.FINAL_SAVE, text)
+        self.assertNotIn(assembly.ONE_DATASET, text)
+        screen = RecordingUI()
+        assembly.render(result, screen)
+        self.assertTrue(any("no plan:" in line for line in screen.lines))
+        self.assertFalse(any(assembly.ONE_DATASET in line
+                             for line in screen.lines))
+
+    def test_a_classification_that_did_not_run_still_stops(self):
+        run = prep_run(self.root, one_fixtures.build_one_file, ONE_ANSWER,
+                       stata=self.fake, classified=False)
+        self.assertEqual("no_classification", run["result"]["status"])
+        self.assertEqual([], run["yes"].panels)
+        self.assertEqual([], self.fake.codes)
+
+    def test_a_survey_with_no_relevant_dataset_still_stops(self):
+        run = prep_run(self.root, one_fixtures.build_one_file,
+                       NO_RELEVANT_ANSWER, stata=self.fake)
+        result = run["result"]
+        self.assertEqual("no_plan", result["status"])
+        self.assertEqual(dc.NO_RELEVANT_SENTENCE, result["reason"])
+        self.assertFalse(assembly.one_dataset(result))
+        self.assertEqual([], run["yes"].panels)
+        self.assertEqual([], self.fake.codes)
+        self.assertNotIn(stata_run.FINAL_SAVE,
+                         (run["out"] / assembly.DO_NAME).read_text())
+
+    def test_a_two_file_survey_still_merges(self):
+        typist = Typist("1 3")
+        run = prep_run(self.root, one_with_educ, EDUC_ANSWER,
+                       stata=self.fake, typist=typist)
+        result = run["result"]
+        self.assertEqual("assembled", result["status"], result.get("errors"))
+        self.assertEqual("everything.dta", result["master"])
+        self.assertEqual([("merge", "educ.dta")],
+                         [(step["operation"], step["input"])
+                          for step in result["steps"]])
+        self.assertEqual(1, len(typist.prompts))
+        self.assertFalse(assembly.one_dataset(result))
+        texts = [(run["out"] / assembly.DO_NAME).read_text(),
+                 (run["out"] / assembly.MD_NAME).read_text(),
+                 json.dumps(result, default=str),
+                 *("\n".join(panel) for panel in run["yes"].panels)]
+        for text in texts:
+            self.assertNotIn(assembly.ONE_DATASET, text)
+        self.assertTrue(any("_merge == 1" in line
+                            for line in run["yes"].panels[0]))
+
+
+class TestThePrepChatRunsOneDataset(unittest.TestCase):
+    """The prep chat's run_assembly_do on a one-dataset plan. The fake
+    Stata runs as its own process behind the real guard."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def chat(self, runner_for=None):
+        import prep_tools  # noqa: PLC0415
+
+        run = prep_run(self.root / "survey", one_fixtures.build_one_file,
+                       ONE_ANSWER, runner_for=runner_for)
+        exe = str(stata_fakes.fake_exe(self.root / "fake",
+                                       {"master_rows": 150,
+                                        "final": [150, 16]}))
+        chat = prep_tools.PrepTools(run["survey"], metadata_dir=run["out"])
+        return run, chat, mock.patch.object(prep_tools.PrepTools,
+                                            "_stata_exe", return_value=exe)
+
+    def test_a_one_dataset_plan_reaches_the_typed_yes(self):
+        run, chat, exe = self.chat()
+        self.assertEqual("planned", run["result"]["status"])
+        no = Typist("no")
+        with exe, contextlib.redirect_stdout(io.StringIO()):
+            answer = chat.run_assembly_do(confirm=no)
+        self.assertIn("did not confirm", answer)
+        self.assertEqual(1, len(no.prompts))
+        self.assertFalse((stata_run.durable_save_dir(run["survey"])
+                          / assembly.DATA_NAME).exists())
+
+    def test_a_yes_saves_the_one_dataset(self):
+        run, chat, exe = self.chat()
+        with exe, contextlib.redirect_stdout(io.StringIO()):
+            answer = chat.run_assembly_do(confirm=Typist("yes"))
+        self.assertIn("(final run)", answer)
+        self.assertIn("master everything.dta: 150 row(s)", answer)
+        report = json.loads((run["out"] / assembly.JSON_NAME).read_text())
+        self.assertEqual("assembled", report["status"])
+        self.assertEqual("saved", report["stata"]["status"])
+        self.assertTrue((stata_run.durable_save_dir(run["survey"])
+                         / assembly.DATA_NAME).is_file())
+
+    def test_a_master_with_no_key_still_has_nothing_to_run(self):
+        run, chat, exe = self.chat(runner_for=lambda s: fakes.Boom())
+        self.assertEqual("no_plan", run["result"]["status"])
+        no = Typist("yes")
+        with exe, contextlib.redirect_stdout(io.StringIO()):
+            answer = chat.run_assembly_do(confirm=no)
+        self.assertIn("the plan holds no step", answer)
+        self.assertEqual([], no.prompts)
+
+
+@needs_stata
+class TestOneDatasetInStata(unittest.TestCase):
+    """Real Stata saves the one dataset as assembled.dta, with the same
+    rows and the same columns in the same order. Counts and names only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.prep = prep_run(Path(cls._tmp.name), one_fixtures.build_one_file,
+                           ONE_ANSWER, stata="real", yes=Yes(True, True))
+        cls.result = cls.prep["result"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_stata_saves_the_dataset_in_the_durable_folder(self):
+        self.assertEqual("assembled", self.result["status"],
+                         self.result.get("errors"))
+        self.assertEqual("saved", self.result["stata"]["status"])
+        wanted = (stata_run.durable_save_dir(self.prep["survey"])
+                  / assembly.DATA_NAME)
+        self.assertEqual(wanted.resolve(),
+                         Path(self.result["saved"]).resolve())
+        self.assertTrue(wanted.is_file())
+
+    def test_the_saved_dataset_has_the_rows_and_columns_of_the_file(self):
+        raw = shape_of(self.prep["stata_dir"] / "everything.dta")
+        saved = shape_of(Path(self.result["saved"]))
+        self.assertEqual(raw, saved)
+        rows, columns, _ = raw
+        self.assertEqual({"rows": rows, "columns": columns},
+                         self.result["stata"]["final_run"]["final"])
+        self.assertEqual(rows, self.result["stata"]["check_run"]
+                         ["master_rows"])
+
+    def test_the_check_run_saved_nothing(self):
+        check = self.result["stata"]["check_run"]
+        self.assertTrue(check["ok"])
+        self.assertFalse(check["saves"])
+        self.assertEqual("", check["saved"])
 
 
 if __name__ == "__main__":

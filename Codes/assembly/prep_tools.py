@@ -1499,7 +1499,8 @@ class PrepTools:
         result["rows"] = rows
         result["notes"] = notes
         result["status"] = ("incomplete" if plan.get("no_join") else
-                            "planned" if plan["steps"] else "no_plan")
+                            "planned" if plan["steps"]
+                            or assembly.one_dataset(plan) else "no_plan")
         result["stata"] = {"status": ("not_run_incomplete"
                                       if plan.get("no_join") else
                                       "not run since the plan changed"),
@@ -2273,7 +2274,9 @@ class PrepTools:
                     + "). Stata does not run an incomplete plan, so nothing "
                     "ran. Measure each join with measure_link, then set it "
                     "with set_assembly_step restore, key and using_key.")
-        if not plan.get("steps"):
+        if not plan.get("steps") and not assembly.one_dataset(plan):
+            # A one-dataset plan runs: Stata saves the one dataset as the
+            # assembled dataset. It has no merge, so no keep rule waits.
             return ("the plan holds no step, so assembly.do assembles "
                     "nothing and there is nothing to run. "
                     + (plan.get("reason") or ""))

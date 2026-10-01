@@ -281,6 +281,11 @@ then merges every U dataset on its **join**, from the coarsest level to
 the finest. No U dataset is left out: a U dataset with no join makes the
 plan **incomplete**.
 
+**One-dataset plan.** The assembly plan of a survey with one relevant
+dataset. The master has a key, and the plan has no step: there is nothing
+to merge. Stata saves the master, after its duplicate rules, as the
+assembled dataset.
+
 **Join (of a U dataset).** Which columns of the master meet which columns
 of a U dataset, paired by position, such as `hhid pid = hhid line`. The
 key agent's model decides it by meaning, with a one-line reason, and the

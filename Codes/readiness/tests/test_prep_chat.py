@@ -1232,6 +1232,25 @@ class TestThePanelPromisesOnlyWhatItDoes(unittest.TestCase):
         self.assertEqual(0, last["steps"])
         self.assertEqual(len(frame), last["measured_rows"])
 
+    def test_the_master_alone_is_a_one_dataset_plan(self):
+        """NEW (2026-10-01, build P1). The owner's go-ahead: "Yes! please
+        prioritize that one... thats super important". A drop that
+        leaves the master alone gives a one-dataset plan. Its status is
+        planned, where it was no_plan, and the do-file saves the master
+        as the assembled dataset."""
+        with redirect_stdout(io.StringIO()):
+            for name in ("educ.dta", "hh.dta", "persons_feb.dta"):
+                self.prep.set_assembly_step("drop", name,
+                                            confirm=Keyboard("yes"))
+            self.prep.write_assembly_do(confirm=Keyboard("yes"))
+        plan = plan_on_disk(self.out)
+        self.assertEqual("planned", plan["status"])
+        self.assertEqual([], plan["steps"])
+        self.assertTrue(assembly.one_dataset(plan))
+        text = (self.out / assembly.DO_NAME).read_text()
+        self.assertIn("* " + assembly.ONE_DATASET, text)
+        self.assertIn(assembly.stata_run.FINAL_SAVE, text)
+
 
 class TestSetKeyOnAnAppendStep(unittest.TestCase):
     """Every append shares one key, so the step and the plan must say the

@@ -831,6 +831,18 @@ Built in code from the classification and the joins.
    same column. A fix changes the running master: once step 1 has made
    `hhid` the text `01001`, step 2 has to make its own side text and pad
    it the same way, or it matches nothing.
+9. A survey with one relevant dataset gets a one-dataset plan: the master
+   with its key, and no step. Other datasets can exist when the
+   classification marks them X. `assembly.one_dataset` names this plan. It
+   reads the plan fields and adds none, so the plan fingerprint does not
+   change. `assembly.do` opens the dataset, applies its duplicate rules,
+   and ends with the same save as any plan. Stata runs it after a typed
+   yes as a check run, and after a second typed yes as the final run that
+   saves `assembled.dta`. There is no merge, so there is no keep question.
+   The screen, `assembly-plan.md`, the panel before each yes and the board
+   row say "One dataset: nothing to merge." A master with no key, a
+   classification with no master, and a survey with no relevant dataset
+   still have no plan, and Stata does not start.
 
 ### The do-file and Stata
 

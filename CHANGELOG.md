@@ -17,6 +17,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: a survey delivered as one Stata file is assembled (hash: pending)
+
+What changed: a survey with one relevant dataset now gets a complete
+**assembly plan**, the **one-dataset plan**. The master is that dataset,
+with its key, and the plan has no step. This also holds when other
+datasets exist but the classification marks them not relevant (X).
+`assembly.do` opens the dataset, applies its duplicate rules, and saves it
+as `assembled.dta`. Stata runs it as for any survey: a typed yes and the
+check run, then a second typed yes and the final run that saves. There is
+no merge, so there are no merge counts and no keep question. The prep chat
+can run it too. A prep chat drop that leaves the master alone also gives a
+one-dataset plan.
+
+Why: before this change, prep made the one dataset the master and then
+stopped with "nothing to assemble". Stata never ran, so no
+`assembled.dta` existed. The harmonization run accepts only the
+`assembled.dta` of a successful plan, so a one-file survey could never
+start the harmonization agents. The owner said: "Yes! please prioritize
+that one... thats super important".
+
+What you will see: the prep screen, `assembly-plan.md` and the panel
+before each yes say "One dataset: nothing to merge. The assembled dataset
+is <file>." The pilot asks "Run assembly.do in Stata to check the one
+dataset?" and then says "Stata counted <n> rows in <file>". The board row
+starts "one dataset, nothing to merge: master <file>". After the save, the
+plan page of the harmonization run shows the assembled dataset, and the
+run starts as for any assembled survey. A master with no key, a survey
+whose classification found no master, and a survey with no relevant
+dataset still stop as before.
+
 ## 2026-10-01: the VAR pages on harmonization-2 match their contracts (hash: 8e37f09)
 
 What changed: 144 VAR pages under `Environment Prepping/GLD Schema` now hold

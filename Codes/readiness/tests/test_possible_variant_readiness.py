@@ -250,9 +250,20 @@ class TestThePrepGate(VariantSurvey):
         plan = self.prep_json(assembly.JSON_NAME)
         self.assertEqual(vf.VALUE_LABELLED, plan["master"])
         self.assertEqual([], plan["steps"])
-        self.assertEqual("no_plan", plan["status"])
-        self.assertEqual("the survey holds one dataset, so there is nothing to assemble",
-                         plan["reason"])
+        # CHANGED (2026-10-01, build P1, one-file survey): the test asserted
+        # the status no_plan and the reason "the survey holds one dataset,
+        # so there is nothing to assemble". The owner's go-ahead: "Yes!
+        # please prioritize that one... thats super important". The one
+        # dataset is now a one-dataset plan that Stata can save. The test
+        # keyboard answers "" to the Stata question, so Stata is declined
+        # and the plan stays planned.
+        self.assertEqual("planned", plan["status"])
+        self.assertEqual("declined", plan["stata"]["status"])
+        self.assertEqual("", plan["reason"])
+        self.assertTrue(assembly.one_dataset(plan))
+        folder = self.folders["harmonized"] / "Work" / prep.PREP_DIRNAME
+        self.assertIn(assembly.ONE_DATASET,
+                      (folder / assembly.MD_NAME).read_text(encoding="utf-8"))
         text = json.dumps([classification, plan])
         for retired in (vf.TEXT_LABELLED, vf.RAW_SOURCE):
             self.assertNotIn(retired, text)
@@ -341,7 +352,13 @@ class TestTheDefinitionOfDone(VariantSurvey):
         self.assertEqual(["M"], [row["position"] for row in classification["rows"]])
         plan = self.prep_json(assembly.JSON_NAME)
         self.assertEqual([], plan["steps"])
-        self.assertIn("nothing to assemble", plan["reason"])
+        # CHANGED (2026-10-01, build P1, one-file survey): the test asserted
+        # "nothing to assemble" in the reason. The owner's go-ahead: "Yes!
+        # please prioritize that one... thats super important". A one-file
+        # survey now gets a one-dataset plan with no reason. Stata is
+        # declined here, so the status is planned.
+        self.assertEqual("", plan["reason"])
+        self.assertEqual("planned", plan["status"])
 
 
 if __name__ == "__main__":

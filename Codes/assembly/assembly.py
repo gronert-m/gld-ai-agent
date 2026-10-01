@@ -70,6 +70,13 @@ restore, and it is then U. When no dataset is relevant there is no plan.
 Only X datasets are outside the plan: a person who drops a dataset in the
 prep chat marks it X with that reason.
 
+A survey with one relevant dataset gets a ONE-DATASET PLAN: the master
+with its key, and no step (``one_dataset``). There is nothing to merge.
+assembly.do opens the dataset, applies its duplicate rules, and saves it
+as the assembled dataset. Stata runs it as any plan: the check run, a
+typed yes, and the final run that saves. There is no keep question. A
+master with no key still has no plan, and Stata does not start.
+
 No model call happens here. The one model session is the key agent's, and
 the pipeline asks before it starts.
 """
@@ -1468,12 +1475,17 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
                   "* until every relevant dataset has a join. Set the joins "
                   "in the prep chat first.", ""]
         return "\n".join(lines)
-    if not steps:
+    if not steps and not one_dataset(plan):
         # Saving the master under another name would look like an
         # assembled dataset that nothing was assembled into.
         lines += ["* The plan holds no step, so there is nothing to assemble "
                   "and nothing to save.", ""]
         return "\n".join(lines)
+    if one_dataset(plan):
+        # One relevant dataset is the whole survey. It is saved as the
+        # assembled dataset, so the harmonization reads one file name for
+        # every survey.
+        lines += _comment_lines(one_dataset_sentence(plan)) + [""]
     lines += [f'display "GLD_FINAL ROWS " {_count("_N")} " COLUMNS " '
               f'{_count("c(k)")}',
               "* Stata creates the output folder when it is missing, one "
@@ -1703,6 +1715,40 @@ def incomplete_text(plan: dict) -> str:
     """``2 relevant dataset(s) have no join``, for the plan's own words."""
     count = len(plan.get("no_join") or [])
     return f"{count} relevant dataset(s) have no join"
+
+
+# The words of a plan that assembles one dataset. The pilot screen of
+# the prep (Codes/readiness/prep_screen.py) finds the panel of such a
+# plan by these words, so both read this one constant.
+ONE_DATASET = "One dataset: nothing to merge."
+
+
+def one_dataset(plan: dict) -> bool:
+    """Whether the plan assembles the master alone.
+
+    The plan has a master with a key, no step, no dataset with no join or
+    left out, and no reason that stops it. This is a survey with one
+    relevant dataset: Stata opens it, applies its duplicate rules, and
+    saves it as the assembled dataset. The check reads the plan fields
+    and adds none, so the plan fingerprint does not change. A master with no
+    key keeps its reason, so it is not a one-dataset plan.
+    """
+    return bool(plan.get("master") and plan.get("master_key")
+                and not plan.get("steps") and not plan.get("no_join")
+                and not plan.get("left_out") and not plan.get("reason"))
+
+
+def one_dataset_sentence(plan: dict) -> str:
+    """``One dataset: nothing to merge. The assembled dataset is x.dta.``
+
+    One text, for the screen, the report, the do-file and the panel
+    before the typed yes. It names the duplicate rules when the master
+    has them, because they change the rows Stata saves.
+    """
+    master = str(plan.get("master") or "")
+    rules = duplicate_agent.entry_of(plan, master)
+    return (f"{ONE_DATASET} The assembled dataset is {master}"
+            + (", after its duplicate rules" if rules else "") + ".")
 
 
 def no_join_sentence(gone: dict) -> str:
@@ -2376,7 +2422,8 @@ def screen(plan: dict, outcome: dict | None,
                 master_said.append(f"{record['dataset']} has no key, status "
                                    f"{key_agent.key_status(record)}: "
                                    f"{no_key_reason(record)}.")
-    if master and (plan.get("steps") or plan.get("no_join")):
+    if master and (plan.get("steps") or plan.get("no_join")
+                   or one_dataset(plan)):
         number = 0
         if master_said:
             notes.append(" ".join(master_said))
@@ -2572,6 +2619,8 @@ def render(result: dict, ui: Any = None) -> None:
         ui.styled(f"   master: {master}"
                   + (f", key {' '.join(result.get('append_key') or [])}"
                      if result.get("append_key") else ""), "dim")
+    if one_dataset(result):
+        ui.styled(f"   {one_dataset_sentence(result)}", "dim")
     rows = result.get("rows") or []
     notes = result.get("notes") or []
     if rows:
@@ -2632,6 +2681,8 @@ def _markdown(result: dict) -> str:
         for error in (result.get("errors") or [])[:5]:
             lines.insert(len(lines) - 1,
                          f"- Key agent error: {cell(error)}")
+    if one_dataset(result):
+        lines += [cell(one_dataset_sentence(result)), ""]
     if result.get("no_join"):
         lines += [f"**The plan is incomplete: {incomplete_text(result)}.** "
                   "Stata does not run it until every relevant dataset has a "
@@ -3415,6 +3466,9 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
     lines = [f"{head} for {survey_id or 'this survey'}:",
              f"  do-file: {durable_text(do_path)}",
              f"  sha256 : {digest}", ""]
+    alone = one_dataset(plan)
+    if alone:
+        lines.append(f"  {one_dataset_sentence(plan)}")
     for step in plan.get("steps") or []:
         keep = step_keep(step)
         lines.append(f"  {step['n']}. {step['operation']} {step['input']} "
@@ -3434,8 +3488,10 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
         f"  Stata runs every step in batch, with a time limit of "
         f"{stata_run.TIME_LIMIT_MINUTES} minutes. On expiry Stata is stopped.",
         "  The raw Data folders are read-only for the run.",
-        "  The log gives, for each merge, _merge == 1, _merge == 2, "
-        "_merge == 3 and the rows after it. No data value is read.",
+        ("  The log gives the rows and the columns of the dataset. No data "
+         "value is read." if alone else
+         "  The log gives, for each merge, _merge == 1, _merge == 2, "
+         "_merge == 3 and the rows after it. No data value is read."),
         *(["  The log also gives, for each duplicate rule, the rows it "
            "drops, and the duplicates the resolved key has left."]
           if plan.get("duplicate_rules") else []),
@@ -3449,6 +3505,10 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
         lines += ["  This run saves no dataset. After it you type what to "
                   "keep after the next merges,",
                   "  and Stata runs once more to save, after another yes."]
+    elif alone:
+        lines += ["  This run saves no dataset. There is no merge, so there "
+                  "is no keep question.",
+                  "  Stata runs once more to save, after another yes."]
     else:
         lines += ["  This run saves no dataset. After it you type what to "
                   "keep after each merge,",
@@ -3924,13 +3984,14 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         # assembled dataset that left one out would read as the survey.
         result["status"] = "incomplete"
         result["stata"]["status"] = "not_run_incomplete"
-    elif not plan["steps"]:
+    elif not plan["steps"] and not one_dataset(plan):
+        # A plan with one dataset and a key runs in Stata like any plan.
+        # Only a plan that cannot save a dataset stops here.
         result["status"] = "no_plan"
         if not result["reason"]:
             result["reason"] = ("no dataset could be joined onto the master"
                                 if plan["left_out"] else
-                                "the survey holds one dataset, so there is "
-                                "nothing to assemble")
+                                "the plan holds no step")
     elif stata is None:
         result["status"] = "planned"
         result["stata"]["status"] = "no_stata"

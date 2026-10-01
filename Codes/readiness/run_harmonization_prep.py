@@ -1708,7 +1708,11 @@ def assembly_row(result: dict) -> tuple[str, str]:
         finding = result.get("reason") or "no plan was built"
         return "review", (finding + "; " + reason) if reason else finding
     steps = len(result.get("steps") or [])
-    finding = f"{steps} step(s), master {result.get('master')}"
+    # A master and no step is a one-dataset plan: the statuses that stop
+    # a plan returned above.
+    finding = (f"one dataset, nothing to merge: master {result.get('master')}"
+               if not steps and result.get("master") else
+               f"{steps} step(s), master {result.get('master')}")
     stata = result.get("stata") or {}
     if status == "planned":
         finding += ("; Stata was not found, so assembly.do was not run"
@@ -1926,8 +1930,9 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         board_row(found[0], "duplicates", found[1])
     for error in ([] if view is not None else result.get("errors") or []):
         print(f"   {error}")
-    if stata is None and result.get("steps") and view is None \
-            and result.get("status") != "incomplete":
+    if stata is None and (result.get("steps")
+                          or module.one_dataset(result)) \
+            and view is None and result.get("status") != "incomplete":
         print(f"   Stata was not found on this machine, so {module.DO_NAME} "
               "was written and not run. Set STATA_EXE with "
               "harmonization-readiness --configure.")

@@ -530,6 +530,95 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# a survey delivered as one dataset (build P1, 2026-10-01)
+# ---------------------------------------------------------------------------
+
+
+class TestOneDatasetInThePilot(unittest.TestCase):
+    """NEW (2026-10-01, build P1). The owner's go-ahead: "Yes! please
+    prioritize that one... thats super important". A one-file survey gets
+    the free Stata questions of any plan, in the words of one dataset:
+    nothing to merge, so nothing to count but its rows. The THA cases
+    above keep the words of the merges."""
+
+    @classmethod
+    def setUpClass(cls):
+        import classification_fixtures as cf  # noqa: PLC0415
+        import stata_fakes  # noqa: PLC0415
+        import test_assembly as ta  # noqa: PLC0415
+
+        replies = iter(["yes", "yes"])
+        out = Tty()
+
+        def reader(shown):
+            try:
+                reply = next(replies)
+            except StopIteration:
+                raise EOFError from None
+            out.write(reply + "\n")
+            return reply
+
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name)
+        with mock.patch.dict(os.environ, PILOT), \
+                contextlib.redirect_stdout(out):
+            survey = cf.build_one_file(root)
+            stata_dir = survey / "ONE_2026_LFS_V01_M" / "Data" / "Stata"
+            prep_dir = survey / "Work" / "harmonization-prep"
+            prep_dir.mkdir(parents=True)
+            records = dc.collect_facts(stata_dir)
+            classification = dc.classify(survey.name, records, prep_dir,
+                                         every.FakeAdapter(ta.ONE_ANSWER))
+            reader_ = key_tools.DatasetReader(stata_dir)
+            names = dc.relevant_datasets(classification, reader_.names())
+            session = key_agent.KeySession(reader_, names)
+            runner = fakes.GreedySearch(session)
+            view = prep_screen.PilotView(survey, prep_dir, ask=reader)
+            shown = prep_screen.AssemblyView(view, assembly, prep_dir,
+                                             session=session, runner=runner,
+                                             datasets=len(names))
+            stata = stata_fakes.InProcessStata(
+                root / "fake", {"master_rows": 150, "final": [150, 16]})
+            cls.result = assembly.run(
+                survey.name, stata_dir, prep_dir, classification, runner,
+                records=records, confirm=shown.confirm, ask=shown.ask,
+                say=shown.say, stata=stata, reader=reader_,
+                session=session, ui=shown, survey_root=survey)
+            shown.finish(cls.result)
+        cls.text = out.getvalue()
+        cls.shown = visible(cls.text)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_run_saves_the_one_dataset(self):
+        self.assertEqual("assembled", self.result["status"])
+        self.assertEqual([], self.result["steps"])
+
+    def test_the_check_question_names_the_one_dataset(self):
+        self.assertIn("Run assembly.do in Stata to check the one dataset?",
+                      self.shown)
+        self.assertIn("It is free and local. One dataset: nothing to merge. "
+                      "The assembled dataset is everything.dta.", self.shown)
+        self.assertNotIn("count the merges", self.shown)
+        self.assertNotIn("0 steps", self.shown)
+
+    def test_the_counted_line_gives_the_rows(self):
+        self.assertIn("Stata counted 150 rows in everything.dta", self.shown)
+        self.assertNotIn("0 merges", self.shown)
+
+    def test_the_final_question_is_the_save(self):
+        self.assertIn("Run assembly.do in Stata to save the assembled "
+                      "dataset?", self.shown)
+
+    def test_no_internal_word_reaches_the_screen(self):
+        self.assertNotIn(RED, self.text)
+        for word in INTERNAL:
+            self.assertNotIn(word, self.shown, word)
+
+
+# ---------------------------------------------------------------------------
 # the prep agent and a run by hand
 # ---------------------------------------------------------------------------
 
