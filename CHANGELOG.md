@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: a survey delivered as one Stata file is assembled (hash: pending)
+## 2026-10-01: a survey delivered as one Stata file is assembled (hash: 4a16a95)
 
 What changed: a survey with one relevant dataset now gets a complete
 **assembly plan**, the **one-dataset plan**. The master is that dataset,
