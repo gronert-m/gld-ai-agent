@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: stopping, resuming and reading (build B4a) (hash: pending)
+## 2026-10-01: stopping, resuming and reading (build B4a) (hash: bf9f718)
 
 What changed: twelve changes make the saved work of a harmonization run
 stable, the cards honest, a stop safe to resume, and the reads of the
