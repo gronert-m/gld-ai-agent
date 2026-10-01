@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Version of the ICLS followed"
 variable_name: icls_v
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -59,7 +59,11 @@ This variable standardizes version of the icls followed for comparable use acros
 
 ## Construction notes
 
-Populate `icls_v` with the ICLS resolution used to construct `lstatus` or `lstatus_year`. Determine the applicable standard from the questionnaire wording, flow, survey report, and treatment of own-use production and temporary absence.
+Populate `icls_v` with the ICLS resolution used to construct `lstatus` or `lstatus_year`. Use evidence in this order: explicit official documentation that names the resolution; questionnaire wording and routing; retained raw questions and their cross-tabulations; and an official summary status as supporting evidence. A variable label or a general claim of ILO alignment is not enough.
+
+Apply an own-use diagnostic when the questionnaire contains production for household use. First determine whether the questionnaire and retained data separate market-oriented production from own-use or household-consumption production. Excluding own-use-only producers after this separation supports ICLS-19. Counting qualifying own-use production as work supports ICLS-13. Treat this result as evidence and reconcile it with the higher-priority sources. If the route exists but its treatment is unclear, cross-tabulate own-use and market orientation against the constructed and official summary employment measures, then document any conflict.
+
+Also review temporary-absence wording and routing as part of the questionnaire evidence. Do not assign a resolution from one item when the full employment boundary points to another resolution.
 
 If both `lstatus` and `lstatus_year` are entirely missing, `icls_v` must also be missing. Conversely, if either labour-status variable is populated, `icls_v` must be populated and invariant within the survey.
 
@@ -76,12 +80,17 @@ label var icls_v "ICLS version underlying questionnaire questions"
 - `icls_v` must be populated when either `lstatus` or `lstatus_year` is populated.
 - `icls_v` must be missing when both labour-status variables are entirely missing.
 - The populated value must be invariant within the survey.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The ICLS determination must follow the stated evidence hierarchy and cite the evidence used.
+- When own-use production is collected, verify whether own-use-only producers are excluded from or counted in employment after separating market-oriented production.
+- The treatment of own-use production must be consistent with the populated ICLS resolution or have a documented explanation.
+- When either labour-status variable is used, `icls_v` must remain populated with the same documented resolution for every observation.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire and survey documentation do not support a defensible ICLS determination.
+- Official documentation and the observed treatment of own-use production support different ICLS resolutions.
+- The questionnaire separates own-use from market-oriented production, but the retained data cannot show how own-use-only producers enter employment.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
@@ -89,8 +98,9 @@ label var icls_v "ICLS version underlying questionnaire questions"
 - Treating source placeholder codes as valid harmonized values.
 - Populating `icls_v` when both labour-status variables are missing.
 - Leaving `icls_v` missing when either labour-status variable is populated.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Inferring the resolution from a variable label or a general statement of ILO alignment alone.
+- Ignoring the split between own-use and market-oriented production when the questionnaire collects it.
+- Assuming that all agricultural production is always included in employment or always excluded from employment.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -99,3 +109,4 @@ label var icls_v "ICLS version underlying questionnaire questions"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Added bidirectional consistency with labour-status variables | GLD Team |
+| 2026-09-24 | 0.2     | Added the evidence hierarchy and own-use production diagnostic | GLADA knowledge audit |

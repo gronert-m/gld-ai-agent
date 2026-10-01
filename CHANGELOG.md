@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: the VAR pages on harmonization-2 match their contracts (hash: pending)
+
+What changed: 144 VAR pages under `Environment Prepping/GLD Schema` now hold
+the text that their contracts were built from. 139 come from commit
+b01a198 (branch feat/variable-domain-tools, the reviewed rules of 24
+September) and 5 come from commit 3e7c3da (28 September), as
+`schema-sources.json` pins them. The contracts and output schemas do not
+change.
+
+Why: every contract already embedded the text of these commits, but the
+page files on harmonization-2 were the older drafts of August. A reader of a
+page saw other rules than the agent. For example, the literacy page did not
+say "do not infer literacy from attainment", but the literacy contract did.
+The owner said: "yes, merge the v0.2 VAR pages".
+
+What you will see: the page of a variable now says the same as its contract.
+All 51 coded contracts name a page whose sha256 equals the page in the tree.
+
 ## 2026-10-01: the new constructions (build B2) (hash: ad1e94c)
 
 What changed: code now builds more of the survey, with no model call.

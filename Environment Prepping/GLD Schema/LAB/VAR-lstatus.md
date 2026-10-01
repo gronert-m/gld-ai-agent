@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Labor status (7-day ref period)"
 variable_name: lstatus
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -84,13 +84,15 @@ Prefer constructing `lstatus` from the questionnaire elements that define employ
 
 Apply the following sequence within the eligible questionnaire universe:
 
-1. Identify employed people first. Assign code 1 to anyone who performed at least one hour of qualifying employment during the reference week, or who had a job but was temporarily absent and retained the job attachment required by the applicable ICLS standard and questionnaire flow.
+1. Identify employed people first. Build ordered, mutually exclusive evidence blocks that follow the questionnaire route. Each later block must exclude people already assigned by an earlier block. Inspect all retained routes for direct work for pay or profit, work in a household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production. Include each route only when its wording and skip pattern support employment under the applicable ICLS standard.
 2. Among people not classified as employed, assign code 2 when the source establishes active job search and availability to start work. When availability was not collected, active search may be used according to the survey design and documented ICLS implementation. A future starter qualifies when the job starts within three months and the person is available.
 3. Assign code 3 to the remaining eligible people after the employment and unemployment tests have been exhausted. Outside the labour force is commonly the residual category and should not be assigned before testing the other two states.
 
-Use the ICLS resolution declared in `icls_v`. Under ICLS-19, employment is work for pay or profit; subsistence production and own-house construction are excluded. Earlier standards may classify qualifying own-use production differently. Follow the questionnaire flow and documented standard for temporary absences and other detailed cases rather than applying a universal absence rule.
+Count the records in each employment evidence block and the records in the component-built employed total. The block counts must add to that total. Resolve every overlap and every record that the component logic marks as employed but no block explains.
 
-If the source also contains a direct labour-status variable, map it independently to the same three codes and compare it with the component-built result. Document the comparison. For each harmonized group, count records assigned differently by the two methods; escalate if any group has more than 10 disagreements.
+Use the ICLS resolution declared in `icls_v`. Under ICLS-19, employment is work for pay or profit; subsistence production and own-house construction are excluded. Earlier standards may classify qualifying own-use production differently. For temporary absence, inspect the questionnaire route, absence reason, continued pay or profit, expected return, duration, and other evidence of job attachment. Apply the questionnaire flow and documented standard. Do not impose one duration cutoff on every survey.
+
+Treat an official summary labour-status variable as a diagnostic first. Map it independently to the same three codes and cross-tabulate it against the component-built result, including missing values. Inspect off-diagonal cells with the raw work, absence, job-search, availability, and job-module variables. Use the official summary variable as a fallback only when the retained components cannot reconstruct the questionnaire route. Document the missing component and reason for each fallback, and retain the disagreement cross-tabulation. For each harmonized group, count records assigned differently by the two methods; escalate if any group has more than 10 disagreements.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -110,7 +112,11 @@ label values lstatus lbllstatus
 - Apply the labour-module age universe before constructing this variable.
 - `icls_v` must be populated and identify the employment definition used whenever `lstatus` is populated.
 - Employment must be resolved before unemployment, and unemployment before assigning the outside-labour-force remainder.
-- When a direct source labour-status variable exists, compare it with the component-built result and escalate if any harmonized group has more than 10 disagreements.
+- Employment evidence blocks must follow questionnaire order and must be mutually exclusive.
+- Employment evidence block counts must add to the component-built employed total.
+- Review retained routes for household business, agriculture, fishing, livestock, unpaid family work, and own-use versus market-oriented production.
+- Document how route, reason, pay or profit, expected return, duration, and job attachment affect temporary-absence cases.
+- When an official summary labour-status variable exists, cross-tabulate it against the component-built result, including missing values, before using any fallback. Escalate if any harmonized group has more than 10 disagreements.
 - Employment and job variables apply to code 1; unemployment-duration variables apply to code 2; `nlfreason` and `potential_lf` apply to code 3.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
@@ -118,6 +124,9 @@ label values lstatus lbllstatus
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire flow cannot establish the components needed to distinguish employed, unemployed, and outside the labour force.
+- Employment evidence blocks overlap, do not add to the employed total, or leave an employed record unexplained.
+- A retained household-business, agriculture, fishing, livestock, unpaid-family-work, own-use, or temporary-absence route cannot be classified from the available evidence.
+- An official summary status is needed as a fallback, but the component comparison or the reason for fallback cannot be documented.
 - The component-built result and an independently mapped direct labour-status variable disagree for more than 10 records in any harmonized group.
 - The applicable ICLS resolution cannot be determined.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
@@ -127,6 +136,10 @@ label values lstatus lbllstatus
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
 - Copying a direct labour-status variable without reconstructing and documenting the underlying employment and unemployment logic.
+- Letting employment evidence blocks overlap or failing to test that their counts add to the employed total.
+- Overlooking household business, agriculture, fishing, livestock, unpaid family work, or the distinction between own-use and market-oriented production.
+- Applying one temporary-absence duration cutoff to every survey instead of using the route and job-attachment evidence.
+- Using an official summary status as the starting point when retained components can reconstruct the questionnaire route.
 - Assigning outside the labour force before exhausting the employment and unemployment tests.
 - Treating availability as passive job search; availability and active search are distinct concepts.
 - Applying the ICLS-19 employment boundary to a survey using an earlier standard, or vice versa.
@@ -138,3 +151,4 @@ label values lstatus lbllstatus
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Added component-first construction, ICLS, and direct-status comparison rules | GLD Team |
+| 2026-09-24 | 0.2     | Added employment-route, temporary-absence, and summary-status guardrails | GLADA knowledge audit |

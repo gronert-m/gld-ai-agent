@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Sex of household member"
 variable_name: male
 module_id: MOD-DEM
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -86,26 +86,27 @@ label values male lblmale
 
 ## Consistency checks
 
- - Every populated value must be either 0 or 1.
- - Placeholder and nonresponse codes must not survive as valid values.
- - The variable must not be constructed from household relationship or another proxy.
+- Every populated value must be either 0 or 1.
+- Placeholder and nonresponse codes must not survive as valid values.
+- The variable must not be constructed from household relationship or another proxy.
 
 ## Escalation triggers
 
- - The questionnaire does not establish which raw codes represent male and female.
- - A populated source category cannot be represented by the binary GLD codes.
- - Source files use contradictory sex classifications that cannot be reconciled from the survey documentation.
- - The sample share of males is below 40 percent or above 60 percent with no apparent sampling explanation
+- The questionnaire does not establish which raw codes represent male and female.
+- A populated source category cannot be represented by the binary GLD codes.
+- Source files use contradictory sex classifications that cannot be reconciled from the survey documentation.
+- The sex distribution is extreme or contains only one sex in a survey or file whose documented universe should cover the general population. For scoped samples, compare the distribution with the documented sample universe before escalating.
 
 ## Common mistakes
 
- - Retaining codes such as 9, 98, or 99 as valid values.
- - Reversing the 1/0 mapping.
- - Inferring sex from a name, household relationship, or another proxy.
- - Assigning an unrepresented source category to male or female without a documented basis.
+- Retaining codes such as 9, 98, or 99 as valid values.
+- Reversing the 1/0 mapping.
+- Inferring sex from a name, household relationship, or another proxy.
+- Assigning an unrepresented source category to male or female without a documented basis.
 
- ## Change log
+## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Confirmed the binary mapping and normalized the schema structure | GLADA knowledge audit |

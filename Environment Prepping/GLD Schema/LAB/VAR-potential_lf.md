@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Potential labour force (7-day ref period)"
 variable_name: potential_lf
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -37,6 +37,8 @@ country_parameters: []
 prerequisites:
   - variable_id: VAR-minlaborage
     condition: "Apply the labour-module age universe before constructing this variable."
+  - variable_id: VAR-lstatus
+    condition: "Construct potential_lf after lstatus and populate it only when lstatus = 3."
 
 # --- Cross-references ---
 rules: []
@@ -68,7 +70,13 @@ This variable standardizes potential labour force
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `potential_lf` after `lstatus`. Populate it only for people with `lstatus = 3` and within the labour-module age universe.
+
+Use separate source evidence for job search and current availability. Code 1 when exactly one of these conditions is true: the person searched for work but was not available, or the person was available but did not search. This is an exclusive-or rule. Code 0 only when both components are observed and neither condition is true. Leave the value missing when either component cannot be established.
+
+Use a direct availability question when the questionnaire asks both willingness to work and availability to start. A willingness question does not by itself prove current availability. A documented skip path may establish that a person was unavailable. Record that inference in the harmonization note.
+
+Do not use `potential_lf` to assign or revise `lstatus`. Its universe depends on `lstatus`, so using it as an input to `lstatus` creates a circular derivation.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -87,18 +95,26 @@ label values potential_lf lblpotential_lf
 
 - Every populated value must be one of: 0, 1.
 - Apply the labour-module age universe before constructing this variable.
+- Every populated value must have `lstatus = 3`.
+- Code 1 only when exactly one of job search and availability is true.
+- Code 0 only when both job-search and availability components are observed.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The questionnaire does not identify job search and availability as separate concepts.
+- The skip pattern gives conflicting evidence about current availability.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Coding all people who searched or were available as 1 without checking that the other condition is false.
+- Treating willingness to work as current availability without support from the questionnaire.
+- Using `potential_lf` to construct `lstatus`.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mixing seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -106,3 +122,4 @@ label values potential_lf lblpotential_lf
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added the exclusive-or rule, source priority, universe, and non-circular construction | GLADA knowledge audit |

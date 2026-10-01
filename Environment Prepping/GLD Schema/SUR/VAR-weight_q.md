@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Survey weights for each quarter"
 variable_name: weight_q
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -50,17 +50,17 @@ source_hints:
 
 ## Definition
 
-`weight_q` is the GLD variable for survey weights for each quarter.
-
-If present in the data and the survey reports calculate estimates per quarter, weight to national level for each quarter
+`weight_q` is the sampling weight used to produce estimates for each survey quarter.
 
 ## Conceptual intent
 
-This variable standardizes survey weights for each quarter for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable preserves a delivered quarterly weight and its quarterly estimation basis. It does not represent an annual weight unless the source documentation says so.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Populate `weight_q` only when the source documentation or weight behavior establishes that the weight expands one survey quarter. Record whether it is a person or household weight and which population universe it covers.
+
+Keep the delivered quarterly scale. Do not divide or multiply `weight_q` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.
 
 Template implementation:
 
@@ -72,22 +72,24 @@ label var weight_q "Survey sampling weight to obtain national estimates for each
 ## Consistency checks
 
 - Populated values must be numeric and must exclude source placeholder codes.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The quarter identified by `wave` must agree with the source weight's time basis.
+- Missingness must match the documented universe in every quarterly file or stacked quarter.
+- Quarterly weighted totals should be compared across quarters and with a matched population benchmark when available.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source weight cannot be distinguished from an annual or monthly weight.
+- Quarterly files use different weight definitions or universes.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Copying an annual or monthly weight into `weight_q` because quarterly records are present.
+- Rescaling the delivered quarterly weight inside `weight_q`.
+- Filling people outside the documented quarterly weight universe.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added quarterly scale, universe, and preservation rules | GLADA knowledge audit |

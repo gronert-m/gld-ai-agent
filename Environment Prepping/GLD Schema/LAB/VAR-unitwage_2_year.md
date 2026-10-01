@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Time unit of last wages payment, secondary job (12-mon ref per
 variable_name: unitwage_2_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -87,13 +87,13 @@ secondary job
 
 ## Construction notes
 
-`unitwage_2_year` records the time period that the reported secondary-job wage amount covers. It does not record the worker's general pay frequency or the regularity with which payment is made.
+`unitwage_2_year` records the time period covered by the reported `wage_no_compen_2_year` amount. It does not record general pay frequency or payment regularity.
 
-For example, if one question asks, "How much money were you paid last month?" and another asks, "With what regularity are you paid?", code `unitwage_2_year` as monthly from the first question. Do not use the second question's answer, which describes payment regularity rather than the reference period of the reported wage amount.
+Map the source period to the canonical codes. Use the period attached to the amount question, or the fixed period stated in that question. Keep `unitwage_2_year` missing when `wage_no_compen_2_year` is missing. If the amount was converted from a raw monetary scale, keep the unit for the amount's time period. Do not change the unit because a later variable annualizes the wage.
 
-Map the source question that establishes the reported wage amount's reference period to the GLD codes. Preserve the documented universe and do not infer values from unrelated variables.
+Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`). Restrict the variable to the 12-month employed universe defined by `lstatus_year = 1` and the questionnaire's secondary-job routing.
 
-Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
+Do not copy or inherit the matching seven-day value.
 
 Template implementation:
 
@@ -105,26 +105,32 @@ label values unitwage_2_year lblunitwage_year
 
 ## Consistency checks
 
-- Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.
 - Apply the labour-module age universe before constructing this variable.
-- Populate this job variable only in the employed universe defined by lstatus_year = 1.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.
+- `unitwage_2_year` must normally be missing when `wage_no_compen_2_year` is missing.
+- Each populated unit must describe the period covered by `wage_no_compen_2_year`, not a separate payment schedule.
+- Populate `unitwage_2_year` only in the 12-month employed universe defined by `lstatus_year = 1` and the questionnaire's secondary-job routing.
+- Compare the unit distribution with questionnaire routing and with the wage amount distribution.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source asks about pay frequency but does not state the period covered by the reported amount.
+- One amount combines components with different time units that cannot be converted to one unit.
+- `unitwage_2_year` is populated for many cases with missing `wage_no_compen_2_year`.
+- The source does not identify the secondary job or the 12-month reference family.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Using a general pay-frequency question instead of the reference period of the reported wage amount.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Using a general pay-frequency question instead of the period covered by the wage amount.
+- Assigning a unit to a missing wage amount.
+- Changing the unit to annual because a later total is annualized.
+- Combining amount components with different time units before conversion.
+- Filling a secondary-job or 12-month unit from another job or reference family.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

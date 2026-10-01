@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Individual has migrated"
 variable_name: migrated_binary
 module_id: MOD-MIG
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -82,6 +82,8 @@ Apply `migrated_ref_time`. A finite value, including a decimal such as `0.5` for
 
 Construct code 1 from explicit evidence of a qualifying move or previous usual residence. A reported duration at the current residence that is shorter than the person's age may support code 1 when the questionnaire establishes that the preceding location was a usual residence. Code 0 requires evidence that the person made no qualifying move within the reference period, such as an explicit response that they did not move. Do not convert unknown, unasked, or out-of-universe cases to 0.
 
+Inspect every source code and label before recoding. Some surveys store a move year or duration for migrants and special numeric codes for people who did not move, were born at the current residence, or did not answer. Treat a value as a year or duration only when the questionnaire and labels support that meaning.
+
 Count internal and international migration, including a qualifying move to another usual residence within the same admin3 area. A person may make multiple moves and still receives code 1; `migrated_years` records time since the latest qualifying move. A return migrant also receives code 1 when the interviewed person previously lived elsewhere for the survey-defined significant period and their move back to the current residence occurred within `migrated_ref_time`.
 
 A place of birth different from the current usual residence establishes at least one lifetime move, but it supports code 1 under a finite reference period only when timing evidence places a qualifying move inside that period. Matching birthplace and current residence does not establish code 0 because the person may have lived elsewhere and returned.
@@ -106,6 +108,7 @@ label var migrated_binary "Individual has migrated"
 - Code 0 requires evidence of no qualifying move; unknown, unasked, and out-of-universe observations remain missing.
 - Any valid populated migration follow-up implies `migrated_binary = 1`; when `migrated_binary = 0`, all migration follow-ups must be missing.
 - `migrated_binary = 1` does not require every follow-up variable to be populated.
+- Compare source and harmonized counts for movers, nonmovers, special codes, and missing values.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
@@ -115,6 +118,7 @@ label var migrated_binary "Individual has migrated"
 - The source captures migration of people who left the household but does not identify migration of interviewed current residents.
 - The survey captures only international migration or another restricted migration scope that cannot support the general binary concept.
 - The reference period or timing of migration cannot be established sufficiently to apply `migrated_ref_time`.
+- Numeric source values mix dates or durations with special codes whose meanings are not documented.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
@@ -125,6 +129,7 @@ label var migrated_binary "Individual has migrated"
 - Using information about former household members who left to populate migration for interviewed current residents.
 - Coding 0 merely because no qualifying move was observed when the question was unasked, unknown, or restricted to international migration.
 - Assuming that matching birthplace and current residence proves the person never migrated.
+- Treating every numeric source value as a migration year or duration.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -133,3 +138,4 @@ label var migrated_binary "Individual has migrated"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Defined destination-based migration, timing, evidence, and follow-up rules | GLD Team |
+| 2026-09-24 | 0.2     | Added source-code inspection and count reconciliation checks | GLADA knowledge audit |

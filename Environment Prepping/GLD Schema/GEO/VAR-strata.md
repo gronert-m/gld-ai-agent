@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Strata"
 variable_name: strata
 module_id: MOD-GEO
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -55,7 +55,9 @@ This variable standardizes strata for comparable use across GLD surveys while pr
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Populate `strata` only from a variable delivered in the survey files and documented as the sampling stratum. Preserve the delivered codes as strings, including meaningful leading zeros.
+
+Sampling strata are normally frame or design information rather than questionnaire responses. The absence of a questionnaire item is therefore not evidence that the variable is unavailable. If the sampling documentation says that the design uses strata but the delivered files contain no stratum variable, leave `strata` missing and record the omission. Do not synthesize strata from geographic names, administrative codes, or other location fields.
 
 Template implementation:
 
@@ -67,18 +69,23 @@ label var strata "Strata"
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- Every populated value must trace to the delivered, documented sampling-stratum variable.
+- When the documented design is stratified but the files omit its stratum variable, `strata` must remain missing and the omission must be recorded.
+- Missingness must match the delivered stratum variable and the sample coverage documented for that design field.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- Several delivered fields could be the sampling stratum and the design documentation does not identify the correct source.
+- A candidate field is described only as geography and is not documented as the sampling stratum.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Treating questionnaire silence as evidence that no sampling-stratum variable exists.
+- Constructing `strata` from region, district, or another geographic field that is not the delivered sampling-stratum variable.
+- Inventing a stratum code when the documented design variable is absent from the files.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -86,3 +93,4 @@ label var strata "Strata"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added delivered-design-source and missing-variable safeguards | GLADA knowledge audit |

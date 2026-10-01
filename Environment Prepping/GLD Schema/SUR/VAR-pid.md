@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Personal ID"
 variable_name: pid
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -65,6 +65,8 @@ Store `pid` as a string. Prefer a complete source person identifier that uniquel
 
 `hhid` is a preferred construction input when no complete source person identifier exists, but it is not a prerequisite for `pid`. When `hhid` is available, construct `pid` by concatenating `hhid` with a fixed-width household-member or line number. Document every component, its order, width, and padding. For example, `hhid = "00702014"` and member number 3 at width 2 produce `pid = "0070201403"`.
 
+Test candidate person keys from the smallest to the largest. Use duplicate-record diagnostics to show which shorter candidate fails and which complete key succeeds. Keep a runtime uniqueness check after construction, such as `isid pid` for a cross-section or `isid pid wave` for person-wave records.
+
 When `hhid` is wholly unavailable but the source contains only a within-household number that repeats across households, create `pid` as a survey-wide running number across all person records. Generate it once on the finalized person-record dataset using the documented released record order, store it as a string, and comment the construction clearly in the harmonization code. This synthetic identifier is specific to that harmonized release: it must not be used for household reconstruction, linkage to the source member number, longitudinal linkage, or comparison across differently sorted or filtered releases.
 
 Do not convert identifiers through floating-point values or scientific notation. Except for the documented running-number fallback above, do not generate `pid` from row order or unstable sequential grouping.
@@ -86,6 +88,7 @@ label var pid "Individual ID"
 - If `pid` is available, every individual record must have a nonmissing, nonblank value; partial missingness is not allowed.
 - In cross-sectional data, `pid` must be unique across the harmonized file.
 - In panel data, `pid` must remain stable across waves and (`pid`, `wave`) must uniquely identify person-wave records.
+- The harmonization code must run the uniqueness check that matches the file structure after constructing `pid`.
 - A synthetic running `pid` must be documented as release-specific and must not be presented as a household or longitudinal identifier.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
@@ -93,6 +96,7 @@ label var pid "Individual ID"
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - `pid` is duplicated in a cross-section or (`pid`, `wave`) is duplicated in panel data.
+- The smallest complete key differs across modules or periods and cannot be reconciled.
 - A purported panel-person identifier changes across waves or cannot support defensible longitudinal linkage.
 - No defensible person identifier can be constructed; leave `pid` entirely missing, document the limitation, and continue with supported aggregate analysis.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
@@ -103,6 +107,7 @@ label var pid "Individual ID"
 - Filling observations outside the applicable questionnaire universe.
 - Treating a repeating within-household number as survey-wide unique.
 - Concatenating `hhid` and a variable-width member number without documented padding.
+- Claiming uniqueness without a duplicate-record diagnostic or runtime `isid` check.
 - Using a synthetic running `pid` as evidence of household membership or longitudinal identity.
 - Regenerating a running `pid` after sorting, filtering, or changing the person-record dataset without documenting that identifiers changed.
 - Applying an undocumented mapping when the source categories are ambiguous.
@@ -113,3 +118,4 @@ label var pid "Individual ID"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Added person-key hierarchy, panel stability, and synthetic running-ID fallback | GLD Team |
+| 2026-09-24 | 0.2     | Added candidate-key diagnostics and runtime uniqueness checks | GLADA knowledge audit |

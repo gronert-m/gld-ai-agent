@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Length of training in months, upper limit"
 variable_name: vocational_length_u
 module_id: MOD-TRN
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -53,15 +53,17 @@ source_hints:
 
 ## Definition
 
-`vocational_length_u` is the GLD variable for length of training in months, upper limit.
+`vocational_length_u` records the upper bound of vocational-training duration in months.
 
 ## Conceptual intent
 
-This variable standardizes length of training in months, upper limit for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable preserves the upper endpoint of an exact or bracketed training duration.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+For an exact duration in months, set the lower and upper bounds to the same value. For a duration bracket, store its documented upper endpoint here. Leave the upper bound missing for an open-ended top category unless the source defines an endpoint. Convert another unit to months only when the source or project rule states the conversion.
+
+Populate this variable only when `vocational = 1`. Do not infer duration from a course or program name.
 
 Template implementation:
 
@@ -74,18 +76,22 @@ label var vocational_length_u "Length of training in months, upper limit"
 
 - Populated values must be numeric and must exclude source placeholder codes.
 - Training follow-up information applies only to people with vocational training.
+- Values must be nonnegative months.
+- When `vocational_length_l` is populated, the upper bound must not be below the lower bound.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The duration unit or bracket endpoint is not documented.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Inventing an upper endpoint for an open-ended duration category.
+- Treating days, weeks, or years as months without a documented conversion.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -93,3 +99,4 @@ label var vocational_length_u "Length of training in months, upper limit"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added exact, bracketed, open-ended, and unit rules | GLADA knowledge audit |
