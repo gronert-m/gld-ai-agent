@@ -778,8 +778,14 @@ class ThePendingGateTests(JobRunCase):
                     "lstatus", proposal_review.RESULT_RECORD)[
                         "diagnostics"]["labor_age_gate"]["status"])
                 script = rf.RunScript()
+                # CHANGED (2026-10-01, B3 short fixes, F2): icls_v gets "a"
+                # only (it got "a" and "reviewed"). Owner: "On the short-fix:
+                # yes do them". Reason: F2 removes the only review line of
+                # the icls_v card of this fixture (metadata_value), so the
+                # card asks no "reviewed". The check that no answer is left
+                # (held) does not change.
                 ask, lines, held = self.answers("a", "reviewed", "a", "reviewed",
-                                                "a", "reviewed")
+                                                "a")
                 code = section_run.run(self.survey, section="LS", say=lines.append,
                                        ask=ask, runner_factory=script.factory)
                 self.assertEqual(0, code, "\n".join(lines))

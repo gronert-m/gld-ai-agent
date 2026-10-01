@@ -46,6 +46,11 @@ Record only questions you actually verified in a source document, distinguish
 original English from your English translation, and never invent a question,
 page, response code, skip condition, or dataset column. If no questionnaire is
 available, retain that evidence gap rather than guessing.
+When a task has `questionnaire_requirements.policy` "required_if_available"
+and the survey has a questionnaire, a proposed or partial proposal needs at
+least one verified question in `questions`. This holds for a fixed value
+too, for example ed_mod_age: cite the question or the printed filter that
+gives the value.
 
 Take the meaning of a stored code from its printed response option
 through the binding `code_map`, or from the value label of the column.
@@ -84,19 +89,27 @@ column of the interview date. A column that holds the interview year or
 month is a direct copy. With no interview date the variable stays missing:
 send an unresolved proposal with the limitation.
 
-industrycat_isic and occup_isco: when a source code needs a crosswalk to
-reach ISIC or ISCO, use the operation `pad_two_digit`. Code pads the code on
-the left to its width, takes the first two digits and adds "00" (the
-two-digit rule). Decide the width from the evidence, in this order: the
-documented width (the column label, the codebook or the coding box), the
-storage type (a number loses a leading zero and keeps a trailing zero), the
-pattern of the short codes, the code list, and a cross-tab with a broad
-column. Put the width in `width`, the evidence in `width_basis` and a short
-note in `width_note`. Use `undecided` when no evidence decides.
+industrycat_isic and occup_isco: two operations pad a code on the left to
+its width. Use `pad_full` when every code, padded on the left to the width
+4, is in the code list of the version. Then only leading zeros were lost.
+Code keeps every digit, and the proposal declares 4 in
+`accepted_detail_digits`. Use `pad_two_digit` when a code needs a crosswalk
+to reach ISIC or ISCO, for example NACE codes against ISIC Rev. 4. Code
+takes the first two digits of the padded code and adds "00" (the two-digit
+rule), and the proposal declares 2 in `accepted_detail_digits`. Decide the
+width from the evidence, in this order: the documented width (the column
+label, the codebook or the coding box), the storage type (a number loses a
+leading zero and keeps a trailing zero), the pattern of the short codes,
+the code list, and a cross-tab with a broad column. Put the width in
+`width`, the evidence in `width_basis` and a short note in `width_note`.
+Use `undecided` when no evidence decides.
+For a numeric code, set `domain.inspection_request.digit_levels` to [1, 2,
+3, 4]. The runtime refuses a list without every level.
 <!-- tool: analyze_gld_classification -->
 Use `analyze_gld_classification` to test how the codes of a column match
 the bundled ISIC or ISCO code lists of each version. Give the documented
-width, or null.
+width, or null. Its `operation_fit` names the operation that fits each
+version.
 <!-- end tool -->
 
 industrycat10 and occup: propose the recode of the survey's broad column

@@ -135,7 +135,9 @@ detailed variable from `after` only when the trusted context key
 `approved_columns` names it; else the mapping is blocked. The replay uses the
 same functions as the executor, so it proves the scope and the plumbing. The
 independent proofs of the rules are the Python-Stata parity tests and the
-test of the maps against the contract table.
+test of the maps against the contract table. CHANGED (2026-10-01, B3, R1):
+the replay covers `pad_full` (the full-detail rule) in the same way, and
+`pad_full` has the strategy `recode_or_standardize` and no mapping too.
 
 Added (2026-09-29, card): the `unmapped_stored_codes` check. A code map can
 point a printed answer at a stored code that nobody has. The real stored code
@@ -301,7 +303,19 @@ result therefore goes to a person, also when every limit passes.
   `metadata_expected`: independently sourced benchmarks. Build B2: the run
   gives the six survey constants `metadata_expected`, the values of the
   folder names (`code_built.expected_constants`), so `metadata_value`
-  compares each value with its folder.
+  compares each value with its folder. Build B3 (F2): with no
+  `metadata_expected` value, only `isic_version` and `isco_version` get the
+  review line `metadata_value`: "No checked document names the version. The
+  full match of the codes set it, or the declared version stands." The
+  other survey metadata variables (for example `int_year`, `int_month`,
+  `survey` and `icls_v`) get no `metadata_value` line, because a text about
+  classification versions does not apply to them. Owner, 2026-10-01: "On
+  the short-fix: yes do them". Build B3 (R2): when a checked document names
+  the version (`code_built.documented_version`), the version step writes
+  `documented_version` in task.json, and the run gives the version card
+  `metadata_expected` with that version. `metadata_value` then compares
+  each value with it. Owner, 2026-10-01: "Yes, the documented version
+  wins!"
 - `household_keys` (the parts of `hhid`: the household parts and the period
   part) and `unique_pid` (pid only): build B2. The run gives them, with
   `person_keys` (every part of the key) and `period_keys` (the period part),

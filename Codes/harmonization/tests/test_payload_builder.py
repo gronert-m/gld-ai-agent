@@ -89,7 +89,13 @@ class PayloadBuilderTests(unittest.TestCase):
 
     def plant(self, *, duplicate_key: bool = False,
               plan_status: str = "assembled", extra_columns=None,
-              extra_labels=None, extra_value_labels=None) -> None:
+              extra_labels=None, extra_value_labels=None, row_key=None) -> None:
+        """Plant the invented survey.
+
+        CHANGED (2026-10-01, B3, R4): the optional ``row_key`` sets the
+        master key, the append key and the key of the master dataset in the
+        plan, before its fingerprint. The default keeps the fixture as it
+        was (hhid, pid). This extends the fixture; no assertion changes."""
         import assembly
 
         frame = self.frame(duplicate_key=duplicate_key)
@@ -128,8 +134,8 @@ class PayloadBuilderTests(unittest.TestCase):
             "survey": SURVEY_ID,
             "status": plan_status,
             "master": "persons.dta",
-            "master_key": ["hhid", "pid"],
-            "append_key": ["hhid", "pid"],
+            "master_key": list(row_key or ["hhid", "pid"]),
+            "append_key": list(row_key or ["hhid", "pid"]),
             "master_level": "person",
             "steps": [{
                 "n": 1,
@@ -144,7 +150,7 @@ class PayloadBuilderTests(unittest.TestCase):
             "incomplete": False,
             "keys": [{
                 "dataset": "persons.dta",
-                "key": ["hhid", "pid"],
+                "key": list(row_key or ["hhid", "pid"]),
                 "level": "person",
                 "grain": "person",
             }],

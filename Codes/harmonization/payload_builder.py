@@ -475,6 +475,57 @@ def _row_unit(plan: Mapping[str, Any], row_key: Sequence[str]) -> str:
     )
 
 
+# CHANGED (2026-10-01, B3, R4): the codes of a period key. Owner: "Yes" (show
+# the codes of a period key to the agent). The prep file of the confirmed
+# key, its status for a unique key and the prep role of a period part.
+PREP_FINDINGS = "unique-id-findings.json"
+PREP_UNIQUE_KEY = "unique_primary_key_found"
+PREP_PERIOD_ROLE = "period"
+
+
+def prep_master_records(survey: Path | str) -> list[Mapping[str, Any]] | None:
+    """The master records (position "M") of the trusted prep file
+    unique-id-findings.json, or None when the file is missing or unreadable.
+
+    Added (2026-10-01, B3, R4). The read moved here from
+    code_built.findings_masters, which now returns it, so the run keeps one
+    trusted read: the file must be a regular file directly in the prep
+    folder of the survey."""
+    try:
+        import prep_paths  # noqa: PLC0415
+
+        survey = Path(survey)
+        prep = _harmonization_output_root(survey).parent / prep_paths.PREP_DIRNAME
+        path = _assert_trusted_input_file(prep / PREP_FINDINGS, survey,
+                                          direct_parent=prep)
+        findings = json.loads(path.read_text(encoding="utf-8"))
+    except (ImportError, OSError, ValueError, PayloadBuildError):
+        return None
+    datasets = findings.get("datasets") if isinstance(findings, Mapping) else None
+    return [record for record in (datasets if isinstance(datasets, list) else [])
+            if isinstance(record, Mapping) and record.get("position") == "M"]
+
+
+def period_key_columns(masters: Sequence[Mapping[str, Any]] | None,
+                       row_key: Sequence[str]) -> list[str]:
+    """The columns of the row key whose prep role is period, in row-key
+    order, or [].
+
+    Added (2026-10-01, B3, R4). A period role counts only with exactly one
+    master record whose status is a confirmed unique key, as the key plan
+    reads it. Names only."""
+    if not masters or len(masters) != 1:
+        return []
+    record = masters[0]
+    if record.get("status") != PREP_UNIQUE_KEY:
+        return []
+    roles: dict[str, str] = {}
+    for item in record.get("variables") or []:
+        if isinstance(item, Mapping) and isinstance(item.get("variable"), str):
+            roles.setdefault(item["variable"], str(item.get("role") or "").strip())
+    return [str(name) for name in row_key if roles.get(str(name)) == PREP_PERIOD_ROLE]
+
+
 def _scope(frame: Any, plan: Mapping[str, Any]) -> dict[str, Any]:
     row_key = list(plan.get("append_key") or plan.get("master_key") or [])
     if not row_key or any(not isinstance(name, str) or not name for name in row_key):
@@ -583,7 +634,8 @@ def _number_or_none(value: Any) -> float | None:
 
 def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
               *, row_key: Sequence[str],
-              reviewed_label_issues: Mapping[str, Sequence[str]] | None = None) \
+              reviewed_label_issues: Mapping[str, Sequence[str]] | None = None,
+              period_keys: Sequence[str] = ()) \
         -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Exact python_profiles facts plus bounded category evidence.
 
@@ -595,6 +647,12 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
     not itself authorize disclosure of the underlying string values.
     Approved row-key columns never send values or numeric summaries: those
     identifiers locate records but do not explain labor status.
+
+    CHANGED (2026-10-01, B3, R4): a period key (``period_keys``, the row-key
+    columns whose prep role is period) is not an identifier here. It passes
+    the normal privacy gate, so its codes, value labels and numeric summary
+    reach the payload. Owner: "Yes". The household and person-line keys stay
+    withheld.
     """
     import category_labels  # noqa: PLC0415
     import python_profiles  # noqa: PLC0415
@@ -602,7 +660,7 @@ def _profiles(frame: Any, metadata: Any, records: Sequence[Mapping[str, Any]],
     by_name = {str(record["variable"]): record for record in records}
     inventory: list[dict[str, Any]] = []
     categories: list[dict[str, Any]] = []
-    identifier_columns = set(row_key)
+    identifier_columns = set(row_key) - set(period_keys)
     reviewed_label_issues = reviewed_label_issues or {}
 
     for name in frame.columns:
@@ -1511,6 +1569,12 @@ def build_and_persist_payload(
     )
     inputs = replace(inputs, dataset_stat=dataset_stat)
     scope = _scope(frame, inputs.plan)
+    # CHANGED (2026-10-01, B3, R4): the period keys of prep go into the scope
+    # only when there is one, so an old payload stays valid.
+    period_keys = period_key_columns(prep_master_records(inputs.survey),
+                                     scope["row_key"])
+    if period_keys:
+        scope["period_keys"] = period_keys
     if "lstatus" in variables and scope["row_unit"] not in {"person", "person_period"}:
         raise PayloadBuildError("lstatus requires a person or person-period assembly.")
     reviewed_document, lineage = _reviewed_label_inputs(
@@ -1546,6 +1610,7 @@ def build_and_persist_payload(
     columns, category_columns = _profiles(
         frame, metadata, records, row_key=scope["row_key"],
         reviewed_label_issues=reviewed_label_issues,
+        period_keys=period_keys,
     )
     try:
         columns, category_columns = label_overlay.apply_reviewed_labels(
@@ -1966,6 +2031,15 @@ def load_current_payload(
         raise PayloadBuildError("The questionnaire set changed after this payload.")
     if _crosswalk_manifest(current_inputs) != shared["crosswalk_candidates"]:
         raise PayloadBuildError("The crosswalk candidate set changed after this payload.")
+    # CHANGED (2026-10-01, B3, R4): a payload that assigns wave is stale when
+    # the period keys of prep differ from its scope, so the run builds a new
+    # payload that shows the period codes. The payloads of the other agents
+    # stay current and keep their saved work.
+    if "wave" in shared["assigned_variables"]:
+        scope = shared["scope"]
+        held = list(scope.get("period_keys") or [])
+        if held != period_key_columns(prep_master_records(survey), scope["row_key"]):
+            raise PayloadBuildError("The period keys of prep changed after this payload.")
     return _build_result(
         root, revision, shared,
         dataset_path=current_inputs.dataset,

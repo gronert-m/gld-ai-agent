@@ -47,6 +47,126 @@ run starts as for any assembled survey. A master with no key, a survey
 whose classification found no master, and a survey with no relevant
 dataset still stop as before.
 
+## 2026-10-01: the rulings of 1 October and the short fixes (build B3) (hash: 5583455)
+
+What changed: the short fixes that the free simulation of B2 found, and the
+rulings of the owner on 1 October.
+
+1. **The last row of a recode.** A recode that keeps a code that it does
+   not list (`unmapped: preserve_nonmissing_source`, for example
+   `industry_orig`) now ends its LOGIC table with "otherwise -> keep the
+   source code". The card said "otherwise -> missing", but the run keeps
+   the code. A recode that drops an unlisted code still says "otherwise ->
+   missing".
+2. **The review line about the version.** The review line `metadata_value`
+   now shows only on the `isic_version` and `isco_version` cards. Its new
+   text is "No checked document names the version. The full match of the
+   codes set it, or the declared version stands." It showed on `int_year`,
+   `int_month`, `survey` and `icls_v` too, where a text about
+   classification versions does not apply. Its old text ("do not infer
+   classification versions from code shape alone") also disagreed with the
+   **full match** rule. A value that a document gives (for example a
+   **survey constant** from the folder name) is still compared, and a
+   wrong row still fails.
+3. **The derived cards and their parent.** No code changed for this part.
+   A new approval of `industrycat_isic` makes the approved `isic_version`
+   and `industrycat10` a **stale approval**. A new approval of
+   `occup_isco` does the same for `isco_version` and `occup`. The
+   result.json of each derived variable already records the revision of
+   its detailed parent (`approved_inputs`), and the stale rule reads it.
+   New tests prove this in both directions. The proposal field
+   `dependency_revisions` cannot hold the parent, because the check
+   refuses a dependency that is not in the payload.
+4. **Two prompt rules.** The fill prompt now gives two rules. For a
+   numeric industry or occupation code, set `digit_levels` to [1, 2, 3, 4],
+   because the runtime refuses a list without every level. When the task
+   requires questionnaire evidence and the survey has a questionnaire, a
+   proposal needs at least one verified question, also for a fixed value
+   such as `ed_mod_age`. The free simulations paid for a **repair call**
+   for each of these rules. The rules are in the system prompt, so the
+   model reads them before its first proposal.
+5. **Wording.** The **summary line** says "18 deferred by the plan". A
+   reader took the 18 for the variables of the next line, which wait for
+   build D. A count of one says "1 row" or "1 code", and the version basis
+   says "the 1 distinct code fully matches".
+6. **The classification tool takes industry and occupation columns
+   only.** `analyze_gld_classification` now accepts only a column that the
+   find put on the **shortlist** of `industry_orig`, `industrycat_isic`,
+   `industrycat10`, `occup_orig`, `occup_isco` or `occup`. The shortlist of
+   the whole agent counts, so the fill of one variable can test the column
+   of another variable of the agent. Any other column gets a refusal with
+   the reason, before the run reads any data. The refusal counts as no
+   progress.
+7. **The full-detail rule.** A new **operation**, `pad_full`, pads an
+   industry or occupation code on the left with zeros to the width 4 and
+   keeps every digit. The agent uses it when every padded code is in the
+   **code list** of the version, because then only leading zeros were
+   lost. The **two-digit rule** (`pad_two_digit`) stays for codes that need
+   a crosswalk, for example NACE codes against ISIC Rev. 4. Python and
+   Stata give the same rows for `pad_full`. The policies, the contracts and
+   the output schemas of `industrycat_isic` and `occup_isco` list both
+   operations. The answer of the classification tool in the fill names the
+   operation that fits each version (`operation_fit`), and the fill prompt
+   explains the two operations. The rule line on the card now starts with
+   the name of its operation, then the width and its evidence.
+8. **The documented version wins.** When the proposal of
+   `industrycat_isic` or `occup_isco` cites checked evidence for its
+   version in `revision_evidence_refs` (a questionnaire quote that the run
+   finds on its page, or a quote that the run finds in the label of a
+   source column), that version is the **documented version**. Code then
+   sets `isic_version` or `isco_version` to it. The **full match** decides
+   only when no checked document names the version, and the earlier
+   version breaks a tie only then. When a full match gives another version,
+   the version card flags it and keeps the documented version. The review
+   line `metadata_value` then compares the values with the documented
+   version, and it passes.
+9. **The codes of a period key.** The payload now shows the codes, the
+   labels and the numbers of a **period key**: a column of the row key
+   whose prep role is period, for example QuarterNo. The cross-tab tool
+   accepts it. The household and person-line keys stay hidden. A payload
+   that assigns `wave` becomes stale when the period keys of prep change,
+   so the next run builds a new SUR payload. The payloads of the other
+   agents stay current and keep their saved work; they show the period
+   codes after their next build. `wave` stays the first model variable of
+   SUR.
+
+The saved payloads keep the min, max and mean of each number column (R6).
+The plan records this ruling, and the tools do not change.
+
+Why: the owner approved the short fixes on 2026-10-01: "On the short-fix:
+yes do them". On the classification tool: "Yes it should accept only
+industry and occupation...". On the numbers in the saved payloads: "Keep".
+On the full detail: "Yes, they should keep to 4 digits, if only the 0 is
+missing in the beginning, and everything matches then lets keep it to four
+digits." On the version: "Yes, the documented version wins!" On the codes
+of a period key: "Yes".
+The free simulation of B2 found the faults. The `industry_orig` LOGIC said
+"otherwise -> missing", the version review line showed on cards where it
+does not apply, and the digit-level repair came again for IND and for OCC.
+It also found that the two-digit rule cut all 374 occupation codes of the
+test survey to 42 groups, although every code is in ISCO-08 at 4 digits,
+and that `wave` stayed unresolved, because the payload hid the codes of
+QuarterNo.
+
+What you will see: the `industry_orig` card ends its recode table with
+"otherwise -> keep the source code". The `int_year`, `int_month`, `survey`
+and `icls_v` cards have one review line less, so the `icls_v` card can pass
+with no "reviewed". The end line reads "... 0 open, 18 deferred by the
+plan" and puts the requests on the next line. A numbers card says "FAIL
+168+ (impossible): 1 row". When the fill asks the tool about a column that
+the find did not shortlist for industry or occupation, it gets the answer
+"<column> is refused: the find did not shortlist it for an industry or
+occupation variable". On a copy of the test survey, `occup_isco` keeps its
+4-digit codes: "pad_full: pad Occupation to 4 (storage type: number
+column), keep every digit" and "version isco_2008 (declared): 374 of 374
+codes". `industrycat_isic` keeps the two-digit rule: "pad_two_digit: pad
+Brunch to 4 (documented: column label), first two digits + 00". A version
+card with a documented version says, for example (an invented case),
+"basis: the documentation names isic_4 (a checked column label of IndCode);
+the 2 distinct codes do not fully match it", and NOTES flags the full
+match of isic_3 and isic_3.1. The first run after B3 builds new payloads
+for SUR, IND and OCC, so these agents pay for a new find and fill.
+
 ## 2026-10-01: the VAR pages on harmonization-2 match their contracts (hash: 8e37f09)
 
 What changed: 144 VAR pages under `Environment Prepping/GLD Schema` now hold

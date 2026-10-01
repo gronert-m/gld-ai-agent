@@ -640,6 +640,8 @@ def render_constants_card(screen: plan_page.Screen,
         f"{'variable':<16}{'value':<14}basis",
         *(f"{name:<16}{value:<14}{proposal_review._cut(basis, room)}"
           for name, value, basis in rows)])
+    # CHANGED (2026-10-01, B3 short fixes, F5): a count of one says "1 row".
+    # Owner: "On the short-fix: yes do them".
     numbers = []
     total = 0
     for name, _root, _proposal, result, _checker in records:
@@ -647,10 +649,11 @@ def render_constants_card(screen: plan_page.Screen,
         total = max(total, rows_count)
         if blank or distinct not in (None, 1):
             numbers.append(proposal_review._flagged(
-                screen, "flag", f"{name}: {blank:,} blank rows, "
+                screen, "flag", f"{name}: {proposal_review._rows(blank, 'blank')}, "
                 f"{distinct if distinct is not None else 'unknown'} distinct values"))
     if not numbers:
-        numbers = [f"{total:,} rows; each constant has one value and no blank row"]
+        numbers = [f"{proposal_review._rows(total)}; each constant has one value and "
+                   "no blank row"]
     proposal_review._block(screen, "NUMBERS", numbers)
     proposal_review._block(screen, "CHECKER", _group_checker_lines(screen, records))
     notes = proposal_review._fold(CONSTANTS_NOTE)
@@ -712,6 +715,7 @@ def render_keys_card(screen: plan_page.Screen,
     proposal_review._block(screen, "LOGIC", [
         *joins, f'each part padded on the left with 0 to its width, joined with '
         f'"{code_built.SEPARATOR}"'])
+    # CHANGED (2026-10-01, B3 short fixes, F5): a count of one says "1 row".
     numbers = []
     by_name = {name: (result, checker) for name, _root, _p, result, checker in records}
     if "hhid" in by_name:
@@ -724,14 +728,15 @@ def render_keys_card(screen: plan_page.Screen,
         repeated = proposal_review._count(((found or {}).get("metrics") or {})
                                           .get("affected_rows"))
         numbers.append(f"{'people (distinct pid)':<34}{distinct or 0:>10,}"
-                       f"  of {rows:,} rows")
+                       f"  of {proposal_review._rows(rows)}")
         numbers.append(f"{'blank pid':<34}{blank:>10,}")
         if found is None:
             numbers.append(proposal_review._flagged(
                 screen, "flag", "pid uniqueness: not checked"))
         elif repeated:
             numbers.append(proposal_review._flagged(
-                screen, "fail", f"pid is not unique: {repeated:,} repeated rows"))
+                screen, "fail",
+                f"pid is not unique: {proposal_review._rows(repeated, 'repeated')}"))
         else:
             numbers.append("pid is unique")
     proposal_review._block(screen, "NUMBERS", numbers)

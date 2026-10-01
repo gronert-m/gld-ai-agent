@@ -176,6 +176,10 @@ each card as it comes (confirmed 2026-09-30: "yes").
 - When a source code needs a crosswalk to reach ISIC or ISCO, the agent
   uses the two-digit level for now: pad the code on the left to its full
   width, take the first two digits, and add "00".
+- CHANGED 2026-10-01: when only leading zeros are missing, the agent keeps
+  every digit with the operation `pad_full` (the full-detail rule, R1 in
+  "The rulings of 2026-10-01" below). The two-digit rule stays for codes
+  that need a crosswalk.
 - Every output code must exist in the official list for the declared
   version. The card reports unmatched codes.
 - The industry and occupation agents get the official code lists and a tool
@@ -200,7 +204,9 @@ each card as it comes (confirmed 2026-09-30: "yes").
   2026-09-30: "Yes, a full match of the codes set isic_version", and for
   isco_version: "Yes, if full match for two version, lets say 100% match for
   isic3 and isic 3.1, just use the earlier version." When the codes fully
-  match two versions, the run uses the earlier version.
+  match two versions, the run uses the earlier version. CHANGED
+  2026-10-01: the documented version wins (R2). The full match decides
+  only when no checked document names the version.
 - The card of industrycat_isic and occup_isco shows the rule in one line,
   the version with its match share, and only the codes that match no list.
   It does not list every stored code. Owner, 2026-09-30: "Why do we need to
@@ -237,6 +243,44 @@ each card as it comes (confirmed 2026-09-30: "yes").
   representativeness", which show on every GEO card: "Yes, remove that its
   useless" (2026-09-30).
 
+**The rulings of 2026-10-01 (build B3)**
+- The short fixes F1 to F5. Owner: "On the short-fix: yes do them". A
+  recode that keeps an unlisted code ends its LOGIC with "otherwise -> keep
+  the source code" (F1). The review line `metadata_value` shows only on
+  `isic_version` and `isco_version`, where its text applies (F2). A new
+  approval of the detailed parent makes `industrycat10`, `isic_version`,
+  `occup` and `isco_version` stale through the pin in result.json, with no
+  code change (F3). The fill prompt asks for every digit level of a numeric
+  classification code, and for a question as the evidence of a fixed value
+  (F4). The summary line says "18 deferred by the plan", and a card says
+  "1 row", "1 code" and "fully matches" (F5).
+- R1, the full-detail rule. Owner: "Yes, they should keep to 4 digits, if
+  only the 0 is missing in the beginning, and everything matches then lets
+  keep it to four digits." The operation `pad_full` pads the code on the
+  left to the width and keeps every digit. The agent uses it when every
+  padded code is in the code list of the version, because then only leading
+  zeros were lost. The two-digit rule stays for codes that need a crosswalk
+  (for example NACE codes against ISIC Rev. 4).
+- R2, the documented version. Owner: "Yes, the documented version wins!" A
+  version with checked evidence (a questionnaire quote or a column label
+  that the runtime finds in the text) is the version. The full-match rule
+  decides only when no checked document names a version, and the earlier
+  version breaks a tie only then. When a full match gives another version,
+  the card flags it and keeps the documented version.
+- R4, the codes of a period key. Owner: "Yes". The payload shows the codes
+  and labels of a key column whose prep role is period (for example
+  QuarterNo), and the cross-tab tool accepts it. The other key columns
+  (household, person line) stay hidden. `wave` stays first in SUR.
+- R6, the numbers in the saved payloads. Owner: "Keep". The saved payloads
+  keep the min, max and mean of each numeric column. This is the same
+  exception as the summary statistics on the cards ("min and max",
+  2026-09-30). A row key that is not a period key keeps no numeric summary.
+- R7, the classification tool. Owner: "Yes it should accept only industry
+  and occupation..." The tool `analyze_gld_classification` accepts only a
+  column that the find shortlisted for `industry_orig`, `industrycat_isic`,
+  `industrycat10`, `occup_orig`, `occup_isco` or `occup`. Any other column
+  gets a refusal with the reason.
+
 **Cards**: see CARD-RULES.md. The rulings below from 2026-09-30 are in
 CARD-RULES.md sections 3 and 4:
 - firmsize_l and firmsize_u form their own band (the survey's lower-upper
@@ -253,6 +297,18 @@ CARD-RULES.md sections 3 and 4:
   rule on 2026-09-30: "min and max".
 - The version pairs above show on one card.
 
+**Wages (the GLD wage guidance, as the owner summarized it on 2026-10-01)**
+- Use the exact reported cash wage when available.
+- For a range with no exact amount, estimate from the exact wages of
+  comparable workers (same occupation or industry), not the midpoint, when
+  such workers exist (build D). With no exact wages in the survey, use the
+  midpoint, and the lower bound of the open top band (B4).
+- Keep wage_no_compen and unitwage together, so that the amount and the
+  period agree. Preserve a provided wage variable for comparison.
+- For the self-employed, use documented net revenue or the salary taken from
+  the business. Non-paid employees get wage_no_compen = 0. In-kind pay goes
+  into wage_total, not wage_no_compen.
+
 ## 5. The builds
 
 | Build | Status | Contents |
@@ -260,6 +316,7 @@ CARD-RULES.md sections 3 and 4:
 | A. Household fill | Landed (f27a5e3) | The household fill for subnatid1 and urban; the universe rule on every card; subnatidsurvey deferred |
 | B1. The run loop | Landed (6b5c8e0) | One command runs the 9 agents in order, each with a find and a fill, then one card per variable in one pass; the agent table of section 3 (the version constants go with their agents); labor status inside the loop, on its route path; approved results passed to later agents (for example lstatus sets the LAB universe); the deferrals above (51 coded, 4 automatic, 18 deferred); the four variables that wait for D get no model call, and the summary line names them; the unresolved card for a variable with no source, or with a proposal that needs a construction that cannot run yet; the codes and labels rules above (the card shows the label from the code map; a code that no document explains stays missing; a flag for a clear column whose codes cannot be read); the two geography checker lines removed; only the four constructions that run today (keep a GLD column, copy, recode, fixed value) |
 | B2. The new constructions | Landed (ad1e94c) | SUR by code (the six constants on one card, hhid and pid from the prep keys on one card, the hhid contract rule); the ID join and date strategies; the weight card (the sum for the whole file and for each period, next to the WDI total population); the automatic variables; the whole numbers card (the bands, and the mean, median, min, max and SD; owner, 2026-09-30: "Yes, move the whole number card to B2."); the two-digit rule, the code lists and the tool for the industry and occupation agents, with the check that every output code is in the list; the full-match rule for the versions (the earlier version when two match fully); industrycat10 and occup derived by code from the approved detailed codes (the section letters of each ISIC version, P and Q to 10), the model's broad map only when no detailed code exists, and the count of disagreements with a broad column on the card; the short classification card |
+| B3. The rulings of 1 October | Landed (5583455) | the short fixes F1 to F5; pad_full and its Python-Stata parity (R1); the documented version wins (R2); the codes of a period key (R4); the payload numbers kept (R6); the classification tool limited to industry and occupation columns (R7) |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -280,4 +337,246 @@ whole test survey before any paid run.
 1. Settled: hold the four variables back until D ("Yes lets just do Option B").
 2. Settled: one pass through all cards ("yes").
 3. Settled: min and max on the summary-statistics cards ("min and max").
-4. The ISIC study: approve the four schema changes and then the survey list.
+4. The ISIC study: parked, "do this later" (2026-10-01).
+5. Settled: the annual weight rule ("yes that makes sense", 2026-10-01). See
+   section 8, B4 item 1.
+6. The scope rule (decision 5 of 2026-10-01): pending.
+7. Settled: `wage_no_compen` on a survey with only earnings bands: the
+   midpoint, and the lower bound of the open top band ("Ok if no exact amount
+   then lets impute the wage_no_compen using the midpoint, for the top band,
+   just use the minimum"). See section 8, B4 item 2.
+8. Settled: the reading of Doc/Technical waits for a later build ("lets leave
+   that for a later build").
+9. Settled: literacy keeps the GLD rule and does not infer literacy from
+   attainment ("i think our current approach makes sense! lets just leave it
+   to the user to make those assumptions... i think this is an edge case").
+10. Pending: retry a gateway server error once inside the session; stop the
+    run on a gateway error in a find (in place of D5); carry over the
+    approvals of unchanged variables after a code update.
+
+## 8. The later builds (compiled 2026-10-01)
+
+### B4, the next build (the owner's rulings are given)
+
+0. FIRST: the resume after an interruption. On the laptop, a gateway
+   internal server error stopped a run, and the rerun started back at SUR
+   instead of where the owner left off (cause under investigation:
+   scratchpad/resume500). Owner, 2026-10-01: "The idea is that after
+   harmonization, there should be a check if previous runs have been done to
+   see where it is left off... then it should ask: continue where you left
+   off at [variable]. If no previous run, no need to mention anything..."
+   - At the start, code checks the saved run. If one exists, the page names
+     the first variable with no decision, in run order, and asks: "Continue
+     where you left off at <variable>?" The decided cards replay for free.
+   - With no saved run, the page says nothing about it.
+   - The owner confirmed later that the rerun went straight to DEM: SUR
+     only replayed its approved results for free. So the resume works. The
+     live line showed "SUR ..." during the replay, which looked like a
+     restart. The replay lines must say that they replay for free.
+   - A gateway server error stopped the run at relationharm ("failed
+     safely"). The investigation in scratchpad/resume500 reports how the
+     runner handles it. The fix (for example one retry of a server error
+     before the safe stop) goes here.
+   - The owner's rerun began with the relationharm card "the fill gave no
+     valid proposal". That is the saved result of the fill that the server
+     error interrupted. It blames the model, and the rerun did not try the
+     fill again. Fix: a fill that a server error interrupts is saved as
+     "interrupted by a server error"; on the rerun, the run repeats that fill
+     for the variables with no proposal before it shows a card, and the page
+     counts that request.
+   - The owner says the GEO find did not run after DEM. That is correct only
+     when a saved GEO find exists from an earlier run with the same tasks,
+     data and questionnaires. Check it in the investigation; if no saved
+     find existed, it is a second fault.
+   - The page lists what the run reuses for free, per agent (decided cards
+     and saved finds), before the "Continue where you left off" prompt.
+   - The investigation (scratchpad/resume500) reproduced the owner's case
+     exactly: a 500 after 4 DEM proposals; the rerun shows the 4 DEM cards,
+     relationharm unresolved, then the GEO find. The fixes:
+     (1) a gateway error (429, 500, 502, 503, 504, a connection error or a
+         timeout) is saved as an interruption, not as a model failure, so
+         the rerun repeats the fill by itself, as after a Ctrl-C;
+     (2) the stop line names the agent, the step and the HTTP status, and
+         says "Run the command again to retry it";
+     (3) when a saved payload no longer loads (a code update, a new file in
+         Doc/Questionnaires, a new prep run), the run names the agent and the
+         cause before any paid find, instead of rebuilding with no message;
+     (4) the questionnaire walk skips Office owner files "~$...", which today
+         count as a new questionnaire and make all saved work stale.
+     Open for the owner: retry a 5xx once inside the session; stop the run
+     on a gateway error in a find (in place of D5); carry over the approvals
+     of unchanged variables after a code update.
+
+1. The weight rule: compare the sums with the population of the weight's
+   universe; annual or period weight; else the card shows the ratios and the
+   agent reasons. The benchmark step also fetches the population aged 15 and
+   over.
+2. wage_no_compen from earnings bands: the midpoint, the lower bound for the
+   open top band, 0 for non-paid workers, and unitwage with it.
+3. The scope rule (decision 5), if the owner approves it.
+4. A variable that a session never reached says so. When a fill stops at its
+   4-request limit, or after 3 requests with no progress, each variable left
+   open gets the reason on its card ("not looked at: the fill reached its
+   4-request limit", or "stopped after 3 requests with no progress"), and
+   the agent's end line says that the limit was reached. Owner, 2026-10-01:
+   "we need to know if the variable is missing because its not looked at."
+6. The questionnaire checker. Owner, 2026-10-01: "Can we add a questionnaire
+   checker -- that if there is multiple questionnaires, we should flag that
+   in the beginning of harmonization and say, there are multiple
+   questionnaires, please confirm they will be used? PLease ensure no
+   duplicate questionnaire to avoid token waste".
+   - The plan page lists the questionnaire files that every find will
+     attach (name and pages). With 2 or more, a flag line names the count,
+     the total pages and the tokens they add to each find request, and asks
+     the person to confirm that they all belong to this survey, in a
+     separate prompt after the plan page's yes and before any paid step
+     (owner, 2026-10-01: "separate prompt"). With one questionnaire there is
+     no prompt. An answer other than yes stops the run before any paid step
+     and says how to leave a file out: move it out of Doc/Questionnaires and
+     run again.
+   - Code compares the files before the run: the same bytes (sha256), or the
+     same text in another file (a re-saved PDF). A duplicate is attached
+     once, and the plan page names the duplicate and the file that it keeps.
+7. [s] opens a conversation with the variable's agent. Owner, 2026-10-01:
+   "lets just do A... then that convesatoin agent can also revise the
+   proposal". Today [s] only revises: it asks "What should the agent
+   change?" and starts a new fill, and the agent cannot answer in text.
+   - The agent gets the card's facts, the proposal, its evidence tools and
+     the submit and repair tools. It answers the person's questions in
+     text. When the person asks for a change, it submits a revised proposal
+     through the normal checks, and the new card comes back with its keys.
+   - The prompt asks for a question or a change. An empty line ends the
+     conversation and returns to the card's keys.
+   - Each person message allows a fixed number of model requests, and the
+     conversation stops after 3 requests with no progress. Every turn is a
+     paid request, and the live line counts it.
+   - The agent shows no respondent value, as on the card.
+8. The source label on every recode row. Owner, 2026-10-01, on the THA 2003
+   educat7 card (re_ed, all 13 codes "(no label)"): "It says no label for the
+   source variable but it was able to fill this up. How did it know that 1
+   is no education? Maybe we need a map output there showing how those
+   missing labels map to the labels in the questionnaire or codebook".
+   - Today the card takes a label only from a dataset value label or from a
+     bound question's printed option (proposal_review.py:2985 and
+     _code_map_label at 2701). A meaning that the agent read in a codebook
+     or data layout sheet shows as "(no label)".
+   - When the dataset has no label, each recode row carries the label that
+     the agent used and its source (the document, and the page or sheet).
+     The runtime checks that the quoted label exists in that document. A
+     code with no cited label stays missing.
+   - The card shows it: 1 "no education" (DataLayout-Records1-5, sheet ...)
+     -> 1 (no education). The MAP block names the source of the labels.
+9. Remove the CHECKER block from the card. Owner, 2026-10-01: "Can we also
+   remove the checker in the output? we dont need that". Proposed (waiting
+   for his confirmation of the details): the checks still run and still
+   decide whether [a] is offered; a failed or blocked check shows one line
+   with the reason in place of the block; the "Type reviewed" prompt goes
+   away. Open: whether the review lines (the flags) move into NOTES.
+10. The rule for ed_mod_age. Owner, 2026-10-01: "can the minimum education
+    question be based on what is the minimum age asked for school i..e,
+    currently attending school not educational attainment? if no attending
+    school source var, then lets use educ attainment."
+    - ed_mod_age is the minimum age at which the questionnaire asks the
+      school attendance question; with no attendance question, the minimum
+      age of the educational attainment question.
+    - Change the ed_mod_age policy statements in schema-policies.json and
+      the same text in EDU/VAR-ed_mod_age.md (the page and the contract stay
+      the same), and regenerate the contract. Today's rule is "the
+      education-module age, one value only for a common threshold".
+    - Effect: the EDU payload changes, so the EDU agent runs its find and
+      fill again once on the next run. On GEO the value stays 15.
+11. Check every payload source at the start. On the laptop (THA 2003 LFS
+    Q1), the run stopped when it built the labor-status payload: "A payload
+    source changed or disappeared: changwad_subnatid2_prev.dta"
+    (payload_builder.py:240). The owner thinks it is a remnant of an earlier
+    check. The run must check every source file of the assembly at the
+    start, before any paid step, and name the missing file, the prep file
+    that lists it, and the choices (restore it, keep it on the device, or run
+    prep again at the cost of stale work).
+    - Cause found: the file is a crosswalk candidate. Every payload carries
+      the files that prep classified as crosswalks in Data/Stata
+      (_crosswalk_manifest, payload_builder.py:1008) and hashes them on each
+      build or reload (lines 1042 and 1967). The open failed (OSError, line
+      240), most likely a lock (Stata, Excel or OneDrive), at the moment the
+      labor-status payload was built. The owner: "we're supposed to be using
+      the assembled data".
+    - The owner: "why the crosswalk was relevant here when we have already
+      merged it in assmebled.dta". _crosswalk_manifest keeps a crosswalk even
+      when its assembly_use is merge (payload_builder.py:993 and 1052).
+    - Fix, owner 2026-10-01 ("yes lets remove that"): remove the crosswalk
+      candidates from every payload until build D. No B1 or B2 agent needs
+      them; the crosswalk step of D brings back the crosswalks that prep left
+      out, with a reason. The payload then no longer reads or hashes any
+      crosswalk file.
+12. To confirm with the owner: on the THA school card, the counts looked one
+    row below their labels ("0 No" with no number, an extra row with 0).
+5. [s] on the survey constants card, if the owner wants it (it sends the
+   named variable with the note to the SUR agent for a fixed value).
+
+### D, the harder constructions
+
+1. Routes for nlfreason (the reason for no availability first, then the
+   reason for no job search), potential_lf and underemployment.
+2. hsize: a count per household.
+3. The household checks of relationcs and relationharm.
+4. The household-head rule for a household with two values.
+5. empstat from several questions (in the simulation, 27.1% of the employed
+   were blank).
+6. The version pairs on one card.
+7. The crosswalk step (four-digit NACE to ISIC).
+8. The weighted column: weighted shares with the GLD weight.
+9. The WDI and ILOSTAT employment and unemployment rates on the lstatus card,
+   with an ILOSTAT employment series in the benchmark fetch.
+10. The wage estimate from the exact wages of comparable workers, when the
+    survey has exact wages for some workers.
+
+### Later: what the agents read, and the cost
+
+1. Doc/Technical for the industry and occupation agents.
+2. One shared cache prefix for the PDF reads (about 297,000 uncached input
+   tokens per run, an estimate).
+3. One profile pass and one find for the whole survey.
+4. Proposals cite questions by id (about 5,209 tokens less per lstatus
+   proposal, a design estimate).
+5. Code runs the usual cross-tabs before the fill.
+6. A request cap for the whole run, and a payload rebuild after a changed
+   approval.
+
+### Later: the output
+
+1. The do-file for the whole survey in template order, and its Stata run.
+   No build holds it yet. Today the run ends at the cards.
+2. The mailbox command that lets the laptop start a run.
+
+### Activities (separate from the builds)
+
+1. Audit the consistency between each VAR page and its contract. Owner,
+   2026-10-01: "we need to audit the consisntecy between VAR.md and the
+   contract that should be a separate one". The page files now hold the text
+   that each contract names (8e37f09: all 51 coded contracts match their
+   page). The audit checks that the rules of the contract (the policy
+   statements in schema-policies.json, the strategies, the checks) agree with
+   the rules of its page, and it decides whether the generator keeps reading
+   the pinned commits b01a198 and 3e7c3da or reads harmonization-2.
+
+### Parked
+
+1. The ISIC study of 50 surveys: "do this later".
+2. The metadata schema framework: "someone else is doing this".
+3. Partial proposals: set aside at the owner's request on 2026-09-29.
+
+### Done
+
+1. The VAR pages on harmonization-2 now match their contracts: 8e37f09
+   (stamp 0aa99e2). Owner: "yes, merge the v0.2 VAR pages".
+
+### Deferred variables (they stay missing)
+
+educat_isced, isced_version, subnatidsurvey, panel, the 9 second-job
+variables and their 2 automatic variables, t_hours_total, t_hours_others and
+njobs: 18 in all.
+
+### Small items
+
+The build notes of B1, B2 and B3 (scratchpad/b1, b2, b3: progress and fix
+notes) hold the later-list items for polish, docs and edge cases.

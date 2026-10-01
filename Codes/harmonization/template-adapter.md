@@ -295,6 +295,10 @@ replace C = "" if !regexm(C, "^[0-9]+$") | strlen(C) > W
 replace C = substr("0000", 1, W - strlen(C)) + C if C != ""
 replace T = substr(C, 1, 2) + "00" if (G) & C != ""
 
+* pad_full, width 4 (build B3): the same lines as pad_two_digit, and the
+* last line keeps every digit of the padded code
+replace T = C if (G) & C != ""
+
 * concatenate_padded, for each part k with the width Wk
 capture confirm string variable Sk
 if _rc == 0 {

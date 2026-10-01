@@ -28,6 +28,11 @@ line holds a data value.
 CHANGED (2026-10-01, B2 new constructions): the B2 waiting list is gone
 (decision B2-D20). The counts cover the 47 agent variables and the 4
 automatic variables, which get their cards after their parents.
+
+CHANGED (2026-10-01, B3 short fixes, F5): the deferred count says "18
+deferred by the plan". The 18 are the deferred variables of BUILD-PLAN.md
+section 2. They are not the variables of the dim line, which wait for
+build D. Owner: "On the short-fix: yes do them".
 """
 from __future__ import annotations
 
@@ -103,7 +108,11 @@ def summary_line(screen: plan_page.Screen, survey: Path,
 
     CHANGED (2026-10-01, B2 new constructions): "The counts cover the 39
     variables" became the 47 agent variables and the 4 automatic variables,
-    and the line of the B2 waiting list is gone (B2 plan, section 3.4)."""
+    and the line of the B2 waiting list is gone (B2 plan, section 3.4).
+
+    CHANGED (2026-10-01, B3 short fixes, F5): "N deferred" became "N
+    deferred by the plan". A reader took the 18 for the variables of the
+    dim line that follows."""
     variables = counted_variables()
     counts = section_run.count_outcomes(survey, state, variables)
     deferred = len(schema_catalog.catalog_scopes()["deferred"])
@@ -112,7 +121,7 @@ def summary_line(screen: plan_page.Screen, survey: Path,
     stale = section_run.stale_count(state, variables)
     parts = [
         f"{survey.name}: {section_run.counts_text(counts, stale)}",
-        f"{deferred} deferred",
+        f"{deferred} deferred by the plan",
         progress.count(state.usage["requests"], "request"),
         progress.tokens_text(state.usage["tokens"]) or "0 tokens",
     ]

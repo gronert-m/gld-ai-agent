@@ -255,9 +255,14 @@ class WholeRunTests(rf.RunCase):
         # request. The B2 waiting list is gone (decision B2-D20). The B1 line
         # was "6 approved, 0 skipped, 33 unresolved, 0 open, 18 deferred, 13
         # requests", and the B1 test asserted the "waiting for build B2" line.
+        # CHANGED (2026-10-01, B3 short fixes, F5): "18 deferred" became "18
+        # deferred by the plan", so "13 requests" moves to the second line.
+        # Owner: "On the short-fix: yes do them". Reason: F5, "make it clear
+        # that the 18 are the deferred variables of the plan". The B2 lines
+        # were "... 0 open, 18 deferred, 13 requests" and "42,250 tokens".
         self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 40 unresolved, "
-                         "0 open, 18 deferred, 13 requests", end[0])
-        self.assertEqual("      42,250 tokens", end[1])
+                         "0 open, 18 deferred by the plan", end[0])
+        self.assertEqual("      13 requests, 42,250 tokens", end[1])
         joined = " ".join(line.strip() for line in end)
         self.assertNotIn("waiting for build B2", joined)
         self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
@@ -622,8 +627,13 @@ class FailedLstatusSessionTests(rf.RunCase):
             return failed_lstatus(opening)
 
         script.lstatus = bad_then_good
+        # CHANGED (2026-10-01, B3 short fixes, F2): icls_v gets "a" only (it
+        # got "a" and "reviewed"). Owner: "On the short-fix: yes do them".
+        # Reason: F2 removes the only review line of the icls_v card of this
+        # fixture (metadata_value), so the card asks no "reviewed". The
+        # check that no answer is left (held) does not change.
         code, lines, held = self.run_ls(script, "a", "reviewed", "s", NOTE,
-                                        "a", "reviewed", "a", "reviewed")
+                                        "a", "reviewed", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)

@@ -694,6 +694,7 @@ already allows, so no strategy enum changes:
 | `date_year` | `calculation_or_derivation` | int_year | model |
 | `date_month` | `calculation_or_derivation` | int_month | model |
 | `pad_two_digit` | `recode_or_standardize` | industrycat_isic, occup_isco | model |
+| `pad_full` | `recode_or_standardize` | industrycat_isic, occup_isco | model |
 | `concatenate_padded` | `calculation_or_derivation` | hhid, pid | code only |
 | `isic_broad_group` | `calculation_or_derivation` | industrycat10 | code only |
 | `isco_major_group` | `calculation_or_derivation` | occup | code only |
@@ -705,6 +706,8 @@ not show it to the model. The build refuses an unknown operation, an
 operation that is not registered for the variable and an operation whose
 strategy the policy does not allow. A `pad_two_digit` proposal of
 industrycat_isic or occup_isco declares the numeric representation with two
+accepted detail digits. A `pad_full` proposal (build B3, the full-detail
+rule) has the width 4 and declares the numeric representation with four
 accepted detail digits. `PROPOSAL_SCHEMA_VERSION` stays 3.4, because the
 shapes are additive. The calculation shape keeps its expression operators,
 among them `extract_year`, `extract_month` and `concatenate`, and they stay

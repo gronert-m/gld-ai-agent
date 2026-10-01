@@ -154,6 +154,37 @@
     {
       "if": {
         "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "pad_full"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "representation": {
+                "const": "numeric"
+              },
+              "accepted_detail_digits": {
+                "const": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "status": {
             "const": "unresolved"
           }
@@ -316,7 +347,8 @@
     },
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
-      "pad_two_digit"
+      "pad_two_digit",
+      "pad_full"
     ]
   }
 }
