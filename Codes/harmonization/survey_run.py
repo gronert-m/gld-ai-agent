@@ -21,9 +21,13 @@ and the checks of the later agents (spec R5, approved_columns.py).
 One summary line ends the run, and also a pause, a Ctrl-C and a safe
 failure. It gives the approved, skipped, unresolved and open counts, the
 stale approvals when there are some ("(N stale)", decision D4), the deferred
-count, and the requests and tokens of the whole run. Two dim lines
-name the variables that wait for build B2 and for build D. They get no
-model call and no card. No line holds a data value.
+count, and the requests and tokens of the whole run. A dim line names the
+variables that wait for build D. They get no model call and no card. No
+line holds a data value.
+
+CHANGED (2026-10-01, B2 new constructions): the B2 waiting list is gone
+(decision B2-D20). The counts cover the 47 agent variables and the 4
+automatic variables, which get their cards after their parents.
 """
 from __future__ import annotations
 
@@ -70,6 +74,13 @@ def agent_variables() -> list[str]:
     return [name for agent in schema_catalog.AGENTS for name in agent.variables]
 
 
+def counted_variables() -> list[str]:
+    """The variables of the summary counts: the agent variables and the
+    automatic variables (Added 2026-10-01, B2 new constructions)."""
+    names = agent_variables()
+    return [*names, *section_run.automatic_names(names)]
+
+
 def _fold(screen: plan_page.Screen, parts: list[str], width: int) -> list[str]:
     """Join the parts with the separator into lines of at most ``width``
     visible columns. A part is never cut."""
@@ -84,12 +95,16 @@ def _fold(screen: plan_page.Screen, parts: list[str], width: int) -> list[str]:
 
 def summary_line(screen: plan_page.Screen, survey: Path,
                  state: section_run.RunState) -> None:
-    """The one summary line of the run and the two waiting lists.
+    """The one summary line of the run and the waiting list of build D.
 
-    The counts cover the 39 variables of the 9 agents. A variable of an
-    agent that did not run is open. The mark is done when no variable is
-    open. Lines fold at 99 columns."""
-    variables = agent_variables()
+    The counts cover the variables of the 9 agents and the automatic
+    variables. A variable of an agent that did not run is open. The mark is
+    done when no variable is open. Lines fold at 99 columns.
+
+    CHANGED (2026-10-01, B2 new constructions): "The counts cover the 39
+    variables" became the 47 agent variables and the 4 automatic variables,
+    and the line of the B2 waiting list is gone (B2 plan, section 3.4)."""
+    variables = counted_variables()
     counts = section_run.count_outcomes(survey, state, variables)
     deferred = len(schema_catalog.catalog_scopes()["deferred"])
     # CHANGED (2026-09-30, B1 run loop): decision D4. "(N stale)" follows the
@@ -108,8 +123,8 @@ def summary_line(screen: plan_page.Screen, survey: Path,
     for line in lines[1:]:
         screen.line(screen.c({"done": "g", "flag": "y"}[kind], line),
                     6 if screen.styled else 8)
-    for build in ("B2", "D"):
-        text = f"waiting for build {build}: " + ", ".join(schema_catalog.WAITING[build])
+    for build, names in schema_catalog.WAITING.items():
+        text = f"waiting for build {build}: " + ", ".join(names)
         for piece in textwrap.wrap(text, LINE_LIMIT - 4,
                                    subsequent_indent="  "):
             screen.dim(piece)

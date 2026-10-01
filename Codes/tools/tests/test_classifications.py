@@ -228,6 +228,65 @@ class PadDirectionTests(_Workspace):
         self.assertEqual(warning["examples"][0], "124")
 
 
+class PublicPadTests(unittest.TestCase):
+    """The public pad helpers that the harmonization operation pad_two_digit
+    uses (added 2026-10-01, build B2). Owner, 2026-09-30: "codes go from 1
+    to 98 or 100 to 9800 or 0101 to 9811 whatever... because we can recode
+    that to 0100 to 9800". The codes are invented."""
+
+    def test_left_pad_and_the_two_digit_rule(self):
+        self.assertEqual("0111", classifications.left_pad("111", 4))
+        self.assertEqual("1110", classifications.left_pad("1110", 4))
+        self.assertEqual("12345", classifications.left_pad("12345", 4))
+        for code, width, expected in (("1", 2, "0100"), ("98", 2, "9800"),
+                                      ("100", 4, "0100"), ("9800", 4, "9800"),
+                                      ("0101", 4, "0100"), ("9811", 4, "9800"),
+                                      ("111", 4, "0100"), ("111", 3, "1100")):
+            with self.subTest(code=code, width=width):
+                self.assertEqual(expected, classifications.two_digit_code(code, width))
+
+    def test_the_sweep_keeps_its_output_with_the_public_helpers(self):
+        formats = dict(classifications.formats_for_width(4))
+        self.assertEqual("0111", formats["padded"]("111"))
+        self.assertEqual("0100", formats["two_digit"]("111"))
+
+    def test_the_pad_direction_shift_holds_only_shifted_codes(self):
+        counts = {"111": 3, "1110": 2, "45": 1, "0111": 4}
+        self.assertEqual({"111": 3, "45": 1},
+                         classifications.pad_direction_shift(counts, 4))
+        # The other direction: codes of the full width never shift.
+        self.assertEqual({}, classifications.pad_direction_shift({"1110": 2, "0111": 4}, 4))
+
+
+class CodeListsTests(unittest.TestCase):
+    """The public reader of the bundled lists (added 2026-10-01, build B2).
+
+    The harmonization run reads the lists with code_lists() for the check
+    that every output code is in the list of the declared version, and for
+    the full-match rule of the versions (B2 plan, C20). The counts are the
+    counts of resources/README.md."""
+
+    def test_the_version_counts_equal_the_readme(self):
+        isic = classifications.code_lists("isic")
+        isco = classifications.code_lists("ISCO")
+        self.assertEqual({"isic_2": 216, "isic_3": 412, "isic_3.1": 421, "isic_4": 591},
+                         {version: len(codes) for version, codes in isic.items()})
+        self.assertEqual({"isco_1968": 348, "isco_1988": 517, "isco_2008": 590},
+                         {version: len(codes) for version, codes in isco.items()})
+        readme = (RESOURCES / "README.md").read_text(encoding="utf-8")
+        for version, codes in [*isic.items(), *isco.items()]:
+            with self.subTest(version=version):
+                self.assertIn(f"| `{version}` | {len(codes)} |", readme)
+        self.assertIsInstance(isic["isic_4"], frozenset)
+        self.assertIn("0100", isic["isic_4"])
+        self.assertIn("C", isic["isic_4"])
+        self.assertNotIn("9999", isic["isic_4"])
+
+    def test_another_classification_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "isic' or 'isco"):
+            classifications.code_lists("nace")
+
+
 class ListTests(_Workspace):
 
     def test_the_lists_load_with_no_network(self):

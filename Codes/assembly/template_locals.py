@@ -130,6 +130,73 @@ class _Layout:
                        else None)
 
 
+def _split_name(survey_dir):
+    """The CCC_YYYY_SURV match of the survey folder name, or None."""
+    return _NAME.fullmatch(survey_dir.name) if survey_dir else None
+
+
+def _master_version(level_1: str, master):
+    """The match of the master folder name <level_1>_<Vnn>_M, or None."""
+    return (re.fullmatch(re.escape(level_1) + r"_(V\d+)_M", master.name)
+            if master is not None else None)
+
+
+def _alteration_version(level_1: str, vermast: str, harmonized):
+    """The match of the folder name <level_1>_<vermast>_M_<Vnn>_A_GLD, or
+    None."""
+    return (re.fullmatch(re.escape(f"{level_1}_{vermast}_M")
+                         + r"_(V\d+)_A_GLD", harmonized.name)
+            if harmonized is not None and vermast else None)
+
+
+def survey_constants(stata_dir, prep_dir) -> dict[str, tuple]:
+    """(value or None, basis) for countrycode, year, survname, vermast and
+    veralt, from the folder names alone.
+
+    Added (2026-10-01, B2 new constructions). The owner's rule (BUILD-PLAN.md
+    section 4): "The six folder constants are filled by code from the folder
+    names". The values come from the same layout and the same name matches
+    as the locals that ``lines`` writes, so each value equals the local of
+    assembly.do (B2 plan, decision B2-D28). The master folder is the folder
+    of ``stata_dir`` (Data/Stata), never a scan of the survey folder, so a
+    survey folder with V01_M and V02_M gives the version of the data. A
+    value is None when its folder is missing or its name does not fit. Code
+    does not upper-case a code and does not default veralt to V01 (decision
+    B2-D22). year is an int: the year in which the survey started (owner:
+    "year is the survey start date"). The basis names the folder, for
+    example "from the folder name GEO_2024_LFS_V01_M".
+    """
+    layout = _Layout(stata_dir, prep_dir)
+    survey_dir, master, harmonized = (layout.survey, layout.master,
+                                      layout.harmonized)
+    found: dict[str, tuple] = {}
+    split = _split_name(survey_dir)
+    survey_basis = (f"from the folder name {survey_dir.name}"
+                    if survey_dir is not None else "no survey folder")
+    if split:
+        found["countrycode"] = (split.group(1), survey_basis)
+        found["year"] = (int(split.group(2)), survey_basis)
+        found["survname"] = (split.group(3), survey_basis)
+    else:
+        for name in ("countrycode", "year", "survname"):
+            found[name] = (None, survey_basis)
+    # The chunk level_1 as ``lines`` builds it.
+    level_1 = ("_".join(split.groups()) if split
+               else survey_dir.name if survey_dir else "")
+    vermast = _master_version(level_1, master)
+    found["vermast"] = ((vermast.group(1), f"from the folder name {master.name}")
+                        if vermast else
+                        (None, f"from the folder name {master.name}"
+                         if master is not None else "no master folder"))
+    veralt = (_alteration_version(level_1, vermast.group(1), harmonized)
+              if vermast else None)
+    found["veralt"] = ((veralt.group(1), f"from the folder name {harmonized.name}")
+                       if veralt else
+                       (None, f"from the folder name {harmonized.name}"
+                        if harmonized is not None else "no _A_GLD folder"))
+    return found
+
+
 def lines(stata_dir, save_dir) -> tuple[list[str], list[str], str]:
     """(sections 1.1 and 1.2, the path_prep lines, the Work folder) for
     one survey.
@@ -157,7 +224,7 @@ def lines(stata_dir, save_dir) -> tuple[list[str], list[str], str]:
     expression: dict[str, str] = {}
 
     # server, country, year and survey.
-    split = _NAME.fullmatch(survey_dir.name) if survey_dir else None
+    split = _split_name(survey_dir)
     with_country = bool(split and survey_dir.parent.name == split.group(1))
     if survey_dir is None:
         notes["server"] = ("* The datasets and the prep folder are not in "
@@ -176,17 +243,15 @@ def lines(stata_dir, save_dir) -> tuple[list[str], list[str], str]:
                else survey_dir.name if survey_dir else "")
 
     # vermast and veralt.
-    vermast = (re.fullmatch(re.escape(level_1) + r"_(V\d+)_M", master.name)
-               if master is not None else None)
+    vermast = _master_version(level_1, master)
     if vermast:
         value["vermast"] = vermast.group(1)
     elif master is not None:
         notes["vermast"] = (f"* The master folder {master.name} does not read "
                             "as the survey name, a version and _M, so "
                             "vermast stays empty.")
-    veralt = (re.fullmatch(re.escape(f"{level_1}_{value['vermast']}_M")
-                           + r"_(V\d+)_A_GLD", harmonized.name)
-              if harmonized is not None and vermast else None)
+    veralt = _alteration_version(level_1, value["vermast"], harmonized) \
+        if vermast else None
     if veralt:
         value["veralt"] = veralt.group(1)
     elif harmonized is None and survey_dir is not None:

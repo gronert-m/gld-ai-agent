@@ -313,6 +313,27 @@ def _column_types(shared: Mapping[str, Any]) -> dict[str, str]:
     return result
 
 
+def _column_formats(shared: Mapping[str, Any]) -> dict[str, str]:
+    """The trusted display format of each column of the shared payload.
+
+    Added (2026-10-01, B2 new constructions). The date operations read the
+    format, so a Stata daily date (%td) and a datetime (%tc) are known from
+    the data and not from the model. A column with no format gives ""."""
+    result: dict[str, str] = {}
+    columns = shared.get("columns")
+    if not isinstance(columns, list):
+        raise LstatusPilotError("The shared payload has no column inventory.")
+    for record in columns:
+        if not isinstance(record, Mapping):
+            raise LstatusPilotError("The shared column inventory is malformed.")
+        name = record.get("variable")
+        if not isinstance(name, str) or not name:
+            raise LstatusPilotError("The shared column inventory is malformed.")
+        found = record.get("display_format")
+        result[name] = found if isinstance(found, str) else ""
+    return result
+
+
 def _load_columns(payload: payload_builder.PayloadBuild) -> dict[str, Any]:
     """Read the confirmed assembly once and expose non-copying column views."""
     dataset = payload.dataset_path

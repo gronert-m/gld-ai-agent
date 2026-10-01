@@ -99,7 +99,12 @@ class TestTheBenchmarkScreens(unittest.TestCase):
         self.assertEqual("", text)
         self.assertEqual("written", result["status"])
         self.assertEqual(7, len(heard))
-        self.assertEqual((1, 7, "WDI, 9 rates"), heard[0])
+        # CHANGED (2026-10-01, B2 new constructions): the one WDI request also
+        # fetches the total population (spec S5: "The benchmark step also
+        # fetches the WDI total population (SP.POP.TOTL)"). The words were
+        # "WDI, 9 rates". The request count stays 7, and the rate counts stay
+        # over the 9 rates.
+        self.assertEqual((1, 7, "WDI, 9 rates and the population"), heard[0])
         self.assertIn("ILOSTAT unemployment rate", [row[2] for row in heard])
         self.assertEqual({"wdi": (1, 9), "ilostat": (0, 11)},
                          result["counts"])
@@ -119,7 +124,11 @@ class TestTheBenchmarkScreens(unittest.TestCase):
         with env(HAND):
             _, text = captured(benchmarks.main, [str(self.survey), "--yes"],
                                opener=_opener)
-        self.assertIn("Fetch the benchmark rates for GEO 2024?", text)
+        # CHANGED (2026-10-01, B2 new constructions): the question names the
+        # population (spec S5). It was "Fetch the benchmark rates for GEO
+        # 2024?". What leaves the machine does not change.
+        self.assertIn("Fetch the benchmark rates and the population for GEO 2024?",
+                      text)
         self.assertIn("You gave --yes", text)
         self.assertIn("Now running the benchmark fetch from WDI and ILOSTAT "
                       "(free)...", text)

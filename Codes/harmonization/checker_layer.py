@@ -803,6 +803,41 @@ class Run:
         return self._route_trace
 
 
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the statistics of the
+# numbers card (spec S6) and of the wage of each pay period. Owner,
+# 2026-09-30: "mean median min max SD".
+NUMBER_STATS = ('mean', 'median', 'min', 'max', 'sd')
+
+
+def number_stats(numbers: Sequence[float]) -> dict:
+    """Mean, median, min, max and the sample SD of finite numbers (None when
+    a statistic needs more values). Min and max are one person's value
+    each: the owner's exception to the data rule ("min and max")."""
+    if not numbers:
+        return dict.fromkeys(NUMBER_STATS)
+    ordered = sorted(float(item) for item in numbers)
+    count = len(ordered)
+    mean = math.fsum(ordered) / count
+    middle = count // 2
+    median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+    def plain(number):
+        return int(number) if number.is_integer() else number
+
+    sd = (math.sqrt(math.fsum((item - mean) ** 2 for item in ordered) / (count - 1))
+          if count > 1 else None)
+    return {'mean': mean, 'median': plain(median), 'min': plain(ordered[0]),
+            'max': plain(ordered[-1]), 'sd': sd}
+
+
+def _python_scalar(value: Any) -> Any:
+    """The Python value of a numpy scalar (``item()``); any other value
+    as it is."""
+    if type(value).__module__ == 'numpy' and callable(getattr(value, 'item', None)):
+        return value.item()
+    return value
+
+
 def _common(run):
     p, ctx, var = run.proposal, run.context, run.variable
     if run.rule['scope'] == 'active':
@@ -949,8 +984,22 @@ def _common(run):
                        v >= 5 and v != int(v))
                       for v in run.values)
         else:
-            bad = sum(not missing(v) and (isinstance(v, Real) and not math.isfinite(v) or not validator.is_valid(v)) for v in run.values)
+            # CHANGED (2026-10-01, B2 new constructions, stage 3): late
+            # addition L1 of the B1 free simulation. A numpy scalar, for
+            # example the int64 of a direct copy of Year, is checked as its
+            # Python value. The JSON Schema validator does not count a numpy
+            # integer as "integer", so a correct int_year failed every row.
+            bad = sum(not missing(v) and (isinstance(v, Real) and not math.isfinite(v)
+                                          or not validator.is_valid(_python_scalar(v)))
+                      for v in run.values)
         run.count('type_domain', bad, 'Nonmissing results checked against the variable contract.')
+    elif run.rule['scope'] == 'automatic' and isinstance(ctx.get('automatic_codes'), (list, tuple)):
+        # CHANGED (2026-10-01, B2 new constructions): an automatic variable
+        # has no contract. Its codes are the value labels of its pinned
+        # template block, which the trusted caller supplies.
+        codes = list(ctx['automatic_codes'])
+        bad = sum(not missing(v) and not _has(v, codes) for v in run.values)
+        run.count('type_domain', bad, 'Nonmissing results checked against the codes of the pinned template block.')
     else:
         run.add('type_domain', 'blocked' if run.rule['scope'] == 'active' else 'review',
                 'No active contract is available.' if run.rule['scope'] == 'active' else
@@ -998,6 +1047,14 @@ def _common(run):
             run.add('question_universe_unknown', 'review', 'Question applicability could not be established.', question_id=question['id'], affected_rows=unknown)
     _unmapped_stored_codes(run, states)
     _mapping(run, states)
+    if run.rule['scope'] == 'automatic' and run.raw_proposal is None:
+        # CHANGED (2026-10-01, B2 new constructions): an automatic variable
+        # has no proposal and so no evidence. Its basis is the pinned
+        # template formula, which the automatic check compares.
+        run.add('evidence', 'pass', 'An automatic variable has no proposal evidence; '
+                'its basis is the pinned template formula.')
+        _compare(run)
+        return True
     documents = ctx.get('evidence_documents', {})
     unsupported = mismatch = checked = extract_only = 0
     unmatched_evidence = []
@@ -1114,6 +1171,16 @@ def _mapping(run, states):
         else:
             run.count('mapping', sum(not equal(a, b) for a, b in zip(expected, run.values)), 'Output compared with independently calculated expected values.')
         return
+    # CHANGED (2026-10-01, B2 new constructions): an operation of the closed
+    # set is replayed with its Python form (constructions.row_function) on
+    # the in-scope rows. It comes before the strategy test, because
+    # pad_two_digit has the strategy recode_or_standardize and no mapping.
+    # _operation_mapping then runs the fixed lines of the template block and
+    # the comparison (_compare_with_fixed_rules), as for any construction,
+    # so it never skips the fixed lines (B2 plan, R11).
+    if construction.get('operation') is not None:
+        _operation_mapping(run, states)
+        return
     if strategy not in ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize', 'fixed_value_or_metadata', 'multi_question_construction'):
         run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
         return
@@ -1193,10 +1260,27 @@ def _mapping(run, states):
     if fill is not None:
         expected_rows, _counts = household_fill(
             expected_rows, {key: run.before[key] for key in keys}, compared)
-    # CHANGED (2026-09-30, B1 run loop): the replay applies the fixed lines
-    # of the template block with the same trusted inputs as the executor, so
-    # the replay equals the executor. Spec R5: "Apply the fixed lines of the
-    # GLD template blocks ... in Python too".
+    errors = _compare_with_fixed_rules(run, expected_rows, compared, errors)
+    if errors is None:
+        return
+    run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
+    if trace is not None:
+        run.add('route_states', 'pass',
+                'This counts the question states and the route outcomes for the in-scope rows.',
+                **trace.counts)
+    if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+
+
+def _compare_with_fixed_rules(run, expected_rows, compared, errors):
+    """Apply the fixed template lines to the expected rows and count the
+    compared rows that differ from the result, or None after a blocked line.
+
+    CHANGED (2026-09-30, B1 run loop): the replay applies the fixed lines of
+    the template block with the same trusted inputs as the executor, so the
+    replay equals the executor. Spec R5: "Apply the fixed lines of the GLD
+    template blocks ... in Python too". CHANGED (2026-10-01, B2 new
+    constructions): one function for the strategy replay and the operation
+    replay, so neither skips the fixed lines."""
     try:
         try:
             from . import template_adapter
@@ -1208,16 +1292,58 @@ def _mapping(run, states):
     except ValueError:
         run.add('mapping', 'blocked',
                 'The fixed lines of the template block could not be replayed.')
-        return
+        return None
     for row, actual in enumerate(run.values):
         if compared[row]:
             errors += not equal(expected_rows[row], actual)
-    run.count('mapping', errors, 'Computed output checked against the declared supported mapping.')
-    if trace is not None:
-        run.add('route_states', 'pass',
-                'This counts the question states and the route outcomes for the in-scope rows.',
-                **trace.counts)
-    if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+    return errors
+
+
+def _operation_mapping(run, states):
+    """The mapping replay of an operation of the closed set.
+
+    Added (2026-10-01, B2 new constructions). The date operations take the
+    trusted display formats of the context key ``column_formats``. A derived
+    operation reads its detailed variable from ``after`` only when the
+    trusted context key ``approved_columns`` names it; else the mapping is
+    blocked. A row whose operation raises an error counts as one error."""
+    try:
+        from . import constructions
+    except ImportError:
+        import constructions
+    construction = run.proposal.get('construction') or {}
+    trusted = run.context.get('approved_columns')
+    trusted = set(trusted) if isinstance(trusted, (list, tuple)) else set()
+    approved = {name: run.after[name] for name in trusted
+                if isinstance(name, str) and name in run.after}
+    formats = run.context.get('column_formats')
+    try:
+        row_value = constructions.row_function(
+            run.proposal, run.before,
+            column_formats=formats if isinstance(formats, Mapping) else {},
+            approved_columns=approved)
+    except constructions.OperationError:
+        run.add('mapping', 'blocked',
+                'The inputs of the operation are unavailable to the checker.',
+                operation=construction.get('operation'))
+        return
+    errors = 0
+    expected_rows = [None] * run.n
+    compared = [False] * run.n
+    for row in range(run.n):
+        if states is not None and states[row] is not True:
+            continue
+        try:
+            expected_rows[row], _counted = row_value(row)
+        except constructions.OperationError:
+            errors += 1
+            continue
+        compared[row] = True
+    errors = _compare_with_fixed_rules(run, expected_rows, compared, errors)
+    if errors is None:
+        return
+    run.count('mapping', errors, 'Computed output checked against the operation of the closed set.',
+              operation=construction.get('operation'))
 
 
 def provided_sources(proposal):
@@ -1382,7 +1508,7 @@ def _compare(run):
             run.add('provided_comparison', 'review', 'Provide a reviewed code alignment for the supplied comparator.', source=source)
             continue
         compared = mismatched = unaligned = 0
-        missing_disagreements = 0
+        missing_disagreements = both_missing = 0
         for row, output in enumerate(run.values):
             raw = run.source_value(source, row)
             raw_missing, output_missing = missing(raw), missing(output)
@@ -1391,6 +1517,8 @@ def _compare(run):
                 if raw_missing != output_missing:
                     mismatched += 1
                     missing_disagreements += 1
+                else:
+                    both_missing += 1
                 continue
             matches = [m['target'] for m in mapping if _has(raw, m['source_codes'])]
             if len(matches) != 1: unaligned += 1; continue
@@ -1399,7 +1527,30 @@ def _compare(run):
         run.add('provided_comparison', 'review' if mismatched or unaligned else 'pass', 'Compared constructed results with the reviewed supplied-code alignment.',
                 source=source, compared_rows=compared, disagreements=mismatched,
                 missing_state_disagreements=missing_disagreements,
-                unaligned_rows=unaligned)
+                unaligned_rows=unaligned,
+                # CHANGED (2026-10-01, B2 new constructions, stage 3): the rows
+                # where both are blank, so a card can count the rows that agree
+                # with a value (the comparison of a derived broad variable).
+                both_missing_rows=both_missing)
+
+
+def _row_key_views(run, keys) -> dict:
+    """The output column of each row key.
+
+    CHANGED (2026-10-01, B2 new constructions): a row key with the name of
+    the variable moves to its preserved name, because the result takes its
+    place (decision B2-D24: an assembled hhid stays as hhid_src). The
+    executor keeps the row key values there, and input_preservation checks
+    them. Every other row key keeps its own name."""
+    aliases = {}
+    preserve = run.proposal.get('preserve_and_compare')
+    for item in (preserve or {}).get('preserved_names') or [] \
+            if isinstance(preserve, Mapping) else []:
+        if isinstance(item, Mapping) and isinstance(item.get('source_id'), str) \
+                and isinstance(item.get('name'), str):
+            aliases[item['source_id']] = item['name']
+    return {key: aliases[key] if key == run.variable and key in aliases
+            and aliases[key] in run.after else key for key in keys}
 
 
 def _trusted_row_key_receipt_matches(run, keys) -> bool:
@@ -1417,7 +1568,8 @@ def _trusted_row_key_receipt_matches(run, keys) -> bool:
         receipt['row_count'] == run.n and
         receipt_revision == run.context.get('expected_revision') and
         receipt_revision == run.context.get('actual_revision') and
-        all(run.before[key] is run.after[key] for key in keys)
+        all(run.before[key] is run.after[view]
+            for key, view in _row_key_views(run, keys).items())
     )
 
 
@@ -1455,13 +1607,14 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
         run.add('row_stability', 'fail', 'Input/output column lengths or row counts differ.')
         return _report(run)
     keys = run.context.get('row_keys', [])
-    if keys and all(k in before and k in after for k in keys):
+    views = _row_key_views(run, keys) if keys else {}
+    if keys and all(k in before and views[k] in after for k in keys):
         if _trusted_row_key_receipt_matches(run, keys):
             run.count('row_stability', 0, 'Row identifiers checked in their original order.')
         elif not _row_keys_complete_and_unique(before, keys, run.n):
             run.add('row_stability', 'blocked', 'Supplied row keys are incomplete or nonunique; use unique tracking IDs.')
         else:
-            changed = sum(any(not equal(before[k][i], after[k][i]) for k in keys) for i in range(run.n))
+            changed = sum(any(not equal(before[k][i], after[views[k]][i]) for k in keys) for i in range(run.n))
             run.count('row_stability', changed, 'Row identifiers checked in their original order.')
     else:
         left, right = run.context.get('row_ids_before'), run.context.get('row_ids_after')

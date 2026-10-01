@@ -681,6 +681,35 @@ household key columns (`key_source_ids`) and the rule
 other members of the household share; a household with two or more values
 fills no member. No other variable has the step.
 
+### The closed operations (build B2)
+
+Added (2026-10-01, B2 new constructions). A policy may list `operations`:
+the named constructions of the closed set that code runs in Python and in
+Stata (decision E1 of the B2 spec). The registry is
+`schema_catalog.OPERATIONS`. Each operation has a strategy that the policy
+already allows, so no strategy enum changes:
+
+| Operation | Strategy | Variables | Who picks it |
+|---|---|---|---|
+| `date_year` | `calculation_or_derivation` | int_year | model |
+| `date_month` | `calculation_or_derivation` | int_month | model |
+| `pad_two_digit` | `recode_or_standardize` | industrycat_isic, occup_isco | model |
+| `concatenate_padded` | `calculation_or_derivation` | hhid, pid | code only |
+| `isic_broad_group` | `calculation_or_derivation` | industrycat10 | code only |
+| `isco_major_group` | `calculation_or_derivation` | occup | code only |
+
+The contract copies the list into `x-gld.operations`, and the output schema
+adds one shape for each operation to the construction `oneOf`, next to the
+strategy shapes. A code-only shape has `"x-code-only": true`; the fill does
+not show it to the model. The build refuses an unknown operation, an
+operation that is not registered for the variable and an operation whose
+strategy the policy does not allow. A `pad_two_digit` proposal of
+industrycat_isic or occup_isco declares the numeric representation with two
+accepted detail digits. `PROPOSAL_SCHEMA_VERSION` stays 3.4, because the
+shapes are additive. The calculation shape keeps its expression operators,
+among them `extract_year`, `extract_month` and `concatenate`, and they stay
+outside the run.
+
 ### Total and other-job hours
 
 The owner deferred t_hours_others and t_hours_total on 2026-09-30, so the

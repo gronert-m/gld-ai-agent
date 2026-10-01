@@ -1,0 +1,279 @@
+"""The scripted whole run of build B2.
+
+Added (2026-10-01, B2 new constructions, stage 3). The owner approved the B2
+spec on 2026-09-30: "Yes approve" and "Push B2 when it verifies, yes". The
+proof of the spec asks for "A scripted whole run with a fake runner on
+invented data: the constants card, the keys card, a date variable, a padded
+classification, the automatic variables, the weight card and the numbers
+card." (B2 plan, section 4.3.)
+
+The survey is the invented survey of the B1 whole run (run_fixtures.py,
+TST_2024_LFS) with invented B2 columns: a quarter, an interview date with a
+Stata daily date format, industry codes with a lost leading zero, an NSO
+section column, occupation codes, education codes, weekly hours with one
+row at 168, and a column named year. An invented unique-id-findings.json
+gives the key hhid, quarter and pid. Every column, code, date, label and
+value in here is invented. One scripted runner answers every session, so no
+model call and no network call happen. Payload construction, the finds, the
+fills, the executor, the Stata render, the checks, the cards and the
+decisions stay real.
+"""
+from __future__ import annotations
+
+from datetime import date
+import json
+from pathlib import Path
+import re
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import plan_page  # noqa: E402
+import proposal_review as review  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import survey_run  # noqa: E402
+from test_classification_run import broad_recode, industry_codes, occupation_codes  # noqa: E402
+from test_constructions import date_proposal  # noqa: E402
+from test_keys import KEY, ROLES, master  # noqa: E402
+from test_schema_catalog import base, source  # noqa: E402
+from test_weight_card import weight_retained  # noqa: E402
+
+ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+BOX = "GLD HARMONIZATION - TST_2024_LFS - "
+# The invented B2 columns of the four invented rows. Rows 1 and 3 are
+# employed (q_work 1), so the job, industry and occupation cards count them.
+EXTRA = {
+    "quarter": [1, 2, 1, 2],
+    "IntDate": [date(2024, 3, 5), date(2024, 7, 1), date(2024, 3, 9),
+                date(2024, 7, 2)],
+    "IndCode": [114, 4510, 8530, 4510],
+    "IndSection": ["A", "", "P", ""],
+    "OccCode": [1111, 9999, 5120, 9999],
+    "EduLevel": [1, 3, 5, 7],
+    "Hours": [168, 10, 40, 20],
+    "year": [2024, 2024, 2024, 2024],
+}
+EXTRA_VALUE_LABELS = {"EduLevel": {1: "None", 3: "Primary", 5: "Secondary",
+                                   7: "University"}}
+# The cards that the script approves; every other card gets [k]. whours
+# fails (168 or more is impossible), so its "a" is refused and [k] follows.
+APPROVE = ("survey constants", "hhid and pid", "int_year", "int_month", "weight",
+           "age", "subnatid1", "urban", "educat7", "educat5", "educat4",
+           "minlaborage", "lstatus", "icls_v", "whours", "industrycat_isic",
+           "isic_version", "industrycat10", "industrycat4", "occup_isco",
+           "isco_version", "occup", "occup_skill")
+
+
+def text_of(lines):
+    return "\n".join(ESCAPE.sub("", line) for line in lines)
+
+
+def education(opening):
+    """The invented education codes, recoded to educat7."""
+    document = opening["shared_payload"]["questionnaires"]["documents"][0]["id"]
+    proposal = base("educat7")
+    proposal["sources"] = [source("EduLevel")]
+    proposal["evidence"] = [
+        {"id": "e1", "kind": "profile", "reference": "EduLevel", "page": None,
+         "quote": None},
+        {"id": "e2", "kind": "questionnaire", "reference": f"{document}:Q5",
+         "page": 1, "quote": None}]
+    proposal["questions"] = [{
+        "id": "Q5", "document_id": document, "printed_id": "Q5", "page": 1,
+        "text_en": "What is the highest level of education completed?",
+        "wording": "original_english", "response_type": "single_choice",
+        "options": [{"code": code, "text_en": label} for code, label in
+                    EXTRA_VALUE_LABELS["EduLevel"].items()],
+        "universe": "Everyone", "routing": None, "applies_if": {"always": True},
+        "reference_period": None, "evidence_refs": ["e2"]}]
+    proposal["bindings"] = [{
+        "question_id": "Q5", "status": "matched", "source_ids": ["EduLevel"],
+        "code_map": [{"question_code": code, "source_id": "EduLevel",
+                      "stored_codes": [code]} for code in (1, 3, 5, 7)],
+        "explanation": "The invented column stores the printed answers."}]
+    proposal["domain"] = {}
+    proposal["construction"] = {
+        "strategy": "recode_or_standardize", "source_id": "EduLevel",
+        "mapping": [{"source_codes": [code], "target": code, "evidence_refs": ["e1"]}
+                    for code in (1, 3, 5, 7)],
+        "unmapped": "missing_and_flag", "evidence_refs": ["e1", "e2"],
+        "explanation": "The invented levels are the GLD levels."}
+    return proposal
+
+
+def hours(_opening):
+    """The invented weekly hours, copied."""
+    proposal = base("whours")
+    proposal["sources"] = [source("Hours")]
+    proposal["evidence"] = [{"id": "e1", "kind": "profile", "reference": "Hours",
+                             "page": None, "quote": None}]
+    proposal["domain"] = {}
+    proposal["construction"] = {
+        "strategy": "direct_copy", "source_id": "Hours", "conversion": "identity",
+        "evidence_refs": ["e1"], "explanation": "The invented weekly hours."}
+    return proposal
+
+
+class WholeRunB2Tests(rf.RunCase):
+    def setUp(self):
+        real = rf.payload_fixtures.PayloadBuilderTests.plant
+
+        def plant(case, *, extra_columns=None, extra_value_labels=None, **options):
+            return real(case, extra_columns={**(extra_columns or {}), **EXTRA},
+                        extra_value_labels={**(extra_value_labels or {}),
+                                            **EXTRA_VALUE_LABELS},
+                        **options)
+
+        with mock.patch.object(rf.payload_fixtures.PayloadBuilderTests, "plant", plant):
+            super().setUp()
+        (self.case.prep / "unique-id-findings.json").write_text(
+            json.dumps({"survey": "TST", "datasets": [master(KEY, ROLES)]}),
+            encoding="utf-8")
+        self.script = rf.RunScript()
+        self.script.find_columns.update({
+            "int_year": ["IntDate"], "int_month": ["IntDate"], "weight": ["weight"],
+            "educat7": ["EduLevel"], "whours": ["Hours"],
+            "industrycat_isic": ["IndCode"], "industrycat10": ["IndSection"],
+            "occup_isco": ["OccCode"]})
+        self.script.proposals.update({
+            "int_year": lambda opening: date_proposal("int_year", "date_year", "IntDate"),
+            "int_month": lambda opening: date_proposal("int_month", "date_month",
+                                                       "IntDate"),
+            "weight": lambda opening: weight_retained(),
+            "educat7": education,
+            "whours": hours,
+            "industrycat_isic": industry_codes,
+            "industrycat10": lambda opening: broad_recode(
+                "industrycat10", "IndSection", [("A", 1), ("P", 10)]),
+            "occup_isco": occupation_codes,
+        })
+
+    def run_all(self):
+        lines: list[str] = []
+        asked: list[str] = []
+
+        def ask(prompt):
+            if prompt.startswith("Type reviewed"):
+                answer = "reviewed"
+            else:
+                name = prompt.rstrip().rsplit(" ", 1)[0]
+                answer = "a" if name in APPROVE and name not in asked else "k"
+                asked.append(name)
+            lines.append(prompt + answer)
+            if len(lines) > 2000:
+                raise AssertionError("The run asked too many questions.")
+            return answer
+
+        screen = plan_page.Screen(say=lines.append, ask=ask)
+        code = survey_run.run(self.survey, screen=screen,
+                              runner_factory=self.script.factory)
+        return code, text_of(lines), asked
+
+    def card(self, text, title):
+        start = text.index(f"{BOX}{title}\n")
+        end = text.index(f"\n{title} > ", start)
+        return text[start:end]
+
+    def proposal(self, variable):
+        pointer = json.loads((self.work / "variables" / variable / "current.json")
+                             .read_text())
+        return json.loads((self.work / pointer["attempt_ref"] / "proposal.json")
+                          .read_text())
+
+    def test_the_whole_run_shows_the_new_cards(self):
+        code, text, asked = self.run_all()
+        self.assertEqual(0, code, text)
+        # The constants card: five members on this fixture (TST is not in
+        # the countrycode enum), and the invented year column kept as
+        # year_src (B2-D24).
+        card = self.card(text, "survey constants")
+        for name in rf.FIXTURE_CONSTANTS:
+            self.assertRegex(card, rf"\n +{name} +")
+            self.assertIn(f"{name} approved", text)
+        self.assertIn("Not on this card: countrycode.", " ".join(card.split()))
+        self.assertEqual([{"source_id": "year", "name": "year_src"}],
+                         self.proposal("year")["preserve_and_compare"]["preserved_names"])
+        # The keys card: hhid is hhid-quarter, pid is hhid-quarter-pid, and
+        # the raw hhid and pid stay as hhid_src and pid_src.
+        card = self.card(text, "hhid and pid")
+        self.assertIn("hhid = hhid-quarter", card)
+        self.assertIn("pid  = hhid-quarter-pid", card)
+        self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
+        self.assertEqual("hhid_src", self.proposal("hhid")["preserve_and_compare"]
+                         ["preserved_names"][0]["name"])
+        self.assertEqual("pid_src", self.proposal("pid")["preserve_and_compare"]
+                         ["preserved_names"][0]["name"])
+        # The date variables: one value row each (decision E2).
+        card = self.card(text, "int_year")
+        self.assertIn("year of IntDate (Stata date)", card)
+        self.assertRegex(card, r"\n +2024 +4  100\.0%")
+        self.assertRegex(self.card(text, "int_month"), r"\n +3 +2   50\.0%\n +7 +2   50\.0%")
+        # The weight card: the whole-file sum, the two period sums and the
+        # flag of a missing population.
+        card = self.card(text, "weight")
+        self.assertRegex(card, r"sum of weights \(whole file\) +5\.50\n")
+        self.assertRegex(card, r"quarter 1 +2\.00\n")
+        self.assertRegex(card, r"quarter 2 +3\.50\n")
+        self.assertIn(review.POPULATION_MISSING, card)
+        # The automatic cards after their parents, each approved.
+        for child, parent in (("educat5", "educat7"), ("educat4", "educat5"),
+                              ("industrycat4", "industrycat10"),
+                              ("occup_skill", "occup")):
+            self.assertEqual(asked.index(parent) + 1, asked.index(child), child)
+            self.assertIn(f"{child} approved", text)
+        self.assertIn("computed by code from the approved educat7", " ".join(
+            self.card(text, "educat5").split()))
+        # The numbers card of whours: one row for each value of a short
+        # column (E2), and the fail line of 168.
+        card = self.card(text, "whours")
+        self.assertRegex(card, r"\n +40 +1   25\.0%\n +168 +1   25\.0%")
+        self.assertIn("FAIL weekly hours: Weekly hours must be from 0 to below 168",
+                      card)
+        self.assertIn("A fail result cannot be approved.", text)
+        self.assertIn("whours skipped for now", text)
+        # The padded classification and its short card, the version by code,
+        # and the derived broad group with the comparison line.
+        card = self.card(text, "industrycat_isic")
+        self.assertIn("pad IndCode to 4 (documented: column label), first two "
+                      "digits + 00", card)
+        self.assertIn("version isic_4 (declared): 2 of 2 codes, 2 of 2 people", card)
+        self.assertIn("basis: the 2 distinct codes fully match isic_4",
+                      self.card(text, "isic_version"))
+        card = " ".join(self.card(text, "industrycat10").split())
+        self.assertIn("industrycat10 from industrycat_isic (isic_4)", card)
+        self.assertIn("compared with IndSection (the model's map): 2 agree, 0 give "
+                      "another group, 0 not in the map", card)
+        self.assertIn("basis: the 2 distinct codes fully match isco_2008",
+                      self.card(text, "isco_version"))
+        self.assertIn("occup from the first digit of occup_isco (isco_2008)",
+                      self.card(text, "occup"))
+        # The summary line has no B2 waiting list.
+        self.assertIn("TST_2024_LFS: 27 approved, 1 skipped, 23 unresolved, 0 open",
+                      text)
+        self.assertNotIn("build B2", text)
+        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
+                      "underemployment", text)
+
+    def test_the_weight_card_gives_the_ratio_with_a_population(self):
+        (self.work / "benchmarks.json").parent.mkdir(parents=True, exist_ok=True)
+        (self.work / "benchmarks.json").write_text(json.dumps({
+            "survey": "TST_2024_LFS", "country": "TST", "year": 2024,
+            "sources": {"wdi": {"url": "fixture", "values": {
+                "SP.POP.TOTL": 2.75}}}}), encoding="utf-8")
+        code, text, _asked = self.run_all()
+        self.assertEqual(0, code, text)
+        card = self.card(text, "weight")
+        self.assertRegex(card, r"sum of weights \(whole file\) +5\.50   ratio 2\.00")
+        self.assertRegex(card, r"WDI total population 2024 +2\.75\n")
+        self.assertRegex(card, r"quarter 1 +2\.00   ratio 0\.73")
+        self.assertNotIn(review.POPULATION_MISSING, card)
+
+
+if __name__ == "__main__":
+    unittest.main()

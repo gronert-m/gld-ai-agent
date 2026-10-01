@@ -11,10 +11,10 @@ import hashlib
 import re
 
 try:
-    from .checker_layer import equal, missing, numeric
+    from .checker_layer import equal, missing, number_stats, numeric
     from . import schema_catalog
 except ImportError:
-    from checker_layer import equal, missing, numeric
+    from checker_layer import equal, missing, number_stats, numeric
     import schema_catalog
 
 
@@ -281,13 +281,50 @@ def _first_of_pair(run, check):
     return True
 
 
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the most pairs that
+# the pair metric lists (decision B2-D25, the E2 limit of the B2 spec). More
+# distinct pairs are exact values, not the survey's brackets.
+PAIR_LIMIT = 12
+
+
+def _plain_number(value):
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
+def _pair_metric(cols):
+    """The survey's own lower and upper pairs with their rows, sorted by the
+    lower bound, or only their count above PAIR_LIMIT. A row with both
+    bounds blank is no pair. A blank bound stays blank (an open bracket)."""
+    counts = Counter()
+    for low, high in zip(*cols):
+        if missing(low) and missing(high):
+            continue
+        pair = tuple(None if missing(value) or not numeric(value) else _plain_number(value)
+                     for value in (low, high))
+        counts[pair] += 1
+    if len(counts) > PAIR_LIMIT:
+        return {'pair_count': len(counts)}
+
+    def order(pair):
+        return tuple((value is None, value if value is not None else 0) for value in pair)
+
+    return {'pair_count': len(counts),
+            'pairs': [{'lower': low, 'upper': high, 'rows': counts[(low, high)]}
+                      for low, high in sorted(counts, key=order)]}
+
+
 def _interval(run):
     prefix = 'firmsize' if run.variable.startswith('firmsize') else 'unempldur'
     cols = None if _first_of_pair(run, 'paired_interval') else \
         run.columns(prefix + '_l', prefix + '_u', check='paired_interval')
     if cols:
         bad = sum(numeric(lo) and numeric(hi) and lo > hi for lo, hi in zip(*cols))
-        run.count('paired_interval', bad, 'Lower bounds cannot exceed upper bounds.')
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): the pair table
+        # of the second card (spec S6: "the survey's own pairs with their
+        # counts, in one table, with no predefined bands").
+        run.count('paired_interval', bad, 'Lower bounds cannot exceed upper bounds.',
+                  pairs=_pair_metric(cols))
         partial = sum(missing(lo) != missing(hi) for lo, hi in zip(*cols))
         run.count('open_interval', partial, 'One-sided intervals require a documented open-ended category.', review=True)
     _range(run, 'interval_nonnegative', 0)
@@ -317,7 +354,16 @@ def _hours(run):
         _arrangement(run)
     else:
         _employed(run)
-    _range(run, 'weekly_hours', 0, 168)
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): spec S6, "whours
+    # flags 112 to 167 as implausible and 168 or more as impossible"
+    # (decision B2-D18). 168 failed no check before: the old bound was
+    # inclusive. The owner's band: "168+ impossible (24 x 7)".
+    run.count('weekly_hours', sum(not missing(v) and (not numeric(v) or v < 0 or v >= 168)
+                                  for v in run.values),
+              'Weekly hours must be from 0 to below 168 (24 x 7).')
+    run.count('weekly_hours_implausible',
+              sum(numeric(v) and 112 <= v < 168 for v in run.values),
+              'Weekly hours from 112 to below 168 (16 x 7) need review.', review=True)
     if 'whours' in run.after and 'whours_2' in run.after:
         bad = sum(numeric(a) and numeric(b) and a + b > 168 for a, b in zip(run.after['whours'], run.after['whours_2']))
         run.count('combined_weekly_hours', bad, 'Combined reported job hours exceed hours available in a week.', review=True)
@@ -328,7 +374,12 @@ def _wage(run):
     cols = None if _first_of_pair(run, 'wage_unit_pair') else \
         run.columns('wage_no_compen', 'unitwage', check='wage_unit_pair')
     if cols:
-        run.count('wage_unit_pair', sum(not missing(amount) and missing(unit) for amount, unit in zip(*cols)), 'A reported wage amount needs its reference-period unit.')
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): the statistics
+        # of wage_no_compen for each pay period, for the unitwage card
+        # (CARD-RULES.md section 4: "the summary statistics, per pay period
+        # in unitwage").
+        run.count('wage_unit_pair', sum(not missing(amount) and missing(unit) for amount, unit in zip(*cols)), 'A reported wage amount needs its reference-period unit.',
+                  wage_by_unit=_wage_by_unit(cols))
         run.count('unit_without_amount', sum(missing(amount) and not missing(unit) for amount, unit in zip(*cols)), 'A unit without an amount requires review.', review=True)
     if run.variable == 'wage_no_compen':
         _range(run, 'wage_nonnegative', 0)
@@ -338,6 +389,23 @@ def _wage(run):
         if (run.proposal.get('construction') or {}).get('strategy') == 'imputation':
             run.add('wage_imputation', 'review', 'Review donor eligibility, support, fallback and bracket constraints using measured donor diagnostics.')
     run.add('wage_period', 'review', 'Verify that unitwage describes the amount reference period, not payment frequency, and verify currency/scale.')
+
+
+def _wage_by_unit(cols):
+    """Count, mean, median, min, max and the sample SD of the wage amounts
+    of each pay-period code. Min and max are the owner's exception to the
+    data rule ("min and max"). The codes are the unitwage codes."""
+    amounts = defaultdict(list)
+    for amount, unit in zip(*cols):
+        if numeric(amount) and numeric(unit):
+            amounts[_plain_number(unit)].append(float(amount))
+    return [{'code': code, 'rows': len(amounts[code]), **number_stats(amounts[code])}
+            for code in sorted(amounts)]
+
+
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the most codes that
+# the metric unmatched lists. The card shows at most 12 of them.
+UNMATCHED_LIMIT = 20
 
 
 def _classification(run):
@@ -372,9 +440,18 @@ def _classification(run):
                 run.count('classification_reference', bad, 'Every nonmissing code checked against the supplied revision reference.')
                 values = [v for v in run.values if not missing(v)]
                 distinct = set(values)
+                # CHANGED (2026-10-01, B2 new constructions, stage 3): the codes
+                # that are not in the list, with counts, for the short
+                # classification card (spec S7: "only the codes that match no
+                # list").
+                outside = Counter(v for v in values if v not in valid)
+                ordered = sorted(outside, key=lambda code: (-outside[code], str(code)))
                 run.add('classification_matches', 'pass', 'Measured whole-code distinct and record match counts.',
                         distinct_codes=len(distinct), matched_distinct=sum(v in valid for v in distinct),
-                        records=len(values), matched_records=sum(v in valid for v in values))
+                        records=len(values), matched_records=sum(v in valid for v in values),
+                        unmatched_codes=len(outside),
+                        unmatched=[{'code': code, 'rows': outside[code]}
+                                   for code in ordered[:UNMATCHED_LIMIT]])
                 for digit in domain.get('inspection_request', {}).get('digit_levels', []):
                     strings = [v for v in values if isinstance(v, str) and v.isdigit()]
                     refs = {str(v)[:digit] for v in valid if str(v).isdigit()}
@@ -396,10 +473,51 @@ def _classification(run):
         run.add('classification_semantics', 'review', 'Original and broad classifications require source-label and documented crosswalk review.')
 
 
+# CHANGED (2026-10-01, B2 new constructions): the most period sums that the
+# weight card lists. More periods give the period count only. The limit is the
+# E2 limit of the B2 spec ("A number with 12 values or fewer ... shows one
+# count for each value").
+WEIGHT_PERIOD_LIMIT = 12
+
+
+def _period_sums(run, values_by_row):
+    """The sum of the weights of each period, or None.
+
+    The period is the one key of the context ``period_keys`` (the period
+    part of the B2 key plan, decision B2-D32), when it has two or more
+    values in the data. The period codes are codes, not answers. Each sum
+    is an aggregate of many rows."""
+    period = run.context.get('period_keys') or []
+    if len(period) != 1 or period[0] not in run.after:
+        return None
+    column = run.after[period[0]]
+    sums = defaultdict(float)
+    for code, value in zip(column, values_by_row):
+        if missing(code) or not numeric(value):
+            continue
+        sums[code] += value
+    if len(sums) < 2:
+        return None
+    ordered = sorted(sums, key=lambda code: (str(type(code)), code))
+    if len(ordered) > WEIGHT_PERIOD_LIMIT:
+        return {'period': period[0], 'period_count': len(ordered)}
+    return {'period': period[0], 'period_count': len(ordered),
+            'sums': [{'code': code.item() if hasattr(code, 'item') else code,
+                      'sum': sums[code]} for code in ordered]}
+
+
 def _weight(run):
-    run.count('weight_positive', sum(not missing(v) and (not numeric(v) or v <= 0) for v in run.values), 'Survey weights must be finite and positive when populated.')
+    # CHANGED (2026-10-01, B2 new constructions): spec S5, "below 0 flagged
+    # as impossible" and "A blank weight is not an error by itself". A weight
+    # below 0, or a value that is not a finite number, fails. A zero weight
+    # is a review line: the weight contract says "Review nonpositive
+    # weights". The card shows the period sums (decision B2-D16).
+    run.count('weight_positive', sum(not missing(v) and (not numeric(v) or v < 0) for v in run.values), 'Survey weights must be finite and not below 0 when populated.')
+    run.count('weight_zero', sum(numeric(v) and v == 0 for v in run.values), 'Review the zero weights: the weight contract asks to review nonpositive weights.', review=True)
     values = [v for v in run.values if numeric(v)]
-    run.add('weight_summary', 'pass', 'Local weight aggregates.', nonmissing=len(values), sum=sum(values))
+    periods = _period_sums(run, run.values)
+    run.add('weight_summary', 'pass', 'Local weight aggregates.', nonmissing=len(values), sum=sum(values),
+            **({'periods': periods} if periods is not None else {}))
     target = run.context.get('weight_population_total')
     if numeric(target):
         tolerance = run.context.get('weight_population_tolerance', 0)
@@ -408,8 +526,48 @@ def _weight(run):
         run.add('weight_population_total', 'review', 'Population total, normalization and quarterly pooling require documentation.')
 
 
+def _hhid_household(run, keys):
+    """Fail when the rows of one household (the hhid parts) have two hhid
+    values, or when two households share one hhid. Rows with a blank part or
+    a blank hhid are left to identifier_blank."""
+    cols = run.columns(*keys, check='hhid_household')
+    if not cols:
+        return
+    by_household = defaultdict(set)
+    by_hhid = defaultdict(set)
+    rows = []
+    for index, value in enumerate(run.values):
+        parts = tuple(column[index] for column in cols)
+        if missing(value) or any(missing(part) for part in parts):
+            continue
+        by_household[parts].add(value)
+        by_hhid[value].add(parts)
+        rows.append((parts, value))
+    bad = sum(len(by_household[parts]) > 1 or len(by_hhid[value]) > 1
+              for parts, value in rows)
+    run.count('hhid_household', bad,
+              'The members of one household share one hhid, and two households never share one.',
+              households=len(by_household), key_columns=list(keys))
+
+
 def _ids(run):
     run.count('identifier_missing', sum(missing(v) for v in run.values), 'Identifiers and panel fields must have documented missingness.', review=True)
+    # CHANGED (2026-10-01, B2 new constructions): spec S2, the checks of
+    # hhid and pid that code builds from the confirmed key: "pid is unique;
+    # hhid is never blank; the members of one household share one hhid".
+    # They run when the trusted context has the B2 key plan (household_keys
+    # for hhid and pid, unique_pid for pid). The hhid contract: "An
+    # available hhid must be nonblank for every record".
+    household = run.context.get('household_keys')
+    if run.variable in ('hhid', 'pid') and household:
+        run.count('identifier_blank', sum(missing(v) for v in run.values),
+                  'Every record must have a nonblank identifier.')
+        if run.variable == 'hhid':
+            _hhid_household(run, list(household))
+    if run.variable == 'pid' and run.context.get('unique_pid') is True:
+        present = [v for v in run.values if not missing(v)]
+        run.count('pid_unique', sum(n - 1 for n in Counter(present).values()),
+                  'pid identifies one person record.')
     keys = run.context.get('person_keys')
     if not keys:
         run.add('person_key', 'blocked', 'Supply documented person keys, including time for a panel.')

@@ -66,6 +66,12 @@ COUNTS_NOTE = "computed from published counts"
 CACHE_NAME = "benchmarks.json"
 HARMONIZATION_DIRNAME = "harmonization"
 
+# CHANGED (2026-10-01, B2 new constructions): the WDI total population. The
+# weight card compares the sum of the weights with it. Owner, 2026-09-30:
+# "Yes lets add that population". It goes into the one WDI request of the
+# rates, so the fetch makes no new request.
+POPULATION_INDICATOR = "SP.POP.TOTL"
+
 WDI_URL = ("https://api.worldbank.org/v2/country/{country}/indicator/"
            "{indicators}?source=2&date={year}&format=json&per_page=60")
 ILOSTAT_URL = ("https://rplumber.ilo.org/data/indicator/?id={id}"
@@ -398,15 +404,32 @@ def read_cache(path: Path | str) -> dict[str, Any] | None:
     return held
 
 
+def population(cache: dict[str, Any] | None) -> float | None:
+    """The saved WDI total population (SP.POP.TOTL) of the cache, or None.
+
+    Added (2026-10-01, B2 new constructions). A cache from before the
+    population, or a fetch with no value, gives None: an honest hole."""
+    if not isinstance(cache, dict):
+        return None
+    wdi = (cache.get("sources") or {}).get("wdi")
+    values = wdi.get("values") if isinstance(wdi, dict) else None
+    if not isinstance(values, dict):
+        return None
+    return _edited_number(values.get(POPULATION_INDICATOR))
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def fetch_consent_lines(country: str, year: int | str) -> list[str]:
     """The free question of the fetch and its two facts (the mock,
-    section 18). The fetch is free, so it gets no box."""
+    section 18). The fetch is free, so it gets no box.
+
+    CHANGED (2026-10-01, B2 new constructions): the question names the
+    population too. What leaves the machine does not change."""
     return [
-        f"Fetch the benchmark rates for {country} {year}?",
+        f"Fetch the benchmark rates and the population for {country} {year}?",
         f"It is free. It sends the country code {country} and the year "
         f"{year} to api.worldbank.org",
         "and rplumber.ilo.org. No survey data leaves this machine.",
@@ -490,12 +513,15 @@ def build_cache(survey_root: Path | str, *, country: str,
     wdi: dict[str, Any] = {"url": None, "values": {}}
     if indicators:
         number += 1
-        heard(number, requests, f"WDI, {len(indicators)} rates")
+        # CHANGED (2026-10-01, B2 new constructions): the same request also
+        # fetches the total population. The rate counts stay over the rates.
+        requested = [*indicators, POPULATION_INDICATOR]
+        heard(number, requests, f"WDI, {len(indicators)} rates and the population")
         try:
-            wdi = fetch_wdi(country, year, indicators, opener)
+            wdi = fetch_wdi(country, year, requested, opener)
         except Exception as exc:  # noqa: BLE001 - transport or parse
             wdi = {"url": None,
-                   "values": {ind: None for ind in indicators}}
+                   "values": {ind: None for ind in requested}}
             sentences.append(f"the WDI fetch failed: {exc}")
             failed["wdi"] += 1
 
@@ -551,8 +577,8 @@ def build_cache(survey_root: Path | str, *, country: str,
         cache["band"] = prior["band"]
     _write_json(cache, path)
     counts = {
-        "wdi": (sum(1 for value in wdi["values"].values()
-                    if value is not None), len(indicators)),
+        "wdi": (sum(1 for indicator in indicators
+                    if wdi["values"].get(indicator) is not None), len(indicators)),
         "ilostat": (sum(1 for row_id in ilostat["values"]
                         if ilostat["values"][row_id] is not None),
                     len(ilostat["values"])),

@@ -26,6 +26,49 @@ STRATEGIES = (
     'classification_crosswalk', 'fixed_value_or_metadata',
 )
 PROPOSAL_SCHEMA_VERSION = '3.4'
+
+
+# CHANGED (2026-10-01, B2 new constructions): the closed set of operations
+# (decision E1 of the B2 spec). An operation is a named construction shape.
+# Code runs it in Python (constructions.py) and in Stata
+# (constructions.stata_lines). The model only picks one and fills its
+# fields; it never writes code. Each operation has a strategy that the
+# variable's policy already allows. A code-only operation is built by code
+# (hhid, pid and the two derivations of S7). The fill does not show it, and
+# a model proposal that uses it gets the unresolved card.
+class Operation(NamedTuple):
+    """One operation of the closed set."""
+    name: str
+    strategy: str
+    variables: tuple
+    code_only: bool
+
+
+OPERATIONS = {
+    'date_year': Operation('date_year', 'calculation_or_derivation',
+                           ('int_year',), False),
+    'date_month': Operation('date_month', 'calculation_or_derivation',
+                            ('int_month',), False),
+    'pad_two_digit': Operation('pad_two_digit', 'recode_or_standardize',
+                               ('industrycat_isic', 'occup_isco'), False),
+    'concatenate_padded': Operation('concatenate_padded', 'calculation_or_derivation',
+                                    ('hhid', 'pid'), True),
+    'isic_broad_group': Operation('isic_broad_group', 'calculation_or_derivation',
+                                  ('industrycat10',), True),
+    'isco_major_group': Operation('isco_major_group', 'calculation_or_derivation',
+                                  ('occup',), True),
+}
+# The evidence that decides the width of a pad_two_digit code, in the order
+# of the B2 spec (S7, "The pad direction"). undecided: no evidence decides.
+WIDTH_BASES = ('documented', 'storage_type', 'short_code_pattern', 'code_list',
+               'broad_crosstab', 'undecided')
+# The role of one part of hhid and pid. A prep part with the role sampling
+# unit, stratum, area type, geography or interview has the role household
+# here (B2 plan, decision B2-D26).
+KEY_PART_ROLES = ('household', 'period', 'person line')
+ISIC_VERSIONS = ('isic_2', 'isic_3', 'isic_3.1', 'isic_4')
+# The occup derivation holds for ISCO-88 and ISCO-08 only (decision B2-D11).
+ISCO_DERIVED_VERSIONS = ('isco_1988', 'isco_2008')
 STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
@@ -122,9 +165,17 @@ class Agent(NamedTuple):
     route: str | None = None
 
 
+# CHANGED (2026-10-01, B2 new constructions): SUR holds the eight variables
+# that code builds, before its six model variables (B2 plan, section 3.1,
+# decision B2-D30). The constants card comes first, then the keys card. Owner,
+# BUILD-PLAN.md section 3: "Code: harmonization, countrycode, year, survname,
+# vermast, veralt, hhid, pid. Model: wave, int_year, int_month, weight,
+# weight_q, survey".
 AGENTS = (
     Agent('SUR', 'Survey', 'SUR',
-          ('wave', 'int_year', 'int_month', 'weight', 'weight_q', 'survey')),
+          ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
+           'veralt', 'hhid', 'pid', 'wave', 'int_year', 'int_month', 'weight',
+           'weight_q', 'survey')),
     Agent('DEM', 'Demography', 'DEM',
           ('age', 'male', 'marital', 'relationcs', 'relationharm')),
     Agent('GEO', 'Geography', 'GEO', ('subnatid1', 'urban')),
@@ -135,24 +186,49 @@ AGENTS = (
     Agent('JOB', 'Main job', 'main job',
           ('empstat', 'ocusec', 'contract', 'firmsize_l', 'firmsize_u',
            'whours', 'unempldur_l', 'unempldur_u')),
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): the version comes
+    # right after its partner, before the broad variable. Code sets the
+    # version from the codes of the approved detailed variable, and code
+    # derives the broad variable with that version (spec S7, B2 plan,
+    # section 4.2).
     Agent('IND', 'Industry', 'industry',
-          ('industry_orig', 'industrycat_isic', 'industrycat10', 'isic_version')),
+          ('industry_orig', 'industrycat_isic', 'isic_version', 'industrycat10')),
     Agent('OCC', 'Occupation', 'occupation',
-          ('occup_orig', 'occup_isco', 'occup', 'isco_version')),
+          ('occup_orig', 'occup_isco', 'isco_version', 'occup')),
     Agent('WAGE', 'Wage', 'wage', ('wage_no_compen', 'unitwage')),
 )
 AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
-# The two waiting lists. They get no model call and no card, and the summary
-# line of the run names them. B2 builds the eight SUR variables by code
-# (decision D2 of the B1 spec) and the four automatic variables, which are the
-# last four names. D holds the four variables that the owner held back: "Yes
-# lets just do Option B" (2026-09-30).
+# The waiting list. Its variables get no model call and no card, and the
+# summary line of the run names them. D holds the four variables that the
+# owner held back: "Yes lets just do Option B" (2026-09-30).
+# CHANGED (2026-10-01, B2 new constructions): the B2 list is gone. The eight
+# SUR variables that code builds are in SUR (CODE_BUILT), and the four
+# automatic variables follow their parent cards (AUTOMATIC_AFTER). Decision
+# B2-D20 of the B2 plan.
 WAITING = {
-    'B2': ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
-           'veralt', 'hhid', 'pid', 'educat4', 'educat5', 'industrycat4',
-           'occup_skill'),
     'D': ('hsize', 'nlfreason', 'potential_lf', 'underemployment'),
+}
+
+# CHANGED (2026-10-01, B2 new constructions): the marks of the agent table
+# (B2 plan, decision B2-D30). CODE_BUILT holds the SUR variables that code
+# builds with no model call: the six survey constants from the folder names
+# (spec S1) and hhid and pid from the confirmed key of harmonization-prep
+# (spec S2). CODE_DERIVED holds the versions that code sets from the codes of
+# their partner (spec S7). The model still proposes a code-built variable
+# when code cannot build it, for example a folder name that does not fit.
+CODE_BUILT = ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
+              'veralt', 'hhid', 'pid')
+CODE_DERIVED = ('isic_version', 'isco_version')
+
+# CHANGED (2026-10-01, B2 new constructions): the automatic variables, after
+# the card of their parent, in the order of the official template (spec S4,
+# decisions B2-D23 and B2-D30). They have no contract and no payload task, so
+# they stay out of Agent.variables.
+AUTOMATIC_AFTER = {
+    'educat7': ('educat5', 'educat4'),
+    'industrycat10': ('industrycat4',),
+    'occup': ('occup_skill',),
 }
 
 # A version constant comes after its partner card in the same agent. Owner,
@@ -165,10 +241,15 @@ VERSION_PARTNERS = {
 }
 
 # The words and the build of each construction that the run cannot execute
-# yet. The unresolved card names them, for example "needs a calculation
-# (build B2)".
+# yet. The unresolved card names them, for example "needs several questions
+# (build D)".
+# CHANGED (2026-10-01, B2 new constructions): B2 runs the closed operations
+# (OPERATIONS). A calculation with an expression and no operation still
+# cannot run, and build D runs it. The card shows "needs a calculation
+# outside the closed operations (build D)" (B2 plan, decision B2-D31).
 STRATEGY_BUILDS = {
-    'calculation_or_derivation': ('a calculation', 'build B2'),
+    'calculation_or_derivation': ('a calculation outside the closed operations',
+                                  'build D'),
     'multi_question_construction': ('several questions', 'build D'),
     'classification_crosswalk': ('a crosswalk', 'build D'),
     'imputation': ('an imputation', 'a later build'),
@@ -205,6 +286,22 @@ NEEDS = {
     'unitwage': ('lstatus', 'wage_no_compen'),
 }
 
+# CHANGED (2026-10-01, B2 new constructions): the detailed variable that a
+# derived variable reads (spec S7, decision B2-D29). industrycat10 and occup
+# read the approved detailed code of the same agent as an approved column,
+# not as a declared dependency, because the payload of an agent holds only
+# the approvals of the earlier agents. The operation shape names it in
+# detail_variable. NEEDS does not list it, so a skipped detailed code does
+# not block the broad fallback (decision B2-D27).
+CODE_INPUTS = {
+    'industrycat10': 'industrycat_isic',
+    'occup': 'occup_isco',
+}
+
+# CHANGED (2026-10-01, B2 new constructions): the variables of the weight
+# card (spec S5). Their result summary has the weights form.
+WEIGHT_VARIABLES = ('weight', 'weight_q')
+
 # The pairs that the checker checks on the second card, as second: first.
 # Decision D6: "A pair is checked on its second card." The first card gets
 # one review line, and the second card gets the approved first column.
@@ -232,13 +329,19 @@ def agent_of(variable):
 
 
 def check_agent_table():
-    """Check that the agents and the waiting lists equal the active scope.
+    """Check that the agents, the marks and the waiting list equal the scope.
 
-    The agents, the code-built names of WAITING['B2'] and WAITING['D'] must
-    equal the active catalog. The automatic names of WAITING['B2'] must equal
-    the automatic catalog. No name can be in two places. A version constant
-    must come after its partner in the same agent. The function raises
-    ValueError for a drift and returns the counts of each part.
+    The agent variables and WAITING['D'] must equal the active catalog. The
+    automatic variables of AUTOMATIC_AFTER must equal the automatic catalog,
+    and each parent must be an agent variable. No name can be in two places.
+    CODE_BUILT must be in SUR, and CODE_DERIVED must be the versions whose
+    partner is a detailed code of CODE_INPUTS. A version constant must come
+    after its partner in the same agent. The function raises ValueError for
+    a drift and returns the counts of each part.
+
+    CHANGED (2026-10-01, B2 new constructions): the B2 waiting list is gone.
+    The check reads the marks CODE_BUILT, CODE_DERIVED and AUTOMATIC_AFTER in
+    its place (B2 plan, decisions B2-D20 and B2-D30).
     """
     places = {}
     for agent in AGENTS:
@@ -250,6 +353,9 @@ def check_agent_table():
     for build, variables in WAITING.items():
         for variable in variables:
             places.setdefault(variable, []).append('waiting ' + build)
+    for parent, children in AUTOMATIC_AFTER.items():
+        for variable in children:
+            places.setdefault(variable, []).append('automatic after ' + parent)
     twice = sorted(name for name, where in places.items() if len(where) > 1)
     if twice:
         raise ValueError('A variable is in two places of the agent table: '
@@ -259,22 +365,34 @@ def check_agent_table():
         raise ValueError('Two agents have the same code.')
     scopes = catalog_scopes()
     automatic = set(scopes['automatic'])
-    waiting_b2 = set(WAITING['B2'])
-    if waiting_b2 & automatic != automatic:
-        raise ValueError('The automatic names of the B2 waiting list differ from the '
-                         'automatic scope: missing '
-                         + ', '.join(sorted(automatic - waiting_b2)))
+    after = {variable for children in AUTOMATIC_AFTER.values() for variable in children}
+    if after != automatic:
+        raise ValueError('The automatic variables differ from the automatic scope: '
+                         f'missing={sorted(automatic - after)}, '
+                         f'extra={sorted(after - automatic)}')
     in_agents = {variable for agent in AGENTS for variable in agent.variables}
     stray_automatic = sorted((in_agents | set(WAITING['D'])) & automatic)
     if stray_automatic:
-        raise ValueError('An automatic variable is outside the B2 waiting list: '
+        raise ValueError('An automatic variable is in an agent or a waiting list: '
                          + ', '.join(stray_automatic))
-    coded = in_agents | (waiting_b2 - automatic) | set(WAITING['D'])
+    for parent in AUTOMATIC_AFTER:
+        if parent not in in_agents:
+            raise ValueError(f'The parent {parent} of an automatic variable is not '
+                             'in an agent.')
+    coded = in_agents | set(WAITING['D'])
     active = set(scopes['active'])
     if coded != active:
         raise ValueError(
             'The agent table differs from the active scope: '
             f'missing={sorted(active - coded)}, extra={sorted(coded - active)}')
+    outside = sorted(name for name in CODE_BUILT if agent_of(name) != 'SUR')
+    if outside or len(set(CODE_BUILT)) != len(CODE_BUILT):
+        raise ValueError('A code-built variable is not in SUR: ' + ', '.join(outside))
+    derived = {version for version, partner in VERSION_PARTNERS.items()
+               if partner in CODE_INPUTS.values()}
+    if set(CODE_DERIVED) != derived or len(set(CODE_DERIVED)) != len(CODE_DERIVED):
+        raise ValueError('The code-derived versions differ from the versions of the '
+                         f'detailed codes: {sorted(derived)}')
     for version, partner in VERSION_PARTNERS.items():
         code = agent_of(version)
         if code is None or code != agent_of(partner):
@@ -284,8 +402,8 @@ def check_agent_table():
             raise ValueError(f'{version} comes before its partner {partner}.')
     return {
         'agents': len(in_agents),
-        'waiting_B2': len(waiting_b2 - automatic),
-        'automatic': len(waiting_b2 & automatic),
+        'code_built': len(CODE_BUILT),
+        'automatic': len(after),
         'waiting_D': len(WAITING['D']),
     }
 
@@ -551,6 +669,87 @@ def strategy_shapes(variable, policy=None):
     return shapes
 
 
+def operation_shape(name):
+    """The output-schema shape of one operation of the closed set.
+
+    Added (2026-10-01, B2 new constructions). Each shape has the strategy
+    and the operation as constants, the fields that code needs to run it,
+    and the common fields evidence_refs and explanation. A code-only shape
+    carries "x-code-only": true, so the fill can leave it out.
+    """
+    if name not in OPERATIONS:
+        raise ValueError('Unknown operation: ' + str(name))
+    operation = OPERATIONS[name]
+    common = {'evidence_refs': refs(1), 'explanation': TEXT}
+    head = {'strategy': {'const': operation.strategy},
+            'operation': {'const': name}}
+    if name in ('date_year', 'date_month'):
+        part = 'year' if name == 'date_year' else 'month'
+        shape = obj({**head, 'source_id': {**TEXT, 'description': (
+            'The assembled column of the interview date. It must be a Stata '
+            'daily date (%td) or datetime (%tc).')}, **common},
+            description=(f'Code takes the {part} of a Stata date column. '
+                         'Use it only for the interview date.'))
+    elif name == 'pad_two_digit':
+        shape = obj({**head, 'source_id': TEXT,
+                     'width': {'type': 'integer', 'minimum': 2, 'maximum': 6,
+                               'description': 'The full width of the code.'},
+                     'width_basis': {'enum': list(WIDTH_BASES), 'description': (
+                         'The evidence that decides the width, in this order: '
+                         'documented (the column label, the codebook or the '
+                         'coding box), storage_type (a number loses a leading '
+                         'zero and keeps a trailing zero), short_code_pattern, '
+                         'code_list, broad_crosstab. undecided: no evidence '
+                         'decides.')},
+                     'width_note': {'type': 'string', 'minLength': 1, 'maxLength': 40,
+                                    'not': {'pattern': '[\\r\\n]'},
+                                    'description': ('The evidence in a few words, for '
+                                                    'example "column label".')},
+                     **common},
+                    description=('Code pads the code on the left with zeros to the '
+                                 'width, takes the first two digits and adds "00" '
+                                 '(the two-digit rule).'))
+    elif name == 'concatenate_padded':
+        shape = obj({**head,
+                     'parts': arr(obj({'source_id': TEXT,
+                                       'role': {'enum': list(KEY_PART_ROLES)},
+                                       'width': {'type': 'integer', 'minimum': 1,
+                                                 'maximum': 32}}), 1),
+                     'separator': {'const': '-'}, **common})
+    elif name == 'isic_broad_group':
+        shape = obj({**head,
+                     'detail_variable': {'const': CODE_INPUTS['industrycat10']},
+                     'version': {'enum': list(ISIC_VERSIONS)}, **common})
+    else:
+        shape = obj({**head,
+                     'detail_variable': {'const': CODE_INPUTS['occup']},
+                     'version': {'enum': list(ISCO_DERIVED_VERSIONS)}, **common})
+    if operation.code_only:
+        shape['x-code-only'] = True
+    return shape
+
+
+def policy_operations(variable, policy):
+    """The operations of one policy, after the registry check.
+
+    Added (2026-10-01, B2 new constructions). An unknown operation, an
+    operation that is not registered for the variable and an operation whose
+    strategy the policy does not allow raise ValueError."""
+    names = policy.get('operations', []) if isinstance(policy, dict) else []
+    if not isinstance(names, list) or len(set(names)) != len(names):
+        raise ValueError('Invalid operations policy: ' + variable)
+    for name in names:
+        operation = OPERATIONS.get(name)
+        if operation is None:
+            raise ValueError(f'Unknown operation {name} in the policy of {variable}')
+        if variable not in operation.variables:
+            raise ValueError(f'The operation {name} is not registered for {variable}')
+        if operation.strategy not in policy.get('allowed_strategies', []):
+            raise ValueError(f'The operation {name} needs the strategy '
+                             f'{operation.strategy}, which {variable} does not allow')
+    return list(names)
+
+
 def domain_shape(variable, policy):
     if variable == 'age':
         return obj({'source_form':{'enum':['exact_age_years','age_from_dates','age_band_years']},
@@ -751,6 +950,18 @@ def variable_constraints(variable):
             'properties':{'crosswalk':{'properties':{'availability':{'const':'available'}}}}}}},
             'then':{'properties':{'construction':{'properties':{'strategy':{'const':'classification_crosswalk'}}},
                                   'domain':{'properties':{'crosswalk':{'properties':{'reference':TEXT}}}}}}})
+    if variable in OPERATIONS['pad_two_digit'].variables:
+        # CHANGED (2026-10-01, B2 new constructions): the two-digit rule
+        # gives four-digit codes with "00" at the end, so the declared detail
+        # is two numeric digits.
+        constraints.append({
+            'if': {'properties': {'construction': {
+                'type': 'object', 'properties': {'operation': {'const': 'pad_two_digit'}},
+                'required': ['operation']}}},
+            'then': {'properties': {'domain': {'properties': {
+                'representation': {'const': 'numeric'},
+                'accepted_detail_digits': {'const': 2}}}}},
+        })
     if variable.startswith('occup_isco'):
         four_digits={'type':'string','pattern':r'^[0-9]{4}$'}
         literal_guard = {
@@ -803,6 +1014,11 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         contract['x-gld']['guidance_metadata_overrides'] = metadata_overrides
     if policy.get('household_level') is True:
         contract['x-gld']['household_level'] = True
+    # CHANGED (2026-10-01, B2 new constructions): the closed operations of the
+    # variable, as build A added household_level.
+    operations = policy_operations(variable, policy)
+    if operations:
+        contract['x-gld']['operations'] = operations
     defs=definitions(variable,value)
     available_shapes=strategy_shapes(variable, policy)
     domain=domain_shape(variable,policy)
@@ -850,7 +1066,8 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         },
         'sources':arr(ref('source')), 'evidence':arr(ref('evidence')),
         'questions':arr(ref('question')), 'bindings':arr(ref('binding')),
-        'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]},
+        'construction':{'oneOf':[{'type':'null'}]+[available_shapes[s] for s in policy['allowed_strategies']]
+                        + [operation_shape(name) for name in operations]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
@@ -895,6 +1112,10 @@ def _check_build_scope(sources, policies, historical_rows):
         raise ValueError('Deferred variables cannot have active policies')
     if set(policies) - set(historical_rows) != restorations:
         raise ValueError('Only audited scope restorations may sit outside the historical table')
+    # CHANGED (2026-10-01, B2 new constructions): every policy operation must
+    # be a registered operation of the variable with an allowed strategy.
+    for variable, policy in policies.items():
+        policy_operations(variable, policy)
 
 
 def build():

@@ -74,6 +74,28 @@ def names_text(names: Sequence[str]) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
+    """The approved columns that a derived operation reads: the detailed
+    variable and its version, or [] for any other proposal.
+
+    Added (2026-10-01, B2 new constructions, stage 3). Decision B2-D29: the
+    derived industrycat10 and occup read the approved detailed code of the
+    same agent as an approved column (schema_catalog.CODE_INPUTS), not as a
+    declared dependency. The version is an input of the derivation too. So
+    a resume gives WAITS, not CHANGED, when one of the two approvals is
+    gone, and result.json pins both (decision D4)."""
+    construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
+    operation = construction.get("operation") if isinstance(construction, Mapping) else None
+    detail = schema_catalog.CODE_INPUTS.get(variable)
+    known = schema_catalog.OPERATIONS.get(operation) if isinstance(operation, str) else None
+    if detail is None or known is None or not known.code_only \
+            or variable not in known.variables:
+        return []
+    versions = [version for version, partner in schema_catalog.VERSION_PARTNERS.items()
+                if partner == detail]
+    return [detail, *versions]
+
+
 def declared(proposal: Mapping[str, Any] | None) -> list[str]:
     """The declared dependencies of a proposal, in order."""
     if not isinstance(proposal, Mapping):
@@ -147,9 +169,13 @@ class ApprovedColumns:
 
     def parents(self, variable: str,
                 proposal: Mapping[str, Any] | None = None) -> list[str]:
-        """The parents of a variable (NEEDS) and its declared dependencies."""
+        """The parents of a variable (NEEDS) and its declared dependencies.
+
+        CHANGED (2026-10-01, B2 new constructions, stage 3): and the code
+        inputs of a derived operation (code_inputs, decision B2-D29)."""
         names = list(schema_catalog.NEEDS.get(variable, ()))
         names += [name for name in declared(proposal) if name not in names]
+        names += [name for name in code_inputs(variable, proposal) if name not in names]
         return [name for name in names if name != variable]
 
     def missing(self, variable: str, proposal: Mapping[str, Any] | None = None,
@@ -164,15 +190,20 @@ class ApprovedColumns:
                 if name not in self._columns and name not in waiting]
 
     def inputs_for(self, variable: str, proposal: Mapping[str, Any]) -> Inputs:
-        """The approved columns that the executor of one proposal takes."""
+        """The approved columns that the executor of one proposal takes.
+
+        CHANGED (2026-10-01, B2 new constructions, stage 3): the code inputs
+        of a derived operation go into the approved columns, with their pins
+        (decision B2-D29)."""
         names = declared(proposal)
         dependency_columns = {name: self._columns[name] for name in names
                               if name in self._columns}
         dependency_revisions = {
             name: str(self._identities[name]["result_revision"])
             for name in dependency_columns}
-        approved = {name: self._columns[name]
-                    for name in schema_catalog.NEEDS.get(variable, ())
+        wanted = [*schema_catalog.NEEDS.get(variable, ()),
+                  *code_inputs(variable, proposal)]
+        approved = {name: self._columns[name] for name in wanted
                     if name not in names and name != variable
                     and name in self._columns}
         pins = {name: str(self._identities[name]["result_revision"])
@@ -233,12 +264,16 @@ def replay(
     else:
         shared, _tasks, categorical, _assigned = \
             questionnaire_extract._verified_find_inputs(payload, section)
+        # CHANGED (2026-10-01, B2 new constructions): the replay takes the
+        # trusted display formats too, so an approved date operation gives
+        # its approved result_revision again (B2 plan, R4).
         execution = proposal_executor.execute_variable(
             proposal, before, dependency_columns=chosen.dependency_columns,
             dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
             column_types=lstatus_pilot._column_types(shared),
             categorical_profiles=categorical,
-            approved_columns=chosen.approved_columns)
+            approved_columns=chosen.approved_columns,
+            column_formats=lstatus_pilot._column_formats(shared))
     return list(execution.result.after[variable]), execution.result.result_revision
 
 

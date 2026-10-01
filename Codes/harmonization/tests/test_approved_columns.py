@@ -83,8 +83,11 @@ def job_copy(variable: str, column: str, *, scope_lstatus: bool = False) -> dict
     return proposal
 
 
+# CHANGED (2026-10-01, B2 new constructions): the constants card of the
+# fixture is approvable (its five results pass). Spec S1: "One summary card
+# for the six, with one approval".
 APPROVABLE = {"age", "subnatid1", "urban", "minlaborage", "lstatus", "icls_v",
-              *COPIES}
+              rf.CONSTANTS_CARD, *COPIES}
 
 
 def card(variable: str, cards) -> list[str]:
@@ -98,19 +101,25 @@ def card(variable: str, cards) -> list[str]:
 
 
 def run_answers(**cards) -> list[str]:
-    """The answers of every card, in card order."""
-    return [answer for agent in schema_catalog.AGENTS
-            for variable in agent.variables for answer in card(variable, cards)]
+    """The answers of every card, in card order.
+
+    CHANGED (2026-10-01, B2 new constructions): the cards come from
+    run_fixtures.card_names(): one constants card, and the automatic cards
+    after their parents (B2 plan, R7). B1 gave one answer for each name of
+    Agent.variables."""
+    return [answer for variable in rf.card_names()
+            for answer in card(variable, cards)]
 
 
 def start_of(variable: str, **cards) -> int:
-    """The index of the first answer of one card in run_answers()."""
+    """The index of the first answer of one card in run_answers().
+
+    CHANGED (2026-10-01, B2 new constructions): over run_fixtures.card_names()."""
     count = 0
-    for agent in schema_catalog.AGENTS:
-        for name in agent.variables:
-            if name == variable:
-                return count
-            count += len(card(name, cards))
+    for name in rf.card_names():
+        if name == variable:
+            return count
+        count += len(card(name, cards))
     raise AssertionError(f"{variable} is not in the agent table")
 
 
@@ -275,7 +284,12 @@ class TheSkippedParentTests(JobRunCase):
                              (task["origin"], task["waits_for"]), variable)
         # [s] on a waits_for card: the same card again, with no request.
         self.assertEqual(2, boxes(lines).count("whours"))
-        self.assertIn("TST_2024_LFS: 4 approved, 1 skipped, 34 unresolved", text)
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7). The
+        # constants card approves its 5 constants, and countrycode, hhid, pid
+        # and the 4 automatic cards add 7 unresolved.
+        # The B1 line was "4 approved, 1 skipped, 34 unresolved".
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 41 unresolved", text)
 
     def test_k_on_firmsize_l_gives_firmsize_u_a_waits_for_card_and_no_new_fill(self):
         script = self.script()
@@ -378,8 +392,11 @@ class TheResumeTests(JobRunCase):
         state = section_run.RunState()
         section_run.replay_earlier(self.survey, "JOB", state=state)
         self.assertEqual(sorted(path for path in self.work.rglob("*")), files)
+        # CHANGED (2026-10-01, B2 new constructions): the 5 approved survey
+        # constants of SUR replay too (spec S1). B1 had the 6 names below.
         self.assertEqual({"age", "subnatid1", "urban", "minlaborage", "lstatus",
-                          "icls_v"}, set(state.approved.names()))
+                          "icls_v", *rf.FIXTURE_CONSTANTS},
+                         set(state.approved.names()))
         self.assertEqual(LSTATUS, state.approved.column("lstatus"))
         # The other direction: an earlier payload that does not load counts
         # as not approved, and nothing is built.
@@ -431,11 +448,17 @@ class TheResumeTests(JobRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], boxes(lines))
-        self.assertIn("TST_2024_LFS: 9 approved (1 stale), 0 skipped, 30 unresolved",
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7). The
+        # constants card approves its 5 constants, and countrycode, hhid, pid
+        # and the 4 automatic cards add 7 unresolved.
+        # The B1 lines were "9 approved (1 stale), 0 skipped, 30 unresolved"
+        # and "9 approved, 0 skipped".
+        self.assertIn("TST_2024_LFS: 14 approved (1 stale), 0 skipped, 37 unresolved",
                       text)
         # The other direction: with the real records, nothing is stale.
         code, lines, _held = self.run_all(None)
-        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped", "\n".join(lines))
+        self.assertIn("TST_2024_LFS: 14 approved, 0 skipped", "\n".join(lines))
 
 
 class TheSameNameTests(JobRunCase):
@@ -715,7 +738,12 @@ class TheFailedSessionTests(JobRunCase):
         for variable in later:
             self.assertEqual("waits_for", self.record(variable, "task.json")[
                 "origin"], variable)
-        self.assertIn("TST_2024_LFS: 4 approved, 0 skipped, 35 unresolved, 0 open",
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7). The
+        # constants card approves its 5 constants, and countrycode, hhid, pid
+        # and the 4 automatic cards add 7 unresolved.
+        # The B1 line was "4 approved, 0 skipped, 35 unresolved, 0 open".
+        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped, 42 unresolved, 0 open",
                       text)
         # A rerun shows no card and starts no lstatus session.
         code, lines, _held = self.run_all(None)
@@ -857,7 +885,8 @@ class TheParentTableTests(unittest.TestCase):
 
     def test_each_fixed_line_input_is_a_parent(self):
         # The 39 agent variables. nlfreason, potential_lf and underemployment
-        # have fixed lines too, but they wait for build D.
+        # have fixed lines too, but they wait for build D. (B2: the 47 agent
+        # variables; the 8 SUR code variables have no fixed line.)
         for agent in schema_catalog.AGENTS:
             for variable in agent.variables:
                 with self.subTest(variable=variable):

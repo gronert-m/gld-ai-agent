@@ -9,7 +9,8 @@ and the lstatus session. No model call and no network call happen.
 The find marks every variable no_source, except age and the two GEO
 variables. The labor-status agent reads the questionnaire once, its find
 comes from the extract, and its fill gives fixed values for minlaborage and
-icls_v. So the whole run has 39 cards and stays short.
+icls_v. So the whole run has 39 cards and stays short. (B2: 47 cards, see
+the CHANGED note below.)
 
 CHANGED (2026-09-30, B1 run loop, stage 3): the DEM find gives age the
 invented assembled column age, and the fill keeps it as the GLD age
@@ -17,6 +18,17 @@ invented assembled column age, and the fill keeps it as the GLD age
 minlaborage are approved, the run applies the GLD labor-age rule to
 lstatus". Without an approved age, lstatus waits for age (decision D3) and
 no lstatus session runs.
+
+CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables, and the
+4 automatic variables get their cards after their parents (B2 plan, R6 and
+R7). On this fixture code builds 5 survey constants on one card: the country
+code TST is not in the countrycode enum, so countrycode joins the SUR fill
+and gets a no_source card. The fixture writes no unique-id-findings.json, so
+hhid and pid each get a keys_unclear card. The educat7, industrycat10 and
+occup cards are never approved here, so each automatic card is a "waits
+for" card with the key [k]. card_names() gives the 47 cards in this order:
+the 47 agent variables, less 5 constants, plus the constants card, plus the
+4 automatic cards.
 """
 from __future__ import annotations
 
@@ -38,6 +50,10 @@ import test_payload_builder as payload_fixtures  # noqa: E402
 from test_schema_catalog import base  # noqa: E402
 
 NO_SOURCE = "No invented column holds this variable."
+# CHANGED (2026-10-01, B2 new constructions): the title of the constants
+# card, and its members on this fixture (countrycode TST is not in the enum).
+CONSTANTS_CARD = "survey constants"
+FIXTURE_CONSTANTS = ("harmonization", "year", "survname", "vermast", "veralt")
 UNIVERSE = "For the household members aged 15 years and above"
 FIXED = {"minlaborage": 15, "icls_v": "ICLS-13"}
 
@@ -289,6 +305,24 @@ class RunCase(unittest.TestCase):
         return ask, lines, held
 
 
+def card_names() -> list[str]:
+    """The cards of a first run on this fixture, in card order: the name of
+    the variable, or CONSTANTS_CARD for the constants card.
+
+    Added (2026-10-01, B2 new constructions). The constants card stands for
+    its five members, and each automatic variable follows its parent."""
+    names: list[str] = []
+    for agent in schema_catalog.AGENTS:
+        for variable in agent.variables:
+            if variable in FIXTURE_CONSTANTS:
+                if variable == FIXTURE_CONSTANTS[0]:
+                    names.append(CONSTANTS_CARD)
+                continue
+            names.append(variable)
+            names += list(schema_catalog.AUTOMATIC_AFTER.get(variable, ()))
+    return names
+
+
 def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
                  skip_age=False):
     """The answers of a first run that decides every card: [k] on each
@@ -299,23 +333,28 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
     skipped lstatus icls_v gets [k], because its card waits for lstatus
     (decision D3: "A skipped or unresolved parent makes its dependents
     unresolved, with no model call"). With ``skip_age`` the age card gets
-    [k], and lstatus then waits for age."""
+    [k], and lstatus then waits for age.
+
+    CHANGED (2026-10-01, B2 new constructions): the answers follow
+    card_names(). The constants card gets [a]: its five results pass.
+    countrycode, hhid, pid and the four automatic cards get [k]."""
     skip_lstatus = skip_lstatus or skip_age
     answers = []
-    for agent in schema_catalog.AGENTS:
-        for variable in agent.variables:
-            if variable == "age" and skip_age:
-                answers.append("k")
-            elif variable in ("age", "subnatid1", "urban"):
-                answers.append("a")
-            elif variable == "icls_v" and skip_lstatus:
-                answers.append("k")
-            elif variable in ("minlaborage", "icls_v"):
-                answers += ["a", "reviewed"]
-            elif variable == "lstatus":
-                answers += ["k"] if skip_lstatus else ["a", "reviewed"]
-            else:
-                answers.append("k")
+    for variable in card_names():
+        if variable == CONSTANTS_CARD:
+            answers.append("a")
+        elif variable == "age" and skip_age:
+            answers.append("k")
+        elif variable in ("age", "subnatid1", "urban"):
+            answers.append("a")
+        elif variable == "icls_v" and skip_lstatus:
+            answers.append("k")
+        elif variable in ("minlaborage", "icls_v"):
+            answers += ["a", "reviewed"]
+        elif variable == "lstatus":
+            answers += ["k"] if skip_lstatus else ["a", "reviewed"]
+        else:
+            answers.append("k")
     return answers
 
 

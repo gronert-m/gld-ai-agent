@@ -34,10 +34,12 @@ Work from the approved assembled dataset's exact column names. Use
 `read_column_profiles` to inspect likely source columns. When those tools are
 available, use `search_questionnaire` and `read_questionnaire_pages` for exact
 wording, response options, reference periods, universes, or routing.
+<!-- tool: read_questionnaire_file -->
 Use `read_questionnaire_file` to read a listed file that is not a PDF,
 such as a sheet. Cite such a file as page 1. When its text shows a sheet
-name, write the evidence reference as <document id>:<sheet name>. The
-reference period of a question is the recall period printed in it.
+name, write the evidence reference as <document id>:<sheet name>.
+<!-- end tool -->
+The reference period of a question is the recall period printed in it.
 Use `cross_tabulate_columns` to see how 2 to 4 categorical columns
 combine, for example a filter question and its follow-up question. It
 returns counts and labels only.

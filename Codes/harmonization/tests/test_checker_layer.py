@@ -1023,8 +1023,16 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(finding(r, 'classification_inventory')['status'], 'fail')
 
     def test_weight_positive_and_benchmark(self):
+        # CHANGED (2026-10-01, B2 new constructions): weight_positive counts
+        # only the values below 0 and the values that are not finite (2, it
+        # was 3), and a zero weight is the review line weight_zero. Spec S5:
+        # "below 0 flagged as impossible"; the weight contract: "Review
+        # nonpositive weights" (B2 plan, section 3.5).
         r = result('weight', [0, -1, math.inf, 5])
-        self.assertEqual(finding(r, 'weight_positive')['metrics']['affected_rows'], 3)
+        self.assertEqual(finding(r, 'weight_positive')['metrics']['affected_rows'], 2)
+        self.assertEqual(finding(r, 'weight_positive')['status'], 'fail')
+        self.assertEqual(finding(r, 'weight_zero')['status'], 'review')
+        self.assertEqual(finding(r, 'weight_zero')['metrics']['affected_rows'], 1)
         r = result('weight', [2, 3], ctx={'weight_population_total': 6})
         self.assertEqual(finding(r, 'weight_population_total')['status'], 'review')
 

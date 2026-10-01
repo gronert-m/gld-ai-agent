@@ -31,9 +31,10 @@ from numbers import Real
 from typing import Any, Mapping, Optional, Sequence
 
 try:
-    from . import checker_layer, proposal_runtime, schema_catalog
+    from . import checker_layer, constructions, proposal_runtime, schema_catalog
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
+    import constructions
     import proposal_runtime
     import schema_catalog
 
@@ -1115,6 +1116,135 @@ def _same_code(value: Any, code: Any) -> bool:
         return False
 
 
+# CHANGED (2026-10-01, B2 new constructions): the variables whose result
+# summary has the weights form (spec S5, the weight card).
+WEIGHT_VARIABLES = schema_catalog.WEIGHT_VARIABLES
+
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the numbers card (spec
+# S6). The bands and flags of CARD-RULES.md section 4, as half-open real
+# intervals: (label, low, low included, high, high included), with None for
+# an open end. The bands and the flags of one variable cover every real
+# number once. A flag has its kind: impossible or implausible. Owner,
+# 2026-09-30: "yes, lets have pre-defined bands, or maybe just do summary
+# statistics... mean median min max SD".
+NUMBER_BANDS: dict[str, dict[str, tuple]] = {
+    "age": {
+        "bands": (("0-14", 0, True, 15, False), ("15-24", 15, True, 25, False),
+                  ("25-64", 25, True, 65, False), ("65+", 65, True, 120, True)),
+        "flags": (("below 0", None, False, 0, False, "impossible"),
+                  ("above 120", 120, False, None, False, "impossible")),
+    },
+    "whours": {
+        "bands": (("0", 0, True, 0, True), ("1-14", 0, False, 15, False),
+                  ("15-29", 15, True, 30, False), ("30-39", 30, True, 40, False),
+                  ("40-48", 40, True, 49, False), ("49-60", 49, True, 61, False),
+                  ("61-84", 61, True, 85, False), ("85-111", 85, True, 112, False)),
+        "flags": (("112-167", 112, True, 168, False, "implausible"),
+                  ("168+", 168, True, None, False, "impossible"),
+                  ("below 0", None, False, 0, False, "impossible")),
+    },
+    "wage_no_compen": {
+        "bands": (("0 or above", 0, True, None, False),),
+        "flags": (("below 0", None, False, 0, False, "impossible"),),
+    },
+}
+# A number with no bands: one band for every value.
+_ANY_NUMBER = {"bands": (("with a value", None, False, None, False),), "flags": ()}
+# Decision E2: "A number with 12 values or fewer ... shows one count for each
+# value, like a categorical variable".
+NUMBER_VALUE_LIMIT = 12
+NUMBER_STATS = checker_layer.NUMBER_STATS
+
+
+def _in_interval(value: float, low: Any, low_in: bool, high: Any,
+                 high_in: bool) -> bool:
+    if low is not None and (value < low or (value == low and not low_in)):
+        return False
+    if high is not None and (value > high or (value == high and not high_in)):
+        return False
+    return True
+
+
+def numbers_variable(variable: str) -> bool:
+    """True for a variable whose result has the numbers form: a numeric
+    GLD value (data type numeric_*) with no contract value labels, other
+    than weight and weight_q (spec S6)."""
+    if variable in WEIGHT_VARIABLES:
+        return False
+    try:
+        knowledge = _knowledge(variable)
+    except ProposalExecutionError:
+        return False
+    return (str(knowledge.get("data_type") or "").startswith("numeric")
+            and not knowledge.get("value_labels")
+            and _target_kind(variable) == "numeric")
+
+
+def _plain(number: float) -> int | float:
+    return int(number) if number.is_integer() else number
+
+
+number_stats = checker_layer.number_stats
+
+
+def _numbers_summary(variable: str, values: Sequence[Any]) -> dict[str, Any]:
+    """The numbers form of one result (spec S6, decisions E2 and B2-D17).
+
+    ``values`` holds one count for each value when the nonmissing values
+    have 12 distinct values or fewer. Else ``bands`` and ``flags`` count the
+    values in the bands of CARD-RULES.md section 4 (one band for a variable
+    with no bands), and ``stats`` holds the mean, the median, min, max and
+    the sample SD. The nonmissing values are the in-universe values: the
+    executor writes a value only inside the scope."""
+    total = len(values)
+    missing = other = 0
+    numbers: list[float] = []
+    for value in values:
+        if _stata_missing(value):
+            missing += 1
+        elif checker_layer.numeric(value):
+            numbers.append(float(value))
+        else:
+            other += 1
+    distinct = sorted(set(numbers))
+    summary: dict[str, Any] = {
+        "form": "numbers", "total_rows": total, "missing_rows": missing,
+        "distinct_values": len(distinct),
+        "values": None, "bands": None, "flags": None, "stats": None,
+    }
+    if not other and len(distinct) <= NUMBER_VALUE_LIMIT:
+        counts: dict[float, int] = {}
+        for number in numbers:
+            counts[number] = counts.get(number, 0) + 1
+        summary["values"] = [{"value": _plain(number), "rows": counts[number]}
+                             for number in distinct]
+        return summary
+    rule = NUMBER_BANDS.get(variable, _ANY_NUMBER)
+    bands = [[label, 0, low, low_in, high, high_in]
+             for label, low, low_in, high, high_in in rule["bands"]]
+    flags = [[label, 0, low, low_in, high, high_in, kind]
+             for label, low, low_in, high, high_in, kind in rule["flags"]]
+    outside = 0
+    for number in numbers:
+        row = next((item for item in [*bands, *flags]
+                    if _in_interval(number, *item[2:6])), None)
+        if row is None:
+            outside += 1
+        else:
+            row[1] += 1
+    summary["bands"] = [{"label": item[0], "rows": item[1]} for item in bands]
+    summary["flags"] = [{"label": item[0], "kind": item[6], "rows": item[1]}
+                        for item in flags]
+    if outside:
+        summary["flags"].append({"label": "outside the bands", "kind": "impossible",
+                                 "rows": outside})
+    if other:
+        summary["flags"].append({"label": "not a number", "kind": "impossible",
+                                 "rows": other})
+    summary["stats"] = number_stats(numbers)
+    return summary
+
+
 def result_summary(
     variable: str,
     values: Sequence[Any],
@@ -1128,8 +1258,39 @@ def result_summary(
     ``values``: ``listed`` holds the documented category labels that the
     recode writes. Each of them with its rows, then the missing rows.
     ``counts``: the distinct count and the missing count only.
+
+    CHANGED (2026-10-01, B2 new constructions): ``weights`` for weight and
+    weight_q (spec S5): the positive, zero, below-0 and missing rows, and
+    the sum of the finite weights. A value that is not a finite number
+    counts with the rows below 0, because neither can be a weight. The sum
+    is the sum of the checker line weight_summary.
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): ``numbers`` for a
+    number with no contract value labels (spec S6, _numbers_summary). A
+    string result keeps the counts form.
     """
     total = len(values)
+    if variable in WEIGHT_VARIABLES:
+        positive = zero = below = missing = 0
+        weights: list[float] = []
+        for value in values:
+            if _stata_missing(value):
+                missing += 1
+            elif not checker_layer.numeric(value):
+                below += 1
+            else:
+                weights.append(value)
+                if value > 0:
+                    positive += 1
+                elif value == 0:
+                    zero += 1
+                else:
+                    below += 1
+        return {"form": "weights", "total_rows": total, "positive_rows": positive,
+                "zero_rows": zero, "below_zero_rows": below,
+                "missing_rows": missing, "weight_sum": float(sum(weights))}
+    if numbers_variable(variable):
+        return _numbers_summary(variable, values)
     labels = _knowledge(variable).get("value_labels")
     if isinstance(labels, list) and labels:
         counts = [0] * len(labels)
@@ -1223,6 +1384,7 @@ def execute_variable(
     column_types: Optional[Mapping[str, str]] = None,
     categorical_profiles: Optional[Mapping[str, Any]] = None,
     approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+    column_formats: Optional[Mapping[str, str]] = None,
 ) -> LstatusExecution | VariableExecution:
     """Execute one schema-valid proposal of any active variable.
 
@@ -1238,6 +1400,18 @@ def execute_variable(
     checker reads them. After the construction and the household fill, the
     fixed lines of the template block run with the dependency columns and
     the approved columns as inputs (template_adapter.fixed_rules).
+
+    CHANGED (2026-10-01, B2 new constructions): a construction with an
+    operation of the closed set (schema_catalog.OPERATIONS) runs with its
+    Python form (constructions.row_function). Decision E1: "The new
+    constructions are a closed set of operations that code runs."
+    ``column_formats`` gives the trusted display format of each column, so a
+    date operation knows a Stata daily date (%td) from a datetime (%tc). A
+    derived operation (isic_broad_group, isco_major_group) reads its detailed
+    variable from ``approved_columns``. The strategy branches do not run for
+    an operation, and the fixed lines of the block run after it, as after
+    any construction. A source value that the operation cannot format counts
+    in unmapped_rows.
     """
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
@@ -1309,7 +1483,9 @@ def execute_variable(
 
     construction = proposal_copy.get("construction")
     strategy = construction.get("strategy") if construction else None
-    if strategy is not None and strategy not in _VARIABLE_STRATEGIES:
+    operation = constructions.operation_of(construction)
+    if strategy is not None and strategy not in _VARIABLE_STRATEGIES \
+            and operation is None:
         raise ProposalExecutionError(
             f"Unsupported {variable} construction strategy: {strategy}"
         )
@@ -1331,7 +1507,17 @@ def execute_variable(
     source = sources.get(source_id, {}) if source_id is not None else {}
     conversion = None
     source_kind = None
-    if strategy in {"verified_gld_variable_retained", "direct_copy"}:
+    operation_row = None
+    if operation is not None:
+        # CHANGED (2026-10-01, B2 new constructions): the operation inputs
+        # are checked before the row loop, and no strategy branch runs.
+        try:
+            operation_row = constructions.row_function(
+                proposal_copy, base_columns, column_types=column_types,
+                column_formats=column_formats, approved_columns=approved_values)
+        except constructions.OperationError as error:
+            raise ProposalExecutionError(str(error)) from None
+    elif strategy in {"verified_gld_variable_retained", "direct_copy"}:
         if source_id not in base_columns:
             raise ProposalExecutionError(f"The selected {variable} source is unavailable")
         source_kind = _source_kind(column_types, source_id, variable)
@@ -1354,7 +1540,7 @@ def execute_variable(
         if conversion not in {"identity", "lossless_numeric", "lossless_string"}:
             raise ProposalExecutionError(
                 f"Unsupported {variable} copy conversion")
-    if strategy == "recode_or_standardize":
+    if strategy == "recode_or_standardize" and operation is None:
         if source_id not in base_columns:
             raise ProposalExecutionError(f"The selected {variable} source is unavailable")
         # CHANGED (2026-09-30, B1 run loop): the recode takes the unmapped
@@ -1411,6 +1597,13 @@ def execute_variable(
             continue
         in_scope[row] = applicable is True
         if strategy is None:
+            continue
+        if operation_row is not None:
+            try:
+                values[row], counted_row = operation_row(row)
+            except constructions.OperationError as error:
+                raise ProposalExecutionError(str(error)) from None
+            unmapped_rows += int(counted_row)
             continue
         if strategy == "fixed_value_or_metadata":
             values[row] = copy.deepcopy(construction["value"])
@@ -1485,6 +1678,13 @@ def execute_variable(
     }
     if fill_counts is not None:
         display["household_fill"] = fill_counts
+    if operation is not None:
+        display["operation"] = operation
+        # The codes whose division depends on the pad direction, when no
+        # evidence decides the width. Codes and counts only.
+        shift = constructions.pad_direction(proposal_copy, base_columns, in_scope)
+        if shift is not None:
+            display["pad_direction"] = shift
     return VariableExecution(result=result, display=display)
 
 
@@ -1506,6 +1706,7 @@ class VariableRuntimeExecutor:
         column_types: Optional[Mapping[str, str]] = None,
         categorical_profiles: Optional[Mapping[str, Any]] = None,
         approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+        column_formats: Optional[Mapping[str, str]] = None,
     ) -> None:
         self._proposal = copy.deepcopy(dict(proposal))
         self._before = _prepare_columns(
@@ -1522,6 +1723,9 @@ class VariableRuntimeExecutor:
             copy_inputs=copy_inputs,
         )
         self._column_types = dict(column_types or {})
+        # CHANGED (2026-10-01, B2 new constructions): the trusted display
+        # formats, for the date operations.
+        self._column_formats = dict(column_formats or {})
         self._categorical = (copy.deepcopy(dict(categorical_profiles))
                              if isinstance(categorical_profiles, Mapping) else None)
         self.last_execution: Optional[LstatusExecution | VariableExecution] = None
@@ -1538,5 +1742,6 @@ class VariableRuntimeExecutor:
             column_types=self._column_types,
             categorical_profiles=self._categorical,
             approved_columns=self._approved_columns,
+            column_formats=self._column_formats,
         )
         return self.last_execution.result

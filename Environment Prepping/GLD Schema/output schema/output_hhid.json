@@ -462,6 +462,74 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "concatenate_padded"
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "role": {
+                    "enum": [
+                      "household",
+                      "period",
+                      "person line"
+                    ]
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 32
+                  }
+                },
+                "required": [
+                  "source_id",
+                  "role",
+                  "width"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "separator": {
+              "const": "-"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "parts",
+            "separator",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "x-code-only": true
         }
       ]
     },

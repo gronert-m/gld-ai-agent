@@ -63,6 +63,9 @@ for _folder in (HERE, HERE.parent / "readiness"):
 
 import approved_columns  # noqa: E402
 import child_screen  # noqa: E402
+import code_built  # noqa: E402
+import code_cards  # noqa: E402
+import constructions  # noqa: E402
 import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
@@ -92,7 +95,23 @@ _NEEDED = {
     "waits_for": "An approved result of the parent variable.",
     "cannot_run": "The build that runs this construction.",
     "result_changed": "A new approval of the new result.",
+    # CHANGED (2026-10-01, B2 new constructions): spec S2, "When prep's
+    # findings are not clear (no household role, no confirmed key, or several
+    # candidates), code builds nothing. hhid and pid then get an unresolved
+    # card that names the problem."
+    "keys_unclear": ("A confirmed unique key from harmonization-prep with a "
+                     "household part and one person-line part."),
 }
+# CHANGED (2026-10-01, B2 new constructions): the variables whose checker
+# context takes the keys of the B2 key plan (decision B2-D32).
+_KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q")
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the origins of a
+# current attempt of industrycat10 or occup after which code derives the
+# variable, when its detailed variable and the version are approved (spec
+# S7). A cannot_run card counts only when the gate wrote it for a model
+# construction (task.json "strategy"), so a card that the derivation step
+# writes itself never starts the step again.
+_DERIVE_FROM = (None, "no_source", "fill_failed", "find_failed", "result_changed")
 _FAILED_FILL = "The fill gave no valid proposal for this variable."
 
 
@@ -192,6 +211,7 @@ def _unresolved_attempt(
     strategy: str | None = None,
     model_attempt: str | None = None,
     sources: list[Mapping[str, Any]] | None = None,
+    logic: str | None = None,
 ) -> Path:
     """Write an unresolved proposal from code in a new attempt, with its
     task.json and the moved current.json, as a model attempt has them.
@@ -205,6 +225,13 @@ def _unresolved_attempt(
     and ``model_attempt`` (the id of the model attempt that stays in its
     folder, so that build B2 can use it). ``sources`` are the assembled
     source columns of that model proposal, so the card names them.
+
+    CHANGED (2026-10-01, B2 new constructions): ``logic`` is the reason of
+    an operation that cannot run, for example "the operation
+    concatenate_padded is built by code only". The card shows it as its
+    LOGIC line. It holds a column name at most, never a value. Stage 2 of B2
+    also writes the problem of prep's key in it, for the origin keys_unclear
+    (for example "prep found no household part in the confirmed key").
     """
     if origin not in _NEEDED:
         raise SectionRunError("The origin of the unresolved proposal is unknown.")
@@ -266,6 +293,7 @@ def _unresolved_attempt(
         **({"waits_for": waits_for} if waits_for else {}),
         **({"strategy": strategy} if strategy else {}),
         **({"model_attempt": model_attempt} if model_attempt else {}),
+        **({"logic": logic} if logic else {}),
     }, root=root)
     section_session._atomic_json(attempt / "proposal.json", validated, root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
@@ -380,32 +408,29 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
     is an assembled column. The period keys hold the shared period column of
     the assembly plan when it is in that key. With no file, no key goes in,
     and the check stays blocked."""
+    # CHANGED (2026-10-01, B2 new constructions): the trusted file read is
+    # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
+    # R5). The rule here does not change: the first master record.
+    masters = code_built.findings_masters(survey)
+    if not masters:
+        return {}
+    record = masters[0]
+    key = record.get("candidate_key")
+    keys: list[str] | None = None
+    if record.get("status") == "unique_primary_key_found" \
+            and isinstance(key, list) and key \
+            and all(isinstance(name, str) and name in payload.available_columns
+                    for name in key):
+        keys = list(key)
+    if keys is None:
+        return {}
+    period: list[str] = []
     try:
         import prep_paths  # noqa: PLC0415
 
         survey = Path(survey)
         prep = payload_builder._harmonization_output_root(survey).parent \
             / prep_paths.PREP_DIRNAME
-        findings_path = payload_builder._assert_trusted_input_file(
-            prep / "unique-id-findings.json", survey, direct_parent=prep)
-        findings = json.loads(findings_path.read_text(encoding="utf-8"))
-    except (ImportError, OSError, ValueError, payload_builder.PayloadBuildError):
-        return {}
-    keys: list[str] | None = None
-    for record in (findings.get("datasets") if isinstance(findings, Mapping) else None) or []:
-        if not isinstance(record, Mapping) or record.get("position") != "M":
-            continue
-        key = record.get("candidate_key")
-        if record.get("status") == "unique_primary_key_found" \
-                and isinstance(key, list) and key \
-                and all(isinstance(name, str) and name in payload.available_columns
-                        for name in key):
-            keys = list(key)
-        break
-    if keys is None:
-        return {}
-    period: list[str] = []
-    try:
         plan_path = payload_builder._assert_trusted_input_file(
             prep / "assembly-plan.json", survey, direct_parent=prep)
         content = plan_path.read_bytes()
@@ -414,10 +439,88 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
             column = json.loads(content.decode("utf-8")).get("shared_period_column")
             if isinstance(column, str) and column in keys:
                 period = [column]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError,
+    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError,
             payload_builder.PayloadBuildError):
         period = []
     return {"person_keys": keys, "period_keys": period}
+
+
+def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
+                shared: Mapping[str, Any]) -> dict[str, Any]:
+    """The checker context keys of build B2 for one variable.
+
+    Added (2026-10-01, B2 new constructions). The six survey constants get
+    ``metadata_expected``, the folder values (spec S1), so the check
+    metadata_value compares each value with the folder. hhid, pid, weight
+    and weight_q get the keys of the B2 key plan when prep's key is clear
+    (decision B2-D32): ``period_keys`` for all four, and ``person_keys``,
+    ``household_keys`` and, for pid, ``unique_pid`` for hhid and pid. These
+    keys come after the B1 keys, so they win. wave keeps the B1 keys. With
+    no clear key, every variable keeps the B1 keys. Names only."""
+    found: dict[str, Any] = {}
+    if variable in code_built.CONSTANTS:
+        found["metadata_expected"] = code_built.expected_constants(survey)
+    if variable in _KEY_PLAN_VARIABLES:
+        plan = code_built.key_plan(code_built.findings_masters(survey), before,
+                                   lstatus_pilot._column_types(shared))
+        if isinstance(plan, code_built.KeyPlan):
+            found["period_keys"] = plan.period_keys
+            if variable in code_built.KEYS:
+                found["person_keys"] = plan.person_keys
+                found["household_keys"] = plan.household_keys
+                if variable == "pid":
+                    found["unique_pid"] = True
+    return found
+
+
+def _classification_context(variable: str, proposal: Mapping[str, Any],
+                            saved: Mapping[str, Any] | None,
+                            attempt: Path | None) -> dict[str, Any]:
+    """The checker context keys of the industry and occupation cards.
+
+    Added (2026-10-01, B2 new constructions, stage 3). Spec S7: "give the
+    classification_reference check its reference from the bundled lists, so
+    it no longer shows "blocked"". industrycat_isic and occup_isco get
+    ``classification_reference`` (the declared version and its bundled list)
+    and ``classification_candidate_columns`` (the saved find shortlist of the
+    variable, decision B2-D19). A derived industrycat10 or occup that
+    compares with a broad column gets ``comparison_maps``: the map of the
+    model's broad proposal, which task.json names (``model_attempt``). Codes,
+    names and versions only."""
+    found: dict[str, Any] = {}
+    kind = code_built.CLASSIFICATION_OF.get(variable)
+    if kind is not None:
+        domain = proposal.get("domain")
+        revision = domain.get("target_revision") if isinstance(domain, Mapping) else None
+        lists = constructions.classifications.code_lists(kind)
+        if isinstance(revision, str) and revision in lists:
+            found["classification_reference"] = {
+                "revision": revision, "codes": sorted(lists[revision])}
+        entry = ((saved or {}).get("shortlist") or {}).get(variable) \
+            if isinstance(saved, Mapping) else None
+        if isinstance(entry, Mapping):
+            columns = entry.get("columns") if not entry.get("no_source") else []
+            found["classification_candidate_columns"] = sorted(
+                str(name) for name in columns or [] if isinstance(name, str))
+    compare = proposal.get("preserve_and_compare")
+    provided = compare.get("provided_source_ids") if isinstance(compare, Mapping) else None
+    if variable in schema_catalog.CODE_INPUTS and attempt is not None \
+            and constructions.operation_of(proposal.get("construction")) \
+            in constructions.DERIVED_OPERATIONS and provided:
+        task = proposal_review._task_record(attempt)
+        model = task.get("model_attempt")
+        if isinstance(model, str) and model and "/" not in model and model != ".." \
+                and (attempt.parent / model / "proposal.json").is_file():
+            model_proposal = lstatus_pilot._read_json(
+                attempt.parent / model / "proposal.json", "model proposal")
+            maps = {}
+            for source in provided:
+                rows = code_built.model_map(model_proposal, source)
+                if rows is not None:
+                    maps[source] = rows
+            if maps:
+                found["comparison_maps"] = maps
+    return found
 
 
 def _runtime_inputs(
@@ -431,6 +534,7 @@ def _runtime_inputs(
     variable: str,
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved_names: Sequence[str] = (),
+    attempt: Path | None = None,
 ) -> dict[str, Any]:
     """The trusted runtime inputs of one variable.
 
@@ -441,7 +545,16 @@ def _runtime_inputs(
     (spec R5). ``approved_names`` are the approved columns that the executor
     takes outside the declared dependencies; the checker reads only these
     names as trusted columns (the context key ``approved_columns``). The
-    context also gets the keys of the key checks (_key_context)."""
+    context also gets the keys of the key checks (_key_context).
+
+    CHANGED (2026-10-01, B2 new constructions): the context key
+    ``column_formats`` holds the trusted display format of each column, for
+    the date operations of the executor and the checker. It stays in the
+    checker context, because run_submission takes no such parameter.
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): the keys of the
+    industry and occupation cards (_classification_context). ``attempt`` is
+    the attempt of the proposal, so a derived card finds the model's map."""
     inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
                                               variable=variable)
     before = column_loader() if column_loader is not None \
@@ -466,7 +579,10 @@ def _runtime_inputs(
             "evidence_documents": lstatus_pilot._questionnaire_text(
                 survey, shared, proposal, saved),
             "approved_columns": sorted(str(name) for name in approved_names),
+            "column_formats": lstatus_pilot._column_formats(shared),
             **_key_context(survey, payload),
+            **_b2_context(survey, variable, before, shared),
+            **_classification_context(variable, proposal, saved, attempt),
         },
         "column_types": lstatus_pilot._column_types(shared),
     })
@@ -528,7 +644,8 @@ def _execute_and_persist(
     inputs = _runtime_inputs(survey, payload, proposal, shared, task,
                              section=section, variable=variable,
                              column_loader=column_loader,
-                             approved_names=tuple(chosen.approved_columns))
+                             approved_names=tuple(chosen.approved_columns),
+                             attempt=attempt)
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): an approved
     # column takes the place of the assembled column with its name, as in
     # the do-file after the earlier block. The executor and the checker read
@@ -543,7 +660,8 @@ def _execute_and_persist(
         dependency_columns=dict(chosen.dependency_columns),
         dependency_revisions=dict(chosen.dependency_revisions),
         approved_columns=dict(chosen.approved_columns),
-        column_types=inputs["column_types"], categorical_profiles=categorical)
+        column_types=inputs["column_types"], categorical_profiles=categorical,
+        column_formats=inputs["checker_context"]["column_formats"])
     tell = status or (lambda **_: None)
 
     def run_block(block: str) -> Any:
@@ -571,26 +689,51 @@ def _execute_and_persist(
         approved_inputs=dict(chosen.pins))
 
 
-def _cannot_run(attempt: Path) -> tuple[str, list[dict[str, Any]]] | None:
-    """The strategy of a model proposal that the runtime cannot run, with
-    its assembled source columns, or None.
+def _cannot_run(
+    attempt: Path,
+    *,
+    column_formats: Mapping[str, str] | None = None,
+) -> tuple[str, list[dict[str, Any]], str | None] | None:
+    """The strategy of a proposal that the runtime cannot run, with its
+    assembled source columns and the reason of an operation, or None.
 
     Added (2026-09-30, B1 run loop). Spec R6: "A model proposal whose
     strategy is outside the four that run gets this card. Keep the model
     proposal in its attempt, so that B2 can use it." An unresolved proposal
-    has no construction, so it runs as before."""
+    has no construction, so it runs as before.
+
+    CHANGED (2026-10-01, B2 new constructions): the runnable gate of the B2
+    plan (section 1.4). A model construction runs when its strategy is one
+    of the four and it has no operation, or when its operation is not
+    code-only. A code attempt (origin code_built) runs with its code-only
+    operation. A date operation runs only on a Stata daily date or datetime
+    column (``column_formats``, the trusted display formats). The third
+    value is the reason of an operation for task.json ``logic``, or None
+    for a strategy outside the four."""
     proposal = lstatus_pilot._read_json(attempt / "proposal.json",
                                         "attempt proposal")
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping):
         return None
     strategy = construction.get("strategy")
-    if strategy in section_session.EXECUTABLE_STRATEGIES:
-        return None
     sources = [dict(item) for item in proposal.get("sources") or []
                if isinstance(item, Mapping)
                and item.get("kind") in {"raw_answer", "provided_classification"}]
-    return str(strategy), sources
+    operation = constructions.operation_of(construction)
+    if operation is not None:
+        known = schema_catalog.OPERATIONS.get(operation)
+        if known is None:
+            return str(strategy), sources, None
+        if known.code_only and _origin(attempt) != "code_built":
+            return str(strategy), sources, constructions.code_only_reason(operation)
+        if operation in constructions.DATE_OPERATIONS:
+            source = construction.get("source_id")
+            if constructions.date_kind((column_formats or {}).get(source)) is None:
+                return str(strategy), sources, constructions.not_a_date(str(source))
+        return None
+    if strategy in section_session.EXECUTABLE_STRATEGIES:
+        return None
+    return str(strategy), sources, None
 
 
 def _failure_record(attempt: Path) -> dict[str, Any] | None:
@@ -601,6 +744,46 @@ def _failure_record(attempt: Path) -> dict[str, Any] | None:
     return lstatus_pilot._read_json(path, "attempt failure receipt")
 
 
+def parent_state(survey: Path, state: RunState,
+                 parent: str) -> code_cards.ParentState | None:
+    """The decision of the parent of an automatic variable, or None while
+    the parent is open.
+
+    Added (2026-10-01, B2 new constructions). Spec S4: "A parent that is
+    skipped or unresolved makes it unresolved". The parent is approved when
+    its column is in the store of the run (state.approved). Else the class
+    of its current attempt decides: skipped or unresolved. The card loop and
+    the counts call this one function, so both give the same record id."""
+    payload = state.payloads.get(parent)
+    if payload is None:
+        return None
+    attempt = lstatus_pilot._current_attempt(survey, payload, variable=parent)
+    if attempt is None:
+        return None
+    if parent in state.approved:
+        proposal = lstatus_pilot._read_json(attempt / "proposal.json",
+                                            "attempt proposal")
+        result = proposal_review._read_result(attempt) or {}
+        diagnostics = result.get("diagnostics")
+        return code_cards.ParentState(
+            name=parent, decision="approved", attempt=attempt.name,
+            values=state.approved.column(parent),
+            identity=state.approved.identity(parent), proposal=proposal,
+            diagnostics=diagnostics if isinstance(diagnostics, Mapping) else None)
+    kind = proposal_review.outcome(attempt)
+    if kind in {"skipped", "unresolved"}:
+        return code_cards.ParentState(name=parent, decision=kind,
+                                      attempt=attempt.name)
+    return None
+
+
+def automatic_names(variables: Sequence[str]) -> list[str]:
+    """The automatic variables whose parent is in ``variables``, in card
+    order (Added 2026-10-01, B2 new constructions)."""
+    return [child for name in variables
+            for child in schema_catalog.AUTOMATIC_AFTER.get(name, ())]
+
+
 def count_outcomes(survey: Path, state: RunState,
                    variables: tuple[str, ...] | list[str]) -> dict[str, int]:
     """The counts of approved, skipped, unresolved and open variables.
@@ -608,9 +791,26 @@ def count_outcomes(survey: Path, state: RunState,
     Added (2026-09-30, B1 run loop). A variable whose agent did not run, or
     whose saved state cannot be read, is open. Spec R6: "The counts keep
     unresolved apart from skipped."
+
+    CHANGED (2026-10-01, B2 new constructions): an automatic variable counts
+    from its records in code_cards: an approval is approved, a skip of a
+    card with a result is skipped, a skip of a "waits for" card is
+    unresolved, and no decision is open (B2 plan, section 3.4).
     """
     counts = {"approved": 0, "skipped": 0, "unresolved": 0, "open": 0}
     for variable in variables:
+        parent = constructions.AUTOMATIC_PARENT.get(variable)
+        if parent is not None:
+            kind = "open"
+            try:
+                found = parent_state(survey, state, parent)
+                if found is not None:
+                    kind = code_cards.automatic_outcome(survey, variable, found)
+            except (lstatus_pilot.LstatusPilotError,
+                    proposal_review.ProposalReviewError, OSError, ValueError):
+                kind = "open"
+            counts[kind] += 1
+            continue
         payload = state.payloads.get(variable)
         kind = "open"
         if payload is not None:
@@ -649,8 +849,12 @@ def end_line(screen: plan_page.Screen, survey: Path, section: str,
     """The end line of the one-agent command.
 
     CHANGED (2026-09-30, B1 run loop): spec R6, "The counts keep unresolved
-    apart from skipped." The counts cover the variables of the agent."""
-    variables = _agent(section).variables
+    apart from skipped." The counts cover the variables of the agent.
+
+    CHANGED (2026-10-01, B2 new constructions): and the automatic variables
+    whose parent is in the agent (B2 plan, section 3.4)."""
+    own = _agent(section).variables
+    variables = [*own, *automatic_names(own)]
     counts = count_outcomes(survey, state, variables)
     screen.mark("done" if not counts["open"] else "flag", screen.sep.join([
         f"{section}: {counts_text(counts, stale_count(state, variables))}",
@@ -713,6 +917,34 @@ def run_agent(
     5. Decision D1: a saved lstatus result with the labor-age rule pending
        gets a free copy (_copied_attempt) when age and minlaborage are
        approved, so its approval can be complete.
+
+    CHANGED (2026-10-01, B2 new constructions): three steps of build B2.
+
+    6. Before the fill, each code-built variable (schema_catalog.CODE_BUILT)
+       with no current attempt gets its code attempt: a survey constant from
+       the folder names (spec S1), and hhid and pid from the confirmed key of
+       harmonization-prep (spec S2). A constant whose folder name does not
+       fit gets no attempt, so it joins the fill batch. hhid and pid with an
+       unclear key get the unresolved card keys_unclear, with no model call.
+    7. The constants and the keys are group cards: each member runs its free
+       local stages, then one card shows the group, and one decision saves
+       one record per member (B2 plan, section 1.3).
+    8. After the card of a parent, each automatic variable of
+       schema_catalog.AUTOMATIC_AFTER gets its card from code_cards (spec
+       S4): the card computed by code, or "waits for <parent>".
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): spec S7.
+
+    9. isic_version and isco_version leave the fill batch. At their card,
+       an approved partner gives a code attempt with the version of the
+       full-match rule (version_step); a partner that is not approved gives
+       "waits for <partner>".
+    10. At the card of industrycat10 and occup, an approved detailed variable
+        and an approved version give a code attempt that derives the
+        variable (derive_step). An approved detailed variable with a version
+        that is not approved gives "waits for <version>". A detailed
+        variable that is not approved leaves the model's broad map as the
+        card (the broad fallback).
     """
     section = str(section).upper()
     survey = Path(survey).resolve()
@@ -766,6 +998,15 @@ def run_agent(
 
     def loader_of(variable: str) -> Callable[[], Mapping[str, Any]]:
         return held["route_columns"] if variable == route else held["columns"]
+
+    def formats_of(variable: str) -> dict[str, str]:
+        """The trusted display formats of the payload columns (B2)."""
+        key = "route_formats" if variable == route else "formats"
+        if key not in held:
+            shared, _tasks, _categorical, _assigned = _verified_records(
+                payload_of(variable), section_of(variable))
+            held[key] = lstatus_pilot._column_formats(shared)
+        return held[key]
 
     def state_of(variable: str):
         found = lstatus_pilot._current_attempt(survey, payload_of(variable),
@@ -965,8 +1206,19 @@ def run_agent(
                 return "done"
             if kind == "skip":
                 return "done"
+            # S7 (B2): a version with no attempt gets its code attempt, or
+            # the card that waits for its partner.
+            if variable in schema_catalog.CODE_DERIVED and attempt is None:
+                version_step(variable)
+                continue
             if attempt is None or state_record is None:
                 raise SectionRunError(f"The {variable} attempt is missing.")
+            # S7 (B2): industrycat10 and occup by code when the detailed
+            # variable and its version are approved. Else the model's broad
+            # map is the card (the broad fallback).
+            if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
+                    and derive_step(variable, attempt):
+                continue
             # D3: a parent that is decided and not approved. A model
             # proposal (or a copy) then gets the card from code, and the
             # model attempt stays. A card from code is unresolved already;
@@ -987,15 +1239,16 @@ def run_agent(
                         payload_revision=payload.revision))
                 continue
             if action in {"acceptance", "execution"}:
-                refused = _cannot_run(attempt)
+                refused = _cannot_run(attempt, column_formats=formats_of(variable))
                 if refused is not None:
-                    strategy, sources = refused
+                    strategy, sources, logic = refused
                     words, build = schema_catalog.STRATEGY_BUILDS.get(
                         strategy, ("a construction", "a later build"))
-                    unresolved(variable, "cannot_run",
-                               f"The proposal needs {words}, which {build} runs.",
+                    reason = (f"{logic[:1].upper()}{logic[1:]}." if logic
+                              else f"The proposal needs {words}, which {build} runs.")
+                    unresolved(variable, "cannot_run", reason,
                                strategy=strategy, model_attempt=attempt.name,
-                               sources=sources)
+                               sources=sources, logic=logic)
                     continue
             decision = show_card(variable, attempt, state_record)
             if decision.decision in {"approve", "skip"}:
@@ -1011,6 +1264,13 @@ def run_agent(
             if missing:
                 waits(variable, missing, attempt)
                 continue
+            # S7 (B2): [s] on the card of a version or of a derived variable
+            # meets the code rule first, with no model call.
+            if variable in schema_catalog.CODE_DERIVED:
+                version_step(variable, attempt)
+                continue
+            if variable in schema_catalog.CODE_INPUTS and derive_step(variable, attempt):
+                continue
             # [s]: one small fill for this variable with the note. The
             # find is free when it is saved. After a failed find, [s] runs
             # the find again, and for LS it reads the questionnaire again
@@ -1019,6 +1279,228 @@ def run_agent(
                 held.pop("extract", None)
                 held.pop("read_error", None)
             fill_and_mark([variable], decision.instructions)
+
+    def code_unresolved(variable: str, problem: str,
+                        attempt: Path | None = None) -> None:
+        """An unresolved card from code with the problem as its LOGIC line.
+        A model attempt stays in its folder, and task.json names it."""
+        model = attempt.name if attempt is not None and _origin(attempt) is None \
+            else None
+        unresolved(variable, "cannot_run", f"{problem[:1].upper()}{problem[1:]}.",
+                   logic=problem, model_attempt=model)
+
+    def version_step(variable: str, attempt: Path | None = None) -> None:
+        """S7: the code attempt of isic_version or isco_version from the
+        approved codes of its partner (the full-match rule), or the card that
+        waits for the partner (B2 plan, section 4.2)."""
+        partner = schema_catalog.VERSION_PARTNERS[variable]
+        if partner not in store:
+            waits(variable, [partner], attempt)
+            return
+        detail = proposal_of(state_of(partner)[0])
+        if detail is None:
+            raise SectionRunError(f"The approved {partner} has no proposal.")
+        choice = code_built.version_rule(partner, detail, held["columns"](),
+                                         store.column(partner) or [])
+        proposal = code_built.version_proposal(
+            payload, variable, choice, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            code_unresolved(variable, (
+                f"the assembled data holds {variable} and {variable}_src"
+                if choice.version is not None else
+                f"no version fully matches the {partner} codes, and its proposal "
+                "declares none"))
+            return
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, proposal, section=section,
+                basis=f"set by code from the codes of the approved {partner}",
+                fields={"flag": choice.flag} if choice.flag else None)
+        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})")
+
+    def model_attempt_of(attempt: Path | None) -> Path | None:
+        """The model attempt behind the current attempt of a broad variable:
+        the attempt itself for a model attempt, else the attempt that
+        task.json names in model_attempt, at most three links back. A card
+        from code (for example "the approved result changed") keeps the
+        model's map for the comparison this way."""
+        for _link in range(3):
+            if attempt is None:
+                return None
+            if _origin(attempt) is None:
+                return attempt
+            task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
+            name = task.get("model_attempt")
+            if not isinstance(name, str) or not name or "/" in name or name == "..":
+                return None
+            attempt = attempt.parent / name
+            if not attempt.is_dir():
+                return None
+        return None
+
+    def derive_source(attempt: Path) -> bool:
+        """True when the current attempt of a broad variable is one after
+        which code derives it (_DERIVE_FROM)."""
+        origin = _origin(attempt)
+        if origin in _DERIVE_FROM:
+            return True
+        if origin == "cannot_run":
+            task = lstatus_pilot._read_json(attempt / "task.json", "attempt task")
+            return isinstance(task.get("strategy"), str) and bool(task["strategy"])
+        return False
+
+    def derive_step(variable: str, attempt: Path | None) -> bool:
+        """S7: industrycat10 or occup by code from the approved detailed
+        variable and its approved version. It returns True when it wrote an
+        attempt, and False for the broad fallback (no approved detailed
+        code: the model's proposal is the card, decision B2-D27)."""
+        detail_name = schema_catalog.CODE_INPUTS[variable]
+        version_name = code_built.VERSION_OF[detail_name]
+        if detail_name not in store:
+            return False
+        if version_name not in store:
+            waits(variable, [version_name], attempt)
+            return True
+        versions = {value for value in store.column(version_name) or []
+                    if isinstance(value, str) and value}
+        allowed = (schema_catalog.ISIC_VERSIONS if variable == "industrycat10"
+                   else schema_catalog.ISCO_DERIVED_VERSIONS)
+        if len(versions) != 1:
+            code_unresolved(variable, f"the approved {version_name} does not hold "
+                            "one version", attempt)
+            return True
+        version = versions.pop()
+        if version not in allowed:
+            code_unresolved(variable, code_built.ISCO_RULE_LIMIT
+                            if variable == "occup" else
+                            f"the approved {version_name} is not an ISIC version",
+                            attempt)
+            return True
+        detail = proposal_of(state_of(detail_name)[0])
+        if detail is None:
+            raise SectionRunError(f"The approved {detail_name} has no proposal.")
+        model_root = model_attempt_of(attempt)
+        model = proposal_of(model_root)
+        broad = code_built.broad_map(model, detail)
+        proposal = code_built.derived_proposal(
+            payload, variable, detail, version, section=section,
+            columns=set(payload.available_columns), broad=broad)
+        if proposal is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return True
+        try:
+            code_built.write_code_attempt(
+                survey, payload, variable, proposal, section=section,
+                basis=code_built.derived_basis(variable, version),
+                fields={"model_attempt": model_root.name} if model_root is not None
+                else None)
+        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
+        return True
+
+    def code_attempts() -> None:
+        """Step 6: the code attempts of the code-built variables with no
+        current attempt (B2 plan, section 3.1, the SUR agent step)."""
+        names = [name for name in variables if name in schema_catalog.CODE_BUILT
+                 and state_of(name)[0] is None]
+        if not names:
+            return
+        columns = set(payload.available_columns)
+        constants = [name for name in names if name in code_built.CONSTANTS]
+        if constants:
+            values = code_built.survey_constants(survey)
+            for name in constants:
+                value, basis = values[name]
+                if value is None:
+                    continue
+                proposal = code_built.constant_proposal(
+                    payload, name, value, basis, section=section, columns=columns)
+                if proposal is not None:
+                    code_built.write_code_attempt(survey, payload, name, proposal,
+                                                  section=section, basis=basis)
+        keys = [name for name in names if name in code_built.KEYS]
+        if not keys:
+            return
+        shared = _verified_records(payload, section)[0]
+        plan = code_built.key_plan(code_built.findings_masters(survey),
+                                   held["columns"](),
+                                   lstatus_pilot._column_types(shared))
+        proposals = (code_built.key_proposals(plan, payload, section=section,
+                                              columns=columns)
+                     if isinstance(plan, code_built.KeyPlan) else {})
+        for name in keys:
+            proposal = proposals.get(name)
+            if proposal is not None:
+                code_built.write_code_attempt(
+                    survey, payload, name, proposal, section=section,
+                    basis=code_built.key_basis(plan, name),
+                    fields=code_built.key_fields(plan))
+                continue
+            problem = plan if isinstance(plan, str) \
+                else f"the assembled data holds {name} and {name}_src"
+            unresolved(name, "keys_unclear", f"{problem[:1].upper()}{problem[1:]}.",
+                       logic=problem)
+
+    def group_step(members: Sequence[str]) -> str:
+        """Step 7: the free local stages of each member with a code attempt
+        and no decision, then one group card. "paused" at the end of input.
+
+        A member whose execution fails, or that cannot run, leaves the group
+        and gets its own card in the_card."""
+        roots: list[Path] = []
+        for name in members:
+            if name not in variables:
+                continue
+            attempt, record = state_of(name)
+            if attempt is None or record is None or decided(record) is not None \
+                    or _origin(attempt) != code_built.CODE_BUILT:
+                continue
+            if record.next_action in {"acceptance", "execution", "result", "checker"}:
+                if _cannot_run(attempt, column_formats=formats_of(name)) is not None:
+                    continue
+                try:
+                    check(survey, payload, attempt)
+                except (proposal_executor.ProposalExecutionError,
+                        proposal_runtime.ProposalConstructionError) as error:
+                    persist_failed_attempt(attempt, stage="execution", error=error)
+                    continue
+                attempt, record = state_of(name)
+            if record is not None and record.next_action == "review" \
+                    and record.decision is None:
+                roots.append(attempt)
+        if not roots:
+            return "done"
+        live.done()
+        state.attempt = roots[0]
+        return code_cards.review_group(roots, screen=screen)
+
+    def automatic_inputs() -> code_cards.AutomaticInputs:
+        """The trusted row keys of the automatic checks, read once."""
+        if "automatic" not in held:
+            shared = _verified_records(payload, section)[0]
+            keys = tuple(shared["scope"]["row_key"])
+            columns = held["columns"]()
+            held["automatic"] = code_cards.AutomaticInputs(
+                survey_id=shared["survey"]["id"],
+                input_revision=payload.input_revision, row_keys=keys,
+                key_columns={name: columns[name] for name in keys},
+                row_count=shared["scope"]["row_count"])
+        return held["automatic"]
+
+    def automatic(child: str, parent: str) -> str:
+        """Step 8: the card of one automatic variable after its parent."""
+        found = parent_state(survey, state, parent)
+        if found is None:
+            raise SectionRunError(f"The {parent} card has no decision.")
+        live.done()
+        state.attempt = None
+        return code_cards.automatic_step(survey, child, found,
+                                         inputs=automatic_inputs(), screen=screen)
 
     def the_route_step() -> str:
         """lstatus on its route path: its reader, its session and its card.
@@ -1142,6 +1624,10 @@ def run_agent(
             if variable not in store and decided(state_record) == "approve":
                 adopt(variable, attempt)
 
+        # Step 6 (B2): the code attempts, before the pre-pass, so a variable
+        # with a code attempt does not join the fill batch.
+        code_attempts()
+
         # The variables that need a model proposal before the cards. A
         # parent with no decision is open: its card comes first, so its
         # dependents stay in the batch. A variable whose card waits for a
@@ -1178,7 +1664,11 @@ def run_agent(
                 open_names.discard(variable)
                 continue
             if attempt is None:
-                batch.append(variable)
+                # CHANGED (2026-10-01, B2 new constructions, stage 3): code
+                # sets isic_version and isco_version at their card, so they
+                # leave the fill batch (B2 plan, section 4.2).
+                if variable not in schema_catalog.CODE_DERIVED:
+                    batch.append(variable)
                 continue
             failure = _failure_record(attempt)
             if failure is not None and failure.get("status") == "failed":
@@ -1204,13 +1694,24 @@ def run_agent(
                 for variable, note in small:
                     fill_and_mark([variable], note)
 
+        shown: set[tuple[str, ...]] = set()
         for variable in variables:
             if variable == route:
                 if the_route_step() == "paused":
                     return "paused"
                 continue
+            # Step 7 (B2): a group card at its first member.
+            for members in (code_built.CONSTANTS, code_built.KEYS):
+                if variable in members and members not in shown:
+                    shown.add(members)
+                    if group_step(members) == "paused":
+                        return "paused"
             if the_card(variable) == "paused":
                 return "paused"
+            # Step 8 (B2): the automatic cards after their parent.
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                if automatic(child, variable) == "paused":
+                    return "paused"
         state.attempt = None
         return "done"
     finally:

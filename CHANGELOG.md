@@ -17,6 +17,169 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: the new constructions (build B2) (hash: pending)
+
+What changed: code now builds more of the survey, with no model call.
+
+1. **The closed operations.** Six **operations** run in Python and in
+   Stata: `date_year` and `date_month` (the year or the month of a Stata
+   interview date, for `int_year` and `int_month`), `pad_two_digit` (the
+   **two-digit rule**, for `industrycat_isic` and `occup_isco`),
+   `concatenate_padded` (the padded join of key parts, for `hhid` and
+   `pid`), and `isic_broad_group` and `isco_major_group` (the GLD group of an
+   approved detailed code, for `industrycat10` and `occup`). The model only
+   picks an operation and fills its fields. The last three are built by
+   code only. The policies list the operations of each variable, and the
+   generated contracts and output schemas hold them. The date operations
+   read the display format of the column from the data, so only a Stata
+   daily date (`%td`) or datetime (`%tc`) counts as a date. The ISIC maps
+   come from the GLD table of `industrycat10` for each version: the
+   division gives the section letter, and the letter gives the group.
+   Sections P and Q give 10 in every version with letters. Python and Stata
+   give the same rows for each operation on invented data.
+2. **The runnable gate.** A model proposal runs when its strategy is one of
+   the four that run, or when it picks an operation that is not code-only.
+   A proposal with a code-only operation, or a date operation on a column
+   that is no Stata date, gets the **unresolved card** with that reason. A
+   calculation with an expression, for example `extract_year`, still does
+   not run, and its card now says "needs a calculation outside the closed
+   operations (build D)". The fill prompt says to use the operation. The
+   checker replays each operation on the rows in scope and then the fixed
+   lines of the template block, as the executor does.
+3. **Code-built results.** Code can write a complete proposal in a normal
+   attempt with the origin `code_built` and a one-line basis. Its card says
+   "computed by code", gives the basis in NOTES, and has the keys `a`, `k`
+   and `c`. `s` is not on the card, and typing it asks again. When the
+   assembled data holds a column with the name of the variable, the
+   proposal keeps the column as `<name>_src`.
+4. **The automatic variables.** Code computes `educat5` and `educat4` from
+   the approved `educat7`, `industrycat4` from the approved
+   `industrycat10`, and `occup_skill` from the approved `occup`, with the
+   blocks of the official template. Two independent forms are compared:
+   the template formula, read line by line, and a hand-written map of the
+   same template. The card shows the recode table, the counts by code and
+   the checker, with the keys `a`, `k` and `c`. A skipped or unresolved
+   parent gives the card "waits for educat7" with the key `k` only. The
+   records hold codes and counts only. A new result of the parent opens the
+   card again. The checks of an automatic variable compare its codes with
+   the value labels of its template block, and they no longer show the
+   evidence review line, because an automatic variable has no proposal.
+5. **The survey constants by code.** `harmonization` ("GLD"),
+   `countrycode`, `year`, `survname`, `vermast` and `veralt` come from the
+   folder names, read as the assembly do-file reads them, with no model
+   call. `year` is the year in which the survey started. They share one
+   **group card**: a table of variable, value and basis, and one decision
+   for all of them (`a` approve all, `k` skip, `c` code). The checker
+   compares each value with the folder name. A folder name that does not
+   fit, or a value that the contract does not allow (for example a country
+   code outside the ISO list), sends that variable to the SUR fill.
+6. **hhid and pid by code.** Code reads the confirmed key of
+   `unique-id-findings.json` and the role of each part. `hhid` is the
+   household parts and then the period part, each padded on the left with
+   zeros to its widest value and joined with "-". `pid` is the same parts
+   and then the person line. On the test survey this gives
+   DiaryID-QuarterNo and DiaryID-QuarterNo-MemberNo. One group card shows the
+   parts, their roles and widths, the household count, the uniqueness of
+   `pid` and the blank keys. New checks: `pid` is unique, `hhid` is never
+   blank, and the members of one household share one `hhid`. When the key
+   is not clear (for example no household part), `hhid` and `pid` get an
+   unresolved card that names the problem. The `hhid` contract now says:
+   for a file that pools periods, add the period to `hhid`. The row check
+   reads a row key that the result replaces (for example an assembled
+   `hhid`) from its preserved name `hhid_src`.
+7. **The weight card.** The NUMBERS block of `weight` and `weight_q` counts
+   the positive, zero, below-0 and blank rows. A weight below 0 fails, and a
+   zero weight is a review line. A blank weight is not an error by itself.
+   The card gives the sum of the weights for the whole file and for each
+   period of a pooled file (the period part of the key), each with its
+   ratio to the WDI total population. The benchmark fetch now also gets
+   the total population (`SP.POP.TOTL`) in its one WDI request. When
+   `benchmarks.json` has no population, the card says so.
+8. **The agent table and the counts.** SUR now holds its 14 variables: the
+   8 that code builds, then the 6 of the model. The waiting list of build
+   B2 is gone. The automatic cards follow their parent cards. The summary
+   line counts the 47 agent variables and the 4 automatic variables. The
+   plan page says "SUR 6 by model and 8 by code" and "4 automatic
+   variables, by code after their parent".
+9. **The numbers card.** A number with no value labels (for example `age`,
+   `whours`, `int_year` or `wage_no_compen`) gets a new NUMBERS block. A
+   number with 12 values or fewer shows one count for each value, as a
+   categorical variable does. A longer number shows its counts in the
+   bands of the card rules (for example 0-14, 15-24, 25-64 and 65+ for
+   `age`), the flagged rows (for example 168 hours or more is impossible,
+   112 to 167 is implausible), and then the mean, the median, min, max and
+   the SD. `whours` of 168 or more now fails its check, and 112 to below 168
+   is a review line. The card of an upper bound (`firmsize_u`,
+   `unempldur_u`) also shows the survey's own lower and upper pairs with
+   their counts, at most 12 pairs. The `unitwage` card shows the wage
+   statistics for each pay period. A text result keeps its old counts.
+10. **Industry and occupation.** The fill of the industry and occupation
+    agents gets the tool `analyze_gld_classification`, which tests the codes
+    of a column against the bundled ISIC and ISCO lists, and the fill prompt
+    gets the **two-digit rule** and the order of the width evidence. The
+    check that every output code is in the list of the declared version now
+    runs; it no longer shows "blocked". Code sets `isic_version` and
+    `isco_version` at their card from the approved detailed codes: the
+    **full match** (the earlier version when two versions match fully), or
+    the declared version. The version card comes right after its partner and
+    flags a version that differs from the declared one. Code then derives
+    `industrycat10` from the approved `industrycat_isic` and `occup` from the
+    approved `occup_isco`, with the approved version and the scope of the
+    detailed card. The model's map of a broad column (for example an NSO
+    section) is the card only when no detailed code is approved (the
+    **broad fallback**); else code compares it with the derived result and
+    counts the people in another group. An approved detailed code with a
+    skipped version gives "waits for isic_version". ISCO-68 has no
+    first-digit rule, so `occup` then gets an unresolved card. The card of
+    `industrycat_isic` and `occup_isco` is the **short classification
+    card**: the rule in one line, the version with its match share, and only
+    the codes that are not in the list. With no evidence for the width, it
+    flags the codes whose division depends on the pad direction. The plan
+    page says "industry 3 by model and 1 by code".
+11. **Four fixes of B1 cards.** The free simulation of B1 found them. The
+    type check accepts a numpy integer, so a correct copy of `int_year` or
+    `int_month` no longer fails every row. LOGIC shows each fixed line of
+    the template block, for example "template line: unitwage is blank where
+    wage_no_compen is blank". A note that is cut at two lines ends with
+    "...". The prompts name `read_questionnaire_file` only when the request
+    offers it.
+
+Why: the owner approved the spec on 2026-09-30: "Yes approve", and "Push
+B2 when it verifies, yes". On the operations: "The new constructions are a
+closed set of operations that code runs. The model only picks one and
+fills its fields" (decision E1). On the dates: "int_year is the interview
+year if the interview date is provided". On the industry groups: "yes!
+industrycag10 can be derived deterministically form _isic... it should
+also use the letters mapped to cat10 correctly... Make sure that p and q
+letters are industrycat10 == 10". On the two-digit rule: "take the first
+two digit of the industry and occupation code". On the constants: "Yes, I
+think that can be done deterministically. Yes, lets have one approval for
+all of them" and "year is the survey start date". On the keys: "We already
+have the unique keys in harmonization-prep right? Maybe we can utilize
+that" and "Yes it should go for now for hhid". On the weight card: "Yes
+lets add that population" and "Yes agree with the sum for each period".
+On the numbers card: "Yes, move the whole number card to B2." and "min and
+max". On the versions: "Yes, a full match of the codes set isic_version"
+and "if full match for two version, lets say 100% match for isic3 and isic
+3.1, just use the earlier version". On the broad map: "yes! agree only when
+detailed is not avialable" and "yes also! the card should show that". On
+the short card: "Why do we need to see the codes for industry and
+occupation?" and then "Yes".
+
+What you will see: an `int_year` card with the LOGIC line "year of IntDate
+(Stata date)", an `industrycat_isic` card with "pad Brunch to 4
+(documented: column label), first two digits + 00", and a card computed by
+code with no `s` key. (IntDate and Brunch are invented column names.) SUR
+starts with the constants card and the keys card, and the `weight` card
+ends with the sums and their ratios. The fetch question now reads "Fetch
+the benchmark rates and the population for GEO 2024?". The end line no
+longer names a list that waits for build B2. A `whours` card shows its
+bands and "mean · median · min · max · SD". The `industrycat_isic` card
+shows "version isic_4 (declared): 83 of 83 codes" in place of every code,
+and the `industrycat10` card says "computed by code" with the line
+"compared with Brunch_converted (the model's map): N agree, M give another
+group, K not in the map". (The counts are an invented example of the form.)
+
 ## 2026-09-30: the run loop (build B1) (hash: 6b5c8e0)
 
 What changed: one command now runs the whole survey.

@@ -498,6 +498,44 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "date_month"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The assembled column of the interview date. It must be a Stata daily date (%td) or datetime (%tc)."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code takes the month of a Stata date column. Use it only for the interview date."
         }
       ]
     },

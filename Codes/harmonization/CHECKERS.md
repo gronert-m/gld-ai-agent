@@ -75,6 +75,20 @@ proposal-authored executable dependencies, trusted assembly revisions, row ident
 inputs, contract literal domains, mapping execution, variable and question
 applicability, evidence quotes and comparisons with provided variables.
 
+CHANGED (2026-10-01, B2 new constructions, stage 3): `type_domain` checks a
+numpy scalar as its Python value. Late addition L1 of the B1 free
+simulation: a direct copy of Year gave numpy int64 values, and the JSON
+Schema validator did not count them as "integer", so a correct `int_year`
+failed every row. A fraction still fails "integer".
+
+CHANGED (2026-10-01, B2 new constructions): the row identity check reads a
+row key with the name of the variable from its preserved name. When the
+assembled row key is `hhid` and the code-built `hhid` takes its place, the
+assembled values stay in `hhid_src` (decision B2-D24), and the check reads
+them there. Every other row key keeps its own name, and `input_preservation`
+still checks the preserved column. Without this rule a correct `hhid` of a
+survey whose row key is named `hhid` would fail the row check.
+
 Contract `related_variables` remain semantic review guidance. They do not become
 execution prerequisites. A `derived_source` must be named in the proposal's
 `dependencies`, carry the same approved-result SHA-256 in
@@ -107,6 +121,21 @@ unknown rather than recursing indefinitely.
 A stored answer for a person whom a resolvable skip rule says was not asked
 gives one `question_universe` review line. The line holds the count and the
 question id. It never fails the result, so it starts no automatic revision.
+
+CHANGED (2026-10-01, B2 new constructions): an operation of the closed set
+(`schema_catalog.OPERATIONS`) has its own mapping replay. The checker calls
+the Python form of the operation (`constructions.row_function`) on the
+in-scope rows, then the fixed lines of the template block, then the
+comparison, as the executor does. The branch comes before the strategy
+test, because `pad_two_digit` has the strategy `recode_or_standardize` and no
+mapping. The date operations need the trusted display formats of the
+context key `column_formats`; without them the mapping is blocked. A
+derived operation (`isic_broad_group`, `isco_major_group`) reads its
+detailed variable from `after` only when the trusted context key
+`approved_columns` names it; else the mapping is blocked. The replay uses the
+same functions as the executor, so it proves the scope and the plumbing. The
+independent proofs of the rules are the Python-Stata parity tests and the
+test of the maps against the contract table.
 
 Added (2026-09-29, card): the `unmapped_stored_codes` check. A code map can
 point a printed answer at a stored code that nobody has. The real stored code
@@ -193,12 +222,12 @@ overwrite a source or silently reconcile them.
 | Labor status | Labor age (when `age` and `minlaborage` are approved), employment precedence, unknown routes, outside-LF universe, incomplete components and the eligible-coverage limit below |
 | Employment arrangement | Employed universe. The second-job membership check stays in the code, but the owner deferred `empstat_2` and `ocusec_2` on 2026-09-30 ("Lets not code secondary employment for now"), so the deferred rule checks them |
 | Employed binary | Contract/underemployment domains and applicable job universe |
-| Intervals | Lower/upper ordering, nonnegative bounds and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run |
-| Work time | Weekly bounds for `whours`. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
-| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line |
-| ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result |
-| Weights | Finite positive weights, weight sum and documented population/normalization benchmark |
-| Identifiers/panel | Missingness and unique documented person/person-period keys. In the run, the key checks of `wave` get `person_keys` (the confirmed unique key of the master dataset in `unique-id-findings.json`, when each key is an assembled column) and `period_keys` (the shared period column of the assembly plan when it is in that key). With no file the check stays blocked |
+| Intervals | Lower/upper ordering, nonnegative bounds and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run. Build B2 (2026-10-01): on the second card, `paired_interval` has the metric `pairs`: the survey's own lower and upper pairs with their rows, sorted by the lower bound, at most 12 pairs; more pairs give `pair_count` only, because they are exact values (spec S6, decision B2-D25) |
+| Work time | Weekly bounds for `whours`. Build B2 (2026-10-01, decision B2-D18): `weekly_hours` fails below 0 and at 168 or more ("168+ impossible (24 x 7)"), and the new `weekly_hours_implausible` is a review line from 112 to below 168 ("112-167 implausible (16 x 7)"). Before B2 the upper bound 168 passed. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
+| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line. Build B2 (2026-10-01): on the `unitwage` card, `wage_unit_pair` has the metric `wage_by_unit`: the count, mean, median, min, max and sample SD of `wage_no_compen` for each `unitwage` code ("the summary statistics, per pay period in unitwage", CARD-RULES.md section 4) |
+| ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result. Build B2 (2026-10-01, spec S7): the run gives `industrycat_isic` and `occup_isco` the context `classification_reference` (the declared `target_revision` and its bundled list, `classifications.code_lists`) and `classification_candidate_columns` (the saved find shortlist of the variable, decision B2-D19), so `classification_reference` and `classification_inventory` run in place of "blocked". `classification_matches` has the metrics `unmatched` (the output codes outside the list, with rows, at most 20) and `unmatched_codes` (their count) for the short classification card. A derived `industrycat10` or `occup` replays its operation with the approved detailed column, and `provided_comparison` compares it with the broad column through the model's map (the context `comparison_maps`) |
+| Weights | Finite weights that are not below 0 (`weight_positive` fails a value below 0 or a value that is not a finite number), a review line for each zero weight (`weight_zero`; the weight contract: "Review nonpositive weights"), the weight sum and, when the context `period_keys` names one key with two or more values, the sum of each period (`weight_summary`, at most 12 periods; more give the period count only), and the documented population/normalization benchmark. Build B2 (2026-10-01): spec S5, "below 0 flagged as impossible" and "A blank weight is not an error by itself" |
+| Identifiers/panel | Missingness and unique documented person/person-period keys. In the run, the key checks of `wave` get `person_keys` (the confirmed unique key of the master dataset in `unique-id-findings.json`, when each key is an assembled column) and `period_keys` (the shared period column of the assembly plan when it is in that key). With no file the check stays blocked. Build B2 (2026-10-01), for `hhid` and `pid` that code builds from the confirmed key: `identifier_blank` fails a blank value (with `household_keys` in the context); `hhid_household` fails when one household (the tuple of `household_keys`) has two `hhid` values or two households share one `hhid`; `pid_unique` fails a repeated `pid` (with `unique_pid` in the context). Spec S2: "pid is unique; hhid is never blank; the members of one household share one hhid" |
 | Geography | A count against a trusted code lookup when the context supplies one; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it. The owner removed the two review lines "geography codes" and "geography representativeness" on 2026-09-30: "Yes, remove that its useless" |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
 | Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review. The owner deferred `njobs` on 2026-09-30 ("can we remove t_hours_total and t_hours-others here and njobs?"), so the deferred rule checks it. The handler stays for the day the owner restores it |
@@ -240,6 +269,10 @@ result therefore goes to a person, also when every limit passes.
   for every dependency, used to detect stale upstream outputs.
 - `universe_mask`: an independent Boolean/unknown mask for expected applicability.
 - `expected_values`: independent expected column for complex constructions.
+- `column_formats` (B2): the trusted display format of each column, for the
+  date operations.
+- `automatic_codes` (B2): the value-label codes of the template block of an
+  automatic variable.
 - `evidence_documents`: document reference or `(reference, page)` to source text.
   Quote lookup normalizes harmless PDF extraction differences. An unmatched quote
   is a review finding identified by evidence ID, reference and page; quote matching
@@ -249,7 +282,11 @@ result therefore goes to a person, also when every limit passes.
   in `extract_matched_quotes` and gets no separate line.
 - `comparison_maps`: comparator column to reviewed `source_codes`/`target` records.
   For labor status, an entry overrides the proposal's `code_alignment` of that
-  source.
+  source. Build B2: for a derived `industrycat10` or `occup`, the run gives
+  the map of the model's broad proposal (task.json `model_attempt`), and the
+  card names it "the model's map". `provided_comparison` of another variable
+  now also counts `both_missing_rows`, so the card can count the rows that
+  agree with a value.
 - `period_keys`, `person_keys`, `complete_roster`, `reported_relation_values`:
   household, panel and head-preservation evidence.
 - `marital_review_age`, `attainment_minimum_ages`, `second_job_mask`:
@@ -261,7 +298,17 @@ result therefore goes to a person, also when every limit passes.
   from the full profile. The checker cannot discover omitted candidates from a
   proposal's own candidate list.
 - `weight_population_total`, `weight_population_tolerance`, `geography_codes`,
-  `metadata_expected`: independently sourced benchmarks.
+  `metadata_expected`: independently sourced benchmarks. Build B2: the run
+  gives the six survey constants `metadata_expected`, the values of the
+  folder names (`code_built.expected_constants`), so `metadata_value`
+  compares each value with its folder.
+- `household_keys` (the parts of `hhid`: the household parts and the period
+  part) and `unique_pid` (pid only): build B2. The run gives them, with
+  `person_keys` (every part of the key) and `period_keys` (the period part),
+  to `hhid` and `pid` when the confirmed key of prep is clear (the key plan,
+  `code_built.key_plan`). `weight` and `weight_q` get the same
+  `period_keys`. These keys come after the B1 keys, so they win; `wave`
+  keeps the B1 keys (B2 plan, decision B2-D32).
 - `sampling_design` (not used while `subnatidsurvey` is deferred): trusted `subnatidsurvey` record containing
   `representative_level`, `representative_dimensions`, `component_source_ids`,
   and `intersection` (`used`, `supported_by_design`, `dimensions`). These core
@@ -280,6 +327,19 @@ formerly excluded blank template placeholders (`subnatidsurvey`, `njobs`,
 `t_hours_others`, `t_hours_total`) on 2026-09-30, so they must stay missing.
 The owner also deferred the automatic `industrycat4_2` and `occup_skill_2` with
 the second job.
+
+CHANGED (2026-10-01, B2 new constructions): the cards of the automatic
+variables (`code_cards.py`) give the check the trusted revision and row-key
+context, the approval identity of the parent, `universe_mask` (the
+nonmissing rows of the parent) and the new context key `automatic_codes`
+(the value-label codes of the pinned template block). With
+`automatic_codes`, `type_domain` counts each value outside these codes and
+fails; without it, the review line stays. An automatic variable has no
+proposal, so its `evidence` line passes with the text "An automatic variable
+has no proposal evidence; its basis is the pinned template formula." The
+executed values come from the parsed pinned formula and `expected_values`
+from a hand map of the same template, so the mapping check compares two
+independent forms.
 
 ## Approved columns in the run (build B1)
 

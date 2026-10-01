@@ -521,6 +521,51 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "isic_broad_group"
+            },
+            "detail_variable": {
+              "const": "industrycat_isic"
+            },
+            "version": {
+              "enum": [
+                "isic_2",
+                "isic_3",
+                "isic_3.1",
+                "isic_4"
+              ]
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "detail_variable",
+            "version",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "x-code-only": true
         }
       ]
     },

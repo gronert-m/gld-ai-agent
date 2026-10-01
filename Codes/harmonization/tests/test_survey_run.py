@@ -42,9 +42,15 @@ def boxes(lines):
 
 
 def card_order():
-    """The expected card titles: the agent table in card order."""
+    """The expected card titles: the agent table in card order.
+
+    CHANGED (2026-10-01, B2 new constructions): the cards of the fixture
+    (run_fixtures.card_names): one constants card for its five members, and
+    the automatic cards after their parents. Spec S1: "One summary card for
+    the six, with one approval"; spec S4: "Each gets the normal card, marked
+    "computed by code", after the card of its parent"."""
     return ["labor status" if name == "lstatus" else name
-            for agent in schema_catalog.AGENTS for name in agent.variables]
+            for name in rf.card_names()]
 
 
 class WholeRunTests(rf.RunCase):
@@ -93,8 +99,13 @@ class WholeRunTests(rf.RunCase):
         code, lines, _held = self.run_all(None)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7).
+        # The 5 approved constants join the 4 approvals of B1. countrycode,
+        # hhid, pid and the 4 automatic cards add 7 unresolved. The B1 line
+        # was "4 approved, 1 skipped, 34 unresolved, 0 open".
         self.assertEqual([], boxes(lines))
-        self.assertIn("TST_2024_LFS: 4 approved, 1 skipped, 34 unresolved, 0 open",
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 41 unresolved, 0 open",
                       text)
         self.assertIn("0 requests", text)
         self.assertIn("0 tokens", text)
@@ -104,8 +115,12 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-09-30, B1 run loop, stage 3): the first "a" is now
         # the age card (the fixture approves age for decision D1), so the
         # pause takes the second "a", the subnatid1 card, as before.
+        # CHANGED (2026-10-01, B2 new constructions): the constants card adds
+        # an "a" before the age card (spec S1: "One summary card for the six,
+        # with one approval"), so the pause point is the index of the
+        # subnatid1 card. Every card before it takes one answer.
         answers = rf.card_answers()
-        first = answers[:answers.index("a", answers.index("a") + 1)]
+        first = answers[:rf.card_names().index("subnatid1")]
         code, lines, _held = self.run_all(rf.RunScript(), *first)
         self.assertEqual(2, code, "\n".join(lines))
         script = rf.RunScript()
@@ -123,7 +138,12 @@ class WholeRunTests(rf.RunCase):
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertIn(survey_run.PAUSED_MESSAGE, text)
-        self.assertIn("TST_2024_LFS: 0 approved, 0 skipped, 2 unresolved, 37 open",
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7).
+        # The first "k" skips the 5 constants of the constants card, and the
+        # second "k" the countrycode card. The B1 line was "0 approved, 0
+        # skipped, 2 unresolved, 37 open".
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 1 unresolved, 45 open",
                       text)
         self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
                       "underemployment", text)
@@ -145,7 +165,11 @@ class WholeRunTests(rf.RunCase):
         text = "\n".join(lines)
         self.assertEqual(130, code, text)
         self.assertIn(survey_run.INTERRUPTED_MESSAGE, text)
-        self.assertIn("TST_2024_LFS: 0 approved, 0 skipped, 1 unresolved, 38 open",
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7).
+        # The one "k" skips the 5 constants. The B1 line was "0 approved, 0
+        # skipped, 1 unresolved, 38 open".
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 0 unresolved, 46 open",
                       text)
 
     def test_a_safe_failure_gives_1_and_the_summary(self):
@@ -170,7 +194,15 @@ class WholeRunTests(rf.RunCase):
         self.assertIn(survey_run.FAILED_MESSAGE, text)
         # The 21 variables of the first five agents are decided, and the 18
         # variables of JOB, IND, OCC and WAGE are open.
-        self.assertIn("TST_2024_LFS: 6 approved, 0 skipped, 15 unresolved, 18 open",
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7).
+        # Now the 29 variables of the first five agents and educat5 and
+        # educat4 are decided: 11 approved (the 5 constants and the 6 of B1)
+        # and 20 unresolved (9 SUR, 4 DEM, 5 EDU and the 2 educat cards). The
+        # 18 variables of JOB, IND, OCC and WAGE, industrycat4 and
+        # occup_skill are open. The B1 line was "6 approved, 0 skipped, 15
+        # unresolved, 18 open".
+        self.assertIn("TST_2024_LFS: 11 approved, 0 skipped, 20 unresolved, 20 open",
                       text)
         self.assertNotIn("empstat", boxes(lines))
 
@@ -215,20 +247,25 @@ class WholeRunTests(rf.RunCase):
         end = lines[lines.index(next(line for line in lines
                                      if line.startswith("ok    TST_2024_LFS:"))):]
         # The line folds at 99 columns, so the tokens go on the next line.
-        self.assertEqual("ok    TST_2024_LFS: 6 approved, 0 skipped, 33 unresolved, "
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
+        # and the summary counts the 4 automatic variables (B2 plan, R7).
+        # 11 approved: the 5 constants and the 6 of B1. 40 unresolved: the 33
+        # of B1, countrycode, hhid, pid and the 4 automatic cards. The
+        # requests stay 13: code builds the constants and the keys with no
+        # request. The B2 waiting list is gone (decision B2-D20). The B1 line
+        # was "6 approved, 0 skipped, 33 unresolved, 0 open, 18 deferred, 13
+        # requests", and the B1 test asserted the "waiting for build B2" line.
+        self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 40 unresolved, "
                          "0 open, 18 deferred, 13 requests", end[0])
         self.assertEqual("      42,250 tokens", end[1])
         joined = " ".join(line.strip() for line in end)
-        self.assertIn("waiting for build B2: harmonization, countrycode, year, "
-                      "survname, vermast, veralt, hhid, pid, educat4, educat5, "
-                      "industrycat4, occup_skill", joined)
+        self.assertNotIn("waiting for build B2", joined)
         self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
                       "underemployment", joined)
         self.assertTrue(all(len(line) <= 99 for line in end), end)
         # A waiting variable gets no card and no attempt.
-        for build in ("B2", "D"):
-            for variable in schema_catalog.WAITING[build]:
-                self.assertFalse((self.work / "variables" / variable).exists())
+        for variable in schema_catalog.WAITING["D"]:
+            self.assertFalse((self.work / "variables" / variable).exists())
 
     def test_an_agent_table_drift_stops_before_any_request(self):
         waiting = dict(schema_catalog.WAITING)
@@ -241,7 +278,9 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual([], boxes(lines))
         self.assertFalse((self.work / "payloads").exists())
         # The other direction: the real table passes.
-        self.assertEqual(39, schema_catalog.check_agent_table()["agents"])
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds the 8 code
+        # variables, so the agents hold 47 variables (B2 plan, R2). It was 39.
+        self.assertEqual(47, schema_catalog.check_agent_table()["agents"])
 
 
 class LaborStatusAgentTests(rf.RunCase):

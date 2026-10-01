@@ -652,19 +652,49 @@ class PlanPage:
                  s.c("dim", "free, one Python profile pass each"), width=width)
         self.row(3, f"run {len(agents)} agents in order", s.c("y", "billable"),
                  width=width)
-        counts = (", ".join(f"{agent.page_name} {len(agent.variables)}"
-                            for agent in agents) + " variables")
+        # CHANGED (2026-10-01, B2 new constructions): an agent with variables
+        # that code builds names both parts, for example "SUR 6 by model and
+        # 8 by code" (B2 plan, section 3.1). The counts come from the marks
+        # of the agent table.
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): the versions
+        # that code sets (CODE_DERIVED) count "by code" too, for example
+        # "industry 3 by model and 1 by code" (B2 plan, section 4.4).
+        def agent_count(agent) -> str:
+            by_code = sum(name in schema_catalog.CODE_BUILT
+                          or name in schema_catalog.CODE_DERIVED
+                          for name in agent.variables)
+            if not by_code:
+                return f"{agent.page_name} {len(agent.variables)}"
+            return (f"{agent.page_name} {len(agent.variables) - by_code} by model "
+                    f"and {by_code} by code")
+
+        # The counts fold between agents, so a part such as "labor status 3"
+        # is never cut.
+        parts = [agent_count(agent) for agent in agents]
+        parts[-1] += " variables"
+        counts: list[str] = []
+        for part in parts:
+            if counts and len(counts[-1]) + 1 + len(part) + 1 <= 60:
+                counts[-1] += " " + part + ","
+            else:
+                counts.append(part + ",")
+        counts[-1] = counts[-1][:-1]
         limit = ("each agent: one questionnaire read and one fill; at most "
                  f"{session_limits.max_requests(agents)} requests in all")
-        for text in (counts, limit):
-            for piece in textwrap.wrap(text, 60):
-                s.dim(piece, 7)
+        for piece in [*counts, *textwrap.wrap(limit, 60)]:
+            s.dim(piece, 7)
         self.row(4, "calculate and check", s.c("dim", "free, local Python"),
                  width=width)
         self.row(5, "show one card per variable", s.c("dim", "free"), width=width)
-        waiting = schema_catalog.WAITING
-        s.dim(f"waiting for build B2: {progress.count(len(waiting['B2']), 'variable')}; "
-              f"waiting for build D: {progress.count(len(waiting['D']), 'variable')}")
+        # CHANGED (2026-10-01, B2 new constructions): the B2 waiting line is
+        # gone. One dim line names the automatic variables, which code computes
+        # after their parent (B2 plan, section 3.4).
+        automatic = sum(len(names) for names in schema_catalog.AUTOMATIC_AFTER.values())
+        s.dim(f"{progress.count(automatic, 'automatic variable')}, by code after "
+              "their parent")
+        s.dim("; ".join(f"waiting for build {build}: "
+                        f"{progress.count(len(names), 'variable')}"
+                        for build, names in schema_catalog.WAITING.items()))
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).

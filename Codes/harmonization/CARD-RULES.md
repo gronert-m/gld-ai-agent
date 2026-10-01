@@ -124,4 +124,38 @@ pattern sends that variable to the SUR fill batch instead.
   `1 "widowed" (D2) -> 5 (widowed)`. A job card reads the approved lstatus,
   and the first card of a pair has the review line "Checked with its pair
   on the next card."
-- Not built yet: rules 2, 4 and 5 (with the SUR, DEM and LAB builds).
+- Built on feat/new-constructions (build B2, hash: pending): the card of a
+  result that code built (WHAT ends with "computed by code", NOTES gives the
+  basis, and the keys are [a] [k] [c] with no [s]); one LOGIC line for each
+  operation of the closed set, for example "pad Brunch to 4 (documented:
+  column label), first two digits + 00"; the card of each automatic
+  variable (the recode table of the official template, the counts by code
+  and the checker, with the keys [a] [k] [c]) and its "waits for <parent>"
+  card with the key [k] only.
+- Built on feat/new-constructions (build B2, stage 2, hash: pending): rule 5,
+  the constants card (a table of variable, value and basis, one decision
+  with [a] approve all, [k] skip and [c] code, and the note that a wrong
+  value means a wrong folder name); the keys card of `hhid` and `pid` (the
+  parts with their prep roles and widths, the separator "-", the household
+  count, the uniqueness of `pid` and the blank keys, with the same keys);
+  the weight row of rule 4 (positive, zero, below 0 and Blank, then the sum
+  of the weights for the whole file and for each period, each with its
+  ratio to the WDI total population, or a flag when `benchmarks.json` has no
+  population); and the automatic cards in the run, each after the card of
+  its parent.
+- Built on feat/new-constructions (build B2, stage 3, hash: pending): the
+  number row of rule 3 and the rows of rule 4 for `age`, `whours`, the
+  pairs and `wage_no_compen` (the numbers card: one count for each value of a
+  number with 12 values or fewer; else the bands, the flagged rows and
+  "mean · median · min · max · SD"; the pair table on the card of the upper
+  bound, at most 12 pairs; the wage statistics of each pay period on the
+  `unitwage` card); the detailed classification row of rule 3 (the short
+  card of `industrycat_isic` and `occup_isco`: the rule in one line, the
+  version with its match share and only the codes that are not in the
+  list); the version card computed by code after its partner, and the
+  derived `industrycat10` and `occup` cards with the comparison line of a
+  broad column; and one LOGIC line for each fixed line of the template
+  block.
+- Not built yet: rule 2 (build D), the version pairs on one card of rule 3
+  (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
+  hours, whose variables are deferred.

@@ -26,6 +26,56 @@ MAX_PAD_EXAMPLES = 20
 UNMATCHED_SHARE_FLAG = 0.01
 
 
+def left_pad(code: str, width: int) -> str:
+    """The code padded on the left with zeros to the width.
+
+    Added (2026-10-01, B2 new constructions). The sweep and the
+    harmonization operation pad_two_digit use this one rule. A code that is
+    already as wide as the width, or wider, does not change."""
+    return code.zfill(width)
+
+
+def two_digit_code(code: str, width: int) -> str:
+    """The two-digit rule: pad the code to the width, keep the first two
+    digits and add "00".
+
+    Added (2026-10-01, B2 new constructions). Owner, 2026-09-30: "take the
+    first two digit of the industry and occupation code ... because we can
+    recode that to 0100 to 9800"."""
+    return left_pad(code, width)[:2] + "00"
+
+
+def pad_direction_shift(raw_counts: Counter[str] | dict[str, int],
+                        width: int) -> dict[str, int]:
+    """The codes whose division depends on the pad direction, with counts.
+
+    Added (2026-10-01, B2 new constructions). The division is the first two
+    digits. It is compared as stored and padded on the left to the width.
+    A code whose two divisions differ is in the result. The result holds
+    codes and counts only."""
+    return {
+        code: cases
+        for code, cases in raw_counts.items()
+        if code[:2] != left_pad(code, width)[:2]
+    }
+
+
+def code_lists(classification: str) -> dict[str, frozenset[str]]:
+    """The codes of each version in the bundled list of ``classification``
+    (isic or isco).
+
+    Added (2026-10-01, B2 new constructions). The harmonization run reads
+    the lists with this function: the check that every output code is in
+    the list of the declared version, and the full-match rule of
+    isic_version and isco_version. It reads resources/ only and never
+    downloads a list."""
+    name = str(classification).lower()
+    if name not in {"isic", "isco"}:
+        raise ValueError("classification must be 'isic' or 'isco'")
+    universes, _labels = _read_helper(RESOURCES / f"{name}_codes.txt")
+    return {version: frozenset(codes) for version, codes in universes.items()}
+
+
 def formats_for_width(width: int) -> tuple[tuple[str, Callable[[str], str]], ...]:
     """The formats the sweep tests for codes of the full width ``width``.
 
@@ -37,12 +87,12 @@ def formats_for_width(width: int) -> tuple[tuple[str, Callable[[str], str]], ...
     """
 
     def pad(value: str) -> str:
-        return value.zfill(width)
+        return left_pad(value, width)
 
     formats: list[tuple[str, Callable[[str], str]]] = [
         ("raw", lambda value: value),
         ("padded", pad),
-        ("two_digit", lambda value: pad(value)[:2] + "00"),
+        ("two_digit", lambda value: two_digit_code(value, width)),
     ]
     if width > 4:
         formats.append(("first4", lambda value: pad(value)[:4]))
@@ -386,11 +436,7 @@ def _pad_direction_warning(
     """
     if width_source != "inferred" or len(lengths) < 2:
         return None
-    shifted = {
-        code: cases
-        for code, cases in raw_counts.items()
-        if code[:2] != code.zfill(width)[:2]
-    }
+    shifted = pad_direction_shift(raw_counts, width)
     if not shifted:
         return None
     distinct = len(shifted)

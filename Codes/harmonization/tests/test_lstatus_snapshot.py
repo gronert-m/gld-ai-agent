@@ -18,6 +18,15 @@ the new count answered_anyway_rows (0): the saved result.json of
 lstatus-front-door-say.txt has one more line, and the saved diagnostics in
 the opening of its automatic revision session hold the same key.
 
+CHANGED (2026-10-01, B2 new constructions, stage 3): late addition L4 of
+the B1 free simulation (scratchpad/b2/SPEC.md, "L4 the prompts name
+read_questionnaire_file only when a request offers it"). The lstatus
+fixtures list PDFs only, so no request offers read_questionnaire_file, and
+the system prompts of the reader and of the lstatus session lose its
+passage. lstatus-reader.txt, lstatus-session.txt and
+lstatus-front-door-say.txt were made again from build_texts(); the diff
+holds only the sentences of that tool and their new line breaks.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

@@ -509,6 +509,9 @@
     "related_variables": [],
     "cautions": [
       "Do not substitute the survey-start year, a quarter midpoint, or append order for interview timing without source evidence."
+    ],
+    "operations": [
+      "date_year"
     ]
   },
   "int_month": {
@@ -556,7 +559,10 @@
       },
       "source_heading": "Official GLD template and dictionary",
       "reason": "The official template labels exactly January=1 through December=12, and the dictionary specifies numeric 1-12."
-    }
+    },
+    "operations": [
+      "date_month"
+    ]
   },
   "icls_v": {
     "allowed_strategies": [
@@ -702,8 +708,8 @@
       },
       {
         "id": "panel_identity",
-        "statement": "Preserve longitudinal household identity across waves; use hhid and wave as the household-wave key rather than appending wave to hhid.",
-        "source_heading": "Construction notes"
+        "statement": "For a file that pools periods, add the period to hhid: hhid is the household parts, then the period part, each padded on the left to its widest value and joined with \"-\". Keep wave as its own variable.",
+        "source_heading": "User decision"
       },
       {
         "id": "availability",
@@ -724,7 +730,10 @@
       },
       "source_heading": "Consistency checks",
       "reason": "When hhid is available, every record must have a nonmissing, nonblank string; entirely unavailable identification is represented by the unresolved output path, not a blank constructed identifier literal."
-    }
+    },
+    "operations": [
+      "concatenate_padded"
+    ]
   },
   "pid": {
     "allowed_strategies": [
@@ -782,7 +791,10 @@
       },
       "source_heading": "Consistency checks",
       "reason": "When pid is available, every record must have a nonmissing, nonblank string; no width or digit-only restriction is stated."
-    }
+    },
+    "operations": [
+      "concatenate_padded"
+    ]
   },
   "weight": {
     "allowed_strategies": [
@@ -2439,6 +2451,9 @@
     "cautions": [
       "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
       "Secondary sources require their own evidence even if the primary format appears similar."
+    ],
+    "operations": [
+      "pad_two_digit"
     ]
   },
   "occup_isco": {
@@ -2542,6 +2557,9 @@
     "cautions": [
       "An observed arithmetic/string operation in legacy code is not permission to invent a classification.",
       "Secondary sources require their own evidence even if the primary format appears similar."
+    ],
+    "operations": [
+      "pad_two_digit"
     ]
   },
   "industrycat10": {
@@ -2622,6 +2640,9 @@
     ],
     "cautions": [
       "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ],
+    "operations": [
+      "isic_broad_group"
     ]
   },
   "occup": {
@@ -2697,6 +2718,9 @@
     ],
     "cautions": [
       "Dependencies on original/detailed classification are strategy-specific candidate inputs, not a demand to fabricate an unavailable detailed variable."
+    ],
+    "operations": [
+      "isco_major_group"
     ]
   },
   "wage_no_compen": {

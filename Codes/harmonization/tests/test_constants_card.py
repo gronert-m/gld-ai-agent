@@ -1,0 +1,250 @@
+"""The six survey constants by code, on one card (build B2, spec S1).
+
+Added (2026-10-01, B2 new constructions). The owner approved the B2 spec on
+2026-09-30: "Yes approve". Spec S1: "Code fills harmonization ("GLD"),
+countrycode, year, survname, vermast and veralt from the folder names ... No
+model call." "One summary card for the six, with one approval: a table of
+variable, value and basis, and the keys [a] approve all, [k] skip and [c]
+code. No [s], because no model is involved." "A folder name that does not
+fit the pattern sends that variable to the SUR fill batch."
+
+The survey is the invented survey of the whole run (run_fixtures.py), with
+an invented folder name whose country code is in the countrycode enum
+(ARM_2024_LFS), so all six constants fit (B2 plan, R6). The other direction
+uses XYZ, which is not in the enum. Every column and value is invented. One
+scripted runner answers every session, so no model call and no network
+call happen. Each rule is tested in both directions.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import code_built  # noqa: E402
+import proposal_review as review  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import section_run  # noqa: E402
+
+BOX = "GLD HARMONIZATION - {survey} - "
+# After the constants card: the keys_unclear cards of hhid and pid (the
+# fixture writes no unique-id-findings.json) and the six no_source cards.
+AFTER = ("k",) * 8
+KEYS = "[a] approve all   [k] skip   [c] show the harmonization code"
+
+
+class ConstantsCase(rf.RunCase):
+    """The invented survey of the whole run, with another folder name."""
+
+    survey_name = "ARM_2024_LFS"
+    extra_columns: dict = {}
+
+    def setUp(self):
+        fixtures = rf.payload_fixtures
+        names = {"SURVEY_ID": self.survey_name,
+                 "MASTER": f"{self.survey_name}_V01_M",
+                 "HARMONIZED": f"{self.survey_name}_V01_M_V01_A_GLD"}
+        for name, value in names.items():
+            patcher = mock.patch.object(fixtures, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if self.extra_columns:
+            real = fixtures.PayloadBuilderTests.plant
+            columns = dict(self.extra_columns)
+
+            def plant(case, *, extra_columns=None, **options):
+                return real(case, extra_columns={**(extra_columns or {}), **columns},
+                            **options)
+
+            patcher = mock.patch.object(fixtures.PayloadBuilderTests, "plant", plant)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+        self.box = BOX.format(survey=self.survey_name)
+
+    def sur(self, *answers, script=None):
+        script = script or rf.RunScript()
+        ask, lines, held = self.answers(*answers)
+        code = section_run.run(self.survey, section="SUR", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual([], held, "\n".join(lines))
+        return code, lines, script
+
+    def boxes(self, lines):
+        return [line[len(self.box):] for line in lines if line.startswith(self.box)]
+
+    def attempt(self, variable):
+        pointer = json.loads((self.work / "variables" / variable
+                              / "current.json").read_text())
+        return self.work / pointer["attempt_ref"]
+
+    def task(self, variable):
+        return json.loads((self.attempt(variable) / "task.json").read_text())
+
+    def card(self, lines):
+        start = lines.index(self.box + "survey constants")
+        end = next(index for index, line in enumerate(lines)
+                   if line.startswith("survey constants >"))
+        return "\n".join(lines[start:end])
+
+
+class TheConstantsCardTests(ConstantsCase):
+
+    def test_six_code_attempts_one_card_and_a_approves_all(self):
+        code, lines, script = self.sur("a", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(["survey constants", "hhid", "pid", "wave", "int_year",
+                          "int_month", "weight", "weight_q", "survey"],
+                         self.boxes(lines))
+        card = self.card(lines)
+        for name, value, basis in (
+                ("harmonization", '"GLD"', code_built.GLD_BASIS),
+                ("countrycode", '"ARM"', "from the folder name ARM_2024_LFS"),
+                ("year", "2024", "from the folder name ARM_2024_LFS"),
+                ("survname", '"LFS"', "from the folder name ARM_2024_LFS"),
+                ("vermast", '"V01"', "from the folder name ARM_2024_LFS_V01_M"),
+                ("veralt", '"V01"', "from the folder name ARM_2024_LFS_V01_M_V01_A_GLD")):
+            with self.subTest(variable=name):
+                self.assertRegex(card, rf"\n {{11}}{name} +{value} +{basis}\n")
+                task = self.task(name)
+                self.assertEqual(("code_built", basis), (task["origin"], task["basis"]))
+                self.assertEqual("approved", review.outcome(self.attempt(name)))
+                self.assertIn(f"{name} approved", text)
+        self.assertIn("No model call.", card)
+        self.assertIn("A wrong value means a wrong folder name.", card)
+        self.assertNotIn("Not on this card", card)
+        self.assertIn(KEYS, text)
+        self.assertNotIn("spawn agent", card)
+        # The checker compares each value with the folder (metadata_value).
+        self.assertIn("harmonization pass, countrycode pass, year pass, "
+                      "survname pass, vermast pass, veralt pass",
+                      " ".join(card.replace("CHECKER", "").split()))
+        # No constant joins the fill: the find covers the payload tasks, and
+        # no fill runs, because the scripted find finds no other column.
+        self.assertEqual([], script.sections("section_fill_task"))
+        self.assertIn("SUR: 6 approved, 0 skipped, 8 unresolved, 0 open", text)
+
+    def test_k_skips_all_six(self):
+        code, lines, _script = self.sur("k", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        for name in code_built.CONSTANTS:
+            with self.subTest(variable=name):
+                attempt = self.attempt(name)
+                self.assertTrue((attempt / review.SKIP_RECORD).is_file())
+                self.assertFalse((attempt / review.APPROVAL_RECORD).exists())
+                self.assertEqual("skipped", review.outcome(attempt))
+
+    def test_c_shows_six_blocks_and_s_asks_again(self):
+        code, lines, _script = self.sur("c", "s", "spawn", "k", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        for name in code_built.CONSTANTS:
+            block = (self.attempt(name) / review.RENDERED_BLOCK).read_text()
+            for row in block.rstrip("\n").splitlines():
+                if row.strip():
+                    self.assertTrue(any(row.strip() in line for line in lines),
+                                    (name, row))
+        self.assertEqual(2, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertFalse(any((self.attempt(name) / review.RETRY_RECORD).exists()
+                             for name in code_built.CONSTANTS))
+
+    def test_the_end_of_input_saves_nothing_and_a_rerun_shows_the_card(self):
+        code, lines, _script = self.sur()
+        self.assertEqual(2, code, "\n".join(lines))
+        self.assertIsNone(review.inspect_attempt(self.attempt("year")).decision)
+        code, lines, script = self.sur("a", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual("survey constants", self.boxes(lines)[0])
+        # The rerun reuses the code attempts and the find: no request.
+        self.assertEqual([], script.sessions)
+
+    def test_a_failed_member_makes_a_unavailable(self):
+        # A wrong trusted value for year makes metadata_value fail for year.
+        expected = code_built.expected_constants
+
+        def wrong(survey):
+            return {**expected(survey), "year": 2023}
+
+        with mock.patch.object(code_built, "expected_constants", side_effect=wrong):
+            code, lines, _script = self.sur("a", "k", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        card = self.card(lines)
+        self.assertIn("year fail", card)
+        self.assertIn("year: metadata value", card)
+        self.assertIn("[k] skip   [c] show the harmonization code", text)
+        self.assertNotIn("[a] approve all", text)
+        self.assertIn("A fail result cannot be approved.", text)
+        for name in code_built.CONSTANTS:
+            self.assertEqual("skipped", review.outcome(self.attempt(name)))
+
+
+class AnInvalidCountryCodeTests(ConstantsCase):
+    """XYZ is not in the countrycode enum, so countrycode joins the fill."""
+
+    survey_name = "XYZ_2024_LFS"
+
+    def test_countrycode_joins_the_fill_and_the_card_has_five_members(self):
+        script = rf.RunScript()
+        script.find_columns["countrycode"] = ["respondent_name"]
+        code, lines, _script = self.sur("a", "k", *AFTER, script=script)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        card = self.card(lines)
+        self.assertNotIn("countrycode", card.split("NOTES")[0])
+        self.assertIn("Not on this card: countrycode.", card)
+        fills = [item["opening"] for item in script.sessions
+                 if item.get("kind") == "section_fill_task"]
+        self.assertEqual(1, len(fills))
+        self.assertEqual(["countrycode"], [task["variable"] for task in
+                                           fills[0]["tasks"]["variables"]])
+        self.assertNotEqual("code_built", self.task("countrycode").get("origin"))
+        self.assertEqual(["survey constants", "countrycode"], self.boxes(lines)[:2])
+        for name in ("harmonization", "year", "survname", "vermast", "veralt"):
+            self.assertEqual("approved", review.outcome(self.attempt(name)))
+
+
+class AnAssembledYearTests(ConstantsCase):
+    """Decision B2-D24: an assembled column year stays as year_src."""
+
+    extra_columns = {"year": [2023, 2023, 2023, 2023]}
+
+    def test_the_assembled_year_stays_as_year_src(self):
+        code, lines, _script = self.sur("a", "reviewed", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        proposal = json.loads((self.attempt("year") / "proposal.json").read_text())
+        self.assertEqual([{"source_id": "year", "name": "year_src"}],
+                         proposal["preserve_and_compare"]["preserved_names"])
+        self.assertIn("year review", self.card(lines))
+        self.assertEqual("approved", review.outcome(self.attempt("year")))
+        block = (self.attempt("year") / review.RENDERED_BLOCK).read_text()
+        self.assertIn("year_src", block)
+
+
+class AnAssembledYearAndSrcTests(ConstantsCase):
+    """The other direction of B2-D24: year_src is a column too, so code
+    builds nothing for year, and year joins the fill."""
+
+    extra_columns = {"year": [2023] * 4, "year_src": [2023] * 4}
+
+    def test_year_joins_the_fill(self):
+        code, lines, _script = self.sur("a", "k", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("Not on this card: year.", self.card(lines))
+        self.assertEqual("no_source", self.task("year")["origin"])
+        self.assertEqual(["survey constants", "year"], self.boxes(lines)[:2])
+
+
+if __name__ == "__main__":
+    unittest.main()

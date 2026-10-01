@@ -126,8 +126,19 @@ class SectionFillTests(SectionFillCase):
         self.assertEqual([], runner.documents)
         self.assertEqual("gld-GEO_2024_LFS-GEO", runner.cache_key)
         self.assertEqual(section_session.MAX_FILL_REQUESTS, runner.max_requests)
-        self.assertEqual(section_session.FILL_PROMPT.read_text(encoding="utf-8"),
-                         runner.system)
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): the system
+        # prompt is the fill prompt for the tools of the request. Late
+        # addition L4 of the B1 free simulation: "Name it only when the
+        # request offers it". This batch offers neither
+        # read_questionnaire_file nor analyze_gld_classification, so their
+        # passages are gone. It was the text of the prompt file itself.
+        self.assertEqual(section_session.prompt_for_tools(
+            section_session.FILL_PROMPT.read_text(encoding="utf-8"), runner.tools),
+            runner.system)
+        self.assertNotIn("read_questionnaire_file", runner.system)
+        self.assertNotIn("<!--", runner.system)
+        self.assertIn("Use `search_questionnaire` and\n`read_questionnaire_pages` "
+                      "to see a page.", runner.system)
         tasks = opening["tasks"]
         self.assertEqual(section_session.PACKING_RULE, tasks["packing_rule"])
         for name in geo.BATCH:

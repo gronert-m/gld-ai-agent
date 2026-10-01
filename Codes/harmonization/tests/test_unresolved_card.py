@@ -48,8 +48,12 @@ CODE_CASES = (
     ("find_failed", {}, "the find failed, so no fill ran"),
     ("fill_failed", {}, "the fill gave no valid proposal"),
     ("waits_for", {"waits_for": "lstatus"}, "waits for lstatus"),
+    # CHANGED (2026-10-01, B2 new constructions): B2 runs the closed
+    # operations, so a calculation outside them waits for build D. Spec
+    # decision E1: "The new constructions are a closed set of operations
+    # that code runs." The line was "needs a calculation (build B2)".
     ("cannot_run", {"strategy": "calculation_or_derivation"},
-     "needs a calculation (build B2)"),
+     "needs a calculation outside the closed operations (build D)"),
     ("cannot_run", {"strategy": "multi_question_construction"},
      "needs several questions (build D)"),
     ("result_changed", {}, "the approved result changed"),
@@ -206,9 +210,16 @@ class UnresolvedCardRunTests(unittest.TestCase):
         code, lines = self.case.front_door(script, "yes", "k", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn("needs a calculation (build B2)", text)
-        self.assertIn("limit: The proposal needs a calculation, which build B2 runs.",
+        # CHANGED (2026-10-01, B2 new constructions): the words of build D.
+        # Spec decision E1: "The new constructions are a closed set of
+        # operations that code runs." A subnatid1 calculation has no
+        # operation, so it still gets the cannot_run card (B2 plan, R3). The
+        # longer limit folds onto two card lines, so the test reads the card
+        # with its line breaks as spaces.
+        self.assertIn("needs a calculation outside the closed operations (build D)",
                       text)
+        self.assertIn("limit: The proposal needs a calculation outside the closed "
+                      "operations, which build D runs.", " ".join(text.split()))
         attempt = self.case.current("subnatid1")
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("cannot_run", "calculation_or_derivation"),
@@ -380,6 +391,17 @@ class SameNameCase(rf.RunCase):
         return attempt
 
 
+# CHANGED (2026-10-01, B2 new constructions): the SUR agent holds 14
+# variables (B2 plan, R7). Its first cards are the constants card (5 members
+# on this fixture), the countrycode card from the fill, and the keys_unclear
+# cards of hhid and pid (the fixture writes no unique-id-findings.json). Each
+# SUR run below first answers these 4 cards with [k]. The SUR line then
+# counts 5 skipped constants and 9 unresolved cards. B1 had 6 SUR variables
+# and the line "SUR: 0 approved, 0 skipped, 6 unresolved, 0 open".
+SUR_FIRST = ("k", "k", "k", "k")
+SUR_LINE = "SUR: 0 approved, 5 skipped, 9 unresolved, 0 open"
+
+
 class SameNameUnresolvedTests(SameNameCase):
     """The unresolved card of a variable whose raw column has its name.
 
@@ -394,7 +416,7 @@ class SameNameUnresolvedTests(SameNameCase):
     def test_the_no_source_card_of_a_raw_weight_is_the_short_card(self):
         # SUR: wave, int_year, int_month, weight, weight_q and survey. [a] on
         # the weight card is refused, then [k].
-        code, lines = self.section("SUR", "k", "k", "k", "a", "k", "k", "k")
+        code, lines = self.section("SUR", *SUR_FIRST, "k", "k", "k", "a", "k", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         attempt = self.assert_short_card(
@@ -406,10 +428,10 @@ class SameNameUnresolvedTests(SameNameCase):
         self.assertFalse((attempt / review.APPROVAL_RECORD).exists())
         checker = json.loads((attempt / review.CHECKER_RECORD).read_text())
         self.assertNotIn(checker["report"]["status"], {"pass", "review"})
-        self.assertIn("SUR: 0 approved, 0 skipped, 6 unresolved, 0 open", text)
+        self.assertIn(SUR_LINE, text)
 
     def test_each_code_origin_with_a_raw_weight_gets_the_short_card(self):
-        code, lines = self.section("SUR", "k", "k", "k", "k", "k", "k")
+        code, lines = self.section("SUR", *SUR_FIRST, "k", "k", "k", "k", "k", "k")
         self.assertEqual(0, code, "\n".join(lines))
         payload = section_run._load_or_build_payload(self.survey, section="SUR")
         for origin, fields, line in CODE_CASES:
@@ -422,8 +444,7 @@ class SameNameUnresolvedTests(SameNameCase):
                 self.assertEqual(0, code, text)
                 self.assert_short_card(lines, "weight", line)
                 self.assertIn("limit: Invented reason.", text)
-                self.assertIn("SUR: 0 approved, 0 skipped, 6 unresolved, 0 open",
-                              text)
+                self.assertIn(SUR_LINE, text)
 
     def test_a_model_unresolved_proposal_with_a_raw_weight_gets_the_short_card(self):
         # A model proposal that is unresolved takes the same path as a card
@@ -440,7 +461,7 @@ class SameNameUnresolvedTests(SameNameCase):
         script = rf.RunScript()
         script.find_columns["weight"] = ["weight"]
         script.proposals["weight"] = weight
-        code, lines = self.section("SUR", "k", "k", "k", "k", "k", "k",
+        code, lines = self.section("SUR", *SUR_FIRST, "k", "k", "k", "k", "k", "k",
                                    runner_factory=script.factory)
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())

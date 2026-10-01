@@ -255,6 +255,79 @@ row with a blank age, a blank minlaborage, or an age below minlaborage.
 `tests/test_run_stata_parity.py` runs lstatus, empstat, industrycat_isic,
 unempldur_l and unitwage in Stata against the Python rows.
 
+### The closed operations
+
+Added (2026-10-01, B2 new constructions). Decision E1 of the B2 spec: "The
+new constructions are a closed set of operations that code runs." A
+construction with an `operation` gets its Stata form from
+`constructions.stata_lines`, and the strategy chain does not run. The
+preservation, the rename and the fixed lines after the slot still run. The
+temporary names and the local of the date format take serial names, so two
+blocks in one do-file do not share them. The forms, for the scope test `G`
+and the declared missing codes `KNOWN`:
+
+```stata
+* date_year (date_month: month() in place of year())
+confirm numeric variable SRC
+local gld_fmt1 : format SRC
+if regexm("`gld_fmt1'", "^%-?td") {
+    replace T = year(SRC) if (G) & KNOWN & SRC == floor(SRC) ///
+        & inrange(SRC, -679350, 2936549)
+}
+else if regexm("`gld_fmt1'", "^%-?tc") {
+    replace T = year(dofc(SRC)) if (G) & KNOWN ///
+        & inrange(dofc(SRC), -679350, 2936549)
+}
+else {
+    display as error "SRC is not a Stata date column"
+    exit 459
+}
+
+* pad_two_digit, width W
+capture confirm string variable SRC
+if _rc == 0 {
+    generate strL C = strtrim(SRC) if KNOWN
+}
+else {
+    generate strL C = strtrim(strofreal(SRC, "%24.17g")) if KNOWN
+}
+replace C = "" if !regexm(C, "^[0-9]+$") | strlen(C) > W
+replace C = substr("0000", 1, W - strlen(C)) + C if C != ""
+replace T = substr(C, 1, 2) + "00" if (G) & C != ""
+
+* concatenate_padded, for each part k with the width Wk
+capture confirm string variable Sk
+if _rc == 0 {
+    generate strL Pk = Sk
+}
+else {
+    assert Sk == floor(Sk) & abs(Sk) < 2^53 if !missing(Sk)
+    generate strL Pk = strtrim(strofreal(Sk, "%24.17g")) if !missing(Sk)
+}
+assert ustrlen(Pk) <= Wk
+replace Pk = substr("<32 zeros>", 1, Wk - ustrlen(Pk)) + Pk if Pk != ""
+replace T = P1 + "-" + P2 if (G) & P1 != "" & P2 != ""
+
+* isic_broad_group: one line for each group, with at most 9 texts per inlist
+replace T = 1 if (G) & regexm(industrycat_isic, "^[0-9][0-9][0-9][0-9]$") ///
+    & inlist(substr(industrycat_isic, 1, 2), "01", "02", "03")
+replace T = 1 if (G) & inlist(industrycat_isic, "A")
+
+* isco_major_group
+replace T = real(substr(occup_isco, 1, 1)) if (G) ///
+    & regexm(occup_isco, "^[1-9][0-9][0-9][0-9]$")
+replace T = 10 if (G) & regexm(occup_isco, "^0[0-9][0-9][0-9]$")
+```
+
+The derived forms read the GLD column of the detailed variable by name. In
+the template the block of `industrycat_isic` comes before the block of
+`industrycat10`, and `occup_isco` before `occup`, so the column exists.
+`tests/test_construction_stata_parity.py` runs each form in Stata against
+the Python rows of `constructions.py`, and one case runs the
+`industrycat_isic` block and then the `industrycat10` block in one do-file.
+`tests/test_automatic_stata_parity.py` runs the four pinned blocks of the
+automatic variables against the parsed formula.
+
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`

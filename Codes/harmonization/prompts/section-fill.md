@@ -32,12 +32,14 @@ many of the assembled columns the evidence shows. The shortlist can miss a
 column. `read_column_profiles` and `cross_tabulate_columns` accept every
 column name of the assembled dataset, so read another column when you need
 it. No questionnaire PDF is attached. Use `search_questionnaire` and
-`read_questionnaire_pages` to see a page, and `read_questionnaire_file` to
-read a listed file that is not a PDF. Cite such a file as page 1. When its
-text shows a sheet name, write the evidence reference as
-<document id>:<sheet name>. The reference period of a question is the recall
-period printed in it. A quote in `evidence` may copy the find text or the
-page text exactly.
+`read_questionnaire_pages` to see a page.
+<!-- tool: read_questionnaire_file -->
+Use `read_questionnaire_file` to read a listed file that is not a PDF. Cite
+such a file as page 1. When its text shows a sheet name, write the evidence
+reference as <document id>:<sheet name>.
+<!-- end tool -->
+The reference period of a question is the recall period printed in it. A
+quote in `evidence` may copy the find text or the page text exactly.
 If a page has no usable text layer, inspect the attached native PDF page
 visually and treat the wording as verified only when it is legible.
 Record only questions you actually verified in a source document, distinguish
@@ -66,9 +68,41 @@ example the scope `{"input": {"gld_variable": "lstatus"}, "operator": "eq",
 fills `dependency_revisions`. Use `gld_variable` for a GLD result, not a
 `derived_source`.
 
-Use only the strategies in `runtime.executable_strategies`. The runtime cannot
-run another strategy for a section variable. When no listed strategy fits
-the evidence, send an unresolved proposal with a limitation.
+Use only the strategies in `runtime.executable_strategies`, or an operation
+in `runtime.executable_operations`. The runtime cannot run another strategy
+for a section variable. When no listed strategy or operation fits the
+evidence, send an unresolved proposal with a limitation.
+
+A variable may use an operation from `runtime.executable_operations`. Set
+`construction.strategy` and `construction.operation` as the output schema
+shows. Code runs it. A calculation with an expression does not run, also
+with the operators `extract_year`, `extract_month` and `concatenate`. Use
+the operation.
+
+int_year and int_month: use `date_year` or `date_month` on a Stata date
+column of the interview date. A column that holds the interview year or
+month is a direct copy. With no interview date the variable stays missing:
+send an unresolved proposal with the limitation.
+
+industrycat_isic and occup_isco: when a source code needs a crosswalk to
+reach ISIC or ISCO, use the operation `pad_two_digit`. Code pads the code on
+the left to its width, takes the first two digits and adds "00" (the
+two-digit rule). Decide the width from the evidence, in this order: the
+documented width (the column label, the codebook or the coding box), the
+storage type (a number loses a leading zero and keeps a trailing zero), the
+pattern of the short codes, the code list, and a cross-tab with a broad
+column. Put the width in `width`, the evidence in `width_basis` and a short
+note in `width_note`. Use `undecided` when no evidence decides.
+<!-- tool: analyze_gld_classification -->
+Use `analyze_gld_classification` to test how the codes of a column match
+the bundled ISIC or ISCO code lists of each version. Give the documented
+width, or null.
+<!-- end tool -->
+
+industrycat10 and occup: propose the recode of the survey's broad column
+(for example an NSO section) to the GLD groups. Code derives the variable
+from the approved detailed code; your map then serves the comparison. With
+no broad column, send an unresolved proposal.
 
 A question's printed skip rule is questionnaire logic. Write it in the
 question's `universe` and `routing`, also when it names a question that the

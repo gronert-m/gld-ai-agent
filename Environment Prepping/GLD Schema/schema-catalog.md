@@ -29,6 +29,12 @@ that a model has produced these examples.
   assertions and requires the fields appropriate to the selected strategy.
 - `schema-policies.json`: reviewed per-variable strategy permissions, semantic
   requirements and any explicit supplemental literal-value constraints.
+  CHANGED (2026-10-01, B2 new constructions): a policy may list `operations`,
+  the named constructions of the closed set that code runs (for example
+  `date_year` for int_year). The contract copies them into
+  `x-gld.operations`, and the output schema adds one shape for each. A
+  code-only shape has `"x-code-only": true`. See README.md, "The closed
+  operations (build B2)".
 - `schema-sources.json`: exact guidance commit, paths and construction-table
   provenance. The default guidance remains pinned to
   `feat/variable-domain-tools` commit

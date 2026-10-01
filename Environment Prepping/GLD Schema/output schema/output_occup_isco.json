@@ -468,6 +468,72 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "recode_or_standardize"
+            },
+            "operation": {
+              "const": "pad_two_digit"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 6,
+              "description": "The full width of the code."
+            },
+            "width_basis": {
+              "enum": [
+                "documented",
+                "storage_type",
+                "short_code_pattern",
+                "code_list",
+                "broad_crosstab",
+                "undecided"
+              ],
+              "description": "The evidence that decides the width, in this order: documented (the column label, the codebook or the coding box), storage_type (a number loses a leading zero and keeps a trailing zero), short_code_pattern, code_list, broad_crosstab. undecided: no evidence decides."
+            },
+            "width_note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "not": {
+                "pattern": "[\\r\\n]"
+              },
+              "description": "The evidence in a few words, for example \"column label\"."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "width",
+            "width_basis",
+            "width_note",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code pads the code on the left with zeros to the width, takes the first two digits and adds \"00\" (the two-digit rule)."
         }
       ]
     },
@@ -1848,6 +1914,37 @@
                         "minLength": 1
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "pad_two_digit"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "representation": {
+                    "const": "numeric"
+                  },
+                  "accepted_detail_digits": {
+                    "const": 2
                   }
                 }
               }

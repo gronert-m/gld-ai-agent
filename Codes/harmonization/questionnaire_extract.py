@@ -327,9 +327,12 @@ class QuestionnaireReadSession:
         self._file_reads: set[str] = set()
         self.request_audit_failed = False
         build = runner_factory or readiness_chat.build_runner
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
+        # names read_questionnaire_file only when the request offers it.
         self.runner = build(
-            "company", self.PROMPT_PATH.read_text(encoding="utf-8"), self.tools,
-            self.dispatch, observer=self._observe_request,
+            "company", section_session.prompt_for_tools(
+                self.PROMPT_PATH.read_text(encoding="utf-8"), self.tools),
+            self.tools, self.dispatch, observer=self._observe_request,
         )
         section_session.set_prompt_cache_key(
             self.runner,

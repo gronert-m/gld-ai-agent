@@ -407,6 +407,9 @@ def _runtime_compatibility(variable, policy):
         'runtime_conditionally_supported_strategies': '|'.join(conditional),
         'runtime_review_required_strategy_cases': '|'.join(review_strategies),
         'runtime_review_required_operation_cases': '|'.join(review_operations),
+        # CHANGED (2026-10-01, B2 new constructions): the closed operations of
+        # the policy, which code runs in Python and in Stata.
+        'runtime_closed_operations': '|'.join(policy.get('operations', [])),
         'runtime_verdict': 'REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES',
     }
 
@@ -734,6 +737,7 @@ def build_document(alignment=None):
             'runtime_conditionally_supported_strategies': '',
             'runtime_review_required_strategy_cases': '',
             'runtime_review_required_operation_cases': '',
+            'runtime_closed_operations': '',
             'runtime_verdict': 'NOT_APPLICABLE',
         }
         if variable in policies:
@@ -856,7 +860,7 @@ def render_markdown(document):
         'The four true automatic derivatives are `educat4`, `educat5`, `industrycat4`, and `occup_skill`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
         'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` are deferred. The official template only creates blank placeholders for them. The owner deferred `subnatidsurvey` on 2026-09-30: it needs the official report to see how the results were disaggregated. The owner deferred the other three on the same day: "can we remove t_hours_total and t_hours-others here and njobs?"', '',
         'The owner also deferred `panel` on 2026-09-30 ("lets ignore panel for now") and every second-job variable ("Lets not code secondary employment for now"): `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2`, `whours_2`, and the automatic `industrycat4_2` and `occup_skill_2`.', '',
-        'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.', '',
+        'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable. The closed operations of `runtime_closed_operations` (build B2: `date_year`, `date_month`, `pad_two_digit`, `concatenate_padded`, `isic_broad_group` and `isco_major_group`) run in Python and in Stata; the expression operators, among them `extract_year`, `extract_month` and `concatenate`, stay review-required.', '',
         f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',
         'Every one of the 73 variables has exactly one `**variable**` heading in its mapped official manual and exactly one `<_variable_>` block in the official template. These checks are generated from the pinned bytes; missing or duplicate headings/tags stop audit generation.', '',

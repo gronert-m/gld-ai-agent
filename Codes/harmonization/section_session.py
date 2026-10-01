@@ -44,6 +44,7 @@ for _folder in (HERE, READINESS):
 
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
+import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
 import session_limits  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
@@ -76,6 +77,39 @@ EXECUTABLE_STRATEGIES = (
     "recode_or_standardize",
     "fixed_value_or_metadata",
 )
+# CHANGED (2026-10-01, B2 new constructions): the operations of the closed
+# set that a model may pick (decision E1). The code-only operations stay out.
+EXECUTABLE_OPERATIONS = tuple(
+    name for name, operation in schema_catalog.OPERATIONS.items()
+    if not operation.code_only)
+
+
+def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The output schema that the fill shows the model: the same schema
+    without the code-only operation shapes ("x-code-only").
+
+    Added (2026-10-01, B2 new constructions). The acceptance still validates
+    the full schema, so a model proposal with a code-only shape is accepted
+    and then gets the unresolved card."""
+    result = copy.deepcopy(dict(schema))
+    construction = (result.get("properties") or {}).get("construction")
+    if isinstance(construction, dict) and isinstance(construction.get("oneOf"), list):
+        construction["oneOf"] = [shape for shape in construction["oneOf"]
+                                 if not (isinstance(shape, Mapping)
+                                         and shape.get("x-code-only") is True)]
+    return result
+
+
+def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
+    """The operations that the model may pick, for each variable of a batch
+    that has one. Added (2026-10-01, B2 new constructions)."""
+    result: dict[str, list[str]] = {}
+    for variable in variables:
+        names = [name for name in EXECUTABLE_OPERATIONS
+                 if variable in schema_catalog.OPERATIONS[name].variables]
+        if names:
+            result[variable] = names
+    return result
 SAVED_MESSAGE = (
     "Proposal saved; it has not been executed, checked, or approved."
 )
@@ -813,6 +847,87 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
     }
 
 
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the classification
+# tool of the industry and occupation fills (spec S7: "The fill sessions of
+# the industry and occupation agents get the tool analyze_gld_classification
+# (Codes/tools/classifications.py) and the lists in Codes/tools/resources").
+# The tool tests the codes of one assembled column against the bundled lists.
+# The run counts the codes; the answer holds codes, list labels and counts.
+CLASSIFICATION_TOOL = "analyze_gld_classification"
+CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco"}
+# A value of a column that the tool may test: a code of 1 to 6 digits, one
+# section letter, or an ISCO-68 code with X or Y. Another value (for example
+# a name or free text) refuses the call, so no answer of a respondent reaches
+# the model through the tool.
+_CLASSIFICATION_CODE = re.compile(r"(?:[0-9]{1,6}|[A-Za-z]|[XY][0-9]{0,3})")
+
+
+def _classification_schema(names: Sequence[str]) -> dict[str, Any]:
+    return {
+        "name": CLASSIFICATION_TOOL,
+        "description": (
+            "Test how the codes of one column of the approved assembled "
+            "dataset match the bundled ISIC or ISCO code list of each version, "
+            "in each code format. Every format except raw pads the code on "
+            "the left to the width first. Give the documented width, or null "
+            "to take the length of the longest code. The answer holds codes, "
+            "labels of the code lists and counts only. A column whose values "
+            "are not codes is refused."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "classification": {"type": "string", "enum": ["isic", "isco"]},
+                "column": {"type": "string", "enum": list(names)},
+                "width": {"type": ["integer", "null"], "minimum": 2, "maximum": 6},
+                "documented_version": {"type": ["string", "null"], "maxLength": 40},
+            },
+            "required": ["classification", "column", "width", "documented_version"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def classification_counts(values: Iterable[Any]) -> dict[str, int]:
+    """The count of each code of one column, with plain int counts (the
+    tool refuses another count type) and the code texts of the tool.
+
+    Added (2026-10-01, B2 new constructions, stage 3). A blank value is not
+    counted. A value that is not a code raises SectionSessionError, and the
+    message holds no value."""
+    import constructions  # noqa: PLC0415
+
+    counts: dict[str, int] = {}
+    for value in values:
+        code = constructions.classifications._raw_code(value)
+        if not code:
+            continue
+        if not _CLASSIFICATION_CODE.fullmatch(code):
+            raise SectionSessionError(
+                "The column holds values that are not classification codes")
+        counts[code] = counts.get(code, 0) + 1
+    return counts
+
+
+# CHANGED (2026-10-01, B2 new constructions, stage 3): late addition L4 of
+# the B1 free simulation. A prompt names a tool such as
+# read_questionnaire_file only when the request offers it. The prompts mark
+# the passage of such a tool with two marker lines. prompt_for_tools() keeps
+# the passage when the tool is offered and removes it when it is not. The
+# marker lines never reach the model.
+_TOOL_PASSAGE = re.compile(
+    r"^<!-- tool: (?P<tool>[a-z_]+) -->\n(?P<body>.*?)^<!-- end tool -->\n",
+    re.M | re.S)
+
+
+def prompt_for_tools(text: str, tools: Sequence[Mapping[str, Any]]) -> str:
+    """The system prompt for a request with these tools: the passage of a
+    marked tool stays only when the tools offer it."""
+    offered = {tool.get("name") for tool in tools if isinstance(tool, Mapping)}
+    return _TOOL_PASSAGE.sub(
+        lambda found: found["body"] if found["tool"] in offered else "", str(text))
+
+
 class ValueFreeRequestLog:
     """Append only request metadata already sanitized by readiness_chat."""
 
@@ -1206,9 +1321,11 @@ class VariableAgentSession:
         build = runner_factory or readiness_chat.build_runner
         if system_prompt is None:
             system_prompt = GENERIC_PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
+        # names read_questionnaire_file only when the request offers it.
         self.runner = build(
-            "company", system_prompt, self.tools,
-            self.dispatch, observer=self._observe_request,
+            "company", prompt_for_tools(system_prompt, self.tools),
+            self.tools, self.dispatch, observer=self._observe_request,
         )
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, variable))
         configure_limits = getattr(self.runner, "configure_limits", None)
@@ -1323,6 +1440,10 @@ class VariableAgentSession:
             names = [str(item) for item in asked if str(item) in self.profiles.names] \
                 if isinstance(asked, list) else []
             return "cross-tabulating " + (" × ".join(names) or "columns")
+        if name == CLASSIFICATION_TOOL:
+            column = arguments.get("column")
+            shown = str(column) if str(column) in self.profiles.names else "a column"
+            return f"testing the codes of {shown}"
         if name in {"read_questionnaire_pages", FILE_TOOL}:
             document = self._document_names.get(
                 str(arguments.get("document_id")), "a questionnaire")
@@ -1385,6 +1506,10 @@ class VariableAgentSession:
             )
         if name == FILE_TOOL:
             return (name, str(arguments.get("document_id", "")))
+        if name == CLASSIFICATION_TOOL:
+            return (name, str(arguments.get("classification", "")),
+                    str(arguments.get("column", "")), str(arguments.get("width")),
+                    str(arguments.get("documented_version")))
         if name == "read_questionnaire_pages":
             pages = arguments.get("pages")
             return (
@@ -1950,11 +2075,18 @@ class SectionFillSession(VariableAgentSession):
         self.request_audit_failed = False
         self.accepted_persisted = False
         self.proposal_persisted = False
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): a batch with
+        # industrycat_isic or occup_isco gets the classification tool.
+        self._column_loader = column_loader
+        self.classification_offered = column_loader is not None and any(
+            name in CLASSIFICATION_VARIABLES for name in names)
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
             *([_crosstab_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            *([_classification_schema(self.profiles.names)]
+              if self.classification_offered else []),
             proposal_transport.section_tool_schema(names),
             proposal_transport.repair_tool_schema(names),
         ]
@@ -1968,8 +2100,9 @@ class SectionFillSession(VariableAgentSession):
         survey_id = survey.get("id") if isinstance(survey, Mapping) else None
         build = runner_factory or readiness_chat.build_runner
         self.runner = build(
-            "company", FILL_PROMPT.read_text(encoding="utf-8"), self.tools,
-            self.dispatch, observer=self._observe_request,
+            "company", prompt_for_tools(FILL_PROMPT.read_text(encoding="utf-8"),
+                                         self.tools),
+            self.tools, self.dispatch, observer=self._observe_request,
         )
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
         configure_limits = getattr(self.runner, "configure_limits", None)
@@ -2000,8 +2133,11 @@ class SectionFillSession(VariableAgentSession):
         for name in self.variables:
             task = self.task_payloads[name]
             output = task.get("output")
-            schemas[name] = output.get("schema") if isinstance(output, Mapping) \
-                else None
+            schema = output.get("schema") if isinstance(output, Mapping) else None
+            # CHANGED (2026-10-01, B2 new constructions): the model does not
+            # see the code-only operation shapes.
+            schemas[name] = model_schema(schema) if isinstance(schema, Mapping) \
+                else schema
             contract = task.get("contract")
             tasks.append({
                 "variable": name,
@@ -2023,6 +2159,7 @@ class SectionFillSession(VariableAgentSession):
             }),
             ("runtime", {
                 "executable_strategies": list(EXECUTABLE_STRATEGIES),
+                "executable_operations": executable_operations(self.variables),
                 "request_limit": MAX_FILL_REQUESTS,
                 "rules": [
                     "One submit call is one variable. A reply may hold "
@@ -2081,6 +2218,17 @@ class SectionFillSession(VariableAgentSession):
             result = self.questionnaire_tools.dispatch(name, arguments)
             self._record_evidence_read(name, arguments)
             return result
+        if name == CLASSIFICATION_TOOL and self.classification_offered:
+            self._tell(action=self._action_words(name, arguments))
+            try:
+                result = self._classification(arguments)
+            except (SectionSessionError, ValueError, TypeError, KeyError) as error:
+                return self._refused(
+                    f"The classification test was refused ({type(error).__name__}): "
+                    + (str(error) if isinstance(error, SectionSessionError)
+                       else "check the arguments."))
+            self._record_evidence_read(name, arguments)
+            return result
         if name in {proposal_transport.TOOL_NAME,
                     getattr(proposal_transport, "REPAIR_TOOL_NAME",
                             "repair_variable_proposal")}:
@@ -2105,6 +2253,33 @@ class SectionFillSession(VariableAgentSession):
                 if slot._request_stalled:
                     self._request_stalled = True
         raise SectionSessionError("Unknown specialist tool")
+
+    def _classification(self, arguments: Mapping[str, Any]) -> str:
+        """One call of analyze_gld_classification on the counts of one
+        assembled column (B2 plan, section 4.2). The run counts the codes,
+        and the tool reads the bundled lists only."""
+        import constructions  # noqa: PLC0415
+
+        if not isinstance(arguments, Mapping):
+            raise SectionSessionError("The classification test needs its arguments")
+        column = arguments.get("column")
+        if not isinstance(column, str) or column not in self.profiles.names:
+            raise SectionSessionError("The column is not in the assembled dataset")
+        if self._column_loader is None:
+            raise SectionSessionError("The assembled dataset is unavailable")
+        values = self._column_loader().get(column)
+        if values is None:
+            raise SectionSessionError("The column is not in the assembled dataset")
+        documented = arguments.get("documented_version")
+        tools = constructions.classifications
+        result = tools.analyze_gld_classification(
+            workspace=tools.RESOURCES,
+            classification=str(arguments.get("classification")),
+            counts=classification_counts(values),
+            width=arguments.get("width"),
+            documented_version=documented if isinstance(documented, str) else None,
+        )
+        return _canonical_json(result)
 
     def _rehydrate(self) -> str:
         for slot in self.slots.values():

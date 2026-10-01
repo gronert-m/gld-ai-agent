@@ -145,8 +145,8 @@
       },
       {
         "id": "panel_identity",
-        "statement": "Preserve longitudinal household identity across waves; use hhid and wave as the household-wave key rather than appending wave to hhid.",
-        "source_heading": "Construction notes"
+        "statement": "For a file that pools periods, add the period to hhid: hhid is the household parts, then the period part, each padded on the left to its widest value and joined with \"-\". Keep wave as its own variable.",
+        "source_heading": "User decision"
       },
       {
         "id": "availability",
@@ -180,6 +180,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "concatenate_padded"
+    ]
   }
 }

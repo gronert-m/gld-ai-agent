@@ -2,6 +2,14 @@
 
 Added (2026-09-30, B1 run loop). The owner approved the table of SPEC R2 on
 2026-09-30: "R1, R2, R3, R4, R6 and R7 "yes"".
+
+CHANGED (2026-10-01, B2 new constructions): SUR holds the 8 variables that
+code builds, the B2 waiting list is gone, and the check reads the marks
+CODE_BUILT, CODE_DERIVED and AUTOMATIC_AFTER (B2 plan, R2 and decisions
+B2-D20 and B2-D30). The owner approved the B2 spec on 2026-09-30: "Yes
+approve". BUILD-PLAN.md section 3: "SUR | Code: harmonization, countrycode,
+year, survname, vermast, veralt, hhid, pid. Model: wave, int_year, int_month,
+weight, weight_q, survey".
 """
 from __future__ import annotations
 
@@ -14,17 +22,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import schema_catalog as catalog
 
 # The table of SPEC R2, in run order and card order.
+# CHANGED (2026-10-01, B2 new constructions): the SUR row holds the 8 code
+# variables first (B2 plan, section 3.1). It was ('wave', 'int_year',
+# 'int_month', 'weight', 'weight_q', 'survey').
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the IND and OCC rows put
+# the version right after its partner, before the broad variable. Code sets
+# the version from the approved detailed codes, and code derives the broad
+# variable with that version. Owner, 2026-09-30: "yes! industrycag10 can be
+# derived deterministically form _isic" and "Yes, a full match of the codes
+# set isic_version" (B2 plan, section 4.4). The rows were ('industry_orig',
+# 'industrycat_isic', 'industrycat10', 'isic_version') and ('occup_orig',
+# 'occup_isco', 'occup', 'isco_version').
 SPEC_TABLE = (
-    ('SUR', 'Survey', ('wave', 'int_year', 'int_month', 'weight', 'weight_q', 'survey')),
+    ('SUR', 'Survey', ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
+                       'veralt', 'hhid', 'pid', 'wave', 'int_year', 'int_month',
+                       'weight', 'weight_q', 'survey')),
     ('DEM', 'Demography', ('age', 'male', 'marital', 'relationcs', 'relationharm')),
     ('GEO', 'Geography', ('subnatid1', 'urban')),
     ('EDU', 'Education', ('ed_mod_age', 'educat7', 'educat_orig', 'literacy', 'school')),
     ('LS', 'Labor status', ('minlaborage', 'lstatus', 'icls_v')),
     ('JOB', 'Main job', ('empstat', 'ocusec', 'contract', 'firmsize_l', 'firmsize_u',
                          'whours', 'unempldur_l', 'unempldur_u')),
-    ('IND', 'Industry', ('industry_orig', 'industrycat_isic', 'industrycat10',
-                         'isic_version')),
-    ('OCC', 'Occupation', ('occup_orig', 'occup_isco', 'occup', 'isco_version')),
+    ('IND', 'Industry', ('industry_orig', 'industrycat_isic', 'isic_version',
+                         'industrycat10')),
+    ('OCC', 'Occupation', ('occup_orig', 'occup_isco', 'isco_version', 'occup')),
     ('WAGE', 'Wage', ('wage_no_compen', 'unitwage')),
 )
 
@@ -49,24 +70,47 @@ class AgentTableTests(unittest.TestCase):
                           if agent.route is not None})
 
     def test_the_check_passes_on_the_real_catalog(self):
-        self.assertEqual({'agents': 39, 'waiting_B2': 8, 'automatic': 4, 'waiting_D': 4},
+        # CHANGED (2026-10-01, B2 new constructions): the dict was
+        # {'agents': 39, 'waiting_B2': 8, 'automatic': 4, 'waiting_D': 4}.
+        # The 8 code variables moved into SUR, and the B2 list is gone
+        # (decision B2-D20).
+        self.assertEqual({'agents': 47, 'code_built': 8, 'automatic': 4, 'waiting_D': 4},
                          catalog.check_agent_table())
+        self.assertFalse(hasattr(catalog, 'WAITING') and 'B2' in catalog.WAITING)
 
     def test_the_parts_give_the_73_variables_of_the_catalog(self):
+        # CHANGED (2026-10-01, B2 new constructions): the automatic names come
+        # from AUTOMATIC_AFTER and the waiting names from WAITING['D'] only.
+        # The B1 counts were (39, 12, 4, 18).
         scopes = catalog.catalog_scopes()
         agents = [v for agent in catalog.AGENTS for v in agent.variables]
-        automatic = [v for v in catalog.WAITING['B2'] if v in scopes['automatic']]
-        waiting = [v for v in catalog.WAITING['B2'] if v not in scopes['automatic']]
-        waiting += list(catalog.WAITING['D'])
-        self.assertEqual((39, 12, 4, 18),
+        automatic = [v for names in catalog.AUTOMATIC_AFTER.values() for v in names]
+        waiting = list(catalog.WAITING['D'])
+        self.assertEqual((47, 4, 4, 18),
                          (len(agents), len(waiting), len(automatic), len(scopes['deferred'])))
         everything = agents + waiting + automatic + list(scopes['deferred'])
         self.assertEqual(73, len(everything))
         self.assertEqual(73, len(set(everything)))
         self.assertEqual(set(everything),
                          set().union(*(set(values) for values in scopes.values())))
-        # The last four names of B2 are the automatic scope.
-        self.assertEqual(tuple(scopes['automatic']), tuple(sorted(catalog.WAITING['B2'][-4:])))
+        self.assertEqual(tuple(scopes['automatic']), tuple(sorted(automatic)))
+
+    def test_the_marks(self):
+        # Added (2026-10-01, B2 new constructions): the marks of the agent
+        # table (decision B2-D30). The code variables are in SUR, the derived
+        # versions are the partners of the detailed codes, and each automatic
+        # variable follows its parent in template order (decision B2-D23).
+        self.assertEqual(('harmonization', 'countrycode', 'year', 'survname',
+                          'vermast', 'veralt', 'hhid', 'pid'), catalog.CODE_BUILT)
+        self.assertEqual(catalog.CODE_BUILT, catalog.agent_variables('SUR')[:8])
+        self.assertEqual(('isic_version', 'isco_version'), catalog.CODE_DERIVED)
+        self.assertEqual({'educat7': ('educat5', 'educat4'),
+                          'industrycat10': ('industrycat4',),
+                          'occup': ('occup_skill',)}, catalog.AUTOMATIC_AFTER)
+        import constructions  # noqa: PLC0415
+        self.assertEqual(constructions.AUTOMATIC_PARENT,
+                         {child: parent for parent, children in catalog.AUTOMATIC_AFTER.items()
+                          for child in children})
 
     def test_the_lookups(self):
         self.assertEqual(catalog.section_variables('GEO'), catalog.agent_variables('GEO'))
@@ -76,7 +120,12 @@ class AgentTableTests(unittest.TestCase):
         self.assertIsNone(catalog.agent_of('panel'))
         with self.assertRaisesRegex(ValueError, 'Unknown agent: LAB'):
             catalog.agent_variables('LAB')
-        self.assertEqual(('a calculation', 'build B2'),
+        # CHANGED (2026-10-01, B2 new constructions): B2 runs the closed
+        # operations, so a calculation with an expression and no operation
+        # now waits for build D. Spec decision E1: "The new constructions
+        # are a closed set of operations that code runs" (B2 plan, R3 and
+        # B2-D31). The pair was ('a calculation', 'build B2').
+        self.assertEqual(('a calculation outside the closed operations', 'build D'),
                          catalog.STRATEGY_BUILDS['calculation_or_derivation'])
 
     def test_the_check_refuses_an_overlap(self):
@@ -84,7 +133,7 @@ class AgentTableTests(unittest.TestCase):
         with mock.patch.object(catalog, 'AGENTS', agents):
             with self.assertRaisesRegex(ValueError, 'two places.*age'):
                 catalog.check_agent_table()
-        waiting = {'B2': catalog.WAITING['B2'], 'D': catalog.WAITING['D'] + ('urban',)}
+        waiting = {'D': catalog.WAITING['D'] + ('urban',)}
         with mock.patch.object(catalog, 'WAITING', waiting):
             with self.assertRaisesRegex(ValueError, 'two places.*urban'):
                 catalog.check_agent_table()
@@ -94,9 +143,12 @@ class AgentTableTests(unittest.TestCase):
         with mock.patch.object(catalog, 'AGENTS', agents):
             with self.assertRaisesRegex(ValueError, r"missing=\['unitwage'\]"):
                 catalog.check_agent_table()
-        waiting = {'B2': catalog.WAITING['B2'][:-1], 'D': catalog.WAITING['D']}
-        with mock.patch.object(catalog, 'WAITING', waiting):
-            with self.assertRaisesRegex(ValueError, 'automatic scope'):
+        # CHANGED (2026-10-01, B2 new constructions): an automatic variable
+        # that leaves AUTOMATIC_AFTER is refused. The B1 test removed it from
+        # the B2 waiting list, which is gone (decision B2-D20).
+        after = {'educat7': ('educat5', 'educat4'), 'industrycat10': ('industrycat4',)}
+        with mock.patch.object(catalog, 'AUTOMATIC_AFTER', after):
+            with self.assertRaisesRegex(ValueError, r"automatic scope: missing=\['occup_skill'\]"):
                 catalog.check_agent_table()
 
     def test_the_check_refuses_an_extra_variable(self):
@@ -106,11 +158,24 @@ class AgentTableTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"extra=\['empstat_2'\]"):
                 catalog.check_agent_table()
         # An automatic variable in an agent is refused too.
-        waiting = {'B2': catalog.WAITING['B2'], 'D': catalog.WAITING['D']}
         agents = replaced('EDU', catalog.agent_variables('EDU') + ('educat4',))
-        with mock.patch.object(catalog, 'AGENTS', agents), \
-                mock.patch.object(catalog, 'WAITING', waiting):
+        with mock.patch.object(catalog, 'AGENTS', agents):
             with self.assertRaisesRegex(ValueError, 'two places.*educat4'):
+                catalog.check_agent_table()
+
+    def test_the_check_refuses_a_wrong_mark(self):
+        # Added (2026-10-01, B2 new constructions): each mark in both
+        # directions. The real marks pass (test_the_check_passes_on_the_real_catalog).
+        with mock.patch.object(catalog, 'CODE_BUILT', catalog.CODE_BUILT + ('age',)):
+            with self.assertRaisesRegex(ValueError, 'not in SUR: age'):
+                catalog.check_agent_table()
+        with mock.patch.object(catalog, 'CODE_DERIVED', ('isic_version', 'icls_v')):
+            with self.assertRaisesRegex(ValueError, 'code-derived versions'):
+                catalog.check_agent_table()
+        after = {**catalog.AUTOMATIC_AFTER, 'educat7': ('educat5',),
+                 'hsize': ('educat4',)}
+        with mock.patch.object(catalog, 'AUTOMATIC_AFTER', after):
+            with self.assertRaisesRegex(ValueError, 'parent hsize'):
                 catalog.check_agent_table()
 
     def test_the_check_refuses_a_version_before_its_partner(self):
@@ -120,10 +185,12 @@ class AgentTableTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'isic_version comes before'):
                 catalog.check_agent_table()
         # The same version after its partner passes.
+        # CHANGED (2026-10-01, B2 new constructions): 47 agent variables, as
+        # SUR holds the 8 code variables (B2 plan, R2). It was 39.
         agents = replaced('IND', ('industry_orig', 'industrycat_isic', 'isic_version',
                                   'industrycat10'))
         with mock.patch.object(catalog, 'AGENTS', agents):
-            self.assertEqual(39, catalog.check_agent_table()['agents'])
+            self.assertEqual(47, catalog.check_agent_table()['agents'])
 
     def test_the_check_refuses_a_version_outside_the_agent_of_its_partner(self):
         agents = tuple(

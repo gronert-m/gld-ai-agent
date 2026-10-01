@@ -1,0 +1,227 @@
+"""The weight card (build B2, spec S5).
+
+Added (2026-10-01, B2 new constructions). The owner approved the B2 spec on
+2026-09-30: "Yes approve". Spec S5: "NUMBERS for weight and weight_q:
+positive, zero and blank rows; below 0 flagged as impossible; the sum of the
+weights for the whole file and, for a file that pools periods, for each
+period, each next to the WDI total population with the ratio. A blank weight
+is not an error by itself." "When benchmarks.json has no population, the card
+says so." Owner: "Yes lets add that population" and "Yes agree with the sum
+for each period".
+
+Every weight, period, population and value in here is invented. The run
+test uses the invented survey of the whole run (run_fixtures.py), whose
+assembled weight column holds 1.25, 1.50, 0.75 and 2.0, with an invented
+quarter column, an invented unique-id-findings.json (the period part is the
+quarter, decision B2-D32) and an invented benchmarks.json fixture. One
+scripted runner answers every session, so no model call and no network
+call happen. Each rule is tested in both directions.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import proposal_executor as executor  # noqa: E402
+import proposal_review as review  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import section_run  # noqa: E402
+import specialized_checks  # noqa: E402
+from test_checker_layer import handler_result  # noqa: E402
+from test_keys import KEY, ROLES, KeysRunCase, master  # noqa: E402
+from test_schema_catalog import base  # noqa: E402
+
+NAN = float("nan")
+
+
+def finding(result, check):
+    return next(item for item in result["findings"] if item["check"] == check)
+
+
+class TheWeightSummaryTests(unittest.TestCase):
+    def test_the_weights_form_counts_and_sums(self):
+        summary = executor.result_summary("weight", [2.5, 0, -1, math.inf, None, NAN, 1.5])
+        self.assertEqual({"form": "weights", "total_rows": 7, "positive_rows": 2,
+                          "zero_rows": 1, "below_zero_rows": 2, "missing_rows": 2,
+                          "weight_sum": 3.0}, summary)
+        # weight_q has the same form.
+        self.assertEqual("weights", executor.result_summary("weight_q", [1.0])["form"])
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): another number
+        # has the numbers form of spec S6, not the counts form. Owner: "Yes,
+        # move the whole number card to B2." It was "counts" for age. A text
+        # keeps the counts form.
+        self.assertEqual("numbers", executor.result_summary("age", [1.0])["form"])
+        self.assertEqual("counts", executor.result_summary("hhid", ["1"])["form"])
+
+    def test_the_saved_form_is_checked(self):
+        proposal = base("weight")
+        good = executor.result_summary("weight", [2.5, 0, None])
+        review._check_variable_summary(good, "weight", proposal)
+        broken = {**good, "zero_rows": 2}
+        with self.assertRaises(review.ProposalReviewError):
+            review._check_variable_summary(broken, "weight", proposal)
+        with self.assertRaises(review.ProposalReviewError):
+            review._check_variable_summary({**good, "weight_sum": math.inf},
+                                           "weight", proposal)
+        # The other direction: a counts form for weight, and a weights form
+        # for another variable, are refused.
+        with self.assertRaises(review.ProposalReviewError):
+            review._check_variable_summary(executor.result_summary("age", [1.0]),
+                                           "weight", proposal)
+        with self.assertRaises(review.ProposalReviewError):
+            review._check_variable_summary(good, "age", base("age"))
+
+
+class TheWeightCheckTests(unittest.TestCase):
+    def test_below_zero_fails_and_zero_is_a_review_line(self):
+        result = handler_result("weight", "weight", {"weight": [2.0, 0.0, None, 1.0]})
+        self.assertEqual("pass", finding(result, "weight_positive")["status"])
+        self.assertEqual(("review", 1), (finding(result, "weight_zero")["status"],
+                                         finding(result, "weight_zero")["metrics"]
+                                         ["affected_rows"]))
+        result = handler_result("weight", "weight", {"weight": [2.0, -0.5, None, 1.0]})
+        self.assertEqual(("fail", 1), (finding(result, "weight_positive")["status"],
+                                       finding(result, "weight_positive")["metrics"]
+                                       ["affected_rows"]))
+        self.assertEqual("pass", finding(result, "weight_zero")["status"])
+
+    def test_a_blank_weight_is_not_flagged(self):
+        result = handler_result("weight", "weight", {"weight": [None, NAN, 3.0, 1.0]})
+        for check in ("weight_positive", "weight_zero"):
+            self.assertEqual("pass", finding(result, check)["status"], check)
+
+    def test_the_sum_of_each_period(self):
+        after = {"weight": [1.25, 1.5, 0.75, 2.0], "quarter": [1, 2, 1, 2]}
+        result = handler_result("weight", "weight", after,
+                                ctx={"period_keys": ["quarter"]})
+        metrics = finding(result, "weight_summary")["metrics"]
+        self.assertEqual(5.5, metrics["sum"])
+        self.assertEqual({"period": "quarter", "period_count": 2,
+                          "sums": [{"code": 1, "sum": 2.0}, {"code": 2, "sum": 3.5}]},
+                         metrics["periods"])
+        # The other direction: one period value, no period key, and more
+        # than 12 periods give no sum per period.
+        one = handler_result("weight", "weight", {**after, "quarter": [1] * 4},
+                             ctx={"period_keys": ["quarter"]})
+        self.assertNotIn("periods", finding(one, "weight_summary")["metrics"])
+        none = handler_result("weight", "weight", after, ctx={"period_keys": []})
+        self.assertNotIn("periods", finding(none, "weight_summary")["metrics"])
+        many = handler_result("weight", "weight",
+                              {"weight": [1.0] * 13, "week": list(range(13))},
+                              ctx={"period_keys": ["week"]})
+        periods = finding(many, "weight_summary")["metrics"]["periods"]
+        self.assertEqual({"period": "week", "period_count": 13}, periods)
+        self.assertEqual(12, specialized_checks.WEIGHT_PERIOD_LIMIT)
+
+
+def weight_retained():
+    """The invented assembled weight, kept as the GLD weight."""
+    proposal = base("weight")
+    proposal["sources"] = [{"id": "weight", "kind": "raw_answer", "missing_codes": []}]
+    proposal["evidence"] = [{"id": "e1", "kind": "profile", "reference": "weight",
+                             "page": None, "quote": None}]
+    proposal["domain"] = {}
+    proposal["construction"] = {
+        "strategy": "verified_gld_variable_retained", "source_id": "weight",
+        "alignment": {name: {"evidence_refs": ["e1"], "finding": "Aligned."}
+                      for name in ("definition", "universe", "reference_period",
+                                   "codes_and_units")},
+        "evidence_refs": ["e1"],
+        "explanation": "The invented data holds the person weight.",
+    }
+    return proposal
+
+
+class WeightRunCase(KeysRunCase):
+    """The invented survey with a confirmed key. It holds no test."""
+
+    def setUp(self):
+        super().setUp()
+        self.findings(master(KEY, ROLES))
+
+    def run_card(self):
+        script = rf.RunScript()
+        script.find_columns["weight"] = ["weight"]
+        script.proposals["weight"] = lambda opening: weight_retained()
+        # The constants card, countrycode, the keys card (2 answers), wave,
+        # int_year, int_month, the weight card, weight_q and survey.
+        ask, lines, held = self.answers("k", "k", "k", "k", "k", "k",
+                                        "a", "reviewed", "k", "k")
+        code = section_run.run(self.survey, section="SUR", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual(0, code, "\n".join(lines))
+        start = next(index for index, line in enumerate(lines)
+                     if line.endswith(" - weight"))
+        end = next(index for index, line in enumerate(lines)
+                   if line.startswith("weight >"))
+        return "\n".join(lines[start:end]), "\n".join(lines)
+
+
+class TheWeightCardTests(WeightRunCase):
+    """The weight card in a SUR run of the invented survey."""
+
+    def test_the_card_without_a_population_says_so(self):
+        card, text = self.run_card()
+        numbers = card.split("NUMBERS")[1].split("CHECKER")[0]
+        self.assertRegex(numbers, r"positive +4  100\.0%")
+        self.assertRegex(numbers, r"zero +0    0\.0%")
+        self.assertRegex(numbers, r"below 0 \(impossible\) +0    0\.0%")
+        self.assertRegex(numbers, r"Blank +0    0\.0%")
+        self.assertRegex(numbers, r"sum of weights \(whole file\) +5\.50\n")
+        self.assertIn(review.POPULATION_MISSING, numbers)
+        self.assertRegex(numbers, r"quarter 1 +2\.00\n")
+        self.assertRegex(numbers, r"quarter 2 +3\.50\n")
+        self.assertNotIn("ratio", numbers)
+        self.assertNotIn("below 0 (impossible): ", numbers)
+        self.assertIn("weight approved", text)
+
+    def test_the_card_with_a_population_gives_the_ratios(self):
+        (self.work / "benchmarks.json").parent.mkdir(parents=True, exist_ok=True)
+        (self.work / "benchmarks.json").write_text(json.dumps({
+            "survey": "TST_2024_LFS", "country": "TST", "year": 2024,
+            "sources": {"wdi": {"url": "fixture", "values": {
+                "SP.POP.TOTL": 2.75, "SL.UEM.TOTL.ZS": 11.0}}}}), encoding="utf-8")
+        card, _text = self.run_card()
+        numbers = card.split("NUMBERS")[1].split("CHECKER")[0]
+        self.assertRegex(numbers, r"sum of weights \(whole file\) +5\.50   ratio 2\.00")
+        self.assertRegex(numbers, r"WDI total population 2024 +2\.75\n")
+        self.assertRegex(numbers, r"quarter 1 +2\.00   ratio 0\.73")
+        self.assertRegex(numbers, r"quarter 2 +3\.50   ratio 1\.27")
+        self.assertNotIn(review.POPULATION_MISSING, numbers)
+
+
+
+class TheBelowZeroWeightTests(WeightRunCase):
+    """The other direction: an invented weight below 0 fails the card."""
+
+    extra = {"weight": [1.25, -1.5, 0.75, 2.0]}
+
+    def test_a_weight_below_zero_is_flagged_and_fails(self):
+        script = rf.RunScript()
+        script.find_columns["weight"] = ["weight"]
+        script.proposals["weight"] = lambda opening: weight_retained()
+        ask, lines, held = self.answers("k", "k", "k", "k", "k", "k", "a", "k",
+                                        "k", "k")
+        code = section_run.run(self.survey, section="SUR", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertRegex(text, r"below 0 \(impossible\) +1   25\.0%")
+        self.assertIn("below 0 (impossible): 1 rows", text)
+        self.assertIn("weight positive", text)
+        self.assertIn("A fail result cannot be approved.", text)
+        self.assertIn("weight skipped for now", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

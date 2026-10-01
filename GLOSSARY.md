@@ -956,34 +956,40 @@ extract (the **extract find**), and lstatus runs on its own route path
 between the cards of `minlaborage` and `icls_v`.
 
 **Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
-run order, each with its variables in card order. A check
-(`check_agent_table`) makes sure that the agents, the **waiting lists** and
+run order, each with its variables in card order. Three marks go with it:
+`CODE_BUILT` (the 8 SUR variables that code builds), `CODE_DERIVED`
+(`isic_version` and `isco_version`) and `AUTOMATIC_AFTER` (each parent with
+the **automatic variables** whose cards follow it). A check
+(`check_agent_table`) makes sure that the agents, the **waiting list** and
 the automatic variables equal the 51 coded variables and the 4 automatic
 variables of the catalog, with no variable in two places. A drift stops the
 run before any request.
 
 **Waiting list.** The variables that wait for a later build. They get no
-model call and no card, and the **summary line** names them. Build B2: the
-eight SUR variables that code builds (`harmonization`, `countrycode`,
-`year`, `survname`, `vermast`, `veralt`, `hhid`, `pid`) and the automatic
-`educat4`, `educat5`, `industrycat4` and `occup_skill`. Build D: `hsize`,
-`nlfreason`, `potential_lf` and `underemployment`.
+model call and no card, and the **summary line** names them. Build D:
+`hsize`, `nlfreason`, `potential_lf` and `underemployment`. The list of
+build B2 is gone: B2 builds its eight SUR variables and its four automatic
+variables.
 
 **Summary line.** The last line of the **whole run**, also after a pause, a
 Ctrl-C or a safe failure. It gives the approved, skipped, unresolved and
 open counts, the **stale approvals** when there are some, the deferred
 count, and the requests and tokens of the whole run. One counter serves
-all agents, and a reused saved step counts 0 requests. Two dim lines below
-it name the two **waiting lists**.
+all agents, and a reused saved step counts 0 requests. The counts cover the
+47 agent variables and the 4 **automatic variables**. A dim line below it
+names the **waiting list** of build D.
 
 **Unresolved card.** The short card of a variable with no runnable result:
 WHAT, SOURCE when a column is named, one LOGIC line with the reason, NOTES
 with the missing evidence, a flag mark, and the keys `s` and `k` only. The
 reasons: no source, the find failed, the fill failed, a **parent** with no
 approval ("waits for lstatus"), the codes cannot be read, a construction
-that a later build runs (for example "needs a calculation (build B2)"), and
-an approved result that changed. The counts keep unresolved apart from
-skipped.
+that a later build runs (for example "needs a calculation outside the
+closed operations (build D)"), an **operation** that code builds only, a
+date **operation** on a column that is no Stata date, a confirmed key of
+prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
+problem), and an approved result that changed. The counts keep unresolved
+apart from skipped.
 
 **Parent (of a variable).** A variable whose approved result another
 variable needs: an input of a **fixed template line**, a GLD column that a
@@ -1024,6 +1030,111 @@ the run applies it to `lstatus` in Python and in the Stata block, and the
 `lstatus` approval is then complete. A saved `lstatus` result with the rule
 pending gets a free copy that runs with the rule. Before both approvals,
 `lstatus` waits for them, and no paid session runs.
+
+**Operation.** One construction of the closed set of build B2 that code
+runs in Python and in Stata: `date_year`, `date_month`, `pad_two_digit`,
+`concatenate_padded`, `isic_broad_group` and `isco_major_group`. The model
+only picks an operation and fills its fields; it never writes code. Each
+operation has a strategy that the policy of the variable already allows,
+and the policy lists the operations of the variable (`operations`). The
+model may pick `date_year`, `date_month` and `pad_two_digit`. The other
+three are built by code only, so the fill does not show them, and a model
+proposal that uses one gets an **unresolved card**. A calculation with an
+expression is no operation, and build D runs it.
+
+**Code-built result.** A result whose proposal code writes, with no model
+call, in a normal attempt folder with the origin `code_built` and a one-line
+basis. It runs the normal validation, execution, Stata block, checks and
+card. WHAT ends with "computed by code", NOTES gives the basis, and the
+card has the keys `a`, `k` and `c` and no `s`, because no model made it.
+When the assembled data holds a column with the GLD name of the variable,
+the proposal keeps that column as `<name>_src`.
+
+**Automatic variable.** One of `educat5`, `educat4`, `industrycat4` and
+`occup_skill`. Code computes it from the approved result of its **parent**
+(`educat7`, `industrycat10` or `occup`) with the block of the official GLD
+template, with no model call. Its card comes after the card of its parent
+and says "computed by code from the approved <parent>". A skipped or
+unresolved parent gives it the card "waits for <parent>", with the key `k`
+only. It has no proposal attempt; its records are in
+`variables/<v>/automatic/<id>/`, and a new result of the parent gives a new
+record, so the card opens again.
+
+**Two-digit rule.** The rule for an industry or occupation code that needs
+a crosswalk, for now: pad the code on the left with zeros to its full
+width, keep the first two digits and add "00". For example 111 with the
+width 4 gives 0100. The operation `pad_two_digit` runs it. The proposal
+records the width and the evidence that decides it (the column label or
+the codebook first, then the storage type, the pattern of the short codes,
+the code list and a cross-tab with a broad column). With no deciding
+evidence, the result keeps the codes whose division depends on the pad
+direction.
+
+**Code input.** The approved detailed variable that a derived variable
+reads: `industrycat_isic` for `industrycat10` and `occup_isco` for `occup`
+(`schema_catalog.CODE_INPUTS`). The derived proposal names it in
+`detail_variable`, not as a dependency, because the payload of an agent
+holds only the approvals of the earlier agents. The executor and the
+checker read it as an **approved column**.
+
+**Group card.** One card with one decision for several **code-built
+results**. There are two in SUR: the constants card (`harmonization`,
+`countrycode`, `year`, `survname`, `vermast` and `veralt`, a table of
+variable, value and basis) and the keys card (`hhid` and `pid`, with the
+parts of the key, their roles and widths). Each member first runs its own
+execution and checks. `a` approves all members and is available only when
+each member passes or needs review; `k` skips all; `c` shows the code of
+each member. A member whose code cannot build a value is not on the card
+and gets its own card.
+
+**Survey constant.** One of `harmonization`, `countrycode`, `year`,
+`survname`, `vermast` and `veralt`. Code reads it from the folder names, as
+the assembly do-file reads its locals, with no model call:
+`harmonization` is "GLD", the survey folder CCC_YYYY_SURV gives the country
+code, the year in which the survey started and the survey name, the master
+folder `_Vnn_M` gives `vermast` and the `_A_GLD` folder gives `veralt`. A
+folder name that does not fit, or a value that the contract does not allow,
+sends the variable to the SUR fill.
+
+**Key plan.** The parts of `hhid` and `pid`, from the confirmed key of the
+master dataset in `unique-id-findings.json`: the household parts (the prep
+roles household, sampling unit, stratum, area type, geography and
+interview) in key order, then the period part, then the person line. Each
+part is padded on the left with zeros to its widest value, and the parts
+are joined with "-". `hhid` holds every part except the person line; `pid`
+holds all parts. The checks of `hhid`, `pid`, `weight` and `weight_q` read
+its period part.
+
+**Numbers card.** The NUMBERS block of a number with no value labels (build
+B2). A number with 12 values or fewer shows one count for each value. A
+longer number shows its counts in the bands of the card rules, the flagged
+rows (impossible or implausible), and then the mean, the median, min, max
+and the sample SD. Min and max are one person's value each; the owner
+approved them as an exception to the data rule. The card of an upper bound
+of a pair (`firmsize_u`, `unempldur_u`) also shows the survey's own lower
+and upper pairs with their counts, at most 12 pairs.
+
+**Full match.** The rule that sets `isic_version` and `isco_version`: a
+version fully matches when every distinct detailed code of the approved
+`industrycat_isic` or `occup_isco` is in the bundled list of that version.
+The earliest version with a full match wins. With no full match, the
+version that the proposal declares stands. Only 4-digit numeric codes can
+match: a section letter means another section in each version, and a
+two-digit code matches several versions with other meanings. For the
+**two-digit rule**, the detailed code is the source code padded to its
+width.
+
+**Broad fallback.** The contract rule `broad_fallback`: the model codes
+`industrycat10` or `occup` from a broad column (for example an NSO section)
+only when no detailed code is approved. When `industrycat_isic` and
+`isic_version` are approved, code derives `industrycat10` from the detailed
+code, and the model's map of the broad column only serves the comparison.
+The same holds for `occup`.
+
+**Short classification card.** The card of `industrycat_isic` and
+`occup_isco`: LOGIC gives the rule in one line, then the declared version
+with its match share, then only the codes that are not in the list of that
+version, at most 12. It does not list every stored code.
 
 **Extract find.** The find of the labor-status agent. Code builds it from
 the saved lstatus questionnaire extract, with no second read of the PDFs.

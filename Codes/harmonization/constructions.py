@@ -1,0 +1,814 @@
+"""The closed operations of build B2 and the automatic variables.
+
+Added (2026-10-01, B2 new constructions). The owner approved the B2 spec on
+2026-09-30: "Yes approve", and for the derivations of S7: "yes!
+industrycag10 can be derived deterministically form _isic... it should also
+use the letters mapped to cat10 correctly... Make sure that p and q letters
+are industrycat10 == 10".
+
+Decision E1: "The new constructions are a closed set of operations that
+code runs. The model only picks one and fills its fields." The registry is
+schema_catalog.OPERATIONS. This module holds the Python form of each
+operation (one function per row) and its Stata form (stata_lines). The
+executor and the checker replay call the same Python functions, so the
+independent proofs of each rule are the Python-Stata parity tests and the
+test of the maps against the contract table.
+
+The module also holds the library of the four automatic variables (S4):
+the parser of the pinned template formula, the hand maps of the official
+template and the value labels of each template block.
+
+No function here returns or prints a data value in a message. Messages
+hold names and fixed text only.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from fractions import Fraction
+import math
+from numbers import Real
+from pathlib import Path
+import re
+import sys
+from typing import Any, Callable, Mapping, Sequence
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+# Codes/tools holds classifications.py and its code lists. It goes at the
+# end of the path, so a module of the harmonization folder keeps its name.
+_TOOLS = HERE.parent / "tools"
+if str(_TOOLS) not in sys.path:
+    sys.path.append(str(_TOOLS))
+
+import checker_layer  # noqa: E402
+import classifications  # noqa: E402
+import schema_catalog  # noqa: E402
+
+
+class OperationError(ValueError):
+    """An operation cannot run on the given inputs. The message names
+    columns and variables only, never a value."""
+
+
+DATE_OPERATIONS = ("date_year", "date_month")
+DERIVED_OPERATIONS = ("isic_broad_group", "isco_major_group")
+# Stata's daily dates run from 01jan0100 to 31dec9999.
+STATA_DAY_MIN = -679350
+STATA_DAY_MAX = 2936549
+MS_PER_DAY = 86_400_000
+_DAY_ZERO = date(1960, 1, 1)
+# A Stata daily date (%td) or datetime (%tc) format, with or without the
+# left-align sign. The test is case-sensitive, as Stata's regexm is, so the
+# leap-second format %tC is refused (B2 plan, section 2.2).
+_DATE_FORMAT = re.compile(r"%-?t(?P<kind>[dc])")
+# A whole number below this limit has the same text in Python
+# (str(int(x))) and in Stata (strofreal(x, "%24.17g")).
+EXACT_WHOLE = 2 ** 53
+_DIGITS = re.compile(r"[0-9]+")
+_FOUR_DIGITS = re.compile(r"[0-9]{4}")
+_LETTER = re.compile(r"[A-Z]")
+MAX_KEY_WIDTH = 32
+MAX_PAD_CODES = 20
+
+
+def operation_of(construction: Any) -> str | None:
+    """The operation of a construction, or None."""
+    if not isinstance(construction, Mapping):
+        return None
+    name = construction.get("operation")
+    return name if isinstance(name, str) else None
+
+
+def not_a_date(column: str) -> str:
+    """The reason of the unresolved card for a date column of another form."""
+    return f"{column} is not a Stata daily date or datetime (%td or %tc)"
+
+
+def code_only_reason(operation: str) -> str:
+    """The reason of the unresolved card for a code-only operation."""
+    return f"the operation {operation} is built by code only"
+
+
+def date_kind(display_format: Any) -> str | None:
+    """"td", "tc" or None for the trusted display format of a column."""
+    if not isinstance(display_format, str):
+        return None
+    found = _DATE_FORMAT.match(display_format)
+    return f"t{found['kind']}" if found else None
+
+
+def _declared_missing(value: Any, codes: Sequence[Any]) -> bool:
+    """True for a value that equals a declared missing code. A text compares
+    exactly with a text code, as Stata does."""
+    for code in codes or ():
+        if code is None:
+            continue
+        if isinstance(value, str) != isinstance(code, str):
+            continue
+        if checker_layer.equal(value, code):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# date_year and date_month
+# ---------------------------------------------------------------------------
+
+def date_part(operation: str, value: Any, kind: str,
+              missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """The year or the month of one Stata date value, and True when the
+    value cannot be read as a date (it counts as an unmapped row).
+
+    %td: whole days since 01jan1960. %tc: milliseconds since 01jan1960
+    00:00, and the day is floor(value / 86,400,000). A day outside 01jan0100
+    to 31dec9999 gives missing and counts. A blank or a declared missing
+    code gives missing and does not count."""
+    if operation not in DATE_OPERATIONS or kind not in ("td", "tc"):
+        raise OperationError("The date operation or the date form is unknown")
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    if isinstance(value, bool) or not isinstance(value, Real) \
+            or not math.isfinite(value):
+        return None, True
+    if kind == "td":
+        if not float(value).is_integer():
+            return None, True
+        day = int(value)
+    else:
+        day = math.floor(Fraction(float(value)) / MS_PER_DAY)
+    if not STATA_DAY_MIN <= day <= STATA_DAY_MAX:
+        return None, True
+    found = _DAY_ZERO + timedelta(days=day)
+    return (found.year if operation == "date_year" else found.month), False
+
+
+# ---------------------------------------------------------------------------
+# pad_two_digit
+# ---------------------------------------------------------------------------
+
+def code_text(value: Any) -> str | None:
+    """The text of one classification code, or None when it is not a code.
+
+    A text is stripped of spaces, as Stata's strtrim() does. A number must
+    be finite, whole and below 2**53; it gives str(int(value)), which is the
+    text of strofreal(value, "%24.17g")."""
+    if isinstance(value, str):
+        return value.strip(" ")
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer() \
+            or abs(number) >= EXACT_WHOLE:
+        return None
+    return str(int(number))
+
+
+def pad_two_digit(value: Any, width: int,
+                  missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """The two-digit code of one source value, and True when the value is
+    not a code that the rule can format (it counts).
+
+    The text must hold digits only and be at most ``width`` long. Then it
+    is padded on the left to the width, and the first two digits with "00"
+    are the result (classifications.two_digit_code)."""
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    text = code_text(value)
+    if text is None or not _DIGITS.fullmatch(text) or len(text) > width:
+        return None, True
+    return classifications.two_digit_code(text, width), False
+
+
+# ---------------------------------------------------------------------------
+# concatenate_padded
+# ---------------------------------------------------------------------------
+
+def key_part_text(value: Any, column: str) -> str | None:
+    """The text of one key part, or None for a blank part.
+
+    A text stays as stored; only "" is blank, as Stata's missing() reads a
+    text. A number must be whole and below 2**53. Another value raises
+    OperationError."""
+    if isinstance(value, str):
+        return value if value != "" else None
+    if checker_layer.stata_missing(value):
+        return None
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise OperationError(f"A part of the key column {column} is not a code")
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer():
+        raise OperationError(f"The key column {column} holds a number with a fraction")
+    if abs(number) >= EXACT_WHOLE:
+        raise OperationError(f"The key column {column} holds a number that is too large")
+    return str(int(number))
+
+
+def concatenate_padded(texts: Sequence[str | None], widths: Sequence[int],
+                       columns: Sequence[str], separator: str = "-") -> str | None:
+    """The parts padded on the left with "0" to their widths and joined.
+
+    A blank part gives a blank result. A part longer than its width raises
+    OperationError. The zeros go before a sign, as Stata's substr() form
+    puts them, so str.zfill is not used."""
+    padded = []
+    for text, width, column in zip(texts, widths, columns):
+        if text is None:
+            return None
+        if len(text) > width:
+            raise OperationError(f"A part of the key column {column} is wider "
+                                 f"than its width {width}")
+        padded.append("0" * (width - len(text)) + text)
+    return separator.join(padded)
+
+
+# ---------------------------------------------------------------------------
+# isic_broad_group and isco_major_group
+# ---------------------------------------------------------------------------
+#
+# The maps come from the contract table of contract_industrycat10.json
+# (guidance "ISIC-to-industrycat10 crosswalk"), which is the GLD definition
+# of industrycat10 for each ISIC version. The division to letter step is the
+# ISIC structure of each version (the letter rows and the 4-digit codes of
+# Codes/tools/resources/isic_codes.txt). One documented difference: the
+# table lists P as "division 95" for Rev. 3 and 3.1, and ISIC Rev. 3.1 adds
+# the divisions 96 and 97 to P. The contract says "A section letter is
+# sufficient when it maps uniquely below", and P maps uniquely to 10.
+
+_ISIC_3_SECTIONS = {
+    "A": (1, 2), "B": (5, 5), "C": (10, 14), "D": (15, 37), "E": (40, 41),
+    "F": (45, 45), "G": (50, 52), "H": (55, 55), "I": (60, 64), "J": (65, 67),
+    "K": (70, 74), "L": (75, 75), "M": (80, 80), "N": (85, 85), "O": (90, 93),
+    "P": (95, 95), "Q": (99, 99),
+}
+# The division range of each section letter, for each version with letters.
+ISIC_SECTIONS = {
+    "isic_3": dict(_ISIC_3_SECTIONS),
+    "isic_3.1": {**_ISIC_3_SECTIONS, "P": (95, 97)},
+    "isic_4": {
+        "A": (1, 3), "B": (5, 9), "C": (10, 33), "D": (35, 35), "E": (36, 39),
+        "F": (41, 43), "G": (45, 47), "H": (49, 53), "I": (55, 56), "J": (58, 63),
+        "K": (64, 66), "L": (68, 68), "M": (69, 75), "N": (77, 82), "O": (84, 84),
+        "P": (85, 85), "Q": (86, 88), "R": (90, 93), "S": (94, 96), "T": (97, 98),
+        "U": (99, 99),
+    },
+}
+_ISIC_3_GROUPS = {
+    "A": 1, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5, "G": 6, "H": 6, "I": 7,
+    "J": 8, "K": 8, "L": 9, "M": 10, "N": 10, "O": 10, "P": 10, "Q": 10,
+}
+# The industrycat10 group of each section letter. P and Q give 10 in every
+# version with letters (owner, 2026-09-30: "Then yes it should be 10").
+INDUSTRYCAT10 = {
+    "isic_3": dict(_ISIC_3_GROUPS),
+    "isic_3.1": dict(_ISIC_3_GROUPS),
+    "isic_4": {
+        "A": 1, "B": 2, "C": 3, "D": 4, "E": 4, "F": 5, "G": 6, "I": 6, "H": 7,
+        "J": 7, "K": 8, "L": 8, "M": 8, "N": 8, "O": 9, "P": 10, "Q": 10,
+        "R": 10, "S": 10, "T": 10, "U": 10,
+    },
+}
+
+
+def isic_section(code: str, version: str) -> str | None:
+    """The section letter of the division of a 4-digit code, or None."""
+    division = int(code[:2])
+    for letter, (low, high) in ISIC_SECTIONS[version].items():
+        if low <= division <= high:
+            return letter
+    return None
+
+
+def _isic_2_group(code: str) -> int | None:
+    """ISIC Rev. 2 has no letters. The first digit is the major division:
+    1 to 8 give the group of that digit. Division 91 gives 9, the divisions
+    92 to 96 give 10 and division 00 gives 10. Division 90 is the whole
+    major division 9, so it is ambiguous and gives None. Another division
+    with the first digit 0 or 9 gives None (decision B2-D12)."""
+    first, division = code[0], int(code[:2])
+    if first in "12345678":
+        return int(first)
+    if division == 91:
+        return 9
+    if 92 <= division <= 96 or division == 0:
+        return 10
+    return None
+
+
+def isic_broad_group(code: Any, version: str) -> tuple[Any, bool]:
+    """The industrycat10 group of one approved industrycat_isic code, and
+    True when the code gives no group (it counts)."""
+    if version not in schema_catalog.ISIC_VERSIONS:
+        raise OperationError("The ISIC version is not known")
+    if checker_layer.missing(code):
+        return None, False
+    if not isinstance(code, str):
+        return None, True
+    if _FOUR_DIGITS.fullmatch(code):
+        if version == "isic_2":
+            group = _isic_2_group(code)
+        else:
+            letter = isic_section(code, version)
+            group = INDUSTRYCAT10[version][letter] if letter else None
+    elif _LETTER.fullmatch(code) and version != "isic_2":
+        group = INDUSTRYCAT10[version].get(code)
+    else:
+        group = None
+    return (group, False) if group is not None else (None, True)
+
+
+def isco_major_group(code: Any, version: str) -> tuple[Any, bool]:
+    """The occup group of one approved occup_isco code: the first digit 1
+    to 9 gives 1 to 9, and 0 gives 10 (armed forces). Another code gives
+    None and counts."""
+    if version not in schema_catalog.ISCO_DERIVED_VERSIONS:
+        raise OperationError("The first-digit rule holds for ISCO-88 and ISCO-08 only")
+    if checker_layer.missing(code):
+        return None, False
+    if not isinstance(code, str) or not _FOUR_DIGITS.fullmatch(code):
+        return None, True
+    first = int(code[0])
+    return (first if first else 10), False
+
+
+# ---------------------------------------------------------------------------
+# one operation over the rows
+# ---------------------------------------------------------------------------
+
+def row_function(
+    proposal: Mapping[str, Any],
+    before: Mapping[str, Sequence[Any]],
+    *,
+    column_types: Mapping[str, str] | None = None,
+    column_formats: Mapping[str, str] | None = None,
+    approved_columns: Mapping[str, Sequence[Any]] | None = None,
+) -> Callable[[int], tuple[Any, bool]]:
+    """Check the inputs of one operation and return its function of a row.
+
+    The function gives (value, counted) for one row. ``column_types`` gives
+    the trusted kind of a source column (string or numeric); without it,
+    the kind of each value decides. ``column_formats`` gives the trusted
+    display format of each column. A derived operation reads its detailed
+    variable from ``approved_columns`` only. OperationError names the
+    problem with names only."""
+    construction = proposal.get("construction")
+    name = operation_of(construction)
+    variable = proposal.get("variable")
+    operation = schema_catalog.OPERATIONS.get(name)
+    if operation is None or variable not in operation.variables \
+            or construction.get("strategy") != operation.strategy:
+        raise OperationError(f"The operation of the {variable} proposal is not "
+                             "registered for it")
+    sources = {item.get("id"): item for item in proposal.get("sources") or []
+               if isinstance(item, Mapping)}
+    types = dict(column_types or {})
+
+    def column(source: str) -> Sequence[Any]:
+        if source not in before:
+            raise OperationError(f"The source column {source} is unavailable")
+        return before[source]
+
+    def codes(source: str) -> list[Any]:
+        return list((sources.get(source) or {}).get("missing_codes") or [])
+
+    if name in DATE_OPERATIONS:
+        source = construction["source_id"]
+        values = column(source)
+        if types and types.get(source) != "numeric":
+            raise OperationError(not_a_date(source))
+        kind = date_kind((column_formats or {}).get(source))
+        if kind is None:
+            raise OperationError(not_a_date(source))
+        missing = codes(source)
+        return lambda row: date_part(name, values[row], kind, missing)
+    if name == "pad_two_digit":
+        source = construction["source_id"]
+        values = column(source)
+        if types and types.get(source) not in ("string", "numeric"):
+            raise OperationError(f"The source column {source} has no trusted kind")
+        width = int(construction["width"])
+        missing = codes(source)
+        return lambda row: pad_two_digit(values[row], width, missing)
+    if name == "concatenate_padded":
+        parts = list(construction["parts"])
+        names = [part["source_id"] for part in parts]
+        widths = [int(part["width"]) for part in parts]
+        columns = [column(source) for source in names]
+        if any(codes(source) for source in names):
+            raise OperationError("A key column of the join has declared missing codes")
+        separator = construction.get("separator", "-")
+
+        def joined(row: int) -> tuple[Any, bool]:
+            texts = [key_part_text(values[row], source)
+                     for values, source in zip(columns, names)]
+            return concatenate_padded(texts, widths, names, separator), False
+
+        return joined
+    detail = construction["detail_variable"]
+    if detail != schema_catalog.CODE_INPUTS.get(variable):
+        raise OperationError(f"The detailed variable of {variable} is not known")
+    approved = approved_columns or {}
+    if detail not in approved:
+        raise OperationError(f"The approved {detail} column is unavailable")
+    details = approved[detail]
+    version = construction["version"]
+    rule = isic_broad_group if name == "isic_broad_group" else isco_major_group
+    return lambda row: rule(details[row], version)
+
+
+def pad_direction(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
+                  rows: Sequence[bool]) -> dict[str, Any] | None:
+    """The codes whose division depends on the pad direction, for a
+    pad_two_digit proposal whose width no evidence decides.
+
+    Added (2026-10-01, B2 new constructions). Spec S7: "When no evidence
+    decides, the card flags the codes of the pad-direction warning." Only
+    the in-scope rows count. The result holds at most 20 codes with their
+    counts, and the totals."""
+    construction = proposal.get("construction")
+    if operation_of(construction) != "pad_two_digit" \
+            or construction.get("width_basis") != "undecided":
+        return None
+    source = construction.get("source_id")
+    values = before.get(source) if isinstance(source, str) else None
+    if values is None:
+        return None
+    counts: dict[str, int] = {}
+    for row, value in enumerate(values):
+        if row >= len(rows) or not rows[row] or checker_layer.missing(value):
+            continue
+        text = code_text(value)
+        if text is None or not _DIGITS.fullmatch(text):
+            continue
+        counts[text] = counts.get(text, 0) + 1
+    shifted = classifications.pad_direction_shift(counts, int(construction["width"]))
+    if not shifted:
+        return None
+    ordered = sorted(shifted, key=lambda code: (-shifted[code], code))
+    return {"distinct_codes": len(shifted), "cases": sum(shifted.values()),
+            "codes": [{"code": code, "cases": shifted[code]}
+                      for code in ordered[:MAX_PAD_CODES]]}
+
+
+# ---------------------------------------------------------------------------
+# the Stata forms
+# ---------------------------------------------------------------------------
+
+# One inlist() takes 9 strings in Stata (template_adapter._INLIST_STRINGS).
+_INLIST_STRINGS = 9
+
+
+def _local(compiler: Any, purpose: str) -> str:
+    compiler.serial += 1
+    return f"gld_{purpose}{compiler.serial}"
+
+
+def _chunks(items: Sequence[str], size: int = _INLIST_STRINGS) -> list[list[str]]:
+    return [list(items[index:index + size]) for index in range(0, len(items), size)]
+
+
+def _quoted(texts: Sequence[str]) -> str:
+    return ", ".join(f'"{text}"' for text in texts)
+
+
+def _date_lines(compiler: Any, name: str, source: str, target: str,
+                guard: str) -> list[str]:
+    known = compiler.known(source)
+    part = "year" if name == "date_year" else "month"
+    fmt = _local(compiler, "fmt")
+    return [
+        f"confirm numeric variable {source}",
+        f"local {fmt} : format {source}",
+        f'if regexm("`{fmt}\'", "^%-?td") {{',
+        f"    replace {target} = {part}({source}) if ({guard}) & {known} "
+        f"& {source} == floor({source}) & inrange({source}, {STATA_DAY_MIN}, "
+        f"{STATA_DAY_MAX})",
+        "}",
+        f'else if regexm("`{fmt}\'", "^%-?tc") {{',
+        f"    replace {target} = {part}(dofc({source})) if ({guard}) & {known} "
+        f"& inrange(dofc({source}), {STATA_DAY_MIN}, {STATA_DAY_MAX})",
+        "}",
+        "else {",
+        f'    display as error "{source} is not a Stata date column"',
+        "    exit 459",
+        "}",
+    ]
+
+
+def _pad_lines(compiler: Any, source: str, width: int, target: str,
+               guard: str) -> list[str]:
+    known = compiler.known(source)
+    local = _local(compiler, "code")
+    code = f"`{local}'"
+    zeros = "0" * width
+    return [
+        f"tempvar {local}",
+        f"capture confirm string variable {source}",
+        "if _rc == 0 {",
+        f"    generate strL {code} = strtrim({source}) if {known}",
+        "}",
+        "else {",
+        f'    generate strL {code} = strtrim(strofreal({source}, "%24.17g")) if {known}',
+        "}",
+        f'replace {code} = "" if !regexm({code}, "^[0-9]+$") | strlen({code}) > {width}',
+        f'replace {code} = substr("{zeros}", 1, {width} - strlen({code})) + {code} '
+        f'if {code} != ""',
+        f'replace {target} = substr({code}, 1, 2) + "00" if ({guard}) & {code} != ""',
+    ]
+
+
+def _join_lines(compiler: Any, parts: Sequence[Mapping[str, Any]], separator: str,
+                target: str, guard: str) -> list[str]:
+    lines: list[str] = []
+    names: list[str] = []
+    zeros = "0" * MAX_KEY_WIDTH
+    for part in parts:
+        source = part["source_id"]
+        width = int(part["width"])
+        if not 1 <= width <= MAX_KEY_WIDTH:
+            raise OperationError("A key part width must be from 1 to 32")
+        if (compiler.sources.get(source) or {}).get("missing_codes"):
+            raise OperationError("A key column of the join has declared missing codes")
+        local = _local(compiler, "part")
+        name = f"`{local}'"
+        names.append(name)
+        lines += [
+            f"tempvar {local}",
+            f"capture confirm string variable {source}",
+            "if _rc == 0 {",
+            f"    generate strL {name} = {source}",
+            "}",
+            "else {",
+            f"    assert {source} == floor({source}) & abs({source}) < 2^53 "
+            f"if !missing({source})",
+            f'    generate strL {name} = strtrim(strofreal({source}, "%24.17g")) '
+            f"if !missing({source})",
+            "}",
+            f"assert ustrlen({name}) <= {width}",
+            f'replace {name} = substr("{zeros}", 1, {width} - ustrlen({name})) '
+            f'+ {name} if {name} != ""',
+        ]
+    glue = f' + "{separator}" + '
+    present = " & ".join(f'{name} != ""' for name in names)
+    lines.append(f"replace {target} = {glue.join(names)} if ({guard}) & {present}")
+    return lines
+
+
+def _isic_lines(detail: str, version: str, target: str, guard: str) -> list[str]:
+    four = f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'
+    lines = [f"confirm string variable {detail}"]
+    if version == "isic_2":
+        return lines + [
+            f'replace {target} = real(substr({detail}, 1, 1)) if ({guard}) '
+            f'& regexm({detail}, "^[1-8][0-9][0-9][0-9]$")',
+            f'replace {target} = 9 if ({guard}) & regexm({detail}, "^91[0-9][0-9]$")',
+            f'replace {target} = 10 if ({guard}) & regexm({detail}, "^9[2-6][0-9][0-9]$")',
+            f'replace {target} = 10 if ({guard}) & regexm({detail}, "^00[0-9][0-9]$")',
+        ]
+    groups = INDUSTRYCAT10[version]
+    for group in sorted(set(groups.values())):
+        letters = [letter for letter, value in groups.items() if value == group]
+        divisions = [f"{division:02d}" for letter in letters
+                     for division in range(ISIC_SECTIONS[version][letter][0],
+                                           ISIC_SECTIONS[version][letter][1] + 1)]
+        for chunk in _chunks(divisions):
+            lines.append(f"replace {target} = {group} if ({guard}) & {four} "
+                         f"& inlist(substr({detail}, 1, 2), {_quoted(chunk)})")
+        for chunk in _chunks(letters):
+            lines.append(f"replace {target} = {group} if ({guard}) "
+                         f"& inlist({detail}, {_quoted(chunk)})")
+    return lines
+
+
+def _isco_lines(detail: str, target: str, guard: str) -> list[str]:
+    return [
+        f"confirm string variable {detail}",
+        f"replace {target} = real(substr({detail}, 1, 1)) if ({guard}) "
+        f'& regexm({detail}, "^[1-9][0-9][0-9][0-9]$")',
+        f'replace {target} = 10 if ({guard}) & regexm({detail}, "^0[0-9][0-9][0-9]$")',
+    ]
+
+
+def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
+                guard: str) -> list[str]:
+    """The Stata lines of one operation, for template_adapter._Compiler.
+
+    ``target`` is the temporary result variable and ``guard`` the scope
+    test. The compiler gives the declared missing codes (known), the source
+    kinds and the serial of the temporary names. A derived operation reads
+    the GLD column of its detailed variable by name: in the template the
+    detailed block comes first, so the column exists."""
+    name = operation_of(construction)
+    if name in DATE_OPERATIONS:
+        source = construction["source_id"]
+        if compiler.source_kind(source) != "numeric":
+            raise OperationError(not_a_date(source))
+        return _date_lines(compiler, name, source, target, guard)
+    if name == "pad_two_digit":
+        source = construction["source_id"]
+        compiler.source_kind(source)
+        return _pad_lines(compiler, source, int(construction["width"]), target, guard)
+    if name == "concatenate_padded":
+        return _join_lines(compiler, construction["parts"],
+                           construction.get("separator", "-"), target, guard)
+    if name == "isic_broad_group":
+        version = construction["version"]
+        if version not in schema_catalog.ISIC_VERSIONS:
+            raise OperationError("The ISIC version is not known")
+        return _isic_lines(construction["detail_variable"], version, target, guard)
+    if name == "isco_major_group":
+        if construction["version"] not in schema_catalog.ISCO_DERIVED_VERSIONS:
+            raise OperationError("The first-digit rule holds for ISCO-88 and ISCO-08 only")
+        return _isco_lines(construction["detail_variable"], target, guard)
+    raise OperationError("The operation is not in the closed set")
+
+
+# ---------------------------------------------------------------------------
+# the automatic variables (S4)
+# ---------------------------------------------------------------------------
+#
+# Spec S4: "Code computes educat4 and educat5 from the approved educat7,
+# industrycat4 from the approved industrycat10, and occup_skill from the
+# approved occup, with the recodes of the official template". The executed
+# values come from the parsed pinned formula, and the expected values from
+# the hand maps below, so the mapping check compares two independent forms
+# (decision B2-D13).
+
+AUTOMATIC_PARENT = {
+    "educat5": "educat7",
+    "educat4": "educat7",
+    "industrycat4": "industrycat10",
+    "occup_skill": "occup",
+}
+# The hand maps of templates/GLD_Harmonization_Template.do: educat5 at line
+# 570, educat4 at 579, industrycat4 at 796 and occup_skill at 837. "keep":
+# Stata's recode keeps an unlisted value. "missing": the block starts from
+# a missing value, so an unlisted parent value gives missing.
+AUTOMATIC_EXPECTED = {
+    "educat5": ({1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 5}, "keep"),
+    "educat4": ({1: 1, 2: 2, 3: 2, 4: 2, 5: 3, 6: 4, 7: 4}, "keep"),
+    "industrycat4": ({1: 1, 2: 2, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3, 8: 3, 9: 3, 10: 4},
+                     "keep"),
+    "occup_skill": ({1: 3, 2: 3, 3: 3, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2, 9: 1},
+                    "missing"),
+}
+
+_NUMBER = r"-?\d+(?:\.\d+)?"
+_AUTO_COPY = re.compile(
+    r"gen(?:erate)?\s+(?:(?:byte|int|long|float|double)\s+)?"
+    r"(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<parent>[A-Za-z_]\w*)")
+_AUTO_BLANK = re.compile(
+    r"gen(?:erate)?\s+(?:(?:byte|int|long|float|double)\s+)?"
+    r"(?P<target>[A-Za-z_]\w*)\s*=\s*\.")
+_AUTO_RECODE = re.compile(r"recode\s+(?P<target>[A-Za-z_]\w*)\s+(?P<rules>(?:\([^()]*\)\s*)+)")
+_AUTO_RULE = re.compile(r"\(\s*(?P<codes>(?:" + _NUMBER + r"\s+)*" + _NUMBER
+                        + r")\s*=\s*(?P<value>" + _NUMBER + r")\s*\)")
+_AUTO_RANGE = re.compile(
+    r"replace\s+(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<value>" + _NUMBER + r")\s+if\s+"
+    r"inrange\(\s*(?P<parent>[A-Za-z_]\w*)\s*,\s*(?P<low>" + _NUMBER + r")\s*,\s*"
+    r"(?P<high>" + _NUMBER + r")\s*\)")
+_AUTO_EQUAL = re.compile(
+    r"replace\s+(?P<target>[A-Za-z_]\w*)\s*=\s*(?P<value>" + _NUMBER + r")\s+if\s+"
+    r"(?P<parent>[A-Za-z_]\w*)\s*==\s*(?P<code>" + _NUMBER + r")")
+_LABEL_LINE = re.compile(r"\s*la(?:bel)?\s+de(?:fine)?\s+\w+\s+(?P<pairs>.*)")
+_LABEL_PAIR = re.compile(r'(?P<code>-?\d+)\s+"(?P<label>[^"]*)"')
+
+
+def _number(text: str) -> int | float:
+    value = float(text)
+    return int(value) if value.is_integer() else value
+
+
+def _plain(number: float) -> int | float:
+    return int(number) if number.is_integer() else number
+
+
+def _number_of(value: Any) -> float | None:
+    """A parent value as a number, or None when it is missing."""
+    if checker_layer.missing(value) or isinstance(value, bool) \
+            or not isinstance(value, Real) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def parse_formula(variable: str, formula: str) -> list[tuple]:
+    """The steps of one pinned automatic formula, as data.
+
+    The parser accepts only `gen[erate] [type] X = P`, `gen X = .`,
+    `recode X (a b = c) ...` and `replace X = n if inrange(P, a, b)` or
+    `if P == n`. Any other line raises OperationError, so Python never
+    differs from the template in silence."""
+    parent = AUTOMATIC_PARENT.get(variable)
+    if parent is None:
+        raise OperationError(f"{variable} is not an automatic variable")
+    steps: list[tuple] = []
+    for raw in str(formula).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if (found := _AUTO_COPY.fullmatch(line)) is not None:
+            if found["target"] != variable or found["parent"] != parent or steps:
+                raise OperationError(f"The {variable} formula has a line that the "
+                                     "run cannot apply")
+            steps.append(("copy",))
+        elif (found := _AUTO_BLANK.fullmatch(line)) is not None:
+            if found["target"] != variable or steps:
+                raise OperationError(f"The {variable} formula has a line that the "
+                                     "run cannot apply")
+            steps.append(("blank",))
+        elif (found := _AUTO_RECODE.fullmatch(line)) is not None:
+            if found["target"] != variable or not steps:
+                raise OperationError(f"The {variable} formula has a line that the "
+                                     "run cannot apply")
+            rules = {}
+            text = found["rules"]
+            matched = list(_AUTO_RULE.finditer(text))
+            if "".join(item.group(0) for item in matched).replace(" ", "") \
+                    != text.replace(" ", ""):
+                raise OperationError(f"The {variable} recode has a rule that the "
+                                     "run cannot apply")
+            for item in matched:
+                for code in item["codes"].split():
+                    if float(code) in rules:
+                        raise OperationError(f"The {variable} recode lists a code twice")
+                    rules[float(code)] = _number(item["value"])
+            steps.append(("recode", rules))
+        elif (found := _AUTO_RANGE.fullmatch(line)) is not None:
+            if found["target"] != variable or found["parent"] != parent or not steps:
+                raise OperationError(f"The {variable} formula has a line that the "
+                                     "run cannot apply")
+            steps.append(("range", float(found["low"]), float(found["high"]),
+                          _number(found["value"])))
+        elif (found := _AUTO_EQUAL.fullmatch(line)) is not None:
+            if found["target"] != variable or found["parent"] != parent or not steps:
+                raise OperationError(f"The {variable} formula has a line that the "
+                                     "run cannot apply")
+            steps.append(("equal", float(found["code"]), _number(found["value"])))
+        else:
+            raise OperationError(f"The {variable} formula has a line that the run "
+                                 "cannot apply")
+    if not steps:
+        raise OperationError(f"The {variable} formula is empty")
+    return steps
+
+
+def automatic_values(variable: str, parent_values: Sequence[Any],
+                     formula: str) -> list[Any]:
+    """The values of one automatic variable from the parsed pinned formula.
+
+    Stata's recode maps each original value once and keeps an unlisted
+    value. A missing parent stays missing. inrange() of a missing parent is
+    false."""
+    steps = parse_formula(variable, formula)
+    parents = [_number_of(value) for value in parent_values]
+    values: list[Any] = [None] * len(parents)
+    for step in steps:
+        kind = step[0]
+        if kind == "copy":
+            values = [None if value is None else _plain(value) for value in parents]
+        elif kind == "blank":
+            values = [None] * len(parents)
+        elif kind == "recode":
+            rules = step[1]
+            values = [value if value is None else rules.get(float(value), value)
+                      for value in values]
+        elif kind == "range":
+            _kind, low, high, result = step
+            values = [result if parent is not None and low <= parent <= high
+                      else value for value, parent in zip(values, parents)]
+        else:
+            _kind, code, result = step
+            values = [result if parent is not None and parent == code else value
+                      for value, parent in zip(values, parents)]
+    return values
+
+
+def automatic_expected(variable: str, parent_values: Sequence[Any]) -> list[Any]:
+    """The values of one automatic variable from the hand map of the
+    official template, for the checker's mapping check."""
+    if variable not in AUTOMATIC_EXPECTED:
+        raise OperationError(f"{variable} is not an automatic variable")
+    mapping, unlisted = AUTOMATIC_EXPECTED[variable]
+    result: list[Any] = []
+    for value in parent_values:
+        number = _number_of(value)
+        if number is None:
+            result.append(None)
+        elif number.is_integer() and int(number) in mapping:
+            result.append(mapping[int(number)])
+        else:
+            result.append(_plain(number) if unlisted == "keep" else None)
+    return result
+
+
+def automatic_labels(block: str) -> dict[int, str]:
+    """The value labels of the `la de` line of one template block."""
+    for line in str(block).splitlines():
+        found = _LABEL_LINE.fullmatch(line.rstrip())
+        if found is None:
+            continue
+        pairs = {int(item["code"]): item["label"].strip()
+                 for item in _LABEL_PAIR.finditer(found["pairs"])}
+        if pairs:
+            return pairs
+    raise OperationError("The template block has no value labels")

@@ -521,6 +521,49 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "isco_major_group"
+            },
+            "detail_variable": {
+              "const": "occup_isco"
+            },
+            "version": {
+              "enum": [
+                "isco_1988",
+                "isco_2008"
+              ]
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "detail_variable",
+            "version",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "x-code-only": true
         }
       ]
     },

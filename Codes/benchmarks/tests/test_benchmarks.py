@@ -296,6 +296,59 @@ class TestCache(unittest.TestCase):
                              ["employment_rate"], 47.1)
 
 
+class TestThePopulation(unittest.TestCase):
+    """The WDI total population of the weight card (build B2, spec S5).
+
+    Added (2026-10-01, B2 new constructions). The owner approved the B2 spec
+    on 2026-09-30: "Yes approve". Spec S5: "The benchmark step
+    (Codes/benchmarks/benchmarks.py) also fetches the WDI total population
+    (SP.POP.TOTL) into benchmarks.json. Tests use a fixture, with no network
+    call." The population below is invented."""
+
+    POPULATION = 3_700_000.0
+
+    def opener(self, population=True):
+        rows = list(WDI_BODY[1])
+        if population:
+            rows.append({"indicator": {"id": "SP.POP.TOTL"}, "date": "2024",
+                         "value": self.POPULATION})
+        body = json.dumps([WDI_BODY[0], rows])
+        fake = FakeOpener()
+
+        def answer(url):
+            if "api.worldbank.org" in url:
+                fake.urls.append(url)
+                return body
+            return fake(url)
+
+        answer.urls = fake.urls
+        return answer
+
+    def test_the_population_is_saved_from_the_one_wdi_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opener = self.opener()
+            result, _ = build_cache(Path(tmp), opener=opener)
+            self.assertEqual("written", result["status"])
+            wdi_urls = [url for url in opener.urls if "worldbank" in url]
+            self.assertEqual(1, len(wdi_urls))
+            self.assertIn("SP.POP.TOTL", wdi_urls[0])
+            cache = benchmarks.read_cache(result["path"])
+            self.assertEqual(self.POPULATION, benchmarks.population(cache))
+            # The rate counts stay over the 4 rates of the rows: the
+            # population is not a rate.
+            self.assertEqual((3, 4), result["counts"]["wdi"])
+            self.assertEqual(3, result["requests"])
+
+    def test_a_missing_population_stays_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = build_cache(Path(tmp), opener=self.opener(population=False))
+            cache = benchmarks.read_cache(result["path"])
+            self.assertIsNone(benchmarks.population(cache))
+        # A cache from before the population, and no cache, give None too.
+        self.assertIsNone(benchmarks.population(mock_cache()))
+        self.assertIsNone(benchmarks.population(None))
+
+
 class TestTheDefaultOpener(unittest.TestCase):
     """The live opener must name itself with a User-Agent header.
 
@@ -398,8 +451,11 @@ class TestTheFetchCli(unittest.TestCase):
                 code = benchmarks.main([str(survey)],
                                        ask=lambda prompt: "no")
             self.assertEqual(code, 0)
-            self.assertIn("Fetch the benchmark rates for TST 2026?",
-                          out.getvalue())
+            # CHANGED (2026-10-01, B2 new constructions): the question names
+            # the population (spec S5). It was "Fetch the benchmark rates
+            # for TST 2026?".
+            self.assertIn("Fetch the benchmark rates and the population for "
+                          "TST 2026?", out.getvalue())
             self.assertFalse(benchmarks.cache_path(survey).is_file())
 
     def test_a_folder_name_that_does_not_split_refuses_politely(self):
@@ -424,8 +480,11 @@ class TestTheFetchCli(unittest.TestCase):
             # CHANGED (2026-09-25): the words of the mock (section 18).
             self.assertIn("You said no. The step fetched nothing.",
                           out.getvalue())
-            self.assertIn("Fetch the benchmark rates for GEO 2024?",
-                          out.getvalue())
+            # CHANGED (2026-10-01, B2 new constructions): the question
+            # names the population (spec S5). It was "Fetch the benchmark
+            # rates for GEO 2024?".
+            self.assertIn("Fetch the benchmark rates and the population for "
+                          "GEO 2024?", out.getvalue())
             self.assertFalse(benchmarks.cache_path(survey).is_file())
 
     def test_yes_fetches_through_the_opener_into_the_cache(self):

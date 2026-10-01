@@ -33,6 +33,7 @@ from functools import lru_cache
 import copy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -164,13 +165,29 @@ _HOUSEHOLD_FILL = "household_fill"
 # a value in a counted source column. A result saved before the rule has no
 # count, and its card says "not counted".
 _ANSWERED_ANYWAY = "answered_anyway_rows"
+# CHANGED (2026-10-01, B2 new constructions): the codes whose division
+# depends on the pad direction, for a pad_two_digit result whose width no
+# evidence decides. Codes and whole counts only, at most 20 codes.
+_PAD_DIRECTION = "pad_direction"
+_PAD_DIRECTION_CODES = 20
 _HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
                                   *checker_layer.HOUSEHOLD_FILL_COUNTS})
 _SUMMARY_KEYS = {
     "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
     "values": {"form", "total_rows", "distribution", "missing_rows"},
     "counts": {"form", "total_rows", "distinct_values", "missing_rows"},
+    # CHANGED (2026-10-01, B2 new constructions): the weight card (spec S5).
+    "weights": {"form", "total_rows", "positive_rows", "zero_rows",
+                "below_zero_rows", "missing_rows", "weight_sum"},
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): the numbers card
+    # (spec S6): one count per value (12 values or fewer), or the bands, the
+    # flags and the statistics.
+    "numbers": {"form", "total_rows", "missing_rows", "distinct_values",
+                "values", "bands", "flags", "stats"},
 }
+_NUMBER_STATS = ("mean", "median", "min", "max", "sd")
+_FLAG_KINDS = frozenset({"impossible", "implausible"})
+_WEIGHT_COUNTS = ("positive_rows", "zero_rows", "below_zero_rows", "missing_rows")
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -459,6 +476,23 @@ def _check_variable_summary(summary: Any, variable: str,
             or not _summary_count(summary.get("total_rows")):
         raise problem
     total = summary["total_rows"]
+    if form == "weights":
+        # CHANGED (2026-10-01, B2 new constructions): weight and weight_q
+        # only; the four counts add up and the sum is a finite number.
+        weight_sum = summary.get("weight_sum")
+        if variable not in schema_catalog.WEIGHT_VARIABLES \
+                or not all(_summary_count(summary.get(key)) for key in _WEIGHT_COUNTS) \
+                or sum(summary[key] for key in _WEIGHT_COUNTS) != total \
+                or isinstance(weight_sum, bool) \
+                or not isinstance(weight_sum, (int, float)) \
+                or not math.isfinite(weight_sum):
+            raise problem
+        return
+    if variable in schema_catalog.WEIGHT_VARIABLES:
+        raise problem
+    if form == "numbers":
+        _check_numbers_summary(summary, variable, problem)
+        return
     if form == "counts":
         distinct, missing = summary.get("distinct_values"), summary.get("missing_rows")
         if not _summary_count(distinct) or not _summary_count(missing) \
@@ -503,6 +537,63 @@ def _check_variable_summary(summary: Any, variable: str,
         raise problem
 
 
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) \
+        and math.isfinite(value)
+
+
+def _check_numbers_summary(summary: Mapping[str, Any], variable: str,
+                           problem: ProposalReviewError) -> None:
+    """Refuse a numbers summary that does not have its exact form.
+
+    Added (2026-10-01, B2 new constructions, stage 3). The variable is a
+    number with no contract value labels. Either ``values`` holds at most 12
+    rows and the other three parts are null, or ``values`` is null and the
+    bands, the flags and the statistics are present. The rows and the
+    missing rows add up to the total."""
+    knowledge = (checker_layer.contract(variable) or {}).get("x-gld") or {}
+    if not str(knowledge.get("data_type") or "").startswith("numeric"):
+        raise problem
+    total, missing = summary["total_rows"], summary.get("missing_rows")
+    distinct = summary.get("distinct_values")
+    if not _summary_count(missing) or not _summary_count(distinct) or missing > total:
+        raise problem
+    values, bands = summary.get("values"), summary.get("bands")
+    flags, stats = summary.get("flags"), summary.get("stats")
+    if values is not None:
+        if bands is not None or flags is not None or stats is not None \
+                or not isinstance(values, list) or len(values) > 12 \
+                or len(values) != distinct:
+            raise problem
+        for item in values:
+            if not isinstance(item, Mapping) or set(item) != {"value", "rows"} \
+                    or not _finite(item.get("value")) \
+                    or not _summary_count(item.get("rows")):
+                raise problem
+        if sum(item["rows"] for item in values) + missing != total:
+            raise problem
+        return
+    if not isinstance(bands, list) or not bands or not isinstance(flags, list) \
+            or not isinstance(stats, Mapping) or set(stats) != set(_NUMBER_STATS):
+        raise problem
+    for item in bands:
+        if not isinstance(item, Mapping) or set(item) != {"label", "rows"} \
+                or not isinstance(item.get("label"), str) \
+                or not _summary_count(item.get("rows")):
+            raise problem
+    for item in flags:
+        if not isinstance(item, Mapping) or set(item) != {"label", "kind", "rows"} \
+                or not isinstance(item.get("label"), str) \
+                or item.get("kind") not in _FLAG_KINDS \
+                or not _summary_count(item.get("rows")):
+            raise problem
+    if any(stats[name] is not None and not _finite(stats[name])
+           for name in _NUMBER_STATS):
+        raise problem
+    if sum(item["rows"] for item in [*bands, *flags]) + missing != total:
+        raise problem
+
+
 def _fill_keys(proposal: Mapping[str, Any]) -> list[Any] | None:
     """The household key names of the proposal, or None without a fill."""
     construction = proposal.get("construction")
@@ -533,6 +624,37 @@ def _check_household_fill(diagnostics: Mapping[str, Any],
             or not all(_summary_count(held.get(name))
                        for name in checker_layer.HOUSEHOLD_FILL_COUNTS):
         raise problem
+
+
+def _check_pad_direction(diagnostics: Mapping[str, Any],
+                         proposal: Mapping[str, Any]) -> None:
+    """The pad-direction record exists only for a pad_two_digit proposal
+    whose width basis is undecided. It holds codes and whole counts only.
+
+    Added (2026-10-01, B2 new constructions)."""
+    held = diagnostics.get(_PAD_DIRECTION)
+    if held is None:
+        return
+    construction = proposal.get("construction")
+    problem = ProposalReviewError(
+        "result.json does not contain valid pad-direction counts")
+    if not isinstance(construction, Mapping) \
+            or construction.get("operation") != "pad_two_digit" \
+            or construction.get("width_basis") != "undecided" \
+            or not isinstance(held, Mapping) \
+            or set(held) != {"distinct_codes", "cases", "codes"} \
+            or not _summary_count(held.get("distinct_codes")) \
+            or not _summary_count(held.get("cases")) \
+            or not isinstance(held.get("codes"), list) \
+            or len(held["codes"]) > _PAD_DIRECTION_CODES \
+            or len(held["codes"]) > held["distinct_codes"]:
+        raise problem
+    for item in held["codes"]:
+        if not isinstance(item, Mapping) or set(item) != {"code", "cases"} \
+                or not isinstance(item.get("code"), str) \
+                or not item["code"].isdigit() \
+                or not _summary_count(item.get("cases")):
+            raise problem
 
 
 # CHANGED (2026-09-30, B1 run loop): the optional record of the approved
@@ -584,12 +706,13 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                *([_ANSWERED_ANYWAY] if _ANSWERED_ANYWAY in diagnostics else [])] \
         if isinstance(diagnostics, Mapping) else []
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY} \
+            or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY, _PAD_DIRECTION} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics")
     _check_household_fill(diagnostics, proposal)
+    _check_pad_direction(diagnostics, proposal)
     return dict(result)
 
 
@@ -1057,6 +1180,9 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         for name in _VARIABLE_DIAGNOSTICS}
     if _summary_count(display.get(_ANSWERED_ANYWAY)):
         counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
+    shift = display.get(_PAD_DIRECTION)
+    if isinstance(shift, Mapping):
+        counts[_PAD_DIRECTION] = copy.deepcopy(dict(shift))
     fill = display.get(_HOUSEHOLD_FILL)
     if isinstance(fill, Mapping):
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
@@ -1138,6 +1264,7 @@ def persist_checked_attempt(
         except ProposalReviewError:
             raise ProposalReviewError(
                 "The household fill counts do not match the proposal") from None
+        _check_pad_direction(diagnostics, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
 
@@ -1303,10 +1430,16 @@ _DIAGNOSTIC_FLAGS = (
 
 
 def _key_row(screen: plan_page.Screen, *, approvable: bool,
-             code: bool = True) -> str:
-    """The keys that apply: [a] only when the result can be approved."""
+             code: bool = True, spawn: bool = True) -> str:
+    """The keys that apply: [a] only when the result can be approved.
+
+    CHANGED (2026-10-01, B2 new constructions): a card computed by code has
+    no [s] (``spawn`` False), because no model made its result (decision
+    B2-D14)."""
     keys = [("a", "approve")] if approvable else []
-    keys += [("s", "spawn agent " + screen.c("y", "(billable)")), ("k", "skip")]
+    if spawn:
+        keys.append(("s", "spawn agent " + screen.c("y", "(billable)")))
+    keys.append(("k", "skip"))
     if code:
         keys.append(("c", "show the harmonization code"))
     return "   ".join(screen.c("b", f"[{key}]") + " " + words
@@ -1342,6 +1475,26 @@ def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
 
 def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
     return textwrap.wrap(_terminal_text(text), width=width) or [""]
+
+
+NOTE_LINES = 2
+_CUT_MARK = "..."
+
+
+def _note(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
+    """One note on at most two card lines. A note that is cut ends with
+    "...".
+
+    Added (2026-10-01, B2 new constructions, stage 3): late addition L3 of
+    the B1 free simulation. A cut note stopped in the middle of a sentence
+    with no mark."""
+    pieces = _fold(text, width)
+    if len(pieces) <= NOTE_LINES:
+        return pieces
+    last = pieces[NOTE_LINES - 1]
+    if len(last) + len(_CUT_MARK) > width:
+        last = last[:width - len(_CUT_MARK)].rstrip()
+    return pieces[:NOTE_LINES - 1] + [last + _CUT_MARK]
 
 
 def _shared_payload(root: Path) -> tuple[dict[str, Any], Path] | None:
@@ -1509,6 +1662,13 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
         if codes:
             lines.append(f"{_terminal_text(source_id)} missing codes: "
                          + ", ".join(_scalar_text(code) for code in codes))
+    # CHANGED (2026-10-01, B2 new constructions): a derived operation reads
+    # the approved detailed variable, which is no assembled source.
+    construction = proposal.get("construction")
+    detail = construction.get("detail_variable") \
+        if isinstance(construction, Mapping) else None
+    if isinstance(detail, str) and detail:
+        lines.append(f"{_cut(detail, 15):<16}{'approved GLD':<16}{'-':<36}-")
     for name in _questionnaire_names(root):
         lines.append(f"questionnaire  {name}")
     return lines
@@ -2480,7 +2640,7 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
         if isinstance(item, Mapping):
             issue = _terminal_text(item.get("issue")).strip()
             if issue:
-                lines += _fold("limit: " + issue)[:2]
+                lines += _note("limit: " + issue)
     # CHANGED (2026-09-29, check cleanup): no compare line. NUMBERS shows
     # the comparison with the provided variables.
     domain = proposal.get("domain")
@@ -2488,7 +2648,7 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
     if isinstance(own_use, Mapping):
         treatment = _terminal_text(own_use.get("treatment")).strip()
         if treatment:
-            lines += _fold("Own-use production: " + treatment)[:2]
+            lines += _note("Own-use production: " + treatment)
     return lines
 
 
@@ -2574,8 +2734,160 @@ def _code_map_label(proposal: Mapping[str, Any], source: str, key: str,
     return None
 
 
+# The words of each width basis of pad_two_digit on the card.
+_WIDTH_BASIS_WORDS = {
+    "documented": "documented",
+    "storage_type": "storage type",
+    "short_code_pattern": "short-code pattern",
+    "code_list": "code list",
+    "broad_crosstab": "cross-tab with a broad column",
+    "undecided": "undecided",
+}
+
+
+def _operation_line(construction: Mapping[str, Any], variable: str) -> str | None:
+    """The LOGIC line of an operation of the closed set, or None.
+
+    Added (2026-10-01, B2 new constructions). For example "pad Brunch to 4
+    (documented: column label), first two digits + 00". The line holds
+    names, widths and the rule only."""
+    operation = construction.get("operation")
+    if not isinstance(operation, str):
+        return None
+    source = _terminal_text(construction.get("source_id") or "unknown")
+    if operation in ("date_year", "date_month"):
+        part = "year" if operation == "date_year" else "month"
+        return f"{part} of {source} (Stata date)"
+    if operation == "pad_two_digit":
+        basis = _WIDTH_BASIS_WORDS.get(str(construction.get("width_basis")),
+                                       "unknown")
+        note = _terminal_text(construction.get("width_note")).strip()
+        evidence = f"{basis}: {note}" if note else basis
+        return (f"pad {source} to {_scalar_text(construction.get('width'))} "
+                f"({evidence}), first two digits + 00")
+    if operation == "concatenate_padded":
+        parts = ", ".join(
+            f"{_terminal_text(part.get('source_id'))} "
+            f"({_scalar_text(part.get('width'))})"
+            for part in construction.get("parts") or [] if isinstance(part, Mapping))
+        separator = _terminal_text(construction.get("separator") or "-")
+        return f'join {parts} with "{separator}"'
+    detail = _terminal_text(construction.get("detail_variable") or "unknown")
+    version = _terminal_text(construction.get("version") or "unknown")
+    if operation == "isic_broad_group":
+        return (f"{variable} from {detail} ({version}): division to section "
+                "to GLD group")
+    if operation == "isco_major_group":
+        return f"{variable} from the first digit of {detail} ({version})"
+    return f"{_words(operation)} (an operation of the closed set)"
+
+
+# CHANGED (2026-10-01, B2 new constructions, stage 3): the short
+# classification card (spec S7, CARD-RULES.md section 3): "LOGIC gives the
+# rule in one line, then the version with its match share, then only the
+# codes that match no list." Owner, 2026-09-30: "Why do we need to see the
+# codes for industry and occupation?" and then "Yes".
+CLASSIFICATION_CARD = ("industrycat_isic", "occup_isco")
+UNMATCHED_SHOWN = 12
+BROAD_FALLBACK = "broad fallback: no detailed code"
+
+
+def _finding_metrics(checker: Mapping[str, Any] | None,
+                     check: str) -> Mapping[str, Any] | None:
+    """The metrics of the first finding of one check, or None."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report or {}).get("findings") or []:
+        if isinstance(finding, Mapping) and finding.get("check") == check \
+                and isinstance(finding.get("metrics"), Mapping):
+            return finding["metrics"]
+    return None
+
+
+def fixed_rule_lines(variable: str) -> list[str]:
+    """One LOGIC line for each fixed line of the template block that the
+    run applies to the variable, in plain words.
+
+    Added (2026-10-01, B2 new constructions, stage 3): late addition L2 of
+    the B1 free simulation. The unitwage card said "every row in scope gets
+    5 (Monthly)", but NUMBERS showed blanks, because the block adds the line
+    `replace unitwage = . if mi(wage_no_compen)`."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        rules = template_adapter.fixed_rules(variable)
+    except (ImportError, ValueError, OSError):
+        return []
+    lines = []
+    for rule in rules:
+        if rule[0] == "ne":
+            lines.append(f"template line: {variable} is blank where {rule[1]} "
+                         f"is not {rule[2]}")
+        elif rule[0] == "missing":
+            lines.append(f"template line: {variable} is blank where {rule[1]} "
+                         "is blank")
+        elif rule[0] == "labor_age":
+            lines.append(f"template line: {variable} is blank where age < minlaborage")
+        elif rule[0] == "labor_age_known":
+            lines.append(f"template line: {variable} is blank where age < "
+                         "minlaborage and age is known")
+    return lines
+
+
+def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                          rule: str, result: Mapping[str, Any] | None,
+                          checker: Mapping[str, Any] | None) -> list[str]:
+    """The rule in one line, the declared version with its match share, and
+    only the codes that are not in the list of that version (at most 12).
+    With an undecided width, one flagged line names the codes whose division
+    depends on the pad direction. Codes and counts only."""
+    lines = _fold(rule)
+    domain = proposal.get("domain")
+    revision = _terminal_text(domain.get("target_revision") or "unknown") \
+        if isinstance(domain, Mapping) else "unknown"
+    matches = _finding_metrics(checker, "classification_matches")
+    if matches is None:
+        lines.append(_flagged(screen, "flag", f"version {revision} (declared): the "
+                              "code list check did not run"))
+    else:
+        lines.append(f"version {revision} (declared): "
+                     f"{_count(matches.get('matched_distinct')):,} of "
+                     f"{_count(matches.get('distinct_codes')):,} codes, "
+                     f"{_count(matches.get('matched_records')):,} of "
+                     f"{_people(_count(matches.get('records')), proposal)}")
+        unmatched = matches.get("unmatched")
+        unmatched = [item for item in unmatched or [] if isinstance(item, Mapping)] \
+            if isinstance(unmatched, list) else []
+        if unmatched:
+            lines.append(_flagged(screen, "fail", f"codes not in the {revision} list:"))
+            for item in unmatched[:UNMATCHED_SHOWN]:
+                lines.append(f"  {_cut(_terminal_text(item.get('code')), 12):<14}"
+                             f"{_people(_count(item.get('rows')), proposal)}")
+            more = _count(matches.get("unmatched_codes")) - min(len(unmatched),
+                                                                UNMATCHED_SHOWN)
+            if more > 0:
+                lines.append(f"  ({more:,} more codes)")
+        else:
+            lines.append(f"every code is in the {revision} list")
+    diagnostics = (result or {}).get("diagnostics") if isinstance(result, Mapping) else None
+    shift = diagnostics.get(_PAD_DIRECTION) if isinstance(diagnostics, Mapping) else None
+    if isinstance(shift, Mapping):
+        codes = ", ".join(_terminal_text(item.get("code"))
+                          for item in shift.get("codes") or []
+                          if isinstance(item, Mapping))
+        text = (f"the pad direction decides the division of "
+                f"{_count(shift.get('distinct_codes')):,} codes "
+                f"({_people(_count(shift.get('cases')), proposal)}): {codes}")
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
 def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                          root: Path) -> list[str]:
+                          root: Path, *, result: Mapping[str, Any] | None = None,
+                          checker: Mapping[str, Any] | None = None) -> list[str]:
     """The construction of a variable other than lstatus, in plain lines.
 
     A recode gets a table: each stored code with its dataset label, then the
@@ -2584,7 +2896,31 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     CHANGED (2026-09-30, B1 run loop): a stored code with no dataset label
     takes the label of the proposal's code map, with its question, for
-    example 1 "widowed" (D2). Spec R7."""
+    example 1 "widowed" (D2). Spec R7.
+
+    CHANGED (2026-10-01, B2 new constructions, stage 3): each fixed line of
+    the template block gets one line at the end (fixed_rule_lines, L2).
+    industrycat_isic and occup_isco get the short classification card
+    (_classification_lines). A model proposal of industrycat10 or occup
+    starts with "broad fallback: no detailed code", because code derives the
+    variable when the detailed variable is approved (spec S7)."""
+    lines = _construction_lines(screen, proposal, root, result=result,
+                                checker=checker)
+    variable = str(proposal.get("variable"))
+    construction = proposal.get("construction")
+    if variable in schema_catalog.CODE_INPUTS and isinstance(construction, Mapping) \
+            and construction.get("operation") not in ("isic_broad_group",
+                                                      "isco_major_group"):
+        lines = [BROAD_FALLBACK, *lines]
+    if isinstance(construction, Mapping):
+        lines += fixed_rule_lines(variable)
+    return lines
+
+
+def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                        root: Path, *, result: Mapping[str, Any] | None = None,
+                        checker: Mapping[str, Any] | None = None) -> list[str]:
+    """The scope line and the construction lines of _variable_logic_lines."""
     variable = _terminal_text(proposal.get("variable"))
     lines: list[str] = []
     scope = proposal.get("scope")
@@ -2597,6 +2933,31 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     strategy = construction.get("strategy")
     source = construction.get("source_id")
     shown = _terminal_text(source or "unknown")
+    # CHANGED (2026-10-01, B2 new constructions): an operation of the closed
+    # set gets one line. It comes before the recode table, because
+    # pad_two_digit has the strategy recode_or_standardize and no mapping.
+    operation = _operation_line(construction, variable)
+    if variable in CLASSIFICATION_CARD:
+        if operation is None:
+            if strategy == "recode_or_standardize":
+                rows = sum(len(item.get("source_codes") or [])
+                           for item in construction.get("mapping") or []
+                           if isinstance(item, Mapping))
+                operation = (f"recode {shown} to {variable} ({rows:,} code rows in "
+                             "proposal.json)")
+            elif strategy == "direct_copy":
+                operation = (f"copy {shown} to {variable} "
+                             f"({_words(construction.get('conversion') or 'identity')})")
+            elif strategy == "verified_gld_variable_retained":
+                operation = (f"keep the supplied column {shown} as {variable} "
+                             "(verified GLD variable)")
+            else:
+                operation = (f"{_STRATEGIES.get(strategy) or _words(strategy) or 'unknown'}"
+                             " (the local runtime does not run it)")
+        return lines + _classification_lines(screen, proposal, operation, result,
+                                             checker)
+    if operation is not None:
+        return lines + _fold(operation)
     if strategy == "direct_copy":
         conversion = _words(construction.get("conversion") or "identity")
         return lines + [f"copy {shown} to {variable} ({conversion})",
@@ -2608,7 +2969,7 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         lines.append(f"every row in scope gets "
                      f"{_gld_value(variable, construction.get('value'))}")
         basis = _terminal_text(construction.get("context_basis")).strip()
-        return lines + (_fold("basis: " + basis)[:2] if basis else [])
+        return lines + (_note("basis: " + basis) if basis else [])
     if strategy != "recode_or_standardize":
         words = _STRATEGIES.get(strategy) or _words(strategy) or "unknown"
         return lines + [f"{words} (the local runtime does not run it)"]
@@ -2683,15 +3044,280 @@ def _fill_number_lines(screen: plan_page.Screen,
     return lines
 
 
+# CHANGED (2026-10-01, B2 new constructions): the weight card (spec S5).
+_WEIGHT_LABEL = 30
+POPULATION_MISSING = ("benchmarks.json has no total population; run the free "
+                      "benchmark fetch")
+
+
+def _benchmarks_module():
+    """The benchmark module of Codes/benchmarks, imported when a card needs
+    it (B2 plan, section 3.3)."""
+    import sys  # noqa: PLC0415
+
+    folder = str(Path(__file__).resolve().parents[1] / "benchmarks")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import benchmarks  # noqa: PLC0415
+
+    return benchmarks
+
+
+def _population(root: Path | None) -> tuple[float | None, Any]:
+    """(the WDI total population, its year) of the benchmarks.json of the run,
+    or (None, None). The file is in the Work/harmonization folder that holds
+    the attempt. Reading it never touches the network."""
+    if root is None:
+        return None, None
+    try:
+        folder = Path(root).parents[3]
+        if Path(root).parents[2].name != "variables":
+            return None, None
+        bench = _benchmarks_module()
+        cache = bench.read_cache(folder / bench.CACHE_NAME)
+    except (ImportError, OSError, ValueError, IndexError):
+        return None, None
+    if cache is None:
+        return None, None
+    value = bench.population(cache)
+    return (value if value is not None and value > 0 else None), cache.get("year")
+
+
+def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
+                      checker: Mapping[str, Any] | None,
+                      root: Path | None) -> list[str]:
+    """The sum of the weights of the whole file and of each period, each
+    with the ratio to the WDI total population (spec S5). Owner: "Yes lets
+    add that population" and "Yes agree with the sum for each period"."""
+    population, year = _population(root)
+    total = float(summary["weight_sum"])
+
+    def number(value: float) -> str:
+        # A sum of real weights is in the thousands or more; a small sum keeps
+        # two decimals, so it does not round to a wrong whole number.
+        return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:,.2f}"
+
+    def row(label: str, value: float) -> str:
+        text = f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}{number(value):>16}"
+        return text + (f"   ratio {value / population:.2f}" if population else "")
+
+    lines = [row("sum of weights (whole file)", total)]
+    if population:
+        lines.append(f"{_cut(f'WDI total population {year}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
+                     f"{number(population):>16}")
+    else:
+        lines.append(_flagged(screen, "flag", POPULATION_MISSING))
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    metrics = next((item.get("metrics") for item in (report or {}).get("findings") or []
+                    if isinstance(item, Mapping) and item.get("check") == "weight_summary"
+                    and isinstance(item.get("metrics"), Mapping)), None)
+    periods = (metrics or {}).get("periods")
+    if isinstance(periods, Mapping):
+        name = _terminal_text(periods.get("period")).strip()
+        sums = periods.get("sums")
+        if isinstance(sums, list):
+            for item in sums:
+                if isinstance(item, Mapping) and isinstance(item.get("sum"), (int, float)) \
+                        and not isinstance(item.get("sum"), bool):
+                    lines.append(row(f"{name} {_code_key(item.get('code'))}",
+                                     float(item["sum"])))
+        else:
+            lines.append(f"{_count(periods.get('period_count')):,} periods of {name}; "
+                         "too many to list")
+    return lines
+
+
+def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                         summary: Mapping[str, Any], diagnostics: Mapping[str, Any],
+                         checker: Mapping[str, Any] | None,
+                         root: Path | None) -> list[str]:
+    """The NUMBERS block of weight and weight_q: the universe block with the
+    positive, zero and below-0 rows and Blank, the flag of a weight below 0,
+    and the sums. A blank weight is not an error by itself (CARD-RULES.md
+    section 4)."""
+    below = _count(summary["below_zero_rows"])
+    lines = _universe_numbers(
+        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        categories=[("positive", summary["positive_rows"]),
+                    ("zero", summary["zero_rows"]),
+                    ("below 0 (impossible)", summary["below_zero_rows"])],
+        other=0, missing=summary["missing_rows"], blank_label="Blank")
+    if below:
+        lines.append(_flagged(screen, "fail", f"below 0 (impossible): {below:,} rows"))
+    return lines + _weight_sum_lines(screen, summary, checker, root)
+
+
+def _number_text(value: Any) -> str:
+    """A number on the card: a whole number with separators, else two
+    decimals; "-" when it is absent."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        return "-"
+    number = float(value)
+    if number.is_integer() and abs(number) < 1e15:
+        return f"{int(number):,}"
+    return f"{number:,.2f}"
+
+
+def _stats_line(screen: plan_page.Screen, stats: Mapping[str, Any]) -> str:
+    """"mean · median · min · max · SD" of the numbers card. Min and max are
+    the owner's exception to the data rule ("min and max")."""
+    words = {"mean": "mean", "median": "median", "min": "min", "max": "max",
+             "sd": "SD"}
+    return screen.sep.join(f"{words[name]} {_number_text(stats.get(name))}"
+                           for name in _NUMBER_STATS)
+
+
+def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                          summary: Mapping[str, Any],
+                          diagnostics: Mapping[str, Any]) -> list[str]:
+    """The NUMBERS block of a number (spec S6): the universe block with one
+    row for each value (12 values or fewer, decision E2), or with the band
+    rows and the flag rows; then one marked line for each flag with rows;
+    then the statistics (owner: "Yes, move the whole number card to B2.").
+    """
+    values = summary.get("values")
+    flags = summary.get("flags") or []
+    if values is not None:
+        # A value row shows the value as it is stored, with no separator, as
+        # a code row does (2024, not 2,024).
+        categories = [(_number_text(item["value"]).replace(",", ""), item["rows"])
+                      for item in values]
+    else:
+        categories = [(_terminal_text(item["label"]), item["rows"])
+                      for item in summary.get("bands") or []]
+        categories += [(f"{_terminal_text(item['label'])} ({item['kind']})", item["rows"])
+                       for item in flags]
+    lines = _universe_numbers(
+        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        categories=categories, other=0, missing=summary["missing_rows"],
+        blank_label="Blank", between=_fill_number_lines(screen, diagnostics))
+    for item in flags:
+        if _count(item.get("rows")):
+            lines.append(_flagged(
+                screen, "fail" if item.get("kind") == "impossible" else "flag",
+                f"{_terminal_text(item['label'])} ({item['kind']}): "
+                f"{_count(item['rows']):,} rows"))
+    stats = summary.get("stats")
+    if isinstance(stats, Mapping):
+        lines.append(_stats_line(screen, stats))
+    return lines
+
+
+# The most pairs that the pair table shows (decision B2-D25, the E2 limit).
+PAIR_LIMIT = 12
+
+
+def _pair_lines(screen: plan_page.Screen, variable: str,
+                checker: Mapping[str, Any] | None) -> list[str]:
+    """The pair table of a lower and upper pair, on the card of the upper
+    bound (spec S6: "A lower and upper pair ... shows the survey's own pairs
+    with their counts, in one table, with no predefined bands"). More than
+    12 distinct pairs are exact values: the card gives their count only."""
+    first = schema_catalog.PAIRS.get(variable)
+    metrics = _finding_metrics(checker, "paired_interval")
+    pairs = metrics.get("pairs") if isinstance(metrics, Mapping) else None
+    if first is None or not isinstance(pairs, Mapping):
+        return []
+    count = _count(pairs.get("pair_count"))
+    rows = pairs.get("pairs")
+    if not isinstance(rows, list):
+        return [f"{count:,} distinct pairs of {first} and {variable} (exact values)"]
+    width = _UNIVERSE_WIDTH + 8
+    title = _cut(f"pairs of {first} and {variable}", width + 1)
+    lines = [f"{title:<{width + 2}}{'rows':>10}"]
+    for item in rows[:PAIR_LIMIT]:
+        if not isinstance(item, Mapping):
+            continue
+        lower = _number_text(item.get("lower")) if item.get("lower") is not None else "blank"
+        upper = _number_text(item.get("upper")) if item.get("upper") is not None else "blank"
+        pair = _cut(f"{lower} - {upper}", width - 1)
+        lines.append(f"  {pair:<{width}}{_count(item.get('rows')):>10,}")
+    return lines
+
+
+def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
+    """The statistics of wage_no_compen for each pay period, on the unitwage
+    card (CARD-RULES.md section 4: "the summary statistics, per pay period
+    in unitwage"). The pay period is approved only on this card (B1 D6)."""
+    metrics = _finding_metrics(checker, "wage_unit_pair")
+    units = metrics.get("wage_by_unit") if isinstance(metrics, Mapping) else None
+    if not isinstance(units, list) or not units:
+        return []
+    lines = [f"{'wage_no_compen by unitwage':<26}{'rows':>8}"
+             + "".join(f"{word:>9}" for word in ("mean", "median", "min", "max", "SD"))]
+    for item in units:
+        if not isinstance(item, Mapping):
+            continue
+        label = _gld_value("unitwage", item.get("code"))
+        lines.append(f"  {_cut(label, 23):<24}{_count(item.get('rows')):>8,}"
+                     + "".join(f"{_cut(_number_text(item.get(name)), 8):>9}"
+                               for name in _NUMBER_STATS))
+    return lines
+
+
+def _broad_comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                            checker: Mapping[str, Any] | None) -> list[str]:
+    """One line for a derived industrycat10 or occup: the comparison with
+    the broad column through the model's map (spec S7: "the card should show
+    that"). Counts and names only."""
+    construction = proposal.get("construction")
+    if not isinstance(construction, Mapping) or construction.get("operation") \
+            not in ("isic_broad_group", "isco_major_group"):
+        return []
+    lines = []
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report or {}).get("findings") or []:
+        metrics = finding.get("metrics") if isinstance(finding, Mapping) else None
+        if finding.get("check") != "provided_comparison" \
+                or not isinstance(metrics, Mapping) or "compared_rows" not in metrics:
+            continue
+        both = _count(metrics.get("both_missing_rows"))
+        disagree = _count(metrics.get("disagreements"))
+        blank = _count(metrics.get("missing_state_disagreements"))
+        agree = max(_count(metrics.get("compared_rows")) - disagree - both, 0)
+        other = max(disagree - blank, 0)
+        text = (f"compared with {_terminal_text(metrics.get('source'))} (the model's "
+                f"map): {agree:,} agree, {other:,} give another group, "
+                f"{_count(metrics.get('unaligned_rows')):,} not in the map")
+        if blank:
+            text += f", {blank:,} blank in one of the two"
+        pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
+        if other or blank or _count(metrics.get("unaligned_rows")):
+            lines.append(_flagged(screen, "flag", pieces[0]))
+            lines += ["  " + piece for piece in pieces[1:]]
+        else:
+            lines += _fold(text)
+    return lines
+
+
 def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
-                           result: Mapping[str, Any]) -> list[str]:
-    """The NUMBERS block of a variable other than lstatus, in its form."""
+                           result: Mapping[str, Any], *,
+                           checker: Mapping[str, Any] | None = None,
+                           root: Path | None = None) -> list[str]:
+    """The NUMBERS block of a variable other than lstatus, in its form.
+
+    CHANGED (2026-10-01, B2 new constructions): the weights form gets the
+    weight block; ``checker`` gives its period sums and ``root`` locates
+    benchmarks.json."""
     variable = _terminal_text(proposal.get("variable"))
     summary = result["summary"]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     total = summary["total_rows"]
     form = summary.get("form")
+    if form == "weights":
+        return _weight_number_lines(screen, proposal, summary, diagnostics,
+                                    checker, root)
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): the numbers card
+    # (spec S6), with the pair table on the card of an upper bound.
+    if form == "numbers":
+        lines = _numbers_number_lines(screen, proposal, summary, diagnostics)
+        for name, label in _DIAGNOSTIC_FLAGS:
+            count = _count(diagnostics.get(name))
+            if count:
+                lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+        return lines + _pair_lines(screen, variable, checker)
     # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
     # replaces the rows-checked line and the rows, and "not asked" replaces
     # the line of the people outside the scope. "Blank" is a row inside the
@@ -2728,7 +3354,12 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
-    return lines
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): the pair table of an
+    # upper bound with a counts form, the wage statistics of each pay period
+    # on the unitwage card, and the comparison of a derived broad variable.
+    return (lines + _pair_lines(screen, variable, checker)
+            + (_wage_unit_lines(checker) if variable == "unitwage" else [])
+            + _broad_comparison_lines(screen, proposal, checker))
 
 
 def _verdict(screen: plan_page.Screen, checker: Mapping[str, Any]) -> None:
@@ -2748,18 +3379,37 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     survey = _terminal_text(proposal.get("survey_id") or "survey")
     screen.box(f"GLD HARMONIZATION · {survey} · {_terminal_text(variable)}")
     status = _words(proposal.get("status")) or "unknown"
-    _block(screen, "WHAT", [_what_line(variable), f"proposal: {status}"])
+    # CHANGED (2026-10-01, B2 new constructions): WHAT of a result that code
+    # built ends with "computed by code", and NOTES gives its basis.
+    task = _task_record(root)
+    by_code = task.get("origin") == CODE_BUILT
+    _block(screen, "WHAT", [_what_line(variable), f"proposal: {status}"
+                            + (", computed by code" if by_code else "")])
     _block(screen, "SOURCE", _source_lines(proposal, root))
-    _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root))
+    _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
+                                                  result=result, checker=checker))
     mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)
-    _block(screen, "NUMBERS", _variable_number_lines(screen, proposal, result))
+    _block(screen, "NUMBERS", _variable_number_lines(screen, proposal, result,
+                                                     checker=checker, root=root))
     _block(screen, "CHECKER", _checker_lines(screen, checker))
     notes = _note_lines(proposal)
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
-        notes = _fold("Stata: " + _terminal_text(render_note).strip())[:2] + notes
+        notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
+    basis = _terminal_text(task.get("basis")).strip() if by_code else ""
+    if basis:
+        notes = _note("basis: " + basis) + notes
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
+    # wrote, for example a version rule that differs from the declared
+    # version ("When the rule differs from the declared version, NOTES flags
+    # both", B2 plan, section 4.2).
+    flag = _terminal_text(task.get("flag")).strip() if by_code else ""
+    if flag:
+        pieces = _fold(flag, LINE_LIMIT - CARD_LABEL - 8)
+        notes = [_flagged(screen, "flag", pieces[0]),
+                 *("  " + piece for piece in pieces[1:])] + notes
     if notes:
         _block(screen, "NOTES", notes)
     screen.rule("")
@@ -2786,10 +3436,17 @@ _UNRESOLVED_LOGIC = {
     "find_failed": "the find failed, so no fill ran",
     "fill_failed": "the fill gave no valid proposal",
     "result_changed": "the approved result changed",
+    # CHANGED (2026-10-01, B2 new constructions): spec S2. The card names the
+    # problem of prep's key from task.json logic; this text is the default.
+    "keys_unclear": "the confirmed key of harmonization-prep is not clear",
 }
 _NO_CONSTRUCTION = "the agent found no construction that runs today"
 UNRESOLVED_FLAG = "Unresolved: approval is unavailable"
 CODES_FLAG = "A plausible source, but the codes cannot be read"
+# CHANGED (2026-10-01, B2 new constructions): the origin of an attempt that
+# code wrote with a complete proposal (code_built.write_code_attempt).
+CODE_BUILT = "code_built"
+CODE_BUILT_NO_SPAWN = "Code computed this result, so no agent can be spawned."
 
 
 def _task_record(root: Path) -> dict[str, Any]:
@@ -2829,7 +3486,15 @@ def unresolved_logic(proposal: Mapping[str, Any],
     origin = task.get("origin")
     if origin == "waits_for":
         return f"waits for {_terminal_text(task.get('waits_for') or 'its parent')}", False
-    if origin == "cannot_run":
+    if origin in {"cannot_run", "keys_unclear"}:
+        # CHANGED (2026-10-01, B2 new constructions): the reason of an
+        # operation that cannot run, or the problem of prep's key, which code
+        # wrote in task.json.
+        logic = task.get("logic")
+        if isinstance(logic, str) and logic.strip():
+            return _terminal_text(logic).strip(), False
+        if origin == "keys_unclear":
+            return _UNRESOLVED_LOGIC[origin], False
         strategy = task.get("strategy")
         words, build = schema_catalog.STRATEGY_BUILDS.get(
             strategy, (_words(strategy) or "a construction", "a later build"))
@@ -2868,10 +3533,10 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
             continue
         needed = _terminal_text(item.get("needed_evidence")).strip()
         if needed:
-            notes += _fold("needed: " + needed)[:2]
+            notes += _note("needed: " + needed)
         issue = _terminal_text(item.get("issue")).strip()
         if issue:
-            notes += _fold("limit: " + issue)[:2]
+            notes += _note("limit: " + issue)
     if notes:
         _block(screen, "NOTES", notes)
     screen.rule("")
@@ -2938,7 +3603,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     if isinstance(render_note, str) and render_note.strip():
         # CHANGED (2026-09-29, check cleanup): the Stata template could not
         # write this proposal. The numbers come from the Python executor.
-        notes = _fold("Stata: " + _terminal_text(render_note).strip())[:2] + notes
+        notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
     if notes:
         _block(screen, "NOTES", notes)
     screen.rule("")
@@ -3373,13 +4038,21 @@ def review_attempt(
     # CHANGED (2026-09-30, B1 run loop): an unresolved card has the keys [s]
     # and [k] only. Spec R6: "No [a] and no [c]."
     unresolved = _unresolved_proposal(root)
+    # CHANGED (2026-10-01, B2 new constructions): a card computed by code
+    # (task.json origin code_built) has the keys [a] [k] [c] and no [s],
+    # because no model is involved (decision B2-D14). "s" asks again.
+    by_code = _task_record(root).get("origin") == CODE_BUILT
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
-                    and not unresolved, code=not unresolved)
+                    and not unresolved, code=not unresolved, spawn=not by_code)
     while True:
         screen.blank()
         screen.line(keys)
         answer = screen.ask(_key_prompt(screen, variable))
+        if by_code and answer is not None and answer.strip().casefold() in {
+                "s", "spawn"}:
+            screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)
+            continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
             if answer is not None and not answer.strip():

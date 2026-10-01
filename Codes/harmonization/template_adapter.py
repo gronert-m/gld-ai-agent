@@ -925,7 +925,20 @@ class _Compiler:
         guard = f"{scope} == 1"
         c = p["construction"]
         strategy = c["strategy"]
-        if strategy in {"direct_copy", "verified_gld_variable_retained"}:
+        if c.get("operation") is not None:
+            # CHANGED (2026-10-01, B2 new constructions): an operation of the
+            # closed set has its own Stata form, and the strategy chain does
+            # not run (a pad_two_digit construction has no mapping). The
+            # household fill, the preservation and the rename still run.
+            try:
+                from . import constructions  # noqa: PLC0415
+            except ImportError:
+                import constructions  # noqa: PLC0415
+            try:
+                self.lines.extend(constructions.stata_lines(self, c, target, guard))
+            except constructions.OperationError as error:
+                raise UnsupportedConstruction(str(error)) from None
+        elif strategy in {"direct_copy", "verified_gld_variable_retained"}:
             if strategy == "verified_gld_variable_retained" and not self.target_exists:
                 raise UnsupportedConstruction(
                     "Verified retained target is absent from the approved assembly: " + self.variable)

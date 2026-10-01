@@ -1,0 +1,863 @@
+"""The proposals that code builds, and their attempts (build B2).
+
+Added (2026-10-01, B2 new constructions). The owner approved the B2 spec on
+2026-09-30: "Yes approve". Spec S1 and S2: code fills the six survey
+constants and hhid and pid with no model call. Spec S7: code sets
+isic_version and isco_version and derives industrycat10 and occup.
+
+A code-built variable gets a normal proposal that code writes, in a normal
+attempt folder, with task.json origin "code_built" and a one-line basis.
+It then runs the normal validation, execution, Stata render, checks, card
+and decision (B2 plan, section 1.2). The card has the keys [a] [k] [c] and
+no [s], because no model is involved.
+
+Stage 1 of B2 builds the writer and the two rules that every code-built
+proposal follows. The later stages are its users.
+
+CHANGED (2026-10-01, B2 new constructions, stage 2): the proposals of the
+six survey constants (spec S1, survey_constants and constant_proposal) and
+of hhid and pid (spec S2, key_plan and key_proposals). The values of the
+constants come from the folder names, and the keys from the confirmed key of
+Work/harmonization-prep/unique-id-findings.json. No function here holds a
+respondent value: names, folder names, roles, widths and counts only.
+
+CHANGED (2026-10-01, B2 new constructions, stage 3): the versions and the
+broad variables of spec S7. version_rule sets isic_version and isco_version
+from the approved detailed codes (the full match, the earlier version when
+two match, else the declared version), and derived_proposal derives
+industrycat10 and occup from the approved detailed code with the scope of
+the detailed proposal. broad_map and model_map read the model's map of a
+broad column for the comparison.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sys
+from typing import Any, Mapping, Sequence
+import uuid
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+# template_locals (the folder constants) is in Codes/assembly. It goes last,
+# so no module of this folder or of readiness is shadowed.
+if str(HERE.parent / "assembly") not in sys.path:
+    sys.path.append(str(HERE.parent / "assembly"))
+
+import checker_layer  # noqa: E402
+import constructions  # noqa: E402
+import lstatus_pilot  # noqa: E402
+import payload_builder  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_runtime  # noqa: E402
+import questionnaire_extract  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_session  # noqa: E402
+
+CODE_BUILT = proposal_review.CODE_BUILT
+AGENT = "section-run"
+BASIS_LIMIT = 200
+# The evidence kinds of a code-built proposal (B2 plan, C17): the folder
+# name or the prep findings (metadata), or a rule of the contract (gld_rule).
+EVIDENCE_KINDS = ("metadata", "gld_rule")
+# CHANGED (2026-10-01, B2 new constructions, stage 2): the two group cards
+# of SUR (B2 plan, section 1.3). The constants card holds the six survey
+# constants, and the keys card holds hhid and pid.
+CONSTANTS = ("harmonization", "countrycode", "year", "survname", "vermast",
+             "veralt")
+KEYS = ("hhid", "pid")
+GLD_MARKER = "GLD"
+GLD_BASIS = "the GLD rule: harmonization is GLD"
+# The prep file of the confirmed key, and its status for a unique key
+# (Codes/assembly/key_agent.py, UNIQUE_KEY).
+FINDINGS = "unique-id-findings.json"
+FINDINGS_REFERENCE = "Work/harmonization-prep/unique-id-findings.json"
+UNIQUE_KEY = "unique_primary_key_found"
+# The prep roles of a household part of hhid (decision B2-D26). The GLD
+# template note of hhid names "psu code, ssu" as parts, and
+# Codes/assembly/key_columns.py says every role except the person line keys
+# a household or an interview.
+HOUSEHOLD_ROLES = ("household", "sampling unit", "stratum", "area type",
+                   "geography", "interview")
+PERIOD_ROLE = "period"
+PERSON_ROLE = "person line"
+SEPARATOR = "-"
+
+
+class CodeBuiltError(lstatus_pilot.LstatusPilotError):
+    """A code-built proposal cannot be written. The message is value-free."""
+
+
+def code_evidence(kind: str, reference: str) -> dict[str, Any]:
+    """The one evidence item of a code-built proposal.
+
+    It has no quote, so the evidence check counts no questionnaire quote,
+    and the proposal has no limitation (B2 plan, C17)."""
+    if kind not in EVIDENCE_KINDS:
+        raise CodeBuiltError("A code-built proposal cites metadata or a GLD rule.")
+    text = " ".join(str(reference).split())
+    if not text:
+        raise CodeBuiltError("A code-built evidence item needs a reference.")
+    return {"id": "e1", "kind": kind, "reference": text, "page": None,
+            "quote": None}
+
+
+def proposal_frame(payload: Any, variable: str, *, section: str) -> dict[str, Any]:
+    """The fields of a code-built proposal that the payload decides: the
+    survey, the input revision, the shared payload pin and the row unit.
+
+    The caller adds the construction, the domain, the sources and the
+    evidence. The scope is everyone; a caller may replace it."""
+    shared, tasks, _categorical, _assigned = \
+        questionnaire_extract._verified_find_inputs(payload, section)
+    if variable not in tasks:
+        raise CodeBuiltError(f"The {section} payload has no {variable} task.")
+    task = tasks[variable]
+    schema = task["output"]["schema"]
+    version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
+        "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
+    return {
+        "schema_version": version,
+        "variable": variable,
+        "survey_id": shared["survey"]["id"],
+        "input_revision": copy.deepcopy(payload.input_revision),
+        "shared_payload_sha256": task["shared_payload"]["sha256"],
+        "status": "proposed",
+        "scope": {"row_unit": shared["scope"]["row_unit"],
+                  "applies_if": {"always": True}, "reference_period": None},
+        "dependencies": [], "dependency_revisions": {},
+        "sources": [], "evidence": [], "questions": [], "bindings": [],
+        "construction": None, "domain": {},
+        "preserve_and_compare": {
+            "provided_source_ids": [], "preserved_names": [],
+            "comparison": "not_needed",
+            "reason": "Code built this result; no provided comparator.",
+        },
+        "limitations": [],
+    }
+
+
+def keep_assembled(proposal: Mapping[str, Any],
+                   columns: Sequence[str] | set[str]) -> dict[str, Any] | None:
+    """Keep an assembled column with the GLD name of the variable under the
+    alias <name>_src, or None when code must build nothing.
+
+    Decision B2-D24 (B2 plan, C4): the executor and the Stata compiler
+    refuse a proposal that replaces an assembled column of its own name
+    without preserving it. The column becomes a raw_answer source and a
+    provided source with the alias <name>_src. When <name>_src is also an
+    assembled column, the function gives None: a constant then joins the
+    fill batch, and hhid and pid get the unresolved card."""
+    result = copy.deepcopy(dict(proposal))
+    variable = str(result.get("variable"))
+    columns = set(columns)
+    if variable not in columns:
+        return result
+    alias = f"{variable}_src"
+    if alias in columns:
+        return None
+    sources = result.setdefault("sources", [])
+    if not any(isinstance(item, Mapping) and item.get("id") == variable
+               for item in sources):
+        sources.append({"id": variable, "kind": "raw_answer", "missing_codes": []})
+    compare = result.setdefault("preserve_and_compare", {})
+    provided = compare.setdefault("provided_source_ids", [])
+    if variable not in provided:
+        provided.append(variable)
+    compare.setdefault("preserved_names", []).append(
+        {"source_id": variable, "name": alias})
+    compare["comparison"] = "not_needed"
+    compare["reason"] = (f"Code built {variable}; the assembled column "
+                         f"{variable} stays as {alias}.")
+    return result
+
+
+def _basis_text(basis: str) -> str:
+    text = " ".join(str(basis).split())
+    if not text:
+        raise CodeBuiltError("A code-built attempt needs a one-line basis.")
+    return text[:BASIS_LIMIT]
+
+
+def write_code_attempt(
+    survey: Path,
+    payload: Any,
+    variable: str,
+    proposal: Mapping[str, Any],
+    *,
+    section: str,
+    basis: str,
+    fields: Mapping[str, Any] | None = None,
+) -> Path:
+    """Write one code-built proposal in a new attempt, with its task.json and
+    the moved current.json, as a model attempt has them.
+
+    The writer follows section_run._unresolved_attempt. The proposal must
+    validate against the task of the payload, so the attempt binds to the
+    payload revision like a model attempt. task.json holds the origin
+    "code_built", the one-line ``basis`` and the optional ``fields`` (for
+    example the model attempt whose map a derived card compares). The run
+    then executes, checks and shows the attempt like any other."""
+    shared, tasks, _categorical, _assigned = \
+        questionnaire_extract._verified_find_inputs(payload, section)
+    if variable not in tasks:
+        raise CodeBuiltError(f"The {section} payload has no {variable} task.")
+    if proposal.get("variable") != variable or proposal.get("status") != "proposed" \
+            or not isinstance(proposal.get("construction"), Mapping):
+        raise CodeBuiltError(f"The code-built {variable} proposal is not complete.")
+    extra = dict(fields or {})
+    reserved = {"origin", "basis", "variable", "attempt_id"} & set(extra)
+    if reserved:
+        raise CodeBuiltError("The task fields of a code-built attempt are reserved.")
+    task = tasks[variable]
+    inputs = lstatus_pilot._validation_inputs(payload, proposal, shared, task,
+                                              variable=variable)
+    validated, _validation = proposal_runtime.validate_submission(
+        {"variable": variable, "proposal": dict(proposal)}, **inputs)
+    root = lstatus_pilot._harmonization_root(Path(survey))
+    attempts = root / "variables" / variable / "attempts"
+    attempt_id = (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f-")
+                  + f"{variable}-code-built-" + uuid.uuid4().hex[:8])
+    attempt = attempts / attempt_id
+    section_session._assert_confined_output(attempt, root)
+    attempts.mkdir(parents=True, exist_ok=True)
+    section_session._assert_confined_output(attempt, root)
+    attempt.mkdir(exist_ok=False)
+    started = datetime.now(timezone.utc).isoformat()
+    section_session._atomic_json(attempt / "task.json", {
+        "schema_version": "1.0",
+        "attempt_id": attempt_id,
+        "agent": AGENT,
+        "variable": variable,
+        "payload_revision": payload.revision,
+        "shared_payload": section_session._artifact_pointer(
+            Path(payload.shared_path), root),
+        "variable_task": section_session._artifact_pointer(
+            Path(payload.task_paths[variable]), root),
+        "started_at_utc": started,
+        "section": section,
+        "origin": CODE_BUILT,
+        "basis": _basis_text(basis),
+        **extra,
+    }, root=root)
+    section_session._atomic_json(attempt / "proposal.json", validated, root=root)
+    section_session._atomic_json(attempts.parent / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt_id,
+        "attempt_ref": attempt.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (attempt / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(attempt / "task.json"),
+        },
+        "started_at_utc": started,
+    }, root=root)
+    return attempt
+
+
+# ---------------------------------------------------------------------------
+# S1: the six survey constants (2026-10-01, B2 stage 2)
+# ---------------------------------------------------------------------------
+
+def _valid_value(variable: str, value: Any) -> bool:
+    """True when the value fits the value schema of the contract, as the
+    type_domain check reads it (for example the countrycode enum and the
+    survname pattern)."""
+    schema = checker_layer.contract(variable)
+    if not schema:
+        return False
+    from jsonschema import Draft7Validator  # noqa: PLC0415
+
+    return Draft7Validator(schema["$defs"]["value"]).is_valid(value)
+
+
+def survey_constants(survey: Path) -> dict[str, tuple[Any, str]]:
+    """(value or None, basis) for the six survey constants of a survey.
+
+    harmonization is "GLD" by the GLD rule. The five folder values come from
+    template_locals.survey_constants with the Stata folder of the data and
+    the prep folder of the survey, as assembly.do reads them (decision
+    B2-D28). A value that fails the value schema of its contract is None,
+    so that variable joins the SUR fill (spec S1: "A folder name that does
+    not fit the pattern sends that variable to the SUR fill batch")."""
+    import prep_paths  # noqa: PLC0415
+    import survey_paths  # noqa: PLC0415
+    import template_locals  # noqa: PLC0415
+
+    found: dict[str, tuple[Any, str]] = {"harmonization": (GLD_MARKER, GLD_BASIS)}
+    stata = survey_paths.find_stata_dir(Path(survey))
+    if stata is None:
+        found.update({name: (None, "no Data/Stata folder") for name in CONSTANTS[1:]})
+    else:
+        found.update(template_locals.survey_constants(
+            stata, prep_paths.prep_folder(Path(survey))))
+    for name in CONSTANTS:
+        value, basis = found[name]
+        if value is not None and not _valid_value(name, value):
+            found[name] = (None, basis)
+    return found
+
+
+def expected_constants(survey: Path) -> dict[str, Any]:
+    """The constants that fit, for the checker context key
+    ``metadata_expected``."""
+    return {name: value for name, (value, _basis) in survey_constants(survey).items()
+            if value is not None}
+
+
+def constant_proposal(payload: Any, variable: str, value: Any, basis: str, *,
+                      section: str, columns: Sequence[str] | set[str]
+                      ) -> dict[str, Any] | None:
+    """The fixed-value proposal of one survey constant, or None when code
+    must build nothing (decision B2-D24: <name>_src is also a column)."""
+    if variable not in CONSTANTS or value is None:
+        raise CodeBuiltError(f"{variable} has no folder value.")
+    proposal = proposal_frame(payload, variable, section=section)
+    if variable == "harmonization":
+        proposal["evidence"] = [code_evidence("gld_rule", "contract_harmonization.json")]
+        explanation = "The GLD rule gives the marker GLD."
+    else:
+        proposal["evidence"] = [code_evidence("metadata", basis.removeprefix("from "))]
+        explanation = "Code reads the value from the folder name."
+    proposal["construction"] = {
+        "strategy": "fixed_value_or_metadata", "value": value,
+        "context_basis": basis, "evidence_refs": ["e1"],
+        "explanation": explanation,
+    }
+    return keep_assembled(proposal, columns)
+
+
+# ---------------------------------------------------------------------------
+# S2: hhid and pid from the confirmed key (2026-10-01, B2 stage 2)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class KeyPart:
+    """One part of the confirmed key: its column, its role in hhid and pid
+    (household, period or person line), the role that prep gave it, and the
+    width of its widest text in the data."""
+
+    column: str
+    role: str
+    prep_role: str
+    width: int
+
+
+@dataclass(frozen=True)
+class KeyPlan:
+    """The parts of hhid and pid, in order: the household parts in the order
+    of the confirmed key, then the period part, then the person-line part."""
+
+    parts: tuple[KeyPart, ...]
+
+    @property
+    def hhid_parts(self) -> tuple[KeyPart, ...]:
+        return tuple(part for part in self.parts if part.role != PERSON_ROLE)
+
+    @property
+    def pid_parts(self) -> tuple[KeyPart, ...]:
+        return self.parts
+
+    @property
+    def household_keys(self) -> list[str]:
+        """The hhid parts: the household parts and the period part (C6)."""
+        return [part.column for part in self.hhid_parts]
+
+    @property
+    def period_keys(self) -> list[str]:
+        return [part.column for part in self.parts if part.role == PERIOD_ROLE]
+
+    @property
+    def person_keys(self) -> list[str]:
+        return [part.column for part in self.parts]
+
+
+def findings_masters(survey: Path) -> list[Mapping[str, Any]] | None:
+    """The master records (position "M") of the trusted prep file
+    unique-id-findings.json, or None when the file is missing or unreadable.
+
+    The read is the trusted read of section_run._key_context (B2 plan, R5):
+    the file must be a regular file directly in the prep folder of the
+    survey."""
+    try:
+        import prep_paths  # noqa: PLC0415
+
+        survey = Path(survey)
+        prep = payload_builder._harmonization_output_root(survey).parent \
+            / prep_paths.PREP_DIRNAME
+        path = payload_builder._assert_trusted_input_file(
+            prep / FINDINGS, survey, direct_parent=prep)
+        findings = json.loads(path.read_text(encoding="utf-8"))
+    except (ImportError, OSError, ValueError, payload_builder.PayloadBuildError):
+        return None
+    datasets = findings.get("datasets") if isinstance(findings, Mapping) else None
+    return [record for record in (datasets if isinstance(datasets, list) else [])
+            if isinstance(record, Mapping) and record.get("position") == "M"]
+
+
+def _part_width(column: str, values: Sequence[Any], kind: str | None) -> int | str:
+    """The width of the widest text of one key part, or the reason that
+    makes the key unclear. A number must be whole, from 0 to 2**53 - 1."""
+    widest = 0
+    bad = (f"the key part {column} holds a number that is not a whole number "
+           "from 0 to 2^53 - 1")
+    for value in values:
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if kind == "numeric" and isinstance(value, str) and value != "":
+            return bad
+        try:
+            text = constructions.key_part_text(value, column)
+        except constructions.OperationError:
+            return bad
+        if text is None:
+            continue
+        if number and text.startswith("-"):
+            return bad
+        widest = max(widest, len(text))
+    if not widest:
+        return f"the key part {column} holds no value"
+    if widest > constructions.MAX_KEY_WIDTH:
+        return (f"the key part {column} is wider than "
+                f"{constructions.MAX_KEY_WIDTH} characters")
+    return widest
+
+
+def key_plan(masters: list[Mapping[str, Any]] | None,
+             before: Mapping[str, Sequence[Any]],
+             column_types: Mapping[str, str] | None = None) -> KeyPlan | str:
+    """The parts of hhid and pid from the confirmed key of prep, or the
+    reason that the key is not clear.
+
+    The key is clear when (B2 plan, section 3.2): prep confirmed a unique
+    key of exactly one master dataset; exactly one candidate is selected,
+    and it is the confirmed key; at least one part has the role household;
+    at most one part has the role period; exactly one part has the role
+    person line; every other part has a household role (decision B2-D26);
+    every part is an assembled column; and every number in a part is whole,
+    from 0 to 2**53 - 1. The reason holds column names and roles only."""
+    if masters is None:
+        return f"prep wrote no readable {FINDINGS}"
+    if not masters:
+        return "prep found no master dataset"
+    if len(masters) > 1:
+        return "prep found more than one master dataset"
+    record = masters[0]
+    if record.get("status") != UNIQUE_KEY:
+        return "prep found no confirmed unique key for the master dataset"
+    key = record.get("candidate_key")
+    if not isinstance(key, list) or not key \
+            or not all(isinstance(name, str) and name for name in key) \
+            or len(set(key)) != len(key):
+        return "prep found no confirmed unique key for the master dataset"
+    selected = [row for row in record.get("candidate_combinations") or []
+                if isinstance(row, Mapping) and row.get("selected") is True]
+    if len(selected) != 1:
+        return ("prep selected more than one candidate key" if selected
+                else "prep selected no candidate key")
+    if list(selected[0].get("key") or []) != key:
+        return "the selected candidate key differs from the confirmed key"
+    roles: dict[str, str] = {}
+    for item in record.get("variables") or []:
+        if isinstance(item, Mapping) and isinstance(item.get("variable"), str):
+            roles.setdefault(item["variable"], str(item.get("role") or "").strip())
+    for column in key:
+        role = roles.get(column, "")
+        if role not in (*HOUSEHOLD_ROLES, PERIOD_ROLE, PERSON_ROLE):
+            return (f"prep gave the key part {column} the role {role}" if role
+                    else f"prep gave the key part {column} no role")
+    if not any(roles[column] == "household" for column in key):
+        return "prep found no household part in the confirmed key"
+    period = [column for column in key if roles[column] == PERIOD_ROLE]
+    person = [column for column in key if roles[column] == PERSON_ROLE]
+    if len(period) > 1:
+        return "prep found more than one period part in the confirmed key"
+    if len(person) != 1:
+        return ("prep found more than one person-line part in the confirmed key"
+                if person else "prep found no person-line part in the confirmed key")
+    types = dict(column_types or {})
+    widths: dict[str, int] = {}
+    for column in key:
+        if column not in before:
+            return f"the key part {column} is not an assembled column"
+        width = _part_width(column, before[column], types.get(column))
+        if isinstance(width, str):
+            return width
+        widths[column] = width
+    household = [KeyPart(column, "household", roles[column], widths[column])
+                 for column in key if roles[column] in HOUSEHOLD_ROLES]
+    return KeyPlan(tuple([
+        *household,
+        *(KeyPart(column, PERIOD_ROLE, PERIOD_ROLE, widths[column]) for column in period),
+        *(KeyPart(column, PERSON_ROLE, PERSON_ROLE, widths[column]) for column in person),
+    ]))
+
+
+def joined_text(parts: Sequence[KeyPart]) -> str:
+    """"DiaryID-QuarterNo": the part names joined with the separator."""
+    return SEPARATOR.join(part.column for part in parts)
+
+
+def key_proposals(plan: KeyPlan, payload: Any, *, section: str,
+                  columns: Sequence[str] | set[str]
+                  ) -> dict[str, dict[str, Any] | None]:
+    """The code-built proposals of hhid and pid (spec S2).
+
+    hhid is the household parts, then the period part, each padded on the
+    left to its widest value and joined with "-". pid is the same parts and
+    then the person-line part, built from the raw parts and not from hhid
+    (decision B2-D6). A proposal is None when code must build nothing
+    (decision B2-D24: <name>_src is also a column)."""
+    found: dict[str, dict[str, Any] | None] = {}
+    for variable, parts in (("hhid", plan.hhid_parts), ("pid", plan.pid_parts)):
+        proposal = proposal_frame(payload, variable, section=section)
+        proposal["sources"] = [{"id": part.column, "kind": "raw_answer",
+                                "missing_codes": []} for part in parts]
+        proposal["evidence"] = [code_evidence("metadata", FINDINGS_REFERENCE)]
+        proposal["construction"] = {
+            "strategy": "calculation_or_derivation",
+            "operation": "concatenate_padded",
+            "parts": [{"source_id": part.column, "role": part.role,
+                       "width": part.width} for part in parts],
+            "separator": SEPARATOR, "evidence_refs": ["e1"],
+            "explanation": ("The parts of the confirmed key of "
+                            "harmonization-prep, padded and joined."),
+        }
+        found[variable] = keep_assembled(proposal, columns)
+    return found
+
+
+def key_basis(plan: KeyPlan, variable: str) -> str:
+    """The one-line basis of a key attempt."""
+    parts = plan.hhid_parts if variable == "hhid" else plan.pid_parts
+    return f"{variable} = {joined_text(parts)}, from the confirmed key in {FINDINGS}"
+
+
+def key_fields(plan: KeyPlan) -> dict[str, Any]:
+    """The task.json fields of a key attempt: the role that prep gave each
+    part, for the keys card."""
+    return {"prep_roles": {part.column: part.prep_role for part in plan.parts}}
+
+
+# ---------------------------------------------------------------------------
+# S7: the versions and the broad variables (2026-10-01, B2 stage 3)
+# ---------------------------------------------------------------------------
+#
+# Owner, 2026-09-30: "Yes, a full match of the codes set isic_version", "if
+# full match for two version, lets say 100% match for isic3 and isic 3.1,
+# just use the earlier version", and "yes! industrycag10 can be derived
+# deterministically form _isic... it should also use the letters mapped to
+# cat10 correctly... Make sure that p and q letters are industrycat10 ==
+# 10". The functions below hold names, versions, counts and fixed text only.
+
+# The classification of each detailed variable, and the versions of each
+# classification from the earliest to the latest.
+CLASSIFICATION_OF = {"industrycat_isic": "isic", "occup_isco": "isco"}
+VERSION_ORDER = {
+    "isic": schema_catalog.ISIC_VERSIONS,
+    "isco": ("isco_1968", "isco_1988", "isco_2008"),
+}
+# The version variable of each detailed variable (schema_catalog.CODE_DERIVED).
+VERSION_OF = {partner: version
+              for version, partner in schema_catalog.VERSION_PARTNERS.items()
+              if version in schema_catalog.CODE_DERIVED}
+# The text of the unresolved occup card for a version with no first-digit
+# rule (decision B2-D11).
+ISCO_RULE_LIMIT = "the first-digit rule holds for ISCO-88 and ISCO-08 only"
+FULL_MATCH_WIDTH = 4
+
+
+@dataclass(frozen=True)
+class VersionChoice:
+    """The version that code sets, the version that the detailed proposal
+    declares, the one-line basis and the flag of a difference (or None)."""
+
+    version: str | None
+    declared: str | None
+    basis: str
+    flag: str | None
+
+
+def detailed_codes(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
+                   approved: Sequence[Any]) -> set[str] | str:
+    """The distinct 4-digit detailed codes of an approved detailed result, or
+    the reason that no full match can be tested.
+
+    The rows are the rows with an approved code (the universe of the result).
+    For pad_two_digit the detailed code is the source code padded on the
+    left to the width of the proposal, because the output holds only two
+    digits. For any other construction it is the output code. Only 4-digit
+    numeric codes can give a full match (B2 plan, C1): a section letter
+    means another section in each version, and the lists hold 4-digit
+    codes. A result of another construction counts only when its domain
+    declares 4-digit detail (accepted_detail_digits 4)."""
+    construction = proposal.get("construction")
+    construction = construction if isinstance(construction, Mapping) else {}
+    domain = proposal.get("domain")
+    domain = domain if isinstance(domain, Mapping) else {}
+    rows = [row for row, value in enumerate(approved)
+            if not checker_layer.missing(value)]
+    if not rows:
+        return "the approved result has no code"
+    if constructions.operation_of(construction) == "pad_two_digit":
+        width = construction.get("width")
+        if width != FULL_MATCH_WIDTH:
+            return (f"the codes are padded to {width} digits, and the lists hold "
+                    f"{FULL_MATCH_WIDTH}-digit codes")
+        source = construction.get("source_id")
+        values = before.get(source) if isinstance(source, str) else None
+        if values is None:
+            return "the source column of the codes is unavailable"
+        codes: set[str] = set()
+        for row in rows:
+            text = constructions.code_text(values[row])
+            if text is None or not text.isdigit() or len(text) > FULL_MATCH_WIDTH:
+                return "a source code is not a code of 4 digits or fewer"
+            codes.add(constructions.classifications.left_pad(text, FULL_MATCH_WIDTH))
+        return codes
+    if domain.get("representation") == "section_letter":
+        return "the codes are section letters, which differ between the versions"
+    if domain.get("accepted_detail_digits") != FULL_MATCH_WIDTH:
+        # A two-digit or three-digit result matches several versions with
+        # other meanings (4500 is construction in isic_3 and motor-vehicle
+        # trade in isic_4), so only 4-digit detail is tested (B2-D9).
+        return "the codes are not 4-digit detail"
+    codes = {str(approved[row]) for row in rows}
+    if not all(len(code) == FULL_MATCH_WIDTH and code.isdigit() for code in codes):
+        return "not every code has 4 digits"
+    return codes
+
+
+def version_rule(variable: str, proposal: Mapping[str, Any],
+                 before: Mapping[str, Sequence[Any]],
+                 approved: Sequence[Any]) -> VersionChoice:
+    """The version of an approved detailed variable (spec S7).
+
+    A version fully matches when every distinct detailed code is in its
+    bundled list. The earliest full match wins (owner: "just use the earlier
+    version"). With no full match, or when no full match can be tested, the
+    declared target_revision of the proposal stands (decision B2-D9)."""
+    kind = CLASSIFICATION_OF[variable]
+    domain = proposal.get("domain")
+    declared = domain.get("target_revision") if isinstance(domain, Mapping) else None
+    declared = declared if isinstance(declared, str) else None
+    stated = declared or "no version"
+    codes = detailed_codes(proposal, before, approved)
+    if isinstance(codes, str):
+        return VersionChoice(declared, declared, f"{codes}: the declared {stated}", None)
+    lists = constructions.classifications.code_lists(kind)
+    matches = [version for version in VERSION_ORDER[kind]
+               if codes <= lists.get(version, frozenset())]
+    count = f"{len(codes)} distinct {'code' if len(codes) == 1 else 'codes'}"
+    if not matches:
+        return VersionChoice(declared, declared,
+                             f"no version fully matches the {count}: the declared {stated}",
+                             None)
+    chosen = matches[0]
+    if len(matches) == 1:
+        basis = f"the {count} fully match {chosen}"
+    else:
+        listed = ", ".join(matches[:-1]) + " and " + matches[-1]
+        basis = f"the {count} fully match {listed}: the earlier version"
+    flag = None if chosen == declared else (
+        f"the version rule gives {chosen}, and the {variable} proposal declares {stated}")
+    return VersionChoice(chosen, declared, basis, flag)
+
+
+def version_proposal(payload: Any, variable: str, choice: VersionChoice, *,
+                     section: str, columns: Sequence[str] | set[str]
+                     ) -> dict[str, Any] | None:
+    """The fixed-value proposal of isic_version or isco_version, or None when
+    code must build nothing (no version, or decision B2-D24)."""
+    if variable not in schema_catalog.CODE_DERIVED or choice.version is None:
+        return None
+    proposal = proposal_frame(payload, variable, section=section)
+    proposal["evidence"] = [code_evidence("gld_rule", f"contract_{variable}.json")]
+    proposal["construction"] = {
+        "strategy": "fixed_value_or_metadata", "value": choice.version,
+        "context_basis": choice.basis, "evidence_refs": ["e1"],
+        "explanation": ("Code sets the version from the codes of the approved "
+                        "detailed variable: the earliest full match, or the "
+                        "declared version."),
+    }
+    return keep_assembled(proposal, columns)
+
+
+def _walk_names(node: Any, found: dict[str, set[str]]) -> None:
+    """Collect the source ids, question ids and GLD variables of a condition."""
+    if isinstance(node, list):
+        for child in node:
+            _walk_names(child, found)
+    elif isinstance(node, Mapping):
+        for key, value in node.items():
+            if key in ("source_id", "question_id", "gld_variable") \
+                    and isinstance(value, str):
+                found[key].add(value)
+            _walk_names(value, found)
+
+
+def scope_of(proposal: Mapping[str, Any]) -> dict[str, Any]:
+    """The scope of a detailed proposal with every part that it needs: the
+    sources, the questions (with the questions that their skip rules name),
+    their bindings and evidence, and the declared dependencies with their
+    pins (B2 plan, C8). The derived proposal then has the universe line of
+    the detailed card."""
+    scope = copy.deepcopy(dict(proposal.get("scope") or {}))
+    found: dict[str, set[str]] = {"source_id": set(), "question_id": set(),
+                                  "gld_variable": set()}
+    _walk_names(scope.get("applies_if"), found)
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    pending = list(found["question_id"])
+    while pending:
+        question = questions.get(pending.pop())
+        if question is None:
+            continue
+        inner: dict[str, set[str]] = {"source_id": set(), "question_id": set(),
+                                      "gld_variable": set()}
+        _walk_names(question.get("applies_if"), inner)
+        for name in inner["question_id"] - found["question_id"]:
+            found["question_id"].add(name)
+            pending.append(name)
+    bindings = [copy.deepcopy(item) for item in proposal.get("bindings") or []
+                if isinstance(item, Mapping)
+                and item.get("question_id") in found["question_id"]]
+    for binding in bindings:
+        found["source_id"].update(str(name) for name in binding.get("source_ids") or [])
+    kept_questions = [copy.deepcopy(item) for item in proposal.get("questions") or []
+                      if isinstance(item, Mapping)
+                      and item.get("id") in found["question_id"]]
+    refs = {ref for item in kept_questions for ref in item.get("evidence_refs") or []}
+    dependencies = [name for name in proposal.get("dependencies") or []
+                    if name in found["gld_variable"]]
+    pins = proposal.get("dependency_revisions") or {}
+    return {
+        "scope": scope,
+        "sources": [copy.deepcopy(item) for item in proposal.get("sources") or []
+                    if isinstance(item, Mapping) and item.get("id") in found["source_id"]],
+        "questions": kept_questions,
+        "bindings": bindings,
+        "evidence": [copy.deepcopy(item) for item in proposal.get("evidence") or []
+                     if isinstance(item, Mapping) and item.get("id") in refs],
+        "dependencies": dependencies,
+        "dependency_revisions": {name: pins[name] for name in dependencies
+                                 if name in pins},
+    }
+
+
+@dataclass(frozen=True)
+class BroadMap:
+    """The broad column of the model's recode, its declared missing codes and
+    its rows (source codes and the GLD group)."""
+
+    source: str
+    missing_codes: tuple
+    mapping: tuple
+
+
+def broad_map(model: Mapping[str, Any] | None,
+              detail: Mapping[str, Any]) -> BroadMap | None:
+    """The map of the model's broad proposal, when it is a recode of a column
+    other than the detailed source (B2 plan, section 4.2), or None."""
+    if not isinstance(model, Mapping) or model.get("status") == "unresolved":
+        return None
+    construction = model.get("construction")
+    if not isinstance(construction, Mapping) \
+            or construction.get("strategy") != "recode_or_standardize" \
+            or constructions.operation_of(construction) is not None:
+        return None
+    source = construction.get("source_id")
+    detail_construction = detail.get("construction")
+    detail_source = detail_construction.get("source_id") \
+        if isinstance(detail_construction, Mapping) else None
+    if not isinstance(source, str) or not source or source == detail_source:
+        return None
+    rows = tuple({"source_codes": list(item.get("source_codes") or []),
+                  "target": item.get("target")}
+                 for item in construction.get("mapping") or []
+                 if isinstance(item, Mapping))
+    if not rows:
+        return None
+    declared = next((item for item in model.get("sources") or []
+                     if isinstance(item, Mapping) and item.get("id") == source), {})
+    return BroadMap(source, tuple(declared.get("missing_codes") or []), rows)
+
+
+def model_map(model: Mapping[str, Any], source: str) -> list[dict[str, Any]] | None:
+    """The map rows of the model's recode of ``source``, for the checker
+    context key comparison_maps, or None when the model proposal is no
+    recode of that column."""
+    construction = model.get("construction") if isinstance(model, Mapping) else None
+    if not isinstance(construction, Mapping) \
+            or construction.get("strategy") != "recode_or_standardize" \
+            or construction.get("source_id") != source:
+        return None
+    rows = [{"source_codes": list(item.get("source_codes") or []),
+             "target": item.get("target")}
+            for item in construction.get("mapping") or [] if isinstance(item, Mapping)]
+    return rows or None
+
+
+def derived_proposal(payload: Any, variable: str, detail: Mapping[str, Any],
+                     version: str, *, section: str,
+                     columns: Sequence[str] | set[str],
+                     broad: BroadMap | None = None) -> dict[str, Any] | None:
+    """The code-built proposal of industrycat10 or occup (spec S7).
+
+    The operation reads the approved detailed variable (detail_variable,
+    decision B2-D29) with the approved version. The proposal takes the
+    scope of the detailed proposal (B2 plan, C8). With a broad map of the
+    model, the broad column is a provided classification, and the checker
+    compares the result with it (the model's map). None when code must build
+    nothing (decision B2-D24)."""
+    operation = {"industrycat10": "isic_broad_group",
+                 "occup": "isco_major_group"}.get(variable)
+    if operation is None:
+        raise CodeBuiltError(f"Code derives no {variable}.")
+    proposal = proposal_frame(payload, variable, section=section)
+    row_unit = proposal["scope"]["row_unit"]
+    parts = scope_of(detail)
+    proposal.update(scope=parts["scope"], questions=parts["questions"],
+                    bindings=parts["bindings"], dependencies=parts["dependencies"],
+                    dependency_revisions=parts["dependency_revisions"])
+    proposal["scope"]["row_unit"] = row_unit
+    evidence = parts["evidence"]
+    taken = {item.get("id") for item in evidence}
+    rule = next(f"c{index}" for index in range(1, len(taken) + 2)
+                if f"c{index}" not in taken)
+    item = code_evidence("gld_rule", f"contract_{variable}.json")
+    item["id"] = rule
+    proposal["evidence"] = [item, *evidence]
+    proposal["sources"] = parts["sources"]
+    proposal["construction"] = {
+        "strategy": "calculation_or_derivation", "operation": operation,
+        "detail_variable": schema_catalog.CODE_INPUTS[variable], "version": version,
+        "evidence_refs": [rule],
+        "explanation": ("Code derives the broad group from the approved detailed "
+                        "code with the GLD map of the approved version."),
+    }
+    if broad is not None and broad.source not in {
+            item.get("id") for item in proposal["sources"]}:
+        proposal["sources"].append({"id": broad.source,
+                                    "kind": "provided_classification",
+                                    "missing_codes": list(broad.missing_codes)})
+    if broad is not None:
+        proposal["preserve_and_compare"] = {
+            "provided_source_ids": [broad.source], "preserved_names": [],
+            "comparison": "requested",
+            "reason": (f"Compare the derived {variable} with the model's map of "
+                       f"{broad.source}."),
+        }
+    return keep_assembled(proposal, columns)
+
+
+def derived_basis(variable: str, version: str) -> str:
+    """The one-line basis of a derived attempt."""
+    detail = schema_catalog.CODE_INPUTS[variable]
+    return (f"{variable} from the approved {detail} with the GLD map of "
+            f"{version}")

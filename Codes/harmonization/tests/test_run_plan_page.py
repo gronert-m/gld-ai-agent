@@ -7,6 +7,22 @@ against the R8 layout. Never change a golden file to make a change pass.
 
 The page imports no model module, opens no network socket and writes no
 file. The fixture survey is the plan-page fixture (plan_fixtures.py).
+
+CHANGED (2026-10-01, B2 new constructions): the two goldens changed once, by
+the B2 plan (section 3.5, decision B2-D20 and the owner's approval of S1, S2
+and S4: "Yes approve"). The counts line names "SUR 6 by model and 8 by
+code" and folds between agents, and one dim line for the 4 automatic
+variables replaces the words of the B2 waiting list. The new goldens were
+made from the page and checked by eye: only these lines differ.
+
+CHANGED (2026-10-01, B2 new constructions, stage 3): the two goldens changed
+once more, by the B2 plan (section 4.4, C22). Code sets isic_version and
+isco_version, so the counts line names "industry 3 by model and 1 by code"
+and "occupation 3 by model and 1 by code". Owner, 2026-09-30: "Yes, a full
+match of the codes set isic_version". The model still proposes industrycat10
+and occup (the broad map, B2-D10), so they count as model variables. The new
+goldens were made from the page and checked by eye: only the lines 9 to 11
+(plain) and 11 to 13 (styled) differ.
 """
 from __future__ import annotations
 
@@ -80,12 +96,23 @@ class RunPlanPageTests(unittest.TestCase):
         body = [line.split(" ", 1)[1] if line[:2].isdigit() else line
                 for line in lines]
         self.assertIn("3  run 9 agents in order            billable", body)
-        self.assertIn("     SUR 6, DEM 5, GEO 2, EDU 5, labor status 3, main job 8,", body)
-        self.assertIn("     industry 4, occupation 4, wage 2 variables", body)
+        # CHANGED (2026-10-01, B2 new constructions): SUR holds 6 model and 8
+        # code variables, and the B2 waiting line is gone (B2 plan, section
+        # 3.5). B1 had "SUR 6, DEM 5, ..., main job 8," and "waiting for
+        # build B2: 12 variables; waiting for build D: 4 variables".
+        self.assertIn("     SUR 6 by model and 8 by code, DEM 5, GEO 2, EDU 5,", body)
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): the versions are
+        # built by code (B2 plan, section 4.4, C22). Owner: "Yes, a full match
+        # of the codes set isic_version". It was "     labor status 3, main job
+        # 8, industry 4, occupation 4," and "     wage 2 variables".
+        self.assertIn("     labor status 3, main job 8,", body)
+        self.assertIn("     industry 3 by model and 1 by code,", body)
+        self.assertIn("     occupation 3 by model and 1 by code, wage 2 variables", body)
         self.assertIn("     each agent: one questionnaire read and one fill; at most 79",
                       body)
-        self.assertIn("waiting for build B2: 12 variables; waiting for build D: "
-                      "4 variables", body)
+        self.assertIn("4 automatic variables, by code after their parent", body)
+        self.assertIn("waiting for build D: 4 variables", body)
+        self.assertNotIn("build B2", "\n".join(body))
         self.assertIn(YELLOW_BILLABLE, self.text("styled"))
 
     def test_the_prompt_names_the_run(self):
@@ -132,6 +159,24 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("run 8 agents in order", text)
         self.assertNotIn("wage 2", text)
         self.assertIn("at most 72", text)
+
+    def test_the_code_and_automatic_counts_come_from_the_marks(self):
+        # Added (2026-10-01, B2 new constructions): the words come from the
+        # marks of the agent table, never from a literal (B2 plan, section
+        # 3.4). The real marks give the golden words; other marks give other
+        # words.
+        self.assertIn("SUR 6 by model and 8 by code", self.text())
+        with mock.patch.object(schema_catalog, "CODE_BUILT",
+                               schema_catalog.CODE_BUILT[:6]):
+            text = self.text()
+        self.assertIn("SUR 8 by model and 6 by code", text)
+        with mock.patch.object(schema_catalog, "CODE_BUILT", ()):
+            text = self.text()
+        self.assertIn("SUR 14, DEM 5", text)
+        after = {"educat7": ("educat5", "educat4")}
+        with mock.patch.object(schema_catalog, "AUTOMATIC_AFTER", after):
+            text = self.text()
+        self.assertIn("2 automatic variables, by code after their parent", text)
 
     def test_section_ls_shows_the_fill_row_and_the_labor_age_line(self):
         text = self.text(section="LS", whole_run=False)

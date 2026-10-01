@@ -1,0 +1,821 @@
+"""The cards of the automatic variables (build B2, S4).
+
+Added (2026-10-01, B2 new constructions). The owner approved the B2 spec on
+2026-09-30: "Yes approve". Spec S4: "Code computes educat4 and educat5 from
+the approved educat7, industrycat4 from the approved industrycat10, and
+occup_skill from the approved occup, with the recodes of the official
+template ... No model call. Each gets the normal card, marked "computed by
+code", after the card of its parent. A parent that is skipped or unresolved
+makes it unresolved ("waits for educat7")."
+
+An automatic variable has no contract and no payload task, so it has no
+proposal attempt (decision B2-D13). Its records go in
+Work/harmonization/variables/<v>/automatic/<id>/: derivation.json,
+rendered-block.do (the template block), result.json (counts by code) and
+checker.json. The id is the SHA-256 of the parent result_revision and the
+formula_sha256, so a new parent result gives a new record and the card
+opens again. The decision files approval.json and skip.json are in the same
+folder. The "waits for" card writes its skip.json in
+variables/<v>/automatic/waits-<parent state id>/.
+
+Stage 1 builds this library and its tests. The run loop calls
+automatic_step() from stage 2. No record holds a data value: names, labels,
+codes and counts only.
+
+CHANGED (2026-10-01, B2 new constructions, stage 2): the two group cards of
+SUR (B2 plan, section 1.3). The constants card shows the six survey
+constants with their values and bases (spec S1), and the keys card shows the
+parts of hhid and pid (spec S2). Each is one card with one decision:
+[a] approve all, [k] skip, [c] code, and no [s], because no model is
+involved. A decision saves one approval.json or skip.json in the attempt of
+each member, with proposal_review.save_approval and save_skip. A survey
+constant is a setting of the survey, not an answer, so the constants card
+shows its value (CARD-RULES.md section 3).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any, Mapping, Sequence
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import checker_layer  # noqa: E402
+import code_built  # noqa: E402
+import constructions  # noqa: E402
+import lstatus_pilot  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_executor  # noqa: E402
+import proposal_review  # noqa: E402
+import section_session  # noqa: E402
+import template_adapter  # noqa: E402
+
+FOLDER = "automatic"
+DERIVATION = "derivation.json"
+RESULT = "result.json"
+CHECKER = "checker.json"
+BLOCK = proposal_review.RENDERED_BLOCK
+APPROVAL = proposal_review.APPROVAL_RECORD
+SKIP = proposal_review.SKIP_RECORD
+WAITS_PREFIX = "waits-"
+NEEDED = "An approved result of the parent variable."
+_LABEL_VAR = re.compile(r'\s*label\s+var(?:iable)?\s+\w+\s+"(?P<label>[^"]*)"')
+
+
+class CodeCardsError(lstatus_pilot.LstatusPilotError):
+    """An automatic card cannot be made or saved. The message is value-free."""
+
+
+@dataclass(frozen=True)
+class ParentState:
+    """The decision of the parent of one automatic variable.
+
+    ``decision`` is "approved", "skipped", "unresolved" or "open".
+    ``attempt`` is the id of the parent attempt that holds the decision.
+    An approved parent gives its result column (``values``) and its approval
+    identity (``identity``). ``proposal`` and ``diagnostics`` are the
+    parent's proposal and the diagnostics of its result.json, for the
+    universe block of the card."""
+
+    name: str
+    decision: str
+    attempt: str | None = None
+    values: Sequence[Any] | None = None
+    identity: Mapping[str, Any] | None = None
+    proposal: Mapping[str, Any] | None = None
+    diagnostics: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class AutomaticInputs:
+    """The trusted context of the automatic check: the survey, the input
+    revision, the row keys and their columns."""
+
+    survey_id: str
+    input_revision: Mapping[str, Any]
+    row_keys: tuple[str, ...]
+    key_columns: Mapping[str, Sequence[Any]] = field(default_factory=dict)
+    row_count: int = 0
+
+
+def _sha256(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True,
+                                     separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def trusted_record(variable: str) -> dict[str, Any]:
+    """The pinned registry record of one automatic variable."""
+    parent = constructions.AUTOMATIC_PARENT.get(variable)
+    if parent is None:
+        raise CodeCardsError(f"{variable} is not an automatic variable.")
+    record = template_adapter.automatic_derivatives().get(variable)
+    if not isinstance(record, Mapping) or record.get("parents") != [parent]:
+        raise CodeCardsError(f"The pinned {variable} formula has another parent.")
+    return dict(record)
+
+
+def template_block(variable: str) -> str:
+    return template_adapter.Template.from_path().block(variable)
+
+
+def template_labels(variable: str) -> dict[int, str]:
+    """The value labels of the template block of an automatic variable."""
+    return constructions.automatic_labels(template_block(variable))
+
+
+def variable_label(variable: str) -> str:
+    """The `label var` text of the template block."""
+    for line in template_block(variable).splitlines():
+        found = _LABEL_VAR.fullmatch(line.rstrip())
+        if found:
+            return found["label"].strip()
+    return variable
+
+
+def record_id(parent_revision: str, formula_sha256: str) -> str:
+    """The id of the records of one parent result and one pinned formula."""
+    return hashlib.sha256(f"{parent_revision}:{formula_sha256}".encode(
+        "utf-8")).hexdigest()
+
+
+def waits_id(parent: ParentState) -> str:
+    """The id of the "waits for" record of one parent decision."""
+    return WAITS_PREFIX + _sha256([parent.name, parent.decision,
+                                   parent.attempt or ""])[:24]
+
+
+def _root(survey: Path) -> Path:
+    return lstatus_pilot._harmonization_root(Path(survey))
+
+
+def _folder(survey: Path, variable: str, name: str) -> Path:
+    root = _root(survey)
+    folder = root / "variables" / variable / FOLDER / name
+    section_session._assert_confined_output(folder, root)
+    return folder
+
+
+def record_folder(survey: Path, variable: str, parent: ParentState) -> Path:
+    """The record folder of the automatic card of an approved parent."""
+    revision = (parent.identity or {}).get("result_revision")
+    if parent.decision != "approved" or not isinstance(revision, str):
+        raise CodeCardsError(f"{parent.name} has no approved result.")
+    record = trusted_record(variable)
+    return _folder(survey, variable, record_id(revision, record["formula_sha256"]))
+
+
+def waits_folder(survey: Path, variable: str, parent: ParentState) -> Path:
+    return _folder(survey, variable, waits_id(parent))
+
+
+def _codes_summary(values: Sequence[Any], labels: Mapping[int, str]) -> dict[str, Any]:
+    """The counts by code with the template labels, then Missing, and the
+    rows with a value outside the codes."""
+    total = len(values)
+    counts = {code: 0 for code in labels}
+    missing = unexpected = 0
+    for value in values:
+        if checker_layer.missing(value):
+            missing += 1
+        elif isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and float(value).is_integer() and int(value) in counts:
+            counts[int(value)] += 1
+        else:
+            unexpected += 1
+
+    def share(count: int) -> float:
+        return round(100 * count / total, 1) if total else 0.0
+
+    distribution = [{"code": code, "label": labels[code], "rows": counts[code],
+                     "percent": share(counts[code])} for code in sorted(labels)]
+    distribution.append({"code": None, "label": "Missing", "rows": missing,
+                         "percent": share(missing)})
+    return {"form": "codes", "total_rows": total, "distribution": distribution,
+            "unexpected_rows": unexpected}
+
+
+def compute(variable: str, parent: ParentState,
+            inputs: AutomaticInputs) -> dict[str, Any]:
+    """Compute and check one automatic variable from its approved parent.
+
+    The executed values come from the parsed pinned formula and the
+    expected values from the hand maps of the official template, so the
+    mapping check compares two independent forms. The check also gets the
+    trusted revision and row-key context, the approval identity of the
+    parent, the universe of the parent (its nonmissing rows) and the codes
+    of the template block. The result holds no data value."""
+    if parent.decision != "approved" or parent.values is None \
+            or not isinstance(parent.identity, Mapping):
+        raise CodeCardsError(f"{parent.name} has no approved result.")
+    record = trusted_record(variable)
+    parents = list(parent.values)
+    values = constructions.automatic_values(variable, parents, record["formula"])
+    expected = constructions.automatic_expected(variable, parents)
+    labels = template_labels(variable)
+    keys = list(inputs.row_keys)
+    before = {**{name: inputs.key_columns[name] for name in keys},
+              parent.name: parents}
+    after = {**before, variable: values}
+    identity = dict(parent.identity)
+    context = {
+        "expected_revision": inputs.input_revision,
+        "actual_revision": inputs.input_revision,
+        "row_keys": keys,
+        "row_key_receipt": {"input_revision": inputs.input_revision,
+                            "row_keys": keys, "row_count": len(parents)},
+        "expected_survey_id": inputs.survey_id,
+        "approved_dependencies": {parent.name: identity},
+        "actual_dependency_revisions": {parent.name: identity.get("result_revision")},
+        "derivation": dict(record),
+        "trusted_derivation_registry": {variable: dict(record)},
+        "expected_values": expected,
+        "universe_mask": [not checker_layer.missing(value) for value in parents],
+        "automatic_codes": sorted(labels),
+    }
+    report = checker_layer.check_result(variable, before, after, proposal=None,
+                                        context=context)
+    return {
+        "record": record,
+        "values": values,
+        "result_revision": proposal_executor._result_revision(values, variable),
+        "summary": _codes_summary(values, labels),
+        "outside_with_value": sum(
+            checker_layer.missing(parent_value) and not checker_layer.missing(value)
+            for parent_value, value in zip(parents, values)),
+        "report": report,
+    }
+
+
+def _pointer(path: Path) -> dict[str, str]:
+    return {"ref": path.name, "sha256": proposal_review._sha256(path)}
+
+
+def write_records(survey: Path, variable: str, parent: ParentState,
+                  inputs: AutomaticInputs) -> Path:
+    """Write the records of the automatic card of an approved parent, or
+    verify the records of an earlier run. Returns the record folder."""
+    folder = record_folder(survey, variable, parent)
+    computed = compute(variable, parent, inputs)
+    record = computed["record"]
+    folder.mkdir(parents=True, exist_ok=True)
+    section_session._assert_confined_output(folder, _root(survey))
+    try:
+        proposal_review._write_json_immutable(folder / DERIVATION, {
+            "schema_version": "1.0",
+            "variable": variable,
+            "parent": parent.name,
+            "parent_result_revision": parent.identity["result_revision"],
+            "formula_sha256": record["formula_sha256"],
+            "provenance": record["provenance"],
+        })
+        proposal_review._write_immutable(folder / BLOCK,
+                                         template_block(variable).encode("utf-8"))
+        # The record depends on the parent result and the pinned formula
+        # only, so a later run writes the same bytes. The universe words of
+        # the card come from the parent at render time.
+        proposal_review._write_json_immutable(folder / RESULT, {
+            "schema_version": "1.0",
+            "variable": variable,
+            "result_revision": computed["result_revision"],
+            "rendered_block": _pointer(folder / BLOCK),
+            "summary": computed["summary"],
+            "outside_with_value": computed["outside_with_value"],
+        })
+        proposal_review._write_json_immutable(folder / CHECKER, {
+            "schema_version": "1.0",
+            "variable": variable,
+            "result_revision": computed["result_revision"],
+            "status": computed["report"]["status"],
+            "result": _pointer(folder / RESULT),
+            "report": computed["report"],
+        })
+    except proposal_review.ProposalReviewError as error:
+        raise CodeCardsError(f"The {variable} records of an earlier run differ "
+                             f"({type(error).__name__}).") from None
+    return folder
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        raise CodeCardsError(f"{path.name} is not a readable record.") from None
+    if not isinstance(value, dict):
+        raise CodeCardsError(f"{path.name} is not a readable record.")
+    return value
+
+
+def decision(folder: Path) -> str | None:
+    """"approve", "skip" or None for one record folder."""
+    if (folder / APPROVAL).is_file():
+        return "approve"
+    if (folder / SKIP).is_file():
+        return "skip"
+    return None
+
+
+def automatic_outcome(survey: Path, variable: str, parent: ParentState) -> str:
+    """The class of one automatic variable for the counts: approved,
+    skipped, unresolved or open. A skip of a "waits for" card is
+    unresolved (decision B1-19 of the run counts)."""
+    if parent.decision == "approved":
+        found = decision(record_folder(survey, variable, parent))
+        return {"approve": "approved", "skip": "skipped"}.get(found or "", "open")
+    if parent.decision in ("skipped", "unresolved"):
+        found = decision(waits_folder(survey, variable, parent))
+        return "unresolved" if found == "skip" else "open"
+    return "open"
+
+
+def _what(variable: str, parent: str) -> list[str]:
+    labels = template_labels(variable)
+    codes = ", ".join(f"{code} {label}" for code, label in sorted(labels.items()))
+    return proposal_review._fold(
+        f"{variable_label(variable)} (GLD: {codes}), computed by code from the "
+        f"approved {parent}")
+
+
+def _logic(variable: str, parent: str) -> list[str]:
+    """The recode table: each parent code with its contract label, to the
+    GLD code with its template label."""
+    record = trusted_record(variable)
+    labels = template_labels(variable)
+    knowledge = proposal_review._knowledge(parent)
+    rows = []
+    for item in knowledge.get("value_labels") or []:
+        if not isinstance(item, Mapping):
+            continue
+        code = item.get("value")
+        result = constructions.automatic_values(variable, [code], record["formula"])[0]
+        stored = proposal_review._cut(
+            f"{proposal_review._scalar_text(code)} "
+            f"{proposal_review._terminal_text(item.get('label')).strip()}", 34)
+        target = ("missing" if result is None
+                  else f"{result} ({labels.get(int(result), 'no label')})")
+        rows.append((stored, target))
+    width = max([len("missing"), *(len(stored) for stored, _ in rows)]) + 2
+    room = proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 2 - width - 4
+    lines = [f"recode {parent} to {variable} (the official template block)"]
+    lines += [f"  {stored:<{width}}-> {proposal_review._cut(target, room)}"
+              for stored, target in rows]
+    lines.append(f"  {'missing':<{width}}-> missing")
+    return lines
+
+
+def _numbers(screen: plan_page.Screen, parent: ParentState,
+             result: Mapping[str, Any]) -> list[str]:
+    summary = result["summary"]
+    proposal = parent.proposal if isinstance(parent.proposal, Mapping) \
+        else {"scope": {"applies_if": {"always": True}}}
+    categories = [(f"{item['code']} {item['label']}", item["rows"])
+                  for item in summary["distribution"] if item["code"] is not None]
+    missing = sum(item["rows"] for item in summary["distribution"]
+                  if item["code"] is None)
+    diagnostics = dict(parent.diagnostics) if isinstance(parent.diagnostics, Mapping) \
+        else {}
+    # The people outside the universe of the parent (a blank parent) with a
+    # value: the trusted_universe check counts them, and the result keeps it.
+    diagnostics["answered_anyway_rows"] = result.get("outside_with_value", 0)
+    return proposal_review._universe_numbers(
+        screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
+        categories=categories, other=summary["unexpected_rows"], missing=missing,
+        blank_label="Blank")
+
+
+def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
+                     parent: ParentState, folder: Path) -> str:
+    """Print the card of one automatic variable. Returns the checker status."""
+    result = _read(folder / RESULT)
+    checker = _read(folder / CHECKER)
+    screen.box(f"GLD HARMONIZATION · {proposal_review._terminal_text(survey_id)} "
+               f"· {variable}")
+    proposal_review._block(screen, "WHAT", _what(variable, parent.name))
+    proposal_review._block(screen, "SOURCE", [
+        f"{'source variable':<16}{'kind':<16}",
+        f"{parent.name:<16}{'approved GLD':<16}"])
+    proposal_review._block(screen, "LOGIC", _logic(variable, parent.name))
+    proposal_review._block(screen, "NUMBERS", _numbers(screen, parent, result))
+    proposal_review._block(screen, "CHECKER",
+                           proposal_review._checker_lines(screen, checker))
+    screen.rule("")
+    proposal_review._verdict(screen, checker)
+    return str(checker.get("status"))
+
+
+def render_waits(screen: plan_page.Screen, survey_id: str, variable: str,
+                 parent: ParentState) -> None:
+    """Print the "waits for <parent>" card, in the layout of the B1
+    unresolved card."""
+    screen.box(f"GLD HARMONIZATION · {proposal_review._terminal_text(survey_id)} "
+               f"· {variable}")
+    proposal_review._block(screen, "WHAT", _what(variable, parent.name)
+                           + ["proposal: unresolved"])
+    proposal_review._block(screen, "LOGIC", [f"waits for {parent.name}"])
+    proposal_review._block(screen, "NOTES", [
+        "needed: " + NEEDED, f"limit: {parent.name} has no approved result."])
+    screen.rule("")
+    screen.mark("flag", proposal_review.UNRESOLVED_FLAG, whole=True)
+
+
+def _save(folder: Path, name: str, record: Mapping[str, Any]) -> Path:
+    path = folder / name
+    folder.mkdir(parents=True, exist_ok=True)
+    proposal_review._write_json_immutable(path, record)
+    return path
+
+
+def automatic_step(survey: Path, variable: str, parent: ParentState, *,
+                   inputs: AutomaticInputs, screen: plan_page.Screen) -> str:
+    """Show the card of one automatic variable and save one decision.
+
+    An approved parent gives the automatic card with the keys [a] [k] [c]
+    and no [s]. A skipped or unresolved parent gives the "waits for
+    <parent>" card with the key [k] only. A decision of an earlier run
+    counts only for the same parent result (the record id), so the step
+    returns "done" with no card. End of input returns "paused". The parent
+    must have a decision; an open parent raises CodeCardsError."""
+    if parent.name != constructions.AUTOMATIC_PARENT.get(variable):
+        raise CodeCardsError(f"{parent.name} is not the parent of {variable}.")
+    prompt = proposal_review._key_prompt(screen, variable)
+    if parent.decision in ("skipped", "unresolved"):
+        folder = waits_folder(survey, variable, parent)
+        if decision(folder) is not None:
+            return "done"
+        render_waits(screen, inputs.survey_id, variable, parent)
+        keys = proposal_review._key_row(screen, approvable=False, code=False,
+                                        spawn=False)
+        while True:
+            screen.blank()
+            screen.line(keys)
+            answer = screen.ask(prompt)
+            if answer is None:
+                screen.end_prompt_line()
+                screen.dim("No review decision was saved.")
+                return "paused"
+            folded = answer.strip().casefold()
+            if folded in {"a", "approve"}:
+                screen.mark("fail", "An unresolved card cannot be approved.",
+                            whole=True)
+                continue
+            if folded in {"k", "skip", "skip for now"}:
+                _save(folder, SKIP, {
+                    "schema_version": "1.0", "decision": "skip",
+                    "decided_at_utc": proposal_review._utc_now(),
+                    "variable": variable, "waits_for": parent.name,
+                    "parent_decision": parent.decision,
+                    "parent_attempt": parent.attempt})
+                screen.mark("flag", f"{variable} skipped for now", whole=True)
+                return "done"
+    if parent.decision != "approved":
+        raise CodeCardsError(f"{parent.name} has no decision yet.")
+    if decision(record_folder(survey, variable, parent)) is not None:
+        return "done"
+    folder = write_records(survey, variable, parent, inputs)
+    status = render_automatic(screen, inputs.survey_id, variable, parent, folder)
+    keys = proposal_review._key_row(screen, approvable=status in {"pass", "review"},
+                                    code=True, spawn=False)
+    while True:
+        screen.blank()
+        screen.line(keys)
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.dim("No review decision was saved.")
+            return "paused"
+        folded = answer.strip().casefold()
+        if folded in {"c", "code"}:
+            for line in template_block(variable).rstrip("\n").splitlines():
+                screen.line(proposal_review._code_line(screen, line))
+            continue
+        if folded in {"s", "spawn"}:
+            screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            continue
+        if folded in {"k", "skip", "skip for now"}:
+            _save(folder, SKIP, {
+                "schema_version": "1.0", "decision": "skip",
+                "decided_at_utc": proposal_review._utc_now(),
+                "variable": variable,
+                "result": _pointer(folder / RESULT),
+                "checker": _pointer(folder / CHECKER)})
+            screen.mark("flag", f"{variable} skipped for now", whole=True)
+            return "done"
+        if folded in {"a", "approve"}:
+            if status not in {"pass", "review"}:
+                screen.mark("fail", f"A {status} result cannot be approved.",
+                            whole=True)
+                continue
+            acknowledged = False
+            if status == "review":
+                confirmation = screen.ask(
+                    "Type reviewed to confirm you read the flagged findings: ")
+                if confirmation is None:
+                    screen.end_prompt_line()
+                    screen.dim("No review decision was saved.")
+                    return "paused"
+                if confirmation.strip().casefold() != "reviewed":
+                    screen.mark("flag", "Approval was not saved; the findings "
+                                "were not acknowledged.", whole=True)
+                    continue
+                acknowledged = True
+            result = _read(folder / RESULT)
+            _save(folder, APPROVAL, {
+                "schema_version": "1.0", "decision": "approve",
+                "decided_at_utc": proposal_review._utc_now(),
+                "variable": variable, "review_acknowledged": acknowledged,
+                "checker_status": status,
+                "result_revision": result["result_revision"],
+                "parent": parent.name,
+                "parent_result_revision": parent.identity["result_revision"],
+                "derivation": _pointer(folder / DERIVATION),
+                "result": _pointer(folder / RESULT),
+                "checker": _pointer(folder / CHECKER)})
+            screen.mark("done", f"{variable} approved", whole=True)
+            return "done"
+
+
+# ---------------------------------------------------------------------------
+# the group cards of SUR (2026-10-01, B2 stage 2)
+# ---------------------------------------------------------------------------
+
+CONSTANTS_TITLE = "survey constants"
+KEYS_TITLE = "hhid and pid"
+CONSTANTS_WHAT = ("The survey constants, by code from the folder names. No "
+                  "model call.")
+CONSTANTS_NOTE = ("A wrong value means a wrong folder name. Rename the folder "
+                  "and run again.")
+KEYS_WHAT = ("The household and person keys, by code from the confirmed key "
+             "of harmonization-prep. No model call.")
+_STATUS_ORDER = ("pass", "review", "blocked", "fail")
+
+
+def worst_status(statuses: Sequence[str]) -> str:
+    """The worst checker status of the members: fail, blocked, review, pass."""
+    found = [status if status in _STATUS_ORDER else "fail" for status in statuses]
+    return max(found, key=_STATUS_ORDER.index) if found else "fail"
+
+
+def _group_records(roots: Sequence[Path]) -> list[tuple[str, Path, dict, dict, dict]]:
+    """(variable, root, proposal, result, checker) of each member."""
+    records = []
+    for root in roots:
+        root = proposal_review._attempt_root(root)
+        proposal, result, checker = proposal_review._display_records(root)
+        records.append((proposal_review._attempt_variable(root), root, proposal,
+                        result, checker))
+    return records
+
+
+def _group_checker_lines(screen: plan_page.Screen,
+                         records: Sequence[tuple[str, Path, dict, dict, dict]]
+                         ) -> list[str]:
+    """The status of each member, then each finding that did not pass, with
+    the name of its member."""
+    glyph = f" {proposal_review._SEP_GLYPH} " if screen.styled else ", "
+    lines = proposal_review._fold(glyph.join(
+        f"{name} {checker['status']}" for name, _root, _p, _r, checker in records))
+    for name, _root, _proposal, _result, checker in records:
+        report = checker.get("report") if isinstance(checker, Mapping) else None
+        for finding in (report or {}).get("findings") or []:
+            if not isinstance(finding, Mapping) or finding.get("status") == "pass":
+                continue
+            kind = "flag" if finding.get("status") == "review" else "fail"
+            words = proposal_review._words(finding.get("check")) or "check"
+            message = proposal_review._terminal_text(finding.get("message")).strip()
+            pieces = proposal_review._fold(
+                f"{name}: {words}" + (f": {message}" if message else ""),
+                proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+            lines.append(proposal_review._flagged(screen, kind, pieces[0]))
+            lines += ["  " + piece for piece in pieces[1:]]
+    return lines
+
+
+def _summary_rows(result: Mapping[str, Any]) -> tuple[int, int, int | None]:
+    """(rows, blank rows, distinct values) of a result summary."""
+    summary = result.get("summary") if isinstance(result, Mapping) else None
+    summary = summary if isinstance(summary, Mapping) else {}
+    total = proposal_review._count(summary.get("total_rows"))
+    # CHANGED (2026-10-01, B2 new constructions, stage 3): a number (year)
+    # has the numbers form, with the same two counts (spec S6).
+    if summary.get("form") in ("counts", "numbers"):
+        return (total, proposal_review._count(summary.get("missing_rows")),
+                proposal_review._count(summary.get("distinct_values")))
+    if summary.get("form") == "codes":
+        blank = sum(proposal_review._count(item.get("rows"))
+                    for item in summary.get("distribution") or []
+                    if isinstance(item, Mapping) and item.get("code") is None)
+        values = sum(1 for item in summary.get("distribution") or []
+                     if isinstance(item, Mapping) and item.get("code") is not None
+                     and proposal_review._count(item.get("rows")))
+        return total, blank, values
+    return total, proposal_review._count(summary.get("missing_rows")), None
+
+
+def render_constants_card(screen: plan_page.Screen,
+                          records: Sequence[tuple[str, Path, dict, dict, dict]]
+                          ) -> None:
+    """The constants card: one table of variable, value and basis (spec S1).
+
+    The value of a survey constant is a setting of the survey, so the card
+    shows it. A constant whose folder name does not fit is not a member:
+    NOTES names it, and the SUR fill proposes it."""
+    survey = proposal_review._terminal_text(records[0][2].get("survey_id") or "survey")
+    screen.box(f"GLD HARMONIZATION · {survey} · {CONSTANTS_TITLE}")
+    proposal_review._block(screen, "WHAT", proposal_review._fold(CONSTANTS_WHAT)
+                           + ["proposal: proposed, computed by code"])
+    rows = []
+    for name, _root, proposal, _result, _checker in records:
+        construction = proposal.get("construction") or {}
+        rows.append((name, proposal_review._cut(
+            proposal_review._scalar_text(construction.get("value")), 12),
+            proposal_review._terminal_text(construction.get("context_basis")).strip()))
+    room = proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 4 - 16 - 14
+    proposal_review._block(screen, "LOGIC", [
+        f"{'variable':<16}{'value':<14}basis",
+        *(f"{name:<16}{value:<14}{proposal_review._cut(basis, room)}"
+          for name, value, basis in rows)])
+    numbers = []
+    total = 0
+    for name, _root, _proposal, result, _checker in records:
+        rows_count, blank, distinct = _summary_rows(result)
+        total = max(total, rows_count)
+        if blank or distinct not in (None, 1):
+            numbers.append(proposal_review._flagged(
+                screen, "flag", f"{name}: {blank:,} blank rows, "
+                f"{distinct if distinct is not None else 'unknown'} distinct values"))
+    if not numbers:
+        numbers = [f"{total:,} rows; each constant has one value and no blank row"]
+    proposal_review._block(screen, "NUMBERS", numbers)
+    proposal_review._block(screen, "CHECKER", _group_checker_lines(screen, records))
+    notes = proposal_review._fold(CONSTANTS_NOTE)
+    members = {name for name, *_rest in records}
+    absent = [name for name in code_built.CONSTANTS if name not in members]
+    if absent:
+        notes += proposal_review._fold(
+            f"Not on this card: {', '.join(absent)}. The folder name gives no "
+            "valid value, or the value has its own card.")
+    proposal_review._block(screen, "NOTES", notes)
+    screen.rule("")
+    proposal_review._verdict(screen, {"status": worst_status(
+        [checker["status"] for *_rest, checker in records])})
+
+
+def _prep_roles(root: Path) -> dict[str, str]:
+    roles = proposal_review._task_record(root).get("prep_roles")
+    return {str(key): str(value) for key, value in roles.items()} \
+        if isinstance(roles, Mapping) else {}
+
+
+def _finding(checker: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for item in (report or {}).get("findings") or []:
+        if isinstance(item, Mapping) and item.get("check") == name:
+            return item
+    return None
+
+
+def render_keys_card(screen: plan_page.Screen,
+                     records: Sequence[tuple[str, Path, dict, dict, dict]]) -> None:
+    """The keys card: the parts with their prep roles and widths, the
+    separator, the household count, the uniqueness of pid and the blank
+    keys (spec S2). Names, roles, widths and counts only."""
+    survey = proposal_review._terminal_text(records[0][2].get("survey_id") or "survey")
+    screen.box(f"GLD HARMONIZATION · {survey} · {KEYS_TITLE}")
+    proposal_review._block(screen, "WHAT", proposal_review._fold(KEYS_WHAT)
+                           + ["proposal: proposed, computed by code"])
+    parts: dict[str, dict[str, Any]] = {}
+    joins = []
+    for name, root, proposal, _result, _checker in records:
+        construction = proposal.get("construction") or {}
+        roles = _prep_roles(root)
+        names = []
+        for part in construction.get("parts") or []:
+            column = str(part.get("source_id"))
+            names.append(column)
+            entry = parts.setdefault(column, {
+                "role": roles.get(column) or str(part.get("role")),
+                "width": part.get("width"), "in": []})
+            entry["in"].append(name)
+        joins.append(f"{name:<5}= {code_built.SEPARATOR.join(names)}")
+    width = max([len("part"), *(len(column) for column in parts)]) + 2
+    proposal_review._block(screen, "SOURCE", [
+        f"{'part':<{width}}{'prep role':<16}{'width':>5}  in",
+        *(f"{proposal_review._cut(column, width - 1):<{width}}"
+          f"{proposal_review._cut(entry['role'], 15):<16}{entry['width']!s:>5}  "
+          f"{', '.join(entry['in'])}" for column, entry in parts.items())])
+    proposal_review._block(screen, "LOGIC", [
+        *joins, f'each part padded on the left with 0 to its width, joined with '
+        f'"{code_built.SEPARATOR}"'])
+    numbers = []
+    by_name = {name: (result, checker) for name, _root, _p, result, checker in records}
+    if "hhid" in by_name:
+        rows, blank, distinct = _summary_rows(by_name["hhid"][0])
+        numbers.append(f"{'households (distinct hhid)':<34}{distinct or 0:>10,}")
+        numbers.append(f"{'blank hhid':<34}{blank:>10,}")
+    if "pid" in by_name:
+        rows, blank, distinct = _summary_rows(by_name["pid"][0])
+        found = _finding(by_name["pid"][1], "pid_unique")
+        repeated = proposal_review._count(((found or {}).get("metrics") or {})
+                                          .get("affected_rows"))
+        numbers.append(f"{'people (distinct pid)':<34}{distinct or 0:>10,}"
+                       f"  of {rows:,} rows")
+        numbers.append(f"{'blank pid':<34}{blank:>10,}")
+        if found is None:
+            numbers.append(proposal_review._flagged(
+                screen, "flag", "pid uniqueness: not checked"))
+        elif repeated:
+            numbers.append(proposal_review._flagged(
+                screen, "fail", f"pid is not unique: {repeated:,} repeated rows"))
+        else:
+            numbers.append("pid is unique")
+    proposal_review._block(screen, "NUMBERS", numbers)
+    proposal_review._block(screen, "CHECKER", _group_checker_lines(screen, records))
+    notes = []
+    for name, root, *_rest in records:
+        basis = proposal_review._terminal_text(
+            proposal_review._task_record(root).get("basis")).strip()
+        if basis:
+            notes += proposal_review._note("basis: " + basis)
+    if notes:
+        proposal_review._block(screen, "NOTES", notes)
+    screen.rule("")
+    proposal_review._verdict(screen, {"status": worst_status(
+        [checker["status"] for *_rest, checker in records])})
+
+
+def _group_key_row(screen: plan_page.Screen, *, approvable: bool) -> str:
+    """[a] approve all (when every member can be approved), [k] skip and
+    [c] show the harmonization code. No [s] (decision B2-D14)."""
+    keys = [("a", "approve all")] if approvable else []
+    keys += [("k", "skip"), ("c", "show the harmonization code")]
+    return "   ".join(screen.c("b", f"[{key}]") + " " + words for key, words in keys)
+
+
+def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
+    """Show one group card and save one decision for every member.
+
+    Returns "done" after a decision and "paused" at the end of input. [a]
+    is available only when every member is pass or review; with review, the
+    person types "reviewed" once (decision B2-D15). "s" asks again, because
+    no model made these results."""
+    records = _group_records(roots)
+    names = [name for name, *_rest in records]
+    keys_card = set(names) <= set(code_built.KEYS)
+    if keys_card:
+        render_keys_card(screen, records)
+    else:
+        render_constants_card(screen, records)
+    statuses = [checker["status"] for *_rest, checker in records]
+    approvable = all(status in {"pass", "review"} for status in statuses)
+    row = _group_key_row(screen, approvable=approvable)
+    prompt = proposal_review._key_prompt(screen, KEYS_TITLE if keys_card
+                                         else CONSTANTS_TITLE)
+    while True:
+        screen.blank()
+        screen.line(row)
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.dim("No review decision was saved.")
+            return "paused"
+        folded = answer.strip().casefold()
+        if folded in {"c", "code"}:
+            for _name, root, *_rest in records:
+                proposal_review._show_code(screen, root)
+            continue
+        if folded in {"s", "spawn"}:
+            screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            continue
+        if folded in {"k", "skip", "skip for now"}:
+            for name, root, *_rest in records:
+                proposal_review.save_skip(root)
+                screen.mark("flag", f"{name} skipped for now", whole=True)
+            return "done"
+        if folded in {"a", "approve"}:
+            if not approvable:
+                screen.mark("fail", f"A {worst_status(statuses)} result cannot be "
+                            "approved.", whole=True)
+                continue
+            acknowledged = False
+            if "review" in statuses:
+                confirmation = screen.ask(
+                    "Type reviewed to confirm you read the flagged findings: ")
+                if confirmation is None:
+                    screen.end_prompt_line()
+                    screen.dim("No review decision was saved.")
+                    return "paused"
+                if confirmation.strip().casefold() != "reviewed":
+                    screen.mark("flag", "Approval was not saved; the findings "
+                                "were not acknowledged.", whole=True)
+                    continue
+                acknowledged = True
+            for name, root, *_rest in records:
+                proposal_review.save_approval(root, review_acknowledged=acknowledged)
+                screen.mark("done", f"{name} approved", whole=True)
+            return "done"
