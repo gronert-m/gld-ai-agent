@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: the rulings of 1 October and the short fixes (build B3) (hash: pending)
+## 2026-10-01: the rulings of 1 October and the short fixes (build B3) (hash: 5583455)
 
 What changed: the short fixes that the free simulation of B2 found, and the
 rulings of the owner on 1 October.
