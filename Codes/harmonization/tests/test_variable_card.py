@@ -213,7 +213,10 @@ class VariableCardTests(unittest.TestCase):
         self.assertRegex(codes, r"Blank\s+1\s+20.0%")
         values = "\n".join(self.card(self.attempt(geo.subnatid1_recode())))
         self.assertRegex(values, r"1 - Alpha\s+1\s+20.0%")
-        self.assertIn("Observed source code was not mapped: 1 rows", values)
+        # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
+        # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
+        self.assertIn("Observed source code was not mapped: 1 row", values)
+        self.assertNotIn("1 rows", values)
         counts = "\n".join(self.card(self.attempt(copy_proposal(), name="a-2")))
         self.assertRegex(counts, r"distinct values\s+4")
         self.assertRegex(counts, r"Blank\s+1\s+20.0%")

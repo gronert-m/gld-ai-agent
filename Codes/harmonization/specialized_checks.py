@@ -681,10 +681,16 @@ def _metadata(run):
     var = run.variable
     if var == 'int_month': _range(run, 'interview_month', 1, 12)
     expected = run.context.get('metadata_expected', {})
+    # CHANGED (2026-10-01, B3 short fixes, F2): the review line shows only on
+    # the version cards (isic_version, isco_version). Its old text about
+    # classification versions showed on int_year, int_month, survey and
+    # icls_v, where it does not apply, and it contradicted the version rule
+    # of the owner. Owner: "On the short-fix: yes do them" and "Yes, the
+    # documented version wins!"
     if var in expected:
         run.count('metadata_value', sum(not missing(v) and not equal(v, expected[var]) for v in run.values), 'Metadata compared with the trusted documented value.')
-    else:
-        run.add('metadata_value', 'review', 'Documented metadata value was not supplied; do not infer classification versions from code shape alone.')
+    elif var in schema_catalog.CODE_DERIVED:
+        run.add('metadata_value', 'review', 'No checked document names the version. The full match of the codes set it, or the declared version stands.')
     if var not in ('int_month', 'int_year'):
         distinct = len({v for v in run.values if not missing(v)})
         run.add('metadata_constant', 'review' if distinct > 1 else 'pass', 'Survey-level metadata should have a documented reason for multiple values.', distinct_values=distinct)

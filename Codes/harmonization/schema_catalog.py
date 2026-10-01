@@ -51,6 +51,11 @@ OPERATIONS = {
                             ('int_month',), False),
     'pad_two_digit': Operation('pad_two_digit', 'recode_or_standardize',
                                ('industrycat_isic', 'occup_isco'), False),
+    # CHANGED (2026-10-01, B3, R1): the full-detail rule. Owner: "Yes, they
+    # should keep to 4 digits, if only the 0 is missing in the beginning,
+    # and everything matches then lets keep it to four digits."
+    'pad_full': Operation('pad_full', 'recode_or_standardize',
+                          ('industrycat_isic', 'occup_isco'), False),
     'concatenate_padded': Operation('concatenate_padded', 'calculation_or_derivation',
                                     ('hhid', 'pid'), True),
     'isic_broad_group': Operation('isic_broad_group', 'calculation_or_derivation',
@@ -62,6 +67,9 @@ OPERATIONS = {
 # of the B2 spec (S7, "The pad direction"). undecided: no evidence decides.
 WIDTH_BASES = ('documented', 'storage_type', 'short_code_pattern', 'code_list',
                'broad_crosstab', 'undecided')
+# The width of a pad_full code: the bundled ISIC and ISCO lists hold
+# 4-digit codes (B3, R1).
+FULL_DETAIL_WIDTH = 4
 # The role of one part of hhid and pid. A prep part with the role sampling
 # unit, stratum, area type, geography or interview has the role household
 # here (B2 plan, decision B2-D26).
@@ -709,6 +717,28 @@ def operation_shape(name):
                     description=('Code pads the code on the left with zeros to the '
                                  'width, takes the first two digits and adds "00" '
                                  '(the two-digit rule).'))
+    elif name == 'pad_full':
+        # Added (2026-10-01, B3, R1). The width is the width of the code
+        # lists, so the result is a 4-digit code of the list.
+        shape = obj({**head, 'source_id': TEXT,
+                     'width': {'type': 'integer', 'const': FULL_DETAIL_WIDTH,
+                               'description': 'The width of the code lists: 4.'},
+                     'width_basis': {'enum': list(WIDTH_BASES), 'description': (
+                         'The evidence that decides the width, in this order: '
+                         'documented (the column label, the codebook or the '
+                         'coding box), storage_type (a number loses a leading '
+                         'zero and keeps a trailing zero), short_code_pattern, '
+                         'code_list, broad_crosstab. undecided: no evidence '
+                         'decides.')},
+                     'width_note': {'type': 'string', 'minLength': 1, 'maxLength': 40,
+                                    'not': {'pattern': '[\\r\\n]'},
+                                    'description': ('The evidence in a few words, for '
+                                                    'example "column label".')},
+                     **common},
+                    description=('Code pads the code on the left with zeros to the '
+                                 'width 4 and keeps every digit (the full-detail '
+                                 'rule). Use it only when every padded code is in '
+                                 'the code list of the version.'))
     elif name == 'concatenate_padded':
         shape = obj({**head,
                      'parts': arr(obj({'source_id': TEXT,
@@ -961,6 +991,18 @@ def variable_constraints(variable):
             'then': {'properties': {'domain': {'properties': {
                 'representation': {'const': 'numeric'},
                 'accepted_detail_digits': {'const': 2}}}}},
+        })
+    if variable in OPERATIONS['pad_full'].variables:
+        # CHANGED (2026-10-01, B3, R1): the full-detail rule keeps every
+        # digit of a 4-digit code, so the declared detail is four numeric
+        # digits.
+        constraints.append({
+            'if': {'properties': {'construction': {
+                'type': 'object', 'properties': {'operation': {'const': 'pad_full'}},
+                'required': ['operation']}}},
+            'then': {'properties': {'domain': {'properties': {
+                'representation': {'const': 'numeric'},
+                'accepted_detail_digits': {'const': FULL_DETAIL_WIDTH}}}}},
         })
     if variable.startswith('occup_isco'):
         four_digits={'type':'string','pattern':r'^[0-9]{4}$'}

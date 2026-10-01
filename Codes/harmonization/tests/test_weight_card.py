@@ -217,7 +217,10 @@ class TheBelowZeroWeightTests(WeightRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertRegex(text, r"below 0 \(impossible\) +1   25\.0%")
-        self.assertIn("below 0 (impossible): 1 rows", text)
+        # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
+        # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
+        self.assertIn("below 0 (impossible): 1 row", text)
+        self.assertNotIn("1 rows", text)
         self.assertIn("weight positive", text)
         self.assertIn("A fail result cannot be approved.", text)
         self.assertIn("weight skipped for now", text)

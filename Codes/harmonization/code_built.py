@@ -34,7 +34,6 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 import sys
 from typing import Any, Mapping, Sequence
@@ -384,21 +383,12 @@ def findings_masters(survey: Path) -> list[Mapping[str, Any]] | None:
 
     The read is the trusted read of section_run._key_context (B2 plan, R5):
     the file must be a regular file directly in the prep folder of the
-    survey."""
-    try:
-        import prep_paths  # noqa: PLC0415
+    survey.
 
-        survey = Path(survey)
-        prep = payload_builder._harmonization_output_root(survey).parent \
-            / prep_paths.PREP_DIRNAME
-        path = payload_builder._assert_trusted_input_file(
-            prep / FINDINGS, survey, direct_parent=prep)
-        findings = json.loads(path.read_text(encoding="utf-8"))
-    except (ImportError, OSError, ValueError, payload_builder.PayloadBuildError):
-        return None
-    datasets = findings.get("datasets") if isinstance(findings, Mapping) else None
-    return [record for record in (datasets if isinstance(datasets, list) else [])
-            if isinstance(record, Mapping) and record.get("position") == "M"]
+    CHANGED (2026-10-01, B3, R4): the read moved to
+    payload_builder.prep_master_records, because the payload build reads the
+    period keys from the same file. The rule does not change."""
+    return payload_builder.prep_master_records(survey)
 
 
 def _part_width(column: str, values: Sequence[Any], kind: str | None) -> int | str:
@@ -575,12 +565,17 @@ FULL_MATCH_WIDTH = 4
 @dataclass(frozen=True)
 class VersionChoice:
     """The version that code sets, the version that the detailed proposal
-    declares, the one-line basis and the flag of a difference (or None)."""
+    declares, the one-line basis and the flag of a difference (or None).
+
+    CHANGED (2026-10-01, B3, R2): ``documented`` is the version that a
+    checked document names, or None. It has a default, so a choice with
+    four fields stays valid."""
 
     version: str | None
     declared: str | None
     basis: str
     flag: str | None
+    documented: str | None = None
 
 
 def detailed_codes(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
@@ -633,40 +628,145 @@ def detailed_codes(proposal: Mapping[str, Any], before: Mapping[str, Sequence[An
     return codes
 
 
+def _found_in(quote: str, texts: Any) -> bool:
+    """True when the quote is in one of the texts, after the normalization
+    of the checker (checker_layer._normal)."""
+    items = list(texts) if isinstance(texts, (list, tuple)) else [texts]
+    wanted = checker_layer._normal(quote)
+    return any(isinstance(item, str) and item and wanted in checker_layer._normal(item)
+               for item in items)
+
+
+def documented_version(proposal: Mapping[str, Any], documents: Mapping[Any, Any],
+                       labels: Mapping[str, Sequence[str]]
+                       ) -> tuple[str | None, str | None]:
+    """The version that a checked document names, and the words of its
+    evidence, or (None, None).
+
+    Added (2026-10-01, B3, R2). Owner: "Yes, the documented version wins!"
+    Only the items of ``domain.revision_evidence_refs`` count, in order. A
+    questionnaire item counts when its quote is in the text of its page
+    (``documents[(reference, page)]``, else ``documents[reference]``; a list
+    holds the page text and then the extract texts, as for the checker). A
+    profile item counts when its quote is in a label of a column that the
+    proposal lists in ``sources`` (``labels`` gives the variable label and
+    the effective label of each column). An empty quote and every other
+    kind do not count. The first item that counts gives the declared
+    target_revision. The runtime checks that the quote is in the text. The
+    model links the quote to the version. The words hold names and pages
+    only, never the quote."""
+    domain = proposal.get("domain")
+    if not isinstance(domain, Mapping):
+        return None, None
+    revision = domain.get("target_revision")
+    references = domain.get("revision_evidence_refs")
+    if not isinstance(revision, str) or not isinstance(references, list):
+        return None, None
+    evidence = {item.get("id"): item for item in proposal.get("evidence") or []
+                if isinstance(item, Mapping) and isinstance(item.get("id"), str)}
+    sources = [item.get("id") for item in proposal.get("sources") or []
+               if isinstance(item, Mapping) and isinstance(item.get("id"), str)]
+    for reference in references:
+        item = evidence.get(reference)
+        if item is None:
+            continue
+        quote = item.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            continue
+        if item.get("kind") == "questionnaire":
+            page = item.get("page")
+            cited = item.get("reference")
+            text = documents.get((cited, page), documents.get(cited))
+            if text is not None and _found_in(quote, text):
+                return revision, f"a checked questionnaire quote, page {page}"
+        elif item.get("kind") == "profile":
+            for column in sources:
+                if _found_in(quote, list(labels.get(column) or [])):
+                    return revision, f"a checked column label of {column}"
+    return None, None
+
+
 def version_rule(variable: str, proposal: Mapping[str, Any],
                  before: Mapping[str, Sequence[Any]],
-                 approved: Sequence[Any]) -> VersionChoice:
+                 approved: Sequence[Any], *, documented: str | None = None,
+                 evidence: str | None = None) -> VersionChoice:
     """The version of an approved detailed variable (spec S7).
 
     A version fully matches when every distinct detailed code is in its
     bundled list. The earliest full match wins (owner: "just use the earlier
     version"). With no full match, or when no full match can be tested, the
-    declared target_revision of the proposal stands (decision B2-D9)."""
+    declared target_revision of the proposal stands (decision B2-D9).
+
+    CHANGED (2026-10-01, B3, R2): the documented version wins. Owner: "Yes,
+    the documented version wins!" With a ``documented`` version (from
+    documented_version, with the words ``evidence``), that version is the
+    version. The full-match rule then only gives the words of the basis,
+    and a full match of another version gives the flag. With no documented
+    version, the rule of B2 stands."""
     kind = CLASSIFICATION_OF[variable]
     domain = proposal.get("domain")
     declared = domain.get("target_revision") if isinstance(domain, Mapping) else None
     declared = declared if isinstance(declared, str) else None
     stated = declared or "no version"
     codes = detailed_codes(proposal, before, approved)
+    if documented is not None:
+        return _documented_choice(kind, declared, documented, evidence, codes)
     if isinstance(codes, str):
         return VersionChoice(declared, declared, f"{codes}: the declared {stated}", None)
     lists = constructions.classifications.code_lists(kind)
     matches = [version for version in VERSION_ORDER[kind]
                if codes <= lists.get(version, frozenset())]
     count = f"{len(codes)} distinct {'code' if len(codes) == 1 else 'codes'}"
+    # CHANGED (2026-10-01, B3 short fixes, F5): "the 1 distinct code fully
+    # match" became "fully matches". Owner: "On the short-fix: yes do them".
+    verb = "fully matches" if len(codes) == 1 else "fully match"
     if not matches:
         return VersionChoice(declared, declared,
                              f"no version fully matches the {count}: the declared {stated}",
                              None)
     chosen = matches[0]
     if len(matches) == 1:
-        basis = f"the {count} fully match {chosen}"
+        basis = f"the {count} {verb} {chosen}"
     else:
         listed = ", ".join(matches[:-1]) + " and " + matches[-1]
-        basis = f"the {count} fully match {listed}: the earlier version"
+        basis = f"the {count} {verb} {listed}: the earlier version"
     flag = None if chosen == declared else (
         f"the version rule gives {chosen}, and the {variable} proposal declares {stated}")
     return VersionChoice(chosen, declared, basis, flag)
+
+
+def _listed(versions: Sequence[str]) -> str:
+    return versions[0] if len(versions) == 1 else \
+        ", ".join(versions[:-1]) + " and " + versions[-1]
+
+
+def _documented_choice(kind: str, declared: str | None, documented: str,
+                       evidence: str | None, codes: set[str] | str) -> VersionChoice:
+    """The choice of version_rule when a checked document names the version
+    (B3, R2). The basis names the documentation and then the result of the
+    codes. A full match of another version gives the flag, also when the
+    documented version fully matches too."""
+    named = f"the documentation names {documented}"
+    if evidence:
+        named += f" ({evidence})"
+    if isinstance(codes, str):
+        return VersionChoice(documented, declared, f"{named}; {codes}", None, documented)
+    lists = constructions.classifications.code_lists(kind)
+    matches = [version for version in VERSION_ORDER[kind]
+               if codes <= lists.get(version, frozenset())]
+    count = f"{len(codes)} distinct {'code' if len(codes) == 1 else 'codes'}"
+    verb = "fully matches" if len(codes) == 1 else "fully match"
+    if documented in matches:
+        basis = f"{named}, and the {count} {verb} it"
+    elif not matches:
+        basis = f"{named}; no version fully matches the {count}"
+    else:
+        negative = "does not fully match" if len(codes) == 1 else "do not fully match"
+        basis = f"{named}; the {count} {negative} it"
+    others = [version for version in matches if version != documented]
+    flag = (f"the {count} {verb} {_listed(others)}, and the documentation names "
+            f"{documented}: the documented version stands") if others else None
+    return VersionChoice(documented, declared, basis, flag, documented)
 
 
 def version_proposal(payload: Any, variable: str, choice: VersionChoice, *,
@@ -681,8 +781,10 @@ def version_proposal(payload: Any, variable: str, choice: VersionChoice, *,
     proposal["construction"] = {
         "strategy": "fixed_value_or_metadata", "value": choice.version,
         "context_basis": choice.basis, "evidence_refs": ["e1"],
-        "explanation": ("Code sets the version from the codes of the approved "
-                        "detailed variable: the earliest full match, or the "
+        # CHANGED (2026-10-01, B3, R2): the documented version comes first.
+        "explanation": ("Code sets the version: the version that a checked "
+                        "document names, else the earliest full match of the "
+                        "codes of the approved detailed variable, else the "
                         "declared version."),
     }
     return keep_assembled(proposal, columns)

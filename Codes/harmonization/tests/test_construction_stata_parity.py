@@ -33,6 +33,7 @@ import template_adapter  # noqa: E402
 from test_constructions import (  # noqa: E402
     date_proposal, days, derived_proposal, join_proposal, millis, pad_proposal)
 from test_geo_stata_parity import assertion_lines  # noqa: E402
+from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
 
@@ -100,6 +101,19 @@ CASES = [
      {"raw_value": "numeric"}, {}, {"lstatus": [1, 1, 1, 1, 1, 1, 2, 1, 1]}),
     ("occup_isco two digits of a text",
      lambda: with_missing_code(pad_proposal("occup_isco"), "99"),
+     {"raw_value": ["111", " 0111 ", "A1", "12345", "", "99", "5112", "  ", "0110"]},
+     {"raw_value": "string"}, {}, {"lstatus": [1] * 9}),
+    # CHANGED (2026-10-01, B3, R1): two cases of pad_full, the full-detail
+    # rule, on the data of the two-digit cases. Spec: "a Python-Stata parity
+    # test for pad_full". Owner: "Yes, they should keep to 4 digits, if only
+    # the 0 is missing in the beginning, and everything matches then lets
+    # keep it to four digits." The cases are added; no assertion changes.
+    ("industrycat_isic full detail of a number",
+     lambda: with_missing_code(full_proposal(), 99),
+     {"raw_value": [111.0, 4510.0, 1.5, 12345.0, NAN, 99.0, 9811.0, -5.0, 0.0]},
+     {"raw_value": "numeric"}, {}, {"lstatus": [1, 1, 1, 1, 1, 1, 2, 1, 1]}),
+    ("occup_isco full detail of a text",
+     lambda: with_missing_code(full_proposal("occup_isco"), "99"),
      {"raw_value": ["111", " 0111 ", "A1", "12345", "", "99", "5112", "  ", "0110"]},
      {"raw_value": "string"}, {}, {"lstatus": [1] * 9}),
     ("industrycat_isic two digits of width 3",

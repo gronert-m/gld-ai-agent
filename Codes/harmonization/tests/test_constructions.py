@@ -299,12 +299,24 @@ class OperationSchemaTests(unittest.TestCase):
                     catalog.policy_operations(variable, policy)
 
     def test_the_contract_and_the_output_schema_hold_the_operations(self):
+        # CHANGED (2026-10-01, B3, R1): the test asserted that the contract
+        # lists exactly [name]. industrycat_isic and occup_isco now have two
+        # operations, so the contract must list exactly the operations that
+        # the registry has for the variable, in registry order, and the
+        # policy must list the same. Owner: "Yes, they should keep to 4
+        # digits, if only the 0 is missing in the beginning, and everything
+        # matches then lets keep it to four digits."
+        policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
         for name, operation in catalog.OPERATIONS.items():
             for variable in operation.variables:
                 with self.subTest(variable=variable):
                     contract = json.loads((catalog.ROOT / "contract schema"
                                            / f"contract_{variable}.json").read_text())
-                    self.assertEqual([name], contract["x-gld"]["operations"])
+                    registered = [other for other, item in catalog.OPERATIONS.items()
+                                  if variable in item.variables]
+                    self.assertIn(name, registered)
+                    self.assertEqual(registered, contract["x-gld"]["operations"])
+                    self.assertEqual(registered, policies[variable]["operations"])
                     shapes = output_schema(variable)["properties"]["construction"]["oneOf"]
                     found = [shape for shape in shapes
                              if shape.get("properties", {}).get("operation") == {"const": name}]
@@ -317,9 +329,14 @@ class OperationSchemaTests(unittest.TestCase):
         self.assertNotIn("operations", contract["x-gld"])
 
     def test_the_fill_shows_only_the_model_operations(self):
-        self.assertEqual(("date_year", "date_month", "pad_two_digit"),
+        # CHANGED (2026-10-01, B3, R1): EXECUTABLE_OPERATIONS holds pad_full,
+        # and occup_isco gets two operations. Owner: "Yes, they should keep
+        # to 4 digits, if only the 0 is missing in the beginning, and
+        # everything matches then lets keep it to four digits."
+        self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full"),
                          section_session.EXECUTABLE_OPERATIONS)
-        self.assertEqual({"int_year": ["date_year"], "occup_isco": ["pad_two_digit"]},
+        self.assertEqual({"int_year": ["date_year"],
+                          "occup_isco": ["pad_two_digit", "pad_full"]},
                          section_session.executable_operations(
                              ["int_year", "hhid", "occup_isco", "age", "occup"]))
         hhid = section_session.model_schema(output_schema("hhid"))
@@ -881,8 +898,14 @@ class LogicLineTests(unittest.TestCase):
         cases = (
             (date_proposal(), "year of IntDate (Stata date)"),
             (date_proposal("int_month", "date_month"), "month of IntDate (Stata date)"),
-            (pad_proposal(), "pad raw_value to 4 (documented: column label), first "
-                             "two digits + 00"),
+            # CHANGED (2026-10-01, B3, R1): the line starts with the name of
+            # its operation, because two operations now pad a code. The spec:
+            # "The rule line on the card names the operation". Owner: "Yes,
+            # they should keep to 4 digits, if only the 0 is missing in the
+            # beginning, and everything matches then lets keep it to four
+            # digits."
+            (pad_proposal(), "pad_two_digit: pad raw_value to 4 (documented: "
+                             "column label), first two digits + 00"),
             (join_proposal(), 'join DiaryID (5), QuarterNo (3) with "-"'),
             (derived_proposal(), "industrycat10 from industrycat_isic (isic_4): "
                                  "division to section to GLD group"),

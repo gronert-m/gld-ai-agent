@@ -180,6 +180,28 @@ def pad_two_digit(value: Any, width: int,
     return classifications.two_digit_code(text, width), False
 
 
+def pad_full(value: Any, width: int,
+             missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """The full code of one source value, and True when the value is not a
+    code that the rule can format (it counts).
+
+    Added (2026-10-01, B3, R1). Owner: "Yes, they should keep to 4 digits,
+    if only the 0 is missing in the beginning, and everything matches then
+    lets keep it to four digits." The input rule is the rule of
+    pad_two_digit. The text is padded on the left to the width, and every
+    digit stays (classifications.left_pad)."""
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    text = code_text(value)
+    if text is None or not _DIGITS.fullmatch(text) or len(text) > width:
+        return None, True
+    return classifications.left_pad(text, width), False
+
+
+# The Python form of each padding operation.
+PAD_OPERATIONS = {"pad_two_digit": pad_two_digit, "pad_full": pad_full}
+
+
 # ---------------------------------------------------------------------------
 # concatenate_padded
 # ---------------------------------------------------------------------------
@@ -381,14 +403,17 @@ def row_function(
             raise OperationError(not_a_date(source))
         missing = codes(source)
         return lambda row: date_part(name, values[row], kind, missing)
-    if name == "pad_two_digit":
+    # CHANGED (2026-10-01, B3, R1): pad_full uses the same branch as
+    # pad_two_digit, with its own Python form.
+    if name in PAD_OPERATIONS:
         source = construction["source_id"]
         values = column(source)
         if types and types.get(source) not in ("string", "numeric"):
             raise OperationError(f"The source column {source} has no trusted kind")
         width = int(construction["width"])
         missing = codes(source)
-        return lambda row: pad_two_digit(values[row], width, missing)
+        rule = PAD_OPERATIONS[name]
+        return lambda row: rule(values[row], width, missing)
     if name == "concatenate_padded":
         parts = list(construction["parts"])
         names = [part["source_id"] for part in parts]
@@ -496,7 +521,12 @@ def _date_lines(compiler: Any, name: str, source: str, target: str,
 
 
 def _pad_lines(compiler: Any, source: str, width: int, target: str,
-               guard: str) -> list[str]:
+               guard: str, *, keep_all: bool = False) -> list[str]:
+    """The Stata lines of pad_two_digit, or of pad_full with ``keep_all``.
+
+    CHANGED (2026-10-01, B3, R1): with ``keep_all`` the last line keeps
+    every digit of the padded code in place of the first two digits and
+    "00"."""
     known = compiler.known(source)
     local = _local(compiler, "code")
     code = f"`{local}'"
@@ -513,7 +543,8 @@ def _pad_lines(compiler: Any, source: str, width: int, target: str,
         f'replace {code} = "" if !regexm({code}, "^[0-9]+$") | strlen({code}) > {width}',
         f'replace {code} = substr("{zeros}", 1, {width} - strlen({code})) + {code} '
         f'if {code} != ""',
-        f'replace {target} = substr({code}, 1, 2) + "00" if ({guard}) & {code} != ""',
+        (f'replace {target} = {code} if ({guard}) & {code} != ""' if keep_all else
+         f'replace {target} = substr({code}, 1, 2) + "00" if ({guard}) & {code} != ""'),
     ]
 
 
@@ -604,10 +635,11 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
         if compiler.source_kind(source) != "numeric":
             raise OperationError(not_a_date(source))
         return _date_lines(compiler, name, source, target, guard)
-    if name == "pad_two_digit":
+    if name in PAD_OPERATIONS:
         source = construction["source_id"]
         compiler.source_kind(source)
-        return _pad_lines(compiler, source, int(construction["width"]), target, guard)
+        return _pad_lines(compiler, source, int(construction["width"]), target, guard,
+                          keep_all=name == "pad_full")
     if name == "concatenate_padded":
         return _join_lines(compiler, construction["parts"],
                            construction.get("separator", "-"), target, guard)

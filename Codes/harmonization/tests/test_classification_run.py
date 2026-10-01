@@ -108,7 +108,10 @@ class TheVersionRuleTests(unittest.TestCase):
         detailed = classification("industrycat_isic")
         choice = code_built.version_rule("industrycat_isic", detailed,
                                          {"raw_value": ["0114"]}, ["0114"])
-        self.assertEqual("the 1 distinct code fully match isic_4", choice.basis)
+        # CHANGED (2026-10-01, B3 short fixes, F5): "fully match" became "fully
+        # matches" for one code. Owner: "On the short-fix: yes do them".
+        # Reason: F5, one row, one code.
+        self.assertEqual("the 1 distinct code fully matches isic_4", choice.basis)
 
     def test_a_section_letter_column_keeps_the_declared_version(self):
         # The letters A to Q are in isic_3, isic_3.1 and isic_4 with other
@@ -200,7 +203,14 @@ class TheFillToolTests(unittest.TestCase):
     def fill(self, variables, requests):
         build = geo.write_geo_payload(self, variables=variables)
         find = geo.batch_find()
-        find["shortlist"]["industrycat_isic"] = {"columns": ["income"],
+        # CHANGED (2026-10-01, B3, R7): the shortlist of industrycat_isic
+        # holds district_name too (it held only income). Owner: "Yes it
+        # should accept only industry and occupation..." Reason: R7 refuses a
+        # column that the find did not shortlist before the code guard runs,
+        # so the column of names must be on the shortlist for the third call
+        # of test_the_industry_batch_gets_the_tool_and_a_count_of_codes to
+        # reach the code guard. The assertions do not change.
+        find["shortlist"]["industrycat_isic"] = {"columns": ["income", "district_name"],
                                                  "question_ids": []}
         find["shortlist"] = {name: find["shortlist"][name] for name in variables}
         runners: list = []
@@ -510,7 +520,9 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertEqual("done", code, text)
         card = self.card(text, "industrycat_isic")
         self.assertIn("pad IndCode to 4 (undecided: column label)", card)
-        self.assertIn("flag the pad direction decides the division of 1 codes "
+        # CHANGED (2026-10-01, B3 short fixes, F5): "1 codes" became "1 code".
+        # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
+        self.assertIn("flag the pad direction decides the division of 1 code "
                       "(1 person): 114", card)
 
 
@@ -577,8 +589,12 @@ class TheOccupationRunTests(ClassificationRunCase):
     def test_isco_1968_gives_the_unresolved_card(self):
         self.script.proposals["occup_isco"] = lambda opening: occupation_codes(
             opening, revision="isco_1968")
+        # CHANGED (2026-10-01, B3, R2): the stand-in takes keywords too
+        # (it took positional arguments only). Owner: "Yes, the documented
+        # version wins!" Reason: version_step gives version_rule the
+        # documented version as keywords. The assertions do not change.
         with mock.patch.object(code_built, "version_rule",
-                               lambda *_args: code_built.VersionChoice(
+                               lambda *_args, **_kwargs: code_built.VersionChoice(
                                    "isco_1968", "isco_1968", "invented basis", None)):
             code, text, _asked = self.run_agent("OCC", {
                 "occup_isco": ["a"], "isco_version": ["a"]})

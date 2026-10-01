@@ -2211,7 +2211,7 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return ["Every stored label agrees with the questionnaire."]
     shown = [line for row in rows[:MAP_ROW_LIMIT] for line in row]
     if len(rows) > MAP_ROW_LIMIT:
-        shown.append(f"({len(rows) - MAP_ROW_LIMIT} more rows not shown)")
+        shown.append(f"({_rows(len(rows) - MAP_ROW_LIMIT, 'more')} not shown)")
     return [f"{'source variable (question)':<29}{'stored':<20}answer", *shown]
 
 
@@ -2248,7 +2248,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     if summary["unexpected_rows"]:
         lines.append(_flagged(screen, "fail",
                               f"Unexpected labor-status values: "
-                              f"{summary['unexpected_rows']:,} rows"))
+                              f"{_rows(summary['unexpected_rows'])}"))
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
     # result and people table". The route table replaces the line of the
     # route rows.
@@ -2256,7 +2256,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
-            lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+            lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
     lines += _comparison_lines(screen, proposal, checker)
     return lines + _route_lines(screen, proposal, diagnostics)
 
@@ -2441,6 +2441,21 @@ def _people(count: int, proposal: Mapping[str, Any]) -> str:
     if isinstance(scope, Mapping) and scope.get("row_unit") == "person":
         return f"{count:,} {'person' if count == 1 else 'people'}"
     return f"{count:,} {'row' if count == 1 else 'rows'}"
+
+
+def _rows(count: int, kind: str = "") -> str:
+    """"1 row" or "1,234 rows". A kind goes before the noun, for example
+    "1 blank row".
+
+    Added (2026-10-01, B3 short fixes, F5). Owner: "On the short-fix: yes do
+    them". A card line said "1 rows"."""
+    noun = "row" if count == 1 else "rows"
+    return f"{count:,} {kind + ' ' if kind else ''}{noun}"
+
+
+def _codes(count: int) -> str:
+    """"1 code" or "1,234 codes" (B3 short fixes, F5)."""
+    return f"{count:,} {'code' if count == 1 else 'codes'}"
 
 
 # CHANGED (2026-09-29, card): the route table of NUMBERS. The card is 88
@@ -2734,7 +2749,7 @@ def _code_map_label(proposal: Mapping[str, Any], source: str, key: str,
     return None
 
 
-# The words of each width basis of pad_two_digit on the card.
+# The words of each width basis of pad_two_digit and pad_full on the card.
 _WIDTH_BASIS_WORDS = {
     "documented": "documented",
     "storage_type": "storage type",
@@ -2748,9 +2763,15 @@ _WIDTH_BASIS_WORDS = {
 def _operation_line(construction: Mapping[str, Any], variable: str) -> str | None:
     """The LOGIC line of an operation of the closed set, or None.
 
-    Added (2026-10-01, B2 new constructions). For example "pad Brunch to 4
-    (documented: column label), first two digits + 00". The line holds
-    names, widths and the rule only."""
+    Added (2026-10-01, B2 new constructions). For example "pad_two_digit:
+    pad Brunch to 4 (documented: column label), first two digits + 00". The
+    line holds names, widths and the rule only.
+
+    CHANGED (2026-10-01, B3, R1): two operations now pad a code, so the
+    line of each starts with the name of its operation. pad_full ends with
+    "keep every digit". Owner: "Yes, they should keep to 4 digits, if only
+    the 0 is missing in the beginning, and everything matches then lets
+    keep it to four digits.\""""
     operation = construction.get("operation")
     if not isinstance(operation, str):
         return None
@@ -2758,13 +2779,15 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
     if operation in ("date_year", "date_month"):
         part = "year" if operation == "date_year" else "month"
         return f"{part} of {source} (Stata date)"
-    if operation == "pad_two_digit":
+    if operation in ("pad_two_digit", "pad_full"):
         basis = _WIDTH_BASIS_WORDS.get(str(construction.get("width_basis")),
                                        "unknown")
         note = _terminal_text(construction.get("width_note")).strip()
         evidence = f"{basis}: {note}" if note else basis
-        return (f"pad {source} to {_scalar_text(construction.get('width'))} "
-                f"({evidence}), first two digits + 00")
+        rule = ("keep every digit" if operation == "pad_full"
+                else "first two digits + 00")
+        return (f"{operation}: pad {source} to "
+                f"{_scalar_text(construction.get('width'))} ({evidence}), {rule}")
     if operation == "concatenate_padded":
         parts = ", ".join(
             f"{_terminal_text(part.get('source_id'))} "
@@ -2853,7 +2876,7 @@ def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     else:
         lines.append(f"version {revision} (declared): "
                      f"{_count(matches.get('matched_distinct')):,} of "
-                     f"{_count(matches.get('distinct_codes')):,} codes, "
+                     f"{_codes(_count(matches.get('distinct_codes')))}, "
                      f"{_count(matches.get('matched_records')):,} of "
                      f"{_people(_count(matches.get('records')), proposal)}")
         unmatched = matches.get("unmatched")
@@ -2877,7 +2900,7 @@ def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           for item in shift.get("codes") or []
                           if isinstance(item, Mapping))
         text = (f"the pad direction decides the division of "
-                f"{_count(shift.get('distinct_codes')):,} codes "
+                f"{_codes(_count(shift.get('distinct_codes')))} "
                 f"({_people(_count(shift.get('cases')), proposal)}): {codes}")
         pieces = _fold(text, LINE_LIMIT - CARD_LABEL - 8)
         lines.append(_flagged(screen, "flag", pieces[0]))
@@ -2891,8 +2914,14 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     """The construction of a variable other than lstatus, in plain lines.
 
     A recode gets a table: each stored code with its dataset label, then the
-    GLD value with its contract label, then "otherwise -> missing". A copy,
-    a retained column and a fixed value get one line each.
+    GLD value with its contract label, then "otherwise -> missing", or
+    "otherwise -> keep the source code" for a recode that keeps an unlisted
+    code (``unmapped: preserve_nonmissing_source``). A copy, a retained
+    column and a fixed value get one line each.
+
+    CHANGED (2026-10-01, B3 short fixes, F1): the last row of a recode that
+    keeps an unlisted code said "otherwise -> missing", but the executor
+    keeps the source code. Owner: "On the short-fix: yes do them".
 
     CHANGED (2026-09-30, B1 run loop): a stored code with no dataset label
     takes the label of the proposal's code map, with its question, for
@@ -2943,7 +2972,7 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                 rows = sum(len(item.get("source_codes") or [])
                            for item in construction.get("mapping") or []
                            if isinstance(item, Mapping))
-                operation = (f"recode {shown} to {variable} ({rows:,} code rows in "
+                operation = (f"recode {shown} to {variable} ({_rows(rows, 'code')} in "
                              "proposal.json)")
             elif strategy == "direct_copy":
                 operation = (f"copy {shown} to {variable} "
@@ -2999,9 +3028,14 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     rows = [f"  {stored:<{width}}-> {_cut(value, room)}" for stored, value in pairs]
     if len(rows) > LOGIC_ROW_LIMIT:
         rows = rows[:LOGIC_ROW_LIMIT] + [
-            f"  ({len(rows) - LOGIC_ROW_LIMIT} more rows in proposal.json)"]
+            f"  ({_rows(len(rows) - LOGIC_ROW_LIMIT, 'more')} in proposal.json)"]
+    # CHANGED (2026-10-01, B3 short fixes, F1): a recode with
+    # preserve_nonmissing_source keeps a code that the table does not list.
+    otherwise = ("keep the source code"
+                 if construction.get("unmapped") == "preserve_nonmissing_source"
+                 else "missing")
     return lines + [f"recode {shown} to {variable}", *rows,
-                    f"  {'otherwise':<{width}}-> missing",
+                    f"  {'otherwise':<{width}}-> {otherwise}",
                     *_fill_logic_lines(proposal)]
 
 
@@ -3143,7 +3177,7 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                     ("below 0 (impossible)", summary["below_zero_rows"])],
         other=0, missing=summary["missing_rows"], blank_label="Blank")
     if below:
-        lines.append(_flagged(screen, "fail", f"below 0 (impossible): {below:,} rows"))
+        lines.append(_flagged(screen, "fail", f"below 0 (impossible): {_rows(below)}"))
     return lines + _weight_sum_lines(screen, summary, checker, root)
 
 
@@ -3197,7 +3231,7 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             lines.append(_flagged(
                 screen, "fail" if item.get("kind") == "impossible" else "flag",
                 f"{_terminal_text(item['label'])} ({item['kind']}): "
-                f"{_count(item['rows']):,} rows"))
+                f"{_rows(_count(item['rows']))}"))
     stats = summary.get("stats")
     if isinstance(stats, Mapping):
         lines.append(_stats_line(screen, stats))
@@ -3316,7 +3350,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
-                lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+                lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
         return lines + _pair_lines(screen, variable, checker)
     # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
     # replaces the rows-checked line and the rows, and "not asked" replaces
@@ -3349,11 +3383,11 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     if form == "codes" and summary["unexpected_rows"]:
         lines.append(_flagged(screen, "fail",
                               f"Unexpected {variable} values: "
-                              f"{summary['unexpected_rows']:,} rows"))
+                              f"{_rows(summary['unexpected_rows'])}"))
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
-            lines.append(_flagged(screen, "flag", f"{label}: {count:,} rows"))
+            lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
     # CHANGED (2026-10-01, B2 new constructions, stage 3): the pair table of an
     # upper bound with a counts form, the wage statistics of each pay period
     # on the unitwage card, and the comparison of a derived broad variable.

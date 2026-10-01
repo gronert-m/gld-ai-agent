@@ -1033,12 +1033,13 @@ pending gets a free copy that runs with the rule. Before both approvals,
 
 **Operation.** One construction of the closed set of build B2 that code
 runs in Python and in Stata: `date_year`, `date_month`, `pad_two_digit`,
-`concatenate_padded`, `isic_broad_group` and `isco_major_group`. The model
-only picks an operation and fills its fields; it never writes code. Each
-operation has a strategy that the policy of the variable already allows,
-and the policy lists the operations of the variable (`operations`). The
-model may pick `date_year`, `date_month` and `pad_two_digit`. The other
-three are built by code only, so the fill does not show them, and a model
+`concatenate_padded`, `isic_broad_group` and `isco_major_group`. Build B3
+adds `pad_full` (the **full-detail rule**). The model only picks an
+operation and fills its fields; it never writes code. Each operation has a
+strategy that the policy of the variable already allows, and the policy
+lists the operations of the variable (`operations`). The model may pick
+`date_year`, `date_month`, `pad_two_digit` and `pad_full`. The other three
+are built by code only, so the fill does not show them, and a model
 proposal that uses one gets an **unresolved card**. A calculation with an
 expression is no operation, and build D runs it.
 
@@ -1069,6 +1070,18 @@ the codebook first, then the storage type, the pattern of the short codes,
 the code list and a cross-tab with a broad column). With no deciding
 evidence, the result keeps the codes whose division depends on the pad
 direction.
+
+**Full-detail rule.** The rule for an industry or occupation code that lost
+only its leading zeros (build B3): pad the code on the left with zeros to
+the width 4 and keep every digit. For example 111 gives 0111. The operation
+`pad_full` runs it. The agent uses it when every padded code is in the
+**code list** of the version, and the proposal then declares 4 digits. The
+**two-digit rule** stays for codes that need a crosswalk, for example NACE
+codes against ISIC Rev. 4. The answer of `analyze_gld_classification` in
+the fill names the operation that fits each version (`operation_fit`).
+Owner, 2026-10-01: "Yes, they should keep to 4 digits, if only the 0 is
+missing in the beginning, and everything matches then lets keep it to four
+digits."
 
 **Code input.** The approved detailed variable that a derived variable
 reads: `industrycat_isic` for `industrycat10` and `occup_isco` for `occup`
@@ -1122,7 +1135,28 @@ version that the proposal declares stands. Only 4-digit numeric codes can
 match: a section letter means another section in each version, and a
 two-digit code matches several versions with other meanings. For the
 **two-digit rule**, the detailed code is the source code padded to its
-width.
+width. Since build B3, the full match decides only when no checked document
+names the version (the **documented version**). The earlier version breaks
+a tie only then.
+
+**Documented version.** The version of `isic_version` or `isco_version`
+that a checked document names (build B3). The proposal of
+`industrycat_isic` or `occup_isco` cites its evidence for the version in
+`revision_evidence_refs`. A questionnaire quote counts when the run finds
+it on its page. A profile quote counts when the run finds it in the label
+of a source column. The first item that counts makes the declared version
+the version. When a **full match** gives another version, the card flags it
+and keeps the documented version. The run checks that the quote is in the
+text, and the model links the quote to the version. Owner, 2026-10-01:
+"Yes, the documented version wins!"
+
+**Period key.** A column of the row key whose prep role is period, for
+example QuarterNo (build B3). The payload shows its codes, its value labels
+and its numbers, and the cross-tab tool accepts it, so the agent can code
+`wave`. The other columns of the row key (the household and the person
+line) stay hidden. The scope of the payload lists the period keys in
+`period_keys`. A payload that assigns `wave` becomes stale when the period
+keys of prep change. Owner, 2026-10-01: "Yes".
 
 **Broad fallback.** The contract rule `broad_fallback`: the model codes
 `industrycat10` or `occup` from a broad column (for example an NSO section)
@@ -1164,7 +1198,9 @@ full column profiles.
 the full profiles of the shortlisted columns and the listed questions
 only. The first message then says "columns shown: k of N". The fill tools
 still accept every column name, so the agent can read a column that the
-shortlist missed. A `no_source` variable gets no model call. It gets an
+shortlist missed. The classification tool is the exception (build B3): it
+accepts only a column that the find shortlisted for an industry or
+occupation variable. A `no_source` variable gets no model call. It gets an
 unresolved card with the reason.
 
 **Fill session.** The second model session of a **section run**. One
@@ -1876,7 +1912,8 @@ sub-major group.
 **Two-digit rule.** The owner's rule for now, until the crosswalk step
 exists: pad the code to its code width, take the first two digits, and
 add "00". The format `two_digit` of `analyze_gld_classification` tests it.
-With width 4, 111 gives 0100, and 1234 gives 1200.
+With width 4, 111 gives 0100, and 1234 gives 1200. When only the leading
+zeros are missing, the **full-detail rule** keeps every digit (build B3).
 
 **Pad-direction warning.** The warning of `analyze_gld_classification`
 when the codes have mixed lengths and the call gives no width. It counts

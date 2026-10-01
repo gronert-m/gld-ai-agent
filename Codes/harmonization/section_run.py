@@ -473,6 +473,37 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
     return found
 
 
+def _documented_version(survey: Path, payload: payload_builder.PayloadBuild,
+                        section: str, detail: Mapping[str, Any]
+                        ) -> tuple[str | None, str | None]:
+    """The version that a checked document of the approved detailed proposal
+    names, and the words of its evidence (code_built.documented_version).
+
+    Added (2026-10-01, B3, R2). The page texts come from the trusted shared
+    payload and the saved find, as for the checker (_runtime_inputs). The
+    labels are the variable label and the effective label of each payload
+    column. An error of a page read gives no page text. This step makes no
+    paid request."""
+    shared, _tasks, _categorical, _assigned = _verified_records(payload, section)
+    try:
+        saved = questionnaire_extract.load_saved_find(survey, payload, section=section)
+    except (section_session.SectionSessionError, OSError, ValueError,
+            AttributeError, TypeError, KeyError):
+        saved = None
+    try:
+        documents = lstatus_pilot._questionnaire_text(survey, shared, detail, saved)
+    except lstatus_pilot.LstatusPilotError:
+        documents = {}
+    labels: dict[str, list[str]] = {}
+    for column in shared.get("columns") or []:
+        if isinstance(column, Mapping) and isinstance(column.get("variable"), str):
+            labels[column["variable"]] = [
+                text for text in (column.get("variable_label"),
+                                  column.get("effective_variable_label"))
+                if isinstance(text, str) and text]
+    return code_built.documented_version(detail, documents, labels)
+
+
 def _classification_context(variable: str, proposal: Mapping[str, Any],
                             saved: Mapping[str, Any] | None,
                             attempt: Path | None) -> dict[str, Any]:
@@ -502,6 +533,13 @@ def _classification_context(variable: str, proposal: Mapping[str, Any],
             columns = entry.get("columns") if not entry.get("no_source") else []
             found["classification_candidate_columns"] = sorted(
                 str(name) for name in columns or [] if isinstance(name, str))
+    # CHANGED (2026-10-01, B3, R2): a version card whose task.json holds the
+    # documented version (version_step) gets it as the trusted value of the
+    # check metadata_value. Owner: "Yes, the documented version wins!"
+    if variable in schema_catalog.CODE_DERIVED and attempt is not None:
+        documented = proposal_review._task_record(attempt).get("documented_version")
+        if isinstance(documented, str) and documented:
+            found["metadata_expected"] = {variable: documented}
     compare = proposal.get("preserve_and_compare")
     provided = compare.get("provided_source_ids") if isinstance(compare, Mapping) else None
     if variable in schema_catalog.CODE_INPUTS and attempt is not None \
@@ -1292,7 +1330,11 @@ def run_agent(
     def version_step(variable: str, attempt: Path | None = None) -> None:
         """S7: the code attempt of isic_version or isco_version from the
         approved codes of its partner (the full-match rule), or the card that
-        waits for the partner (B2 plan, section 4.2)."""
+        waits for the partner (B2 plan, section 4.2).
+
+        CHANGED (2026-10-01, B3, R2): a version that a checked document of
+        the partner names wins (_documented_version). task.json then holds
+        it in ``documented_version``."""
         partner = schema_catalog.VERSION_PARTNERS[variable]
         if partner not in store:
             waits(variable, [partner], attempt)
@@ -1300,8 +1342,12 @@ def run_agent(
         detail = proposal_of(state_of(partner)[0])
         if detail is None:
             raise SectionRunError(f"The approved {partner} has no proposal.")
+        # CHANGED (2026-10-01, B3, R2): the documented version wins. Owner:
+        # "Yes, the documented version wins!"
+        documented, evidence = _documented_version(survey, payload, section, detail)
         choice = code_built.version_rule(partner, detail, held["columns"](),
-                                         store.column(partner) or [])
+                                         store.column(partner) or [],
+                                         documented=documented, evidence=evidence)
         proposal = code_built.version_proposal(
             payload, variable, choice, section=section,
             columns=set(payload.available_columns))
@@ -1312,11 +1358,14 @@ def run_agent(
                 f"no version fully matches the {partner} codes, and its proposal "
                 "declares none"))
             return
+        fields = {"flag": choice.flag} if choice.flag else {}
+        if choice.documented:
+            fields["documented_version"] = choice.documented
         try:
             code_built.write_code_attempt(
                 survey, payload, variable, proposal, section=section,
                 basis=f"set by code from the codes of the approved {partner}",
-                fields={"flag": choice.flag} if choice.flag else None)
+                fields=fields or None)
         except (ValueError, lstatus_pilot.LstatusPilotError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})")

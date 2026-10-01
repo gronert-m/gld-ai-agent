@@ -337,7 +337,15 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
 
     CHANGED (2026-10-01, B2 new constructions): the answers follow
     card_names(). The constants card gets [a]: its five results pass.
-    countrycode, hhid, pid and the four automatic cards get [k]."""
+    countrycode, hhid, pid and the four automatic cards get [k].
+
+    CHANGED (2026-10-01, B3 short fixes, F2): icls_v gets ["a"], and it
+    got ["a", "reviewed"]. Owner: "On the short-fix: yes do them". Reason:
+    F2 removes the only review line of the icls_v card of this fixture
+    (metadata_value), so the card passes and asks no "Type reviewed". The
+    extra "reviewed" went to the key question of the next card, which asked
+    again. minlaborage keeps ["a", "reviewed"]: its review line
+    minimum_labor_age_evidence stays."""
     skip_lstatus = skip_lstatus or skip_age
     answers = []
     for variable in card_names():
@@ -349,8 +357,10 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
             answers.append("a")
         elif variable == "icls_v" and skip_lstatus:
             answers.append("k")
-        elif variable in ("minlaborage", "icls_v"):
+        elif variable == "minlaborage":
             answers += ["a", "reviewed"]
+        elif variable == "icls_v":
+            answers.append("a")
         elif variable == "lstatus":
             answers += ["k"] if skip_lstatus else ["a", "reviewed"]
         else:

@@ -722,6 +722,18 @@ class CrossTabRefused(SectionSessionError):
     """A cross-tab request names a column that the privacy gate withholds."""
 
 
+def hidden_row_keys(scope: Any) -> list[str]:
+    """The row-key columns that the cross-tab refuses: the row key of the
+    payload scope without its period keys.
+
+    Added (2026-10-01, B3, R4). Owner: "Yes" (show the codes of a period key
+    to the agent). The household and person-line keys stay hidden."""
+    if not isinstance(scope, Mapping):
+        return []
+    period = {str(name) for name in scope.get("period_keys") or []}
+    return [str(name) for name in scope.get("row_key") or [] if str(name) not in period]
+
+
 class CrossTabulator:
     """Count the rows of each combination of 2 to 4 categorical columns.
 
@@ -855,6 +867,11 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
 # The run counts the codes; the answer holds codes, list labels and counts.
 CLASSIFICATION_TOOL = "analyze_gld_classification"
 CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco"}
+# CHANGED (2026-10-01, B3, R7): the tool tests only a column that the find
+# shortlisted for one of these industry and occupation variables. Owner:
+# "Yes it should accept only industry and occupation..."
+CLASSIFICATION_FIND_VARIABLES = ("industry_orig", "industrycat_isic", "industrycat10",
+                                 "occup_orig", "occup_isco", "occup")
 # A value of a column that the tool may test: a code of 1 to 6 digits, one
 # section letter, or an ISCO-68 code with X or Y. Another value (for example
 # a name or free text) refuses the call, so no answer of a respondent reaches
@@ -886,6 +903,70 @@ def _classification_schema(names: Sequence[str]) -> dict[str, Any]:
             "additionalProperties": False,
         },
     }
+
+
+def classification_columns(find: Any) -> frozenset[str]:
+    """The columns that the find shortlisted for an industry or occupation
+    variable (CLASSIFICATION_FIND_VARIABLES).
+
+    Added (2026-10-01, B3, R7). Owner: "Yes it should accept only industry
+    and occupation...". A no_source entry, a missing entry and an entry
+    with no column list add no column."""
+    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+    if not isinstance(shortlist, Mapping):
+        return frozenset()
+    columns: set[str] = set()
+    for variable in CLASSIFICATION_FIND_VARIABLES:
+        entry = shortlist.get(variable)
+        if not isinstance(entry, Mapping) or entry.get("no_source"):
+            continue
+        listed = entry.get("columns")
+        if isinstance(listed, list):
+            columns.update(name for name in listed if isinstance(name, str))
+    return frozenset(columns)
+
+
+# CHANGED (2026-10-01, B3, R1): the tool answer of the fill names the
+# padding operation that fits each version. Owner: "Yes, they should keep to
+# 4 digits, if only the 0 is missing in the beginning, and everything
+# matches then lets keep it to four digits."
+OPERATION_RULE = (
+    "pad_full: every padded code is in the list of the version, so only "
+    "leading zeros were lost. pad_two_digit: a code needs a crosswalk. "
+    "null: neither operation fits every code.")
+
+
+def operation_fit(answer: Mapping[str, Any]) -> dict[str, str | None]:
+    """The padding operation that fits each version of one tool answer.
+
+    Added (2026-10-01, B3, R1). For each version of ``candidate_sweep``:
+    "pad_full" when the width is 4 and the format "padded" matches every
+    distinct code; else "pad_two_digit" when the format "two_digit" matches
+    every distinct code; else None. Versions and operation names only."""
+    sweep = answer.get("candidate_sweep") if isinstance(answer, Mapping) else None
+    width = answer.get("width") if isinstance(answer, Mapping) else None
+    full: dict[str, set[str]] = {}
+    versions: list[str] = []
+    for row in sweep if isinstance(sweep, list) else []:
+        if not isinstance(row, Mapping) or not isinstance(row.get("version"), str):
+            continue
+        version = row["version"]
+        if version not in versions:
+            versions.append(version)
+        distinct = row.get("distinct_codes")
+        if isinstance(distinct, int) and distinct > 0 \
+                and row.get("matched_codes") == distinct:
+            full.setdefault(version, set()).add(str(row.get("configuration")))
+    result: dict[str, str | None] = {}
+    for version in versions:
+        formats = full.get(version, set())
+        if width == schema_catalog.FULL_DETAIL_WIDTH and "padded" in formats:
+            result[version] = "pad_full"
+        elif "two_digit" in formats:
+            result[version] = "pad_two_digit"
+        else:
+            result[version] = None
+    return result
 
 
 def classification_counts(values: Iterable[Any]) -> dict[str, int]:
@@ -1298,10 +1379,9 @@ class VariableAgentSession:
         repair_schema = getattr(proposal_transport, "repair_tool_schema", None)
         if repair_schema is None:
             raise SectionSessionError("The proposal repair tool schema is unavailable")
-        scope_keys = scope.get("row_key") if isinstance(scope, Mapping) else None
+        # CHANGED (2026-10-01, B3, R4): a period key is not hidden.
         self.crosstab = (
-            CrossTabulator(self.profiles, column_loader,
-                           [str(name) for name in scope_keys or []])
+            CrossTabulator(self.profiles, column_loader, hidden_row_keys(scope))
             if column_loader is not None else None
         )
         self.tools = [
@@ -2057,10 +2137,9 @@ class SectionFillSession(VariableAgentSession):
         self.questionnaires = first.questionnaires
         self._document_names = first._document_names
         scope = self.shared_payload.get("scope")
-        scope_keys = scope.get("row_key") if isinstance(scope, Mapping) else None
+        # CHANGED (2026-10-01, B3, R4): a period key is not hidden.
         self.crosstab = (
-            CrossTabulator(self.profiles, column_loader,
-                           [str(name) for name in scope_keys or []])
+            CrossTabulator(self.profiles, column_loader, hidden_row_keys(scope))
             if column_loader is not None else None
         )
         # The trim reads the objects that passed the slot hash checks.
@@ -2080,6 +2159,11 @@ class SectionFillSession(VariableAgentSession):
         self._column_loader = column_loader
         self.classification_offered = column_loader is not None and any(
             name in CLASSIFICATION_VARIABLES for name in names)
+        # CHANGED (2026-10-01, B3, R7): the columns that the tool accepts. They
+        # come from the whole find of the agent, not only from the batch, so
+        # an [s] fill of one variable can test the column of a sibling. A
+        # no_source entry adds no column.
+        self._classification_columns = classification_columns(find)
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
@@ -2265,6 +2349,11 @@ class SectionFillSession(VariableAgentSession):
         column = arguments.get("column")
         if not isinstance(column, str) or column not in self.profiles.names:
             raise SectionSessionError("The column is not in the assembled dataset")
+        # CHANGED (2026-10-01, B3, R7): the refusal comes before any data read.
+        if column not in self._classification_columns:
+            raise SectionSessionError(
+                f"{column} is refused: the find did not shortlist it for an "
+                "industry or occupation variable")
         if self._column_loader is None:
             raise SectionSessionError("The assembled dataset is unavailable")
         values = self._column_loader().get(column)
@@ -2279,6 +2368,10 @@ class SectionFillSession(VariableAgentSession):
             width=arguments.get("width"),
             documented_version=documented if isinstance(documented, str) else None,
         )
+        # CHANGED (2026-10-01, B3, R1): the answer names the operation that
+        # fits each version.
+        result["operation_fit"] = operation_fit(result)
+        result["operation_rule"] = OPERATION_RULE
         return _canonical_json(result)
 
     def _rehydrate(self) -> str:

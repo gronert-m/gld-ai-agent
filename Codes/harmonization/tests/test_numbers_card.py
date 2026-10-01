@@ -191,8 +191,11 @@ class TheNumbersLinesTests(unittest.TestCase):
         self.assertRegex(text, r"\n40-48 +4   28\.6%")
         self.assertRegex(text, r"\n112-167 \(implausible\) +1    7\.1%")
         self.assertRegex(text, r"\n168\+ \(impossible\) +1    7\.1%")
-        self.assertIn("FAIL 168+ (impossible): 1 rows", text)
-        self.assertIn("flag 112-167 (implausible): 1 rows", text)
+        # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
+        # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
+        self.assertIn("FAIL 168+ (impossible): 1 row", text)
+        self.assertIn("flag 112-167 (implausible): 1 row", text)
+        self.assertNotIn("1 rows", text)
         self.assertIn("mean 60.46, median 45, min 10, max 168, SD 43.23", text)
         # No flag line for a flag with no row.
         self.assertNotIn("below 0 (impossible):", text)
