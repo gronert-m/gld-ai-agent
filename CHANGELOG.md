@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: the VAR pages on harmonization-2 match their contracts (hash: pending)
+## 2026-10-01: the VAR pages on harmonization-2 match their contracts (hash: 8e37f09)
 
 What changed: 144 VAR pages under `Environment Prepping/GLD Schema` now hold
 the text that their contracts were built from. 139 come from commit
