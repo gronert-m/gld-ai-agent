@@ -1,0 +1,24 @@
+
+11:23:45 GLD HARMONIZATION - GEO_2024_LFS - plan
+
+-- what this run does ----------------------------------------------
+11:23:45 1  use approved assembly            free
+11:23:45 2  build the payload of each agent  free, one Python profile pass each
+11:23:45 3  run 9 agents in order            billable
+11:23:45      SUR 6, DEM 5, GEO 2, EDU 5, labor status 3, main job 8,
+11:23:45      industry 4, occupation 4, wage 2 variables
+11:23:45      each agent: one questionnaire read and one fill; at most 79
+11:23:45      requests in all
+11:23:45 4  calculate and check              free, local Python
+11:23:45 5  show one card per variable       free
+11:23:45 waiting for build B2: 12 variables; waiting for build D: 4 variables
+
+-- the assembled dataset -------------------------------------------
+11:23:45 The harmonization uses this assembled dataset:
+11:23:45 70,816 rows, 141 columns, one row per person
+11:23:45 master    LFS_Persons_2024.dta
+11:23:45 merged    LFS_Work_2024.dta, 1:1 on HouseholdID LineNo Quarter
+11:23:45 Prep assembled it on 2026-09-24.
+
+Type yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. 
+11:23:45 Nothing ran.

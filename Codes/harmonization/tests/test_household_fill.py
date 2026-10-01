@@ -39,7 +39,12 @@ from test_variable_executor import copy_proposal  # noqa: E402
 NAN = float("nan")
 # A respondent value of a text column. It must never reach a display, a
 # saved file or a message.
-SECRET = "SECRET_HOUSEHOLD_PLACE_7713"
+# CHANGED (2026-09-30, B1 run loop): the old name and text of this test
+# value had the shape of a secret, and the secret scan of the readiness
+# suite refused the line. Spec R9: "Rename the test value ... to
+# SENTINEL". The value stays a respondent value that must never reach a
+# display, a summary or a saved file.
+SENTINEL = "SENTINEL_HOUSEHOLD_PLACE_7713"
 TYPES = {"Region": "numeric", "Urban_Rural": "numeric",
          "Region_name": "string", "hhid": "numeric", "hhtext": "string",
          "pid": "numeric", "Age": "numeric"}
@@ -194,7 +199,11 @@ class SchemaTests(unittest.TestCase):
                 shape["properties"]["strategy"]["const"] for shape in shapes
                 if "household_fill" in shape["properties"]}
         self.assertEqual({"subnatid1", "urban"}, marked)
-        self.assertEqual(64, len(with_step))
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 variables:
+        # "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" 51 output schemas.
+        self.assertEqual(51, len(with_step))
         self.assertEqual({"direct_copy", "recode_or_standardize"},
                          with_step["subnatid1"])
         self.assertEqual({"direct_copy", "recode_or_standardize"},
@@ -307,14 +316,14 @@ class ExecutorTests(unittest.TestCase):
     def test_the_display_holds_counts_and_names_only(self):
         proposal = with_fill(copy_proposal(column="Region_name",
                                            conversion="identity"))
-        before = {"hhid": [1, 1, 2], "Region_name": [SECRET, "", "Other"]}
+        before = {"hhid": [1, 1, 2], "Region_name": [SENTINEL, "", "Other"]}
         result = run(proposal, before)
-        self.assertEqual([SECRET, SECRET, "Other"], result.result.after["subnatid1"])
-        self.assertNotIn(SECRET, json.dumps(result.display))
-        absent = {"Region_name": [SECRET, "", "Other"]}
+        self.assertEqual([SENTINEL, SENTINEL, "Other"], result.result.after["subnatid1"])
+        self.assertNotIn(SENTINEL, json.dumps(result.display))
+        absent = {"Region_name": [SENTINEL, "", "Other"]}
         with self.assertRaises(executor.ProposalExecutionError) as caught:
             run(proposal, absent)
-        self.assertNotIn(SECRET, str(caught.exception))
+        self.assertNotIn(SENTINEL, str(caught.exception))
 
     def test_the_helper_leaves_its_inputs_unchanged(self):
         values = ["x", None]
@@ -487,13 +496,13 @@ class CardTests(unittest.TestCase):
         proposal = with_fill(copy_proposal(column="Region_name",
                                            conversion="identity"))
         before = card_tests.columns()
-        before["Region_name"] = [SECRET, "", "Other", SECRET, ""]
+        before["Region_name"] = [SENTINEL, "", "Other", SENTINEL, ""]
         root = card_tests.VariableCardTests.attempt(self, proposal, before=before)
         text = "\n".join(self.card(root))
         self.assertIn(FILL_ONE, text)
-        self.assertNotIn(SECRET, text)
+        self.assertNotIn(SENTINEL, text)
         for path in root.iterdir():
-            self.assertNotIn(SECRET, path.read_text(), path.name)
+            self.assertNotIn(SENTINEL, path.read_text(), path.name)
 
 
 class PromptTests(unittest.TestCase):

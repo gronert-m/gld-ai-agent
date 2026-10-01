@@ -160,6 +160,83 @@ def automatic_derivatives(template: Template | None = None) -> dict[str, dict]:
     return (template or Template.from_path()).automatic_derivatives()
 
 
+# The fixed lines after the slot of a GLD block (2026-09-30, B1 run loop).
+# Spec R5: "Apply the fixed lines of the GLD template blocks, for example
+# `replace empstat = . if lstatus != 1`, in Python too, so that Python and
+# Stata give the same rows." Four forms exist in the pinned template.
+_FIXED_REPLACE = re.compile(
+    r'replace\s+(?P<target>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\.|"")\s+if\s+'
+    r'(?P<condition>.+?)\s*\Z')
+_FIXED_NE = re.compile(
+    r'(?P<input>[A-Za-z_][A-Za-z0-9_]*)\s*!=\s*(?P<value>-?\d+)\Z')
+_FIXED_MISSING = re.compile(
+    r'mi(?:ssing)?\(\s*(?P<input>[A-Za-z_][A-Za-z0-9_]*)\s*\)\Z')
+_FIXED_LABOR_AGE = re.compile(r'age\s*<\s*minlaborage\Z')
+_FIXED_LABOR_AGE_KNOWN = re.compile(
+    r'age\s*<\s*minlaborage\s*&\s*!\s*missing\(\s*age\s*\)\Z')
+# The commands after the slot that change no value.
+_FIXED_SKIPPED = re.compile(r'(?:label|la|preserve|count|restore)(?:\s|\Z)')
+_FIXED_CACHE: dict[str, tuple] = {}
+
+
+def fixed_rules(variable: str, template: Template | None = None) -> tuple:
+    """The fixed lines after the slot of one block, as data.
+
+    Added (2026-09-30, B1 run loop). Each rule is a tuple:
+
+    - ``("ne", input, code)``: ``replace <v> = . if <input> != <code>``, or
+      the same line with ``""`` for a text variable;
+    - ``("missing", input)``: ``replace <v> = . if mi(<input>)``;
+    - ``("labor_age",)``: ``replace lstatus = . if age < minlaborage``;
+    - ``("labor_age_known",)``: ``replace <v> = . if age < minlaborage &
+      !missing(age)``.
+
+    Comments, ``label``, ``la``, ``preserve``, ``count`` and ``restore``
+    change no value and are skipped. Any other line raises TemplateError, so
+    Python can never differ from Stata in silence. The rules of the pinned
+    template are kept after the first read.
+    """
+    if template is None and variable in _FIXED_CACHE:
+        return _FIXED_CACHE[variable]
+    source = template or Template.from_path()
+    block = source.blocks.get(variable)
+    if block is None:
+        raise TemplateError(f"The template has no block for {variable}")
+    tail = re.sub(r"/\*.*?\*/", " ", source.text[block.slot_end:block.end],
+                  flags=re.S)
+    rules = []
+    for raw in tail.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("*") or _FIXED_SKIPPED.match(line):
+            continue
+        line = line.split("//", 1)[0].strip()
+        found = _FIXED_REPLACE.fullmatch(line)
+        if found is None or found["target"] != variable:
+            raise TemplateError(
+                f"The {variable} block has a line after its slot that the run "
+                "cannot apply in Python")
+        condition = found["condition"]
+        if (match := _FIXED_NE.fullmatch(condition)) is not None:
+            rules.append(("ne", match["input"], int(match["value"])))
+        elif (match := _FIXED_MISSING.fullmatch(condition)) is not None:
+            rules.append(("missing", match["input"]))
+        elif _FIXED_LABOR_AGE_KNOWN.fullmatch(condition):
+            rules.append(("labor_age_known",))
+        elif _FIXED_LABOR_AGE.fullmatch(condition):
+            if variable != "lstatus":
+                raise TemplateError(
+                    f"The labor-age line of the {variable} block is not known")
+            rules.append(("labor_age",))
+        else:
+            raise TemplateError(
+                f"The {variable} block has a fixed line that the run cannot "
+                "apply in Python")
+    result = tuple(rules)
+    if template is None:
+        _FIXED_CACHE[variable] = result
+    return result
+
+
 def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
     """Return formula and placeholder diagnostics for historical candidates."""
     return (template or Template.from_path()).derivative_diagnostics()
@@ -1522,7 +1599,8 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           official_template: Template,
                           approved_dependency_revisions: Mapping[str, str],
                           column_types: Mapping[str, str] | None,
-                          crosswalks: Mapping[str, list[dict]] | None) -> str:
+                          crosswalks: Mapping[str, list[dict]] | None,
+                          labor_age_rule: bool = False) -> str:
     if not isinstance(proposal_schema, Mapping):
         raise ValueError("proposal_schema must be the trusted task output schema")
     schema_catalog.validate_proposal(
@@ -1545,7 +1623,17 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
         # CHANGED (2026-09-30, GEO section run): a GEO proposal gets its
         # readable form when that form is safe.
         readable = _section_readable_lines(compiler)
-    return "\n".join(readable or lines) + "\n"
+    body = list(readable or lines)
+    if labor_age_rule:
+        # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
+        # when age is below minlaborage or blank". The fixed line of the
+        # block (`replace lstatus = . if age < minlaborage`) keeps a blank
+        # age, because Stata sorts a missing age above every number, so the
+        # slot ends with the line for a blank age.
+        if proposal.get("variable") != "lstatus":
+            raise ValueError("The labor-age rule belongs to lstatus only")
+        body.append("replace lstatus = . if missing(age)")
+    return "\n".join(body) + "\n"
 
 
 def render_construction(proposal: dict, *, available_columns: Iterable[str],
@@ -1593,12 +1681,18 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
                     approved_dependencies: Mapping[str, Mapping[str, Any]],
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
-                    crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+                    crosswalks: Mapping[str, list[dict]] | None = None,
+                    labor_age_rule: bool = False) -> str:
     """Render proposals into a fresh template; omitted/deferred blocks stay exact.
 
     This returns a template draft, not a runnable completed survey do-file:
     assembly, paths and metadata still require the owning workflow. Always use
     the original template as input, not a previously rendered output.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` adds the line
+    ``replace lstatus = . if missing(age)`` at the end of the lstatus slot.
+    The run sets it when it applies the labor-age rule (decision D1). The
+    default keeps every block of before.
     """
     official_template = Template.from_path()
     template = template or official_template
@@ -1615,6 +1709,10 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
         official_template=official_template)
     _check_global_preservation_names(proposals, official_template, columns)
     variables = [proposal["variable"] for proposal in proposals]
+    if type(labor_age_rule) is not bool:
+        raise ValueError("labor_age_rule must be boolean")
+    if labor_age_rule and "lstatus" not in variables:
+        raise ValueError("The labor-age rule needs an lstatus proposal")
     if len(set(variables)) != len(variables):
         duplicate = next(variable for variable in variables if variables.count(variable) > 1)
         raise TemplateError("Duplicate proposal: " + duplicate)
@@ -1635,7 +1733,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
             official_template=official_template,
             approved_dependency_revisions=approved,
             column_types=column_types,
-            crosswalks=crosswalks)
+            crosswalks=crosswalks,
+            labor_age_rule=labor_age_rule and variable == "lstatus")
         block = template.blocks[variable]
         newline = "\r\n" if "\r\n" in template.text else "\n"
         rendered = "".join(block.indent + line + newline for line in construction.splitlines())
@@ -1654,8 +1753,12 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
                     approved_dependencies: Mapping[str, Mapping[str, Any]],
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
-                    crosswalks: Mapping[str, list[dict]] | None = None) -> str:
-    """Return only the target's tagged template block for a validated proposal."""
+                    crosswalks: Mapping[str, list[dict]] | None = None,
+                    labor_age_rule: bool = False) -> str:
+    """Return only the target's tagged template block for a validated proposal.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` as in
+    render_template."""
     template = template or Template.from_path()
     variable = proposal["variable"]
     rendered = render_template(
@@ -1665,7 +1768,8 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
         expected_input_revision=expected_input_revision,
         expected_shared_payload_sha256=expected_shared_payload_sha256,
         approved_dependencies=approved_dependencies,
-        column_types=column_types, crosswalks=crosswalks)
+        column_types=column_types, crosswalks=crosswalks,
+        labor_age_rule=labor_age_rule)
     block = template.blocks[variable]
     delta = len(rendered) - len(template.text)
     return rendered[block.start:block.end + delta]

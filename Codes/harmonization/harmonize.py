@@ -3,25 +3,33 @@
     python3 Codes/harmonization/harmonize.py <survey folder>
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
     python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
-    python3 Codes/harmonization/harmonize.py <survey folder> --section GEO
+    python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
 yes to start <survey>, any other responses spawns an agent. ".
 
+CHANGED (2026-09-30, B1 run loop): with no flag, the command runs the whole
+survey. Spec R3: "With no flag, `harmonization "<folder>"` runs the whole
+survey. The lstatus-only default goes." The plan page shows the run page
+(PlanPage with whole_run), and the yes starts survey_run.run().
+
 * Yes (in any case, with the spaces at its ends removed): the command saves
   the assembled dataset shown on the page in
-  <Work>/harmonization/plan.json. The same yes then builds or resumes the
-  labor-status payload, opens one model session for the current attempt when
-  needed, calculates and checks the routing result locally, and shows it for
-  review. Evidence requests can repeat inside that session; up to two schema
-  repairs are allowed (the second only when the first left fewer errors), and
-  three consecutive no-progress responses stop it. When the checker does not
-  pass or the proposal is partial, the agent revises its proposal once. Approval or
-  skip ends the command, end-of-input pauses review, and ``agent:`` starts a new
-  attempt. ``--plan-only`` previews this scope, confirms the dataset on yes,
-  and stops before building a payload or starting a model. Without an assembled dataset on the page, the command
-  prints NO_DATASET, saves nothing and exits 1.
+  <Work>/harmonization/plan.json. The same yes then runs the 9 agents of the
+  agent table in order (survey_run.py). Each agent builds or loads its
+  payload, runs its find (billable, at most 3 requests) and one fill
+  (billable, at most 4 requests), and shows one card per variable. The
+  labor-status agent reads the questionnaire once, builds its find from the
+  extract, and runs lstatus on its route path: one model session with up to
+  two schema repairs and one revision when the checker does not pass or the
+  proposal is partial. Three consecutive no-progress responses stop any
+  session. [a] and [k] move to the next card, end-of-input pauses the review,
+  and [s] starts one small fill. One summary line ends the run.
+  ``--plan-only`` previews this scope, confirms the dataset on yes, and
+  stops before building a payload or starting a model. Without an assembled
+  dataset on the page, the command prints NO_DATASET, saves nothing and
+  exits 1.
 * An empty line: the prompt shows again. Nothing else happens.
 * Any other text: the planning agent opens as a child process, and the
   command waits for it. The planning agent is the prep agent's program
@@ -31,8 +39,8 @@ yes to start <survey>, any other responses spawns an agent. ".
   agent. When the agent ends, the command reads the survey folder
   again, and it shows the page and the prompt again.
 * The end of input (a closed pipe): "Nothing ran." before any agent starts.
-  After the planning agent ran, it says labor status did not start and any
-  completed planning work was kept. Both cases exit 0.
+  After the planning agent ran, it says the harmonization run did not start
+  and any completed planning work was kept. Both cases exit 0.
 * On Windows, Ctrl-C is reserved for the terminal's copy shortcut and does
   not stop the command. Ctrl-Break is the deliberate stop shortcut. On other
   systems, Ctrl-C at the initial prompt says "Nothing ran." and exits 130
@@ -48,6 +56,10 @@ session, the trim, one fill session, then one card per GEO variable in
 catalog order (section_run.py). ``--section`` cannot be combined with
 ``--plan-only``.
 
+CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
+the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
+and reruns. ``--section LS`` shows the labor-status page.
+
 --plain, GLD_PLAIN=1 and output to a pipe give the plain form. It has
 the same words with no color and no box glyph, and the clock time
 before each line.
@@ -55,13 +67,14 @@ before each line.
 This path stays Codes/harmonization/harmonize.py, because the launcher
 on the laptop calls this file with the full Python path.
 
-The default command may open one model session for the current attempt after yes.
-That session can make multiple evidence-tool requests, stops after three
-consecutive no-progress responses, and permits up to two schema repairs. A saved proposal is
-executed only by the restricted local Python interpreter; model-authored code
-is never run. The result and checker findings are printed before the person
-approves, asks the agent to start another attempt, or skips. ``--plan-only`` makes no model or
-network call unless a response other than yes opens the planning agent.
+The default command may open billable model sessions after yes: the find,
+the fill and the lstatus sessions of the agents, each within its request
+limit. A session stops after three consecutive no-progress responses. A saved
+proposal is executed only by the restricted local Python interpreter;
+model-authored code is never run. The result and checker findings are printed
+before the person approves, asks the agent to start another attempt, or
+skips. ``--plan-only`` makes no model or network call unless a response other
+than yes opens the planning agent.
 """
 from __future__ import annotations
 
@@ -89,12 +102,16 @@ INTERRUPTED = 130
 INTERRUPTED_AFTER_CONFIRMATION = (
     "The harmonization run was interrupted. Any completed work was kept."
 )
+# CHANGED (2026-09-30, B1 run loop): the two texts name the harmonization
+# run, not labor status. Spec R8: "Change every text that names one payload
+# or labor status as the run."
 PLANNING_ONLY = (
-    "Labor status did not start. Any completed planning-agent work was kept."
+    "The harmonization run did not start. Any completed planning-agent work "
+    "was kept."
 )
 INTERRUPTED_AFTER_PLANNING = (
-    "The command was interrupted before labor status started. Any completed "
-    "planning-agent work was kept."
+    "The command was interrupted before the harmonization run started. Any "
+    "completed planning-agent work was kept."
 )
 
 NOTHING_RAN = "Nothing ran."
@@ -272,7 +289,8 @@ def opening(page: plan_page.PlanPage, answer: str) -> str:
                        page.survey_name,
                        proposal_only=page.proposal_only,
                        confirmation_only=page.confirmation_only,
-                       section=getattr(page, "section", None)).show()
+                       section=getattr(page, "section", None),
+                       whole_run=getattr(page, "whole_run", False)).show()
     shown = "\n".join(lines).strip("\n")
     return (f"The person sees this plan page:\n{shown}\n\n"
             f"The person typed:\n{answer}")
@@ -325,12 +343,28 @@ def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
     run_agent(agent_command(page.tasks.survey, opening(page, answer)))
 
 
+def continue_with_run(
+    survey: Path,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation,
+) -> int:
+    """The whole harmonization run after one ``yes`` (the ordinary command).
+
+    Added (2026-09-30, B1 run loop)."""
+    import survey_run  # noqa: PLC0415
+
+    return survey_run.run(survey, screen=screen, confirmation=confirmation)
+
+
 def continue_with_lstatus(
     survey: Path,
     screen: plan_page.Screen,
     confirmation: plan_choices.DatasetConfirmation,
 ) -> int:
-    """Product continuation used by the ordinary command after one ``yes``."""
+    """The labor-status run after one ``yes``.
+
+    CHANGED (2026-09-30, B1 run loop): main() no longer uses it. The lstatus
+    tests and the lstatus golden files use it."""
     import lstatus_pilot  # noqa: PLC0415
 
     return lstatus_pilot.run(
@@ -363,7 +397,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         | None = None,
         proposal_only: bool | None = None,
         confirmation_only: bool = False,
-        section: str | None = None) -> int:
+        section: str | None = None,
+        whole_run: bool = False) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -371,6 +406,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     styled on a terminal and plain otherwise. ``clock`` gives the clock
     time of the plain form. ``after_confirmation`` is an optional next
     stage called after the confirmed dataset is saved.
+    ``whole_run`` shows the page of the whole harmonization run.
     The return value is the exit code.
     """
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
@@ -407,6 +443,7 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                                if proposal_only is None else proposal_only),
                 confirmation_only=confirmation_only,
                 section=section,
+                whole_run=whole_run,
             )
             page.show()
             screen.blank()
@@ -470,15 +507,18 @@ def main(argv: list[str] | None = None) -> None:
                              "pages (default: the repository's own)")
     parser.add_argument(
         "--plan-only", action="store_true",
-        help="show and confirm the plan without starting labor status",
+        help="show and confirm the plan without starting the run",
     )
+    import schema_catalog  # noqa: PLC0415
+
+    codes = list(schema_catalog.AGENT_CODES)
     parser.add_argument(
-        "--section", choices=["GEO"], default=None,
-        help="run one section after yes (GEO): find, fill and one card per "
-             "variable",
+        "--section", choices=codes, default=None,
+        help="run one agent after yes (" + ", ".join(codes) + "): find, fill "
+             "and one card per variable",
     )
-    # Keep the old switch as a harmless compatibility alias. Labor status is
-    # now the default, so the switch no longer changes behavior.
+    # Keep the old switch as a harmless compatibility alias. It no longer
+    # changes behavior: with no flag, the command runs the whole survey.
     parser.add_argument("--lstatus-pilot", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -486,7 +526,7 @@ def main(argv: list[str] | None = None) -> None:
     if not args.plan_only \
             and args.gld_schema.resolve() != plan_page.DEFAULT_SCHEMA.resolve():
         parser.error(
-            "--gld-schema cannot be combined with the labor-status run; it "
+            "--gld-schema cannot be combined with the harmonization run; it "
             "uses the repository's pinned GLD contracts and output schemas"
         )
 
@@ -499,14 +539,15 @@ def main(argv: list[str] | None = None) -> None:
         after_confirmation = functools.partial(continue_with_section,
                                                section=args.section)
     else:
-        after_confirmation = continue_with_lstatus
+        after_confirmation = continue_with_run
 
     sys.exit(run(args.survey_dir, plain=args.plain,
                  gld_schema=args.gld_schema,
                  after_confirmation=after_confirmation,
                  proposal_only=True,
                  confirmation_only=args.plan_only,
-                 section=args.section))
+                 section=args.section,
+                 whole_run=not args.section))
 
 
 if __name__ == "__main__":

@@ -997,12 +997,18 @@ class LstatusPilotEntryTests(unittest.TestCase):
             self.assertIn("labor-age rule waits", page)
             self.assertIn("Approval, skip, or a paused review ends it", page)
 
-    def test_no_flag_main_connects_labor_status_by_default(self):
+    # CHANGED (2026-09-30, B1 run loop): the test was
+    # test_no_flag_main_connects_labor_status_by_default, and it asserted
+    # only that a continuation exists. Spec R3: "The lstatus-only default
+    # goes." The test now asserts the whole run.
+    def test_no_flag_main_connects_the_whole_run(self):
         with mock.patch.object(harmonize, "run", return_value=0) as entry:
             with self.assertRaises(SystemExit) as stopped:
                 harmonize.main(["/survey"])
         self.assertEqual(0, stopped.exception.code)
-        self.assertIsNotNone(entry.call_args.kwargs["after_confirmation"])
+        self.assertIs(harmonize.continue_with_run,
+                      entry.call_args.kwargs["after_confirmation"])
+        self.assertTrue(entry.call_args.kwargs["whole_run"])
 
     def test_plan_only_keeps_the_intro_only_mode(self):
         with mock.patch.object(harmonize, "run", return_value=0) as entry:

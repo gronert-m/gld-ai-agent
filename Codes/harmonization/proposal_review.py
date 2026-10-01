@@ -535,12 +535,43 @@ def _check_household_fill(diagnostics: Mapping[str, Any],
         raise problem
 
 
+# CHANGED (2026-09-30, B1 run loop): the optional record of the approved
+# GLD columns that a result used, as name -> result revision.
+APPROVED_INPUTS = "approved_inputs"
+
+
+def _check_approved_inputs(value: Any) -> dict[str, str]:
+    """The approved inputs of a result, after the shape check: each name is
+    an active variable and each value is a SHA-256."""
+    if not isinstance(value, Mapping):
+        raise ProposalReviewError("result.json has invalid approved inputs")
+    active = _active_variables()
+    pins: dict[str, str] = {}
+    for name, revision in value.items():
+        if not isinstance(name, str) or name not in active \
+                or not isinstance(revision, str) or not _SHA256.fullmatch(revision):
+            raise ProposalReviewError("result.json has invalid approved inputs")
+        pins[name] = revision
+    return dict(sorted(pins.items()))
+
+
+def approved_inputs(attempt_root: Path | str) -> dict[str, str]:
+    """The approved inputs that result.json records, or an empty mapping."""
+    root = _attempt_root(attempt_root)
+    result = _read_result(root)
+    if result is None:
+        return {}
+    return _check_approved_inputs(result.get(APPROVED_INPUTS) or {})
+
+
 def _read_variable_result(root: Path, result: Mapping[str, Any],
                           variable: str) -> dict[str, Any]:
     """Check the result summary of a variable other than lstatus."""
     if result.get("schema_version") != "1.0" or result.get("variable") != variable:
         raise ProposalReviewError(
             f"result.json is not a supported {variable} result summary")
+    if APPROVED_INPUTS in result:
+        _check_approved_inputs(result[APPROVED_INPUTS])
     if not _SHA256.fullmatch(str(result.get("proposal_revision", ""))):
         raise ProposalReviewError("result.json has an invalid proposal revision")
     if not _SHA256.fullmatch(str(result.get("result_revision", ""))):
@@ -572,6 +603,8 @@ def _read_result(root: Path) -> dict[str, Any] | None:
         return _read_variable_result(root, result, variable)
     if result.get("schema_version") != "1.0" or result.get("variable") != VARIABLE:
         raise ProposalReviewError("result.json is not a supported lstatus result summary")
+    if APPROVED_INPUTS in result:
+        _check_approved_inputs(result[APPROVED_INPUTS])
     if not _SHA256.fullmatch(str(result.get("proposal_revision", ""))):
         raise ProposalReviewError("result.json has an invalid proposal revision")
     if not _SHA256.fullmatch(str(result.get("result_revision", ""))):
@@ -1065,15 +1098,24 @@ def persist_checked_attempt(
     checked: proposal_runtime.CheckedProposal,
     *,
     execution_display: Mapping[str, Any] | None = None,
+    approved_inputs: Mapping[str, str] | None = None,
 ) -> ResumeState:
     """Create or verify the rendered block, aggregate result, and checker record.
 
     The function is restart-safe: after a partial write, passing the same checked
     result again verifies the completed files and creates only the missing next
     file.  A different result must use a new attempt directory.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved_inputs`` gives the result
+    revision of each approved GLD column that the executor took (the declared
+    dependencies and the approved columns of the run). When it is not empty,
+    result.json holds it as ``approved_inputs``, with names and fingerprints
+    only. The run compares it with the approvals of a later run and counts a
+    stale approval (decision D4). Without it, result.json does not change.
     """
     root = _attempt_root(attempt_root)
     _validate_checked(root, checked)
+    pins = _check_approved_inputs(approved_inputs or {})
     variable = _attempt_variable(root)
     if variable == VARIABLE:
         summary = _result_summary(checked.execution.after[VARIABLE])
@@ -1114,6 +1156,8 @@ def persist_checked_attempt(
     render_note = getattr(checked.prepared, "render_note", None)
     if isinstance(render_note, str) and render_note:
         result["render_note"] = render_note
+    if pins:
+        result[APPROVED_INPUTS] = pins
     _write_json_immutable(result_path, result)
 
     checker_path = _artifact_path(root, CHECKER_RECORD)
@@ -2494,13 +2538,53 @@ def _gld_value(variable: str, value: Any) -> str:
     return _scalar_text(value)
 
 
+def _code_map_label(proposal: Mapping[str, Any], source: str, key: str,
+                    kind: Any) -> tuple[str, str] | None:
+    """The questionnaire label of one stored code from the code map of the
+    proposal, with the number of its question, or None.
+
+    Added (2026-09-30, B1 run loop). Owner, 2026-09-30: "yes, we should use
+    the label that was extracted from the questionnaire, done by the fill
+    step." A matched binding of the source gives the question code of the
+    stored code. The option of that question gives the label."""
+    questions = {item.get("id"): item for item in proposal.get("questions") or []
+                 if isinstance(item, Mapping)}
+    for binding in proposal.get("bindings") or []:
+        if not isinstance(binding, Mapping) or binding.get("status") != "matched":
+            continue
+        if source not in (binding.get("source_ids") or []):
+            continue
+        question = questions.get(binding.get("question_id"))
+        if not isinstance(question, Mapping):
+            continue
+        for link in binding.get("code_map") or []:
+            if not isinstance(link, Mapping) or link.get("source_id") != source:
+                continue
+            if not any(_stored_key(code, kind) == key
+                       for code in link.get("stored_codes") or []):
+                continue
+            wanted = _code_key(link.get("question_code"))
+            for option in question.get("options") or []:
+                if isinstance(option, Mapping) and _code_key(option.get("code")) == wanted:
+                    label = _terminal_text(option.get("text_en")).strip()
+                    if label:
+                        number = _terminal_text(question.get("printed_id")
+                                                or binding.get("question_id")).strip()
+                        return label, number
+    return None
+
+
 def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           root: Path) -> list[str]:
     """The construction of a variable other than lstatus, in plain lines.
 
     A recode gets a table: each stored code with its dataset label, then the
     GLD value with its contract label, then "otherwise -> missing". A copy,
-    a retained column and a fixed value get one line each."""
+    a retained column and a fixed value get one line each.
+
+    CHANGED (2026-09-30, B1 run loop): a stored code with no dataset label
+    takes the label of the proposal's code map, with its question, for
+    example 1 "widowed" (D2). Spec R7."""
     variable = _terminal_text(proposal.get("variable"))
     lines: list[str] = []
     scope = proposal.get("scope")
@@ -2537,8 +2621,15 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         for code in item.get("source_codes") or []:
             key = _stored_key(code, kind)
             label = labels.get(key)
-            stored = (f'{_cut(key, 12)} "{_cut(label, 30)}"' if label
-                      else f"{_cut(key, 12)} (no label)")
+            mapped = None if label else _code_map_label(proposal, str(source),
+                                                        key, kind)
+            if label:
+                stored = f'{_cut(key, 12)} "{_cut(label, 30)}"'
+            elif mapped is not None:
+                stored = (f'{_cut(key, 12)} "{_cut(mapped[0], 30)}"'
+                          + (f" ({_cut(mapped[1], 8)})" if mapped[1] else ""))
+            else:
+                stored = f"{_cut(key, 12)} (no label)"
             pairs.append((stored, _gld_value(variable, item.get("target"))))
     # The stored column is as wide as its longest cell, so the GLD value
     # keeps the rest of the line.
@@ -2675,13 +2766,150 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     _verdict(screen, checker)
 
 
+# ---------------------------------------------------------------------------
+# the unresolved card (2026-09-30, B1 run loop, R6)
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-09-30, B1 run loop): spec R6, "One short card for every
+# unresolved case: WHAT; SOURCE when a column is named; one LOGIC line with
+# the reason; NOTES with the evidence that is missing; a flag mark; the keys
+# [s] and [k]. No [a] and no [c]." An unresolved proposal from code names its
+# reason in task.json ("origin"). A model proposal names it in its
+# limitation. The card holds names, labels and counts, never a data value.
+
+# The start of the limitation issue of a model proposal whose column clearly
+# matches the variable but whose codes no document explains (spec R7). The
+# fill prompt asks for these exact words.
+CODES_UNREADABLE = "The codes cannot be read"
+_UNRESOLVED_LOGIC = {
+    "no_source": "no source: the find found no column for this variable",
+    "find_failed": "the find failed, so no fill ran",
+    "fill_failed": "the fill gave no valid proposal",
+    "result_changed": "the approved result changed",
+}
+_NO_CONSTRUCTION = "the agent found no construction that runs today"
+UNRESOLVED_FLAG = "Unresolved: approval is unavailable"
+CODES_FLAG = "A plausible source, but the codes cannot be read"
+
+
+def _task_record(root: Path) -> dict[str, Any]:
+    """The task.json of the attempt, or an empty record when it is unreadable."""
+    try:
+        return _read_json(_artifact_path(root, "task.json"))
+    except (ProposalReviewError, OSError, ValueError):
+        return {}
+
+
+def _unresolved_proposal(root: Path) -> bool:
+    """True when the accepted proposal of the attempt is unresolved."""
+    proposal = _accepted_proposal(root)
+    return isinstance(proposal, Mapping) and proposal.get("status") == "unresolved"
+
+
+def _codes_column(proposal: Mapping[str, Any]) -> str | None:
+    """The column of the R7 case, or None when the case does not apply.
+
+    The case applies to a model proposal whose limitation issue starts with
+    CODES_UNREADABLE. The column is the first source of the proposal; an
+    empty text means that the proposal names no source."""
+    for item in proposal.get("limitations") or []:
+        issue = item.get("issue") if isinstance(item, Mapping) else None
+        if isinstance(issue, str) and issue.strip().casefold().startswith(
+                CODES_UNREADABLE.casefold()):
+            for source in proposal.get("sources") or []:
+                if isinstance(source, Mapping) and isinstance(source.get("id"), str):
+                    return source["id"]
+            return ""
+    return None
+
+
+def unresolved_logic(proposal: Mapping[str, Any],
+                     task: Mapping[str, Any]) -> tuple[str, bool]:
+    """The one LOGIC line of an unresolved card, and True for the R7 case."""
+    origin = task.get("origin")
+    if origin == "waits_for":
+        return f"waits for {_terminal_text(task.get('waits_for') or 'its parent')}", False
+    if origin == "cannot_run":
+        strategy = task.get("strategy")
+        words, build = schema_catalog.STRATEGY_BUILDS.get(
+            strategy, (_words(strategy) or "a construction", "a later build"))
+        return f"needs {words} ({build})", False
+    if origin in _UNRESOLVED_LOGIC:
+        return _UNRESOLVED_LOGIC[origin], False
+    if origin is None:
+        column = _codes_column(proposal)
+        if column is not None:
+            if column:
+                return f"the codes of {_terminal_text(column)} cannot be read", True
+            return "the codes cannot be read", True
+    return _NO_CONSTRUCTION, False
+
+
+def _render_unresolved_review(screen: plan_page.Screen, root: Path,
+                              variable: str) -> None:
+    """Print the short card of one unresolved proposal, lstatus included."""
+    proposal = _accepted_proposal(root)
+    if proposal is None:
+        raise ProposalReviewError(
+            f"The {_attempt_variable(root)} result is not ready for human review")
+    task = _task_record(root)
+    survey = _terminal_text(proposal.get("survey_id") or "survey")
+    name = "labor status" if variable == VARIABLE else _terminal_text(variable)
+    screen.box(f"GLD HARMONIZATION · {survey} · {name}")
+    what = _WHAT if variable == VARIABLE else _what_line(variable)
+    _block(screen, "WHAT", [what, "proposal: unresolved"])
+    if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
+        _block(screen, "SOURCE", _source_lines(proposal, root))
+    logic, codes_case = unresolved_logic(proposal, task)
+    _block(screen, "LOGIC", [logic])
+    notes: list[str] = []
+    for item in proposal.get("limitations") or []:
+        if not isinstance(item, Mapping):
+            continue
+        needed = _terminal_text(item.get("needed_evidence")).strip()
+        if needed:
+            notes += _fold("needed: " + needed)[:2]
+        issue = _terminal_text(item.get("issue")).strip()
+        if issue:
+            notes += _fold("limit: " + issue)[:2]
+    if notes:
+        _block(screen, "NOTES", notes)
+    screen.rule("")
+    screen.mark("flag", CODES_FLAG if codes_case else UNRESOLVED_FLAG, whole=True)
+
+
+def outcome(attempt_root: Path | str) -> str:
+    """The class of one attempt for the counts: approved, skipped,
+    unresolved or open.
+
+    Added (2026-09-30, B1 run loop). Spec R6: "The counts keep unresolved
+    apart from skipped." A skip of an unresolved proposal or of an attempt
+    with a local failure is unresolved. Every other attempt without a final
+    decision is open."""
+    root = _attempt_root(attempt_root)
+    state = inspect_attempt(root)
+    if state.decision == "approve" and state.next_action == "complete":
+        return "approved"
+    if state.decision == "skip":
+        if state.failure_stage is not None or _unresolved_proposal(root):
+            return "unresolved"
+        return "skipped"
+    return "open"
+
+
 def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     """Print the review card of one checked lstatus result.
 
     CHANGED (2026-09-30, GEO section run): another variable gets its own
-    card (_render_variable_review). The lstatus card does not change."""
+    card (_render_variable_review). The lstatus card does not change.
+
+    CHANGED (2026-09-30, B1 run loop): an unresolved proposal of any
+    variable, lstatus included, gets the short unresolved card."""
     root = _attempt_root(attempt_root)
     variable = _attempt_variable(root)
+    if _unresolved_proposal(root):
+        _render_unresolved_review(screen, root, variable)
+        return
     if variable != VARIABLE:
         _render_variable_review(screen, root, variable)
         return
@@ -3142,8 +3370,12 @@ def review_attempt(
     assert checker is not None
     status = checker["status"]
     variable = _attempt_variable(root)
+    # CHANGED (2026-09-30, B1 run loop): an unresolved card has the keys [s]
+    # and [k] only. Spec R6: "No [a] and no [c]."
+    unresolved = _unresolved_proposal(root)
 
-    keys = _key_row(screen, approvable=status in {"pass", "review"})
+    keys = _key_row(screen, approvable=status in {"pass", "review"}
+                    and not unresolved, code=not unresolved)
     while True:
         screen.blank()
         screen.line(keys)
@@ -3161,9 +3393,14 @@ def review_attempt(
             return ReviewDecision("none", None)
         answer = answer.strip()
         if folded in {"c", "code"}:
-            _show_code(screen, root)
+            if not unresolved:
+                _show_code(screen, root)
             continue
         if folded in {"a", "approve"}:
+            if unresolved:
+                screen.mark("fail", "An unresolved card cannot be approved.",
+                            whole=True)
+                continue
             if status in {"blocked", "fail"}:
                 screen.mark("fail", f"A {status} result cannot be approved.", whole=True)
                 continue

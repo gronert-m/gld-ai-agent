@@ -150,8 +150,12 @@ class DependencyErrorTests(unittest.TestCase):
     def test_each_output_schema_describes_each_source_kind(self):
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" 51 active.
         paths = sorted((catalog.ROOT / 'output schema').glob('output_*.json'))
-        self.assertEqual(64, len(paths))
+        self.assertEqual(51, len(paths))
         for path in paths:
             with self.subTest(schema=path.name):
                 kind = json.loads(path.read_text())['$defs']['source']['properties']['kind']

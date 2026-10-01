@@ -45,6 +45,7 @@ for _folder in (HERE, READINESS):
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
 import readiness_chat  # noqa: E402
+import session_limits  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
 
 
@@ -57,7 +58,9 @@ MAX_SEARCH_RESULTS = 30
 MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
 MAX_CONSECUTIVE_NO_PROGRESS = 3
-MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
+# CHANGED (2026-09-30, B1 run loop): the two request ceilings live in
+# session_limits, so the plan page can read them with no model module.
+MAX_MODEL_REQUESTS_PER_ATTEMPT = session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT
 # CHANGED (2026-09-29, lstatus MVP): up to two repairs. The second repair is
 # allowed only when the first repair left fewer errors than the submission.
 MAX_REPAIRS = 2
@@ -65,7 +68,7 @@ ACCEPTANCE_RECEIPT = "acceptance.json"
 # The fill session of a section (2026-09-30, GEO section run).
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
 FILL_AGENT_NAME = "section-fill"
-MAX_FILL_REQUESTS = 4
+MAX_FILL_REQUESTS = session_limits.MAX_FILL_REQUESTS
 # The strategies that the local runtime runs for a section variable.
 EXECUTABLE_STRATEGIES = (
     "verified_gld_variable_retained",
@@ -1688,6 +1691,7 @@ def trim_evidence(
     categorical_profiles: Any,
     find: Mapping[str, Any],
     variables: Sequence[str],
+    labor_universe: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The evidence of the fill: the shortlisted columns and questions only.
 
@@ -1695,6 +1699,12 @@ def trim_evidence(
     profile. A no_source variable adds no column. The questions are the
     listed ids of ``variables``, in the order of the find. The count line
     says how many of the assembled columns the evidence shows.
+
+    CHANGED (2026-09-30, B1 run loop): the fill of the labor-status agent
+    gets the printed labor universe of the lstatus extract as
+    ``labor_universe``. Spec R4: "The extract's printed labor universe goes
+    into the evidence." With None the evidence has no such key, so the
+    evidence of another agent does not change.
     """
     columns = shared_payload.get("columns")
     if not isinstance(columns, list):
@@ -1730,13 +1740,16 @@ def trim_evidence(
                  for question in find.get("questions") or []
                  if isinstance(question, Mapping)
                  and question.get("id") in listed]
-    return {
+    evidence = {
         "columns_shown": f"columns shown: {len(names)} of {len(store.names)}",
         "columns": shown,
         "categories": categories,
         "questions": questions,
         "shortlist": entries,
     }
+    if labor_universe is not None:
+        evidence["labor_universe"] = copy.deepcopy(dict(labor_universe))
+    return evidence
 
 
 PACKING_RULE = (
@@ -1872,6 +1885,7 @@ class SectionFillSession(VariableAgentSession):
         review_feedback: str | None = None,
         column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
         status: Callable[..., None] | None = None,
+        labor_universe: Mapping[str, Any] | None = None,
     ) -> None:
         self.status = status
         names = list(dict.fromkeys(str(item) for item in variables))
@@ -1926,7 +1940,7 @@ class SectionFillSession(VariableAgentSession):
         )
         # The trim reads the objects that passed the slot hash checks.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
-                                      find, names)
+                                      find, names, labor_universe)
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -2552,8 +2566,13 @@ def run_section_fill(
     column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
     review_feedback: str | None = None,
     status: Callable[..., None] | None = None,
+    labor_universe: Mapping[str, Any] | None = None,
 ) -> SectionFillResult:
     """Run one fill batch of a section from a ``payload_builder.PayloadBuild``.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_universe`` (the printed
+    labor universe of the lstatus extract) goes into the evidence of the
+    fill of the labor-status agent.
 
     Each variable gets its attempt folder ``variables/<variable>/attempts/
     <batch>-<variable>`` with ``task.json``, and its ``current.json`` moves
@@ -2706,6 +2725,7 @@ def run_section_fill(
             review_feedback=review_feedback,
             column_loader=column_loader,
             status=status,
+            labor_universe=labor_universe,
         )
         result = session.run()
     except BaseException as error:

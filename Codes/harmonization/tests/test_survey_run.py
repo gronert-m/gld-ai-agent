@@ -1,0 +1,679 @@
+"""The whole harmonization run and the labor-status agent (build B1).
+
+Added (2026-09-30, B1 run loop). The owner approved spec R3, R4 and R8:
+"R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"". The tests use the invented
+survey of run_fixtures.py. One scripted runner answers every session, so no
+model call and no network call happen. Payload construction, the finds, the
+trim, the fills, the questionnaire read, the lstatus session, the executor,
+the Stata render, the checks, the cards and the decisions all stay real.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import harmonize  # noqa: E402
+import lstatus_pilot  # noqa: E402
+import payload_builder  # noqa: E402
+import questionnaire_extract  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_run  # noqa: E402
+import section_session  # noqa: E402
+import session_limits  # noqa: E402
+import survey_run  # noqa: E402
+
+BOX = "GLD HARMONIZATION - TST_2024_LFS - "
+NOTE = "Read the labor module again."
+
+
+def boxes(lines):
+    """The card titles in the order the run shows them."""
+    return [line[len(BOX):] for line in lines if line.startswith(BOX)]
+
+
+def card_order():
+    """The expected card titles: the agent table in card order."""
+    return ["labor status" if name == "lstatus" else name
+            for agent in schema_catalog.AGENTS for name in agent.variables]
+
+
+class WholeRunTests(rf.RunCase):
+    """Spec R3: one pass through the 9 agents, one summary line."""
+
+    def run_all(self, script, *answers, **options):
+        ask, lines, held = self.answers(*answers)
+        factory = rf.refuse if script is None else script.factory
+        code = survey_run.run(self.survey, say=lines.append, ask=ask,
+                              runner_factory=factory, **options)
+        return code, lines, held
+
+    def test_the_nine_agents_run_in_table_order_and_cards_in_card_order(self):
+        script = rf.RunScript()
+        code, lines, held = self.run_all(script, *rf.card_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(card_order(), boxes(lines))
+        # Each agent with no route makes one find; LS makes no model find.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
+        # CHANGED (2026-09-30, B1 run loop, stage 3): DEM fills age, because
+        # lstatus needs an approved age. Decision D1: "after age (DEM) and
+        # minlaborage are approved, the run applies the GLD labor-age rule to
+        # lstatus". The old list was ["GEO", "LS"].
+        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
+        self.assertEqual(1, script.kinds().count("questionnaire_read_task"))
+        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        # The read comes before the LS fill, and the lstatus session after it.
+        kinds = script.kinds()
+        read = kinds.index("questionnaire_read_task")
+        self.assertEqual("section_fill_task", kinds[read + 1])
+        self.assertEqual("harmonization_specialist_task", kinds[read + 2])
+        for variable in ("age", "subnatid1", "urban", "minlaborage", "icls_v"):
+            self.assertIn(f"{variable} approved", text)
+        # The lstatus approval is complete: the run applied the labor-age rule.
+        self.assertIn("Labor status approved", text)
+
+    def test_a_rerun_makes_no_request_and_shows_no_card(self):
+        # [k] on lstatus: a skipped card is not shown again, for every
+        # variable, lstatus included (spec R3, one rule).
+        code, _lines, _held = self.run_all(
+            rf.RunScript(), *rf.card_answers(skip_lstatus=True))
+        self.assertEqual(0, code)
+        code, lines, _held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], boxes(lines))
+        self.assertIn("TST_2024_LFS: 4 approved, 1 skipped, 34 unresolved, 0 open",
+                      text)
+        self.assertIn("0 requests", text)
+        self.assertIn("0 tokens", text)
+
+    def test_a_rerun_starts_at_the_first_card_with_no_decision(self):
+        # The first run pauses at the subnatid1 card, after the GEO fill.
+        # CHANGED (2026-09-30, B1 run loop, stage 3): the first "a" is now
+        # the age card (the fixture approves age for decision D1), so the
+        # pause takes the second "a", the subnatid1 card, as before.
+        answers = rf.card_answers()
+        first = answers[:answers.index("a", answers.index("a") + 1)]
+        code, lines, _held = self.run_all(rf.RunScript(), *first)
+        self.assertEqual(2, code, "\n".join(lines))
+        script = rf.RunScript()
+        code, lines, held = self.run_all(script, *answers[len(first):])
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(card_order()[len(first):], boxes(lines))
+        self.assertEqual([], held)
+        # SUR, DEM and GEO reuse every saved step: no find and no fill.
+        self.assertEqual(["EDU", "JOB", "IND", "OCC", "WAGE"],
+                         script.sections("section_find_task"))
+        self.assertEqual(["LS"], script.sections("section_fill_task"))
+
+    def test_a_pause_gives_exit_2_and_the_summary(self):
+        code, lines, _held = self.run_all(rf.RunScript(), "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(2, code, text)
+        self.assertIn(survey_run.PAUSED_MESSAGE, text)
+        self.assertIn("TST_2024_LFS: 0 approved, 0 skipped, 2 unresolved, 37 open",
+                      text)
+        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
+                      "underemployment", text)
+
+    def test_a_ctrl_c_gives_130_and_the_summary(self):
+        lines: list[str] = []
+        answered = iter(["k"])
+
+        def ask(prompt):
+            lines.append(prompt)
+            try:
+                return next(answered)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        script = rf.RunScript()
+        code = survey_run.run(self.survey, say=lines.append, ask=ask,
+                              runner_factory=script.factory)
+        text = "\n".join(lines)
+        self.assertEqual(130, code, text)
+        self.assertIn(survey_run.INTERRUPTED_MESSAGE, text)
+        self.assertIn("TST_2024_LFS: 0 approved, 0 skipped, 1 unresolved, 38 open",
+                      text)
+
+    def test_a_safe_failure_gives_1_and_the_summary(self):
+        # CHANGED (2026-09-30, B1 run loop, stage 3): the builder takes the
+        # approvals of the earlier agents. Spec R5: "Build each agent's
+        # payload with the identities of the complete approvals of the
+        # earlier agents (approved_dependencies)." The counts move: age is
+        # approved now (6 approved and 15 unresolved, before 5 and 16).
+        def build(survey, *, section, confirmation=None, **options):
+            if section == "JOB":
+                raise payload_builder.PayloadBuildError(
+                    "The invented JOB payload cannot be built.")
+            return section_run._load_or_build_payload(survey, section=section,
+                                                      **options)
+
+        answers = rf.card_answers()
+        code, lines, _held = self.run_all(rf.RunScript(), *answers,
+                                          build_payload=build)
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertIn("FAIL  The invented JOB payload cannot be built.", text)
+        self.assertIn(survey_run.FAILED_MESSAGE, text)
+        # The 21 variables of the first five agents are decided, and the 18
+        # variables of JOB, IND, OCC and WAGE are open.
+        self.assertIn("TST_2024_LFS: 6 approved, 0 skipped, 15 unresolved, 18 open",
+                      text)
+        self.assertNotIn("empstat", boxes(lines))
+
+    def test_a_failed_find_gives_find_failed_cards_and_the_next_agent_runs(self):
+        # Decision D5: "A failed find makes that agent's variables
+        # unresolved, and the run goes on."
+        script = rf.RunScript()
+        script.find_fail = {"DEM"}
+        # CHANGED (2026-09-30, B1 run loop, stage 3): the age card is a
+        # find_failed card now, so it gets [k], and lstatus and its
+        # dependents wait for age. Decision D3: "A skipped or unresolved
+        # parent makes its dependents unresolved, with no model call."
+        code, lines, _held = self.run_all(script, *rf.card_answers(skip_age=True))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("The DEM find gave no valid result. Its variables get "
+                      "unresolved cards.", text)
+        work = self.work / "variables"
+        for variable in schema_catalog.agent_variables("DEM"):
+            pointer = json.loads((work / variable / "current.json").read_text())
+            task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+            self.assertEqual("find_failed", task["origin"], variable)
+        # No lstatus session runs while age has no approval.
+        self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
+        # The other direction: GEO, the next agent, still runs its find and
+        # its fill, and its cards are approved.
+        self.assertIn("GEO", script.sections("section_find_task"))
+        self.assertIn("GEO", script.sections("section_fill_task"))
+        self.assertIn("subnatid1 approved", text)
+        self.assertNotIn("The GEO find gave no valid result", text)
+
+    def test_the_summary_line_holds_the_counts_lists_deferred_and_usage(self):
+        script = rf.RunScript(tokens=(3000, 250))
+        code, lines, _held = self.run_all(script, *rf.card_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        requests = sum(item["requests"] for item in script.sessions)
+        # CHANGED (2026-09-30, B1 run loop, stage 3): the DEM fill of age
+        # adds one request, and age is approved (decision D1 needs it). The
+        # old values were 12 requests, 5 approved, 34 unresolved and 39,000
+        # tokens.
+        self.assertEqual(13, requests)
+        end = lines[lines.index(next(line for line in lines
+                                     if line.startswith("ok    TST_2024_LFS:"))):]
+        # The line folds at 99 columns, so the tokens go on the next line.
+        self.assertEqual("ok    TST_2024_LFS: 6 approved, 0 skipped, 33 unresolved, "
+                         "0 open, 18 deferred, 13 requests", end[0])
+        self.assertEqual("      42,250 tokens", end[1])
+        joined = " ".join(line.strip() for line in end)
+        self.assertIn("waiting for build B2: harmonization, countrycode, year, "
+                      "survname, vermast, veralt, hhid, pid, educat4, educat5, "
+                      "industrycat4, occup_skill", joined)
+        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
+                      "underemployment", joined)
+        self.assertTrue(all(len(line) <= 99 for line in end), end)
+        # A waiting variable gets no card and no attempt.
+        for build in ("B2", "D"):
+            for variable in schema_catalog.WAITING[build]:
+                self.assertFalse((self.work / "variables" / variable).exists())
+
+    def test_an_agent_table_drift_stops_before_any_request(self):
+        waiting = dict(schema_catalog.WAITING)
+        waiting["D"] = ("hsize", "nlfreason", "potential_lf")
+        with mock.patch.object(schema_catalog, "WAITING", waiting):
+            code, lines, _held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertIn("underemployment", text)
+        self.assertEqual([], boxes(lines))
+        self.assertFalse((self.work / "payloads").exists())
+        # The other direction: the real table passes.
+        self.assertEqual(39, schema_catalog.check_agent_table()["agents"])
+
+
+class LaborStatusAgentTests(rf.RunCase):
+    """Spec R4: the labor-status agent, one agent with --section LS."""
+
+    def setUp(self):
+        # CHANGED (2026-09-30, B1 run loop, stage 3): each test first runs
+        # DEM alone and approves age, with its own script. Decision D1:
+        # "after age (DEM) and minlaborage are approved, the run applies the
+        # GLD labor-age rule to lstatus". Without an approved age, lstatus
+        # waits for age (D3) and no lstatus session runs. The one-agent
+        # command replays the approved age for free (replay_earlier).
+        super().setUp()
+        rf.approve_age(self)
+
+    def run_ls(self, script, *answers, **options):
+        ask, lines, held = self.answers(*answers)
+        factory = rf.refuse if script is None else script.factory
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=factory, **options)
+        return code, lines, held
+
+    def ls_payload(self):
+        return payload_builder.load_current_payload(self.survey, section="LS")
+
+    def lstatus_payload(self):
+        return payload_builder.load_current_payload(self.survey)
+
+    def find_file(self):
+        return questionnaire_extract.find_path(
+            self.work, "LS", self.ls_payload().revision)
+
+    FULL = ("a", "reviewed", "a", "reviewed", "a", "reviewed")
+
+    def test_ls_reads_once_fills_once_and_makes_no_find(self):
+        script = rf.RunScript()
+        code, lines, held = self.run_ls(script, *self.FULL)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(["questionnaire_read_task", "section_fill_task",
+                          "harmonization_specialist_task"], script.kinds())
+        fill = script.sessions[1]["opening"]
+        self.assertEqual(["minlaborage", "icls_v"],
+                         [task["variable"] for task in fill["tasks"]["variables"]])
+        # The read has the full PDFs. The fill and the lstatus session get
+        # the extract and no PDF.
+        self.assertTrue(script.sessions[0]["documents"])
+        self.assertEqual([], script.sessions[1]["documents"])
+        self.assertEqual([], script.sessions[2]["documents"])
+        self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open, 3 requests",
+                      text)
+
+    def test_the_lstatus_card_comes_between_minlaborage_and_icls_v(self):
+        code, lines, _held = self.run_ls(rf.RunScript(), *self.FULL)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["minlaborage", "labor status", "icls_v"], boxes(lines))
+
+    def test_the_fill_evidence_holds_the_printed_labor_universe(self):
+        script = rf.RunScript()
+        code, lines, _held = self.run_ls(script, *self.FULL)
+        self.assertEqual(0, code, "\n".join(lines))
+        evidence = script.sessions[1]["opening"]["evidence"]
+        self.assertEqual(rf.UNIVERSE, evidence["labor_universe"]["text_en"])
+        self.assertEqual(["Q1"], [item["id"] for item in evidence["questions"]])
+        self.assertEqual([], evidence["columns"])
+        # The other direction: an extract with no printed universe adds no
+        # key, and neither does the fill of another agent.
+        script = rf.RunScript()
+        script.universe = False
+        self.setUp()
+        code, lines, _held = self.run_ls(script, *self.FULL)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertNotIn("labor_universe", script.sessions[1]["opening"]["evidence"])
+
+    def test_the_ls_find_is_saved_and_loads_again_with_0_requests(self):
+        code, lines, _held = self.run_ls(rf.RunScript(), "a", "reviewed", None)
+        self.assertEqual(2, code, "\n".join(lines))
+        record = json.loads(self.find_file().read_text())
+        self.assertEqual(questionnaire_extract.EXTRACT_FIND_AGENT, record["agent"])
+        self.assertEqual(self.ls_payload().revision, record["payload_revision"])
+        self.assertEqual(self.lstatus_payload().revision,
+                         record["extract_payload_revision"])
+        self.assertEqual({"minlaborage", "icls_v"}, set(record["find"]["shortlist"]))
+        for entry in record["find"]["shortlist"].values():
+            self.assertEqual({"columns": [], "question_ids": ["Q1"]}, entry)
+        found = questionnaire_extract.load_saved_find(
+            self.survey, self.ls_payload(), section="LS")
+        self.assertEqual(record["find"], found)
+        # The rerun makes no request: the find, the fill and the lstatus
+        # session are saved.
+        script = rf.RunScript()
+        code, lines, _held = self.run_ls(script, "a", "reviewed", "a", "reviewed")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([], script.kinds())
+        self.assertIn("0 requests", "\n".join(lines))
+
+    def test_another_extract_revision_builds_the_ls_find_again_for_free(self):
+        code, _lines, _held = self.run_ls(rf.RunScript(), None)
+        self.assertEqual(2, code)
+        path = self.find_file()
+        record = json.loads(path.read_text())
+        record["extract_payload_revision"] = "0" * 64
+        path.write_text(json.dumps(record))
+        extract = rf.extract(record["find"]["questions"][0]["document_id"])
+        found = questionnaire_extract.find_from_extract(
+            self.survey, self.ls_payload(), extract, section="LS",
+            extract_revision=self.lstatus_payload().revision)
+        self.assertEqual(["Q1"], [item["id"] for item in found["questions"]])
+        rebuilt = json.loads(path.read_text())
+        self.assertEqual(self.lstatus_payload().revision,
+                         rebuilt["extract_payload_revision"])
+        # The other direction: a saved find that does not validate stops.
+        rebuilt["find"]["shortlist"]["minlaborage"] = {"columns": [],
+                                                       "question_ids": []}
+        path.write_text(json.dumps(rebuilt))
+        with self.assertRaises(questionnaire_extract.SavedFindError):
+            questionnaire_extract.find_from_extract(
+                self.survey, self.ls_payload(), extract, section="LS",
+                extract_revision=self.lstatus_payload().revision)
+
+    def test_only_the_ls_agent_accepts_a_find_from_the_extract(self):
+        # The other direction of the agent check of saved_find: a GEO find
+        # record that names the extract agent is not valid.
+        code, _lines, _held = self.run_ls(rf.RunScript(), None)
+        self.assertEqual(2, code)
+        record = json.loads(self.find_file().read_text())
+        document = record["find"]["questions"][0]["document_id"]
+        geo = section_run._load_or_build_payload(self.survey, section="GEO")
+        path = questionnaire_extract.find_path(self.work, "GEO", geo.revision)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        saved = {"schema_version": "1.0", "section": "GEO",
+                 "agent": questionnaire_extract.FIND_AGENT,
+                 "payload_revision": geo.revision,
+                 "find": rf.geo.good_find(document)}
+        path.write_text(json.dumps(saved))
+        self.assertIsNotNone(questionnaire_extract.load_saved_find(
+            self.survey, geo, section="GEO"))
+        saved["agent"] = questionnaire_extract.EXTRACT_FIND_AGENT
+        path.write_text(json.dumps(saved))
+        with self.assertRaises(questionnaire_extract.SavedFindError):
+            questionnaire_extract.load_saved_find(self.survey, geo, section="GEO")
+
+    def test_the_extract_find_needs_a_question_and_the_ls_agent(self):
+        code, _lines, _held = self.run_ls(rf.RunScript(), None)
+        self.assertEqual(2, code)
+        revision = self.lstatus_payload().revision
+        for extract in (None, {"questions": [], "labor_universe": None}):
+            with self.assertRaises(section_session.SectionSessionError):
+                questionnaire_extract.find_from_extract(
+                    self.survey, self.ls_payload(), extract, section="LS",
+                    extract_revision="1" * 64)
+        with self.assertRaises(section_session.SectionSessionError):
+            questionnaire_extract.find_from_extract(
+                self.survey, self.ls_payload(), rf.extract("labor-form"),
+                section="GEO", extract_revision=revision)
+
+    def test_a_failed_read_gives_find_failed_cards_and_no_fill(self):
+        # CHANGED (2026-09-30, B1 run loop, stage 3): after [k] on the
+        # minlaborage find_failed card, lstatus waits for minlaborage, so no
+        # lstatus session runs. The plan check, C7: "in stage 2, an LS read
+        # that fails gives lstatus the full PDFs, but from stage 3 lstatus
+        # waits for minlaborage". Decision D3: "A skipped or unresolved
+        # parent makes its dependents unresolved, with no model call."
+        # icls_v keeps its find_failed card. Before, lstatus got the full
+        # PDFs and was approved: "k", "a", "reviewed", "k", and 1 approved.
+        script = rf.RunScript()
+        script.read_fail = True
+        code, lines, held = self.run_ls(script, "k", "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertIn("The LS find gave no valid result. Its variables get "
+                      "unresolved cards.", text)
+        self.assertEqual(0, script.kinds().count("section_fill_task"))
+        # One read only, and no lstatus session.
+        self.assertEqual(["questionnaire_read_task"], script.kinds())
+        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
+        self.assertIn("waits for minlaborage", text)
+        self.assertIn("LS: 0 approved, 0 skipped, 3 unresolved, 0 open", text)
+        for variable, origin in (("minlaborage", "find_failed"),
+                                 ("lstatus", "waits_for"), ("icls_v", "find_failed")):
+            pointer = json.loads((self.work / "variables" / variable
+                                  / "current.json").read_text())
+            task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+            self.assertEqual(origin, task["origin"], variable)
+
+    def test_s_on_an_ls_find_failed_card_reads_again_then_fills(self):
+        script = rf.RunScript()
+        script.read_fail = True
+        reads = []
+        read = script.read
+
+        def read_once_bad(opening):
+            reads.append(opening)
+            script.read_fail = len(reads) == 1
+            return read(opening)
+
+        script.read = read_once_bad
+        code, lines, _held = self.run_ls(script, "s", NOTE, "a", "reviewed",
+                                         "a", "reviewed", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(2, len(reads))
+        fills = [item for item in script.sessions
+                 if item["kind"] == "section_fill_task"]
+        self.assertEqual(1, len(fills))
+        self.assertEqual(NOTE, fills[0]["opening"]["human_review_feedback"])
+        self.assertEqual(["minlaborage"], [
+            task["variable"] for task in fills[0]["opening"]["tasks"]["variables"]])
+        self.assertIn("minlaborage approved", text)
+        # The lstatus session uses the second, valid read: no third read.
+        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
+
+    def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
+        code, _lines, _held = self.run_ls(rf.RunScript(), None)
+        self.assertEqual(2, code)
+        # The first run read and saved an extract. Spoil it, and remove the
+        # saved LS find, so the run needs the extract again.
+        path = questionnaire_extract.extract_path(
+            self.work, self.lstatus_payload().revision)
+        record = json.loads(path.read_text())
+        record["extract"] = {"questions": "invalid"}
+        path.write_text(json.dumps(record))
+        self.find_file().unlink()
+        for name in ("minlaborage", "icls_v"):
+            (self.work / "variables" / name / "current.json").unlink()
+        code, lines, _held = self.run_ls(None)
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertIn("The saved questionnaire extract is not valid", text)
+
+    def test_the_ls_pointer_never_changes_current_json(self):
+        code, lines, _held = self.run_ls(rf.RunScript(), *self.FULL)
+        self.assertEqual(0, code, "\n".join(lines))
+        payloads = self.work / "payloads"
+        self.assertTrue((payloads / "current-LS.json").is_file())
+        self.assertEqual(("lstatus",), tuple(self.lstatus_payload().task_paths))
+        self.assertEqual(("minlaborage", "icls_v"),
+                         tuple(self.ls_payload().task_paths))
+        shared = json.loads(Path(self.ls_payload().shared_path).read_text())
+        self.assertEqual("LS", shared["section"])
+        shared = json.loads(Path(self.lstatus_payload().shared_path).read_text())
+        self.assertEqual("LAB", shared["section"])
+
+
+def failed_lstatus(_opening):
+    """An invented lstatus answer that fails the local schema check."""
+    return [("submit_variable_proposal",
+             {"variable": "lstatus", "proposal": {"variable": "lstatus"}})]
+
+
+class FailedLstatusSessionTests(rf.RunCase):
+    """An lstatus session that ends with no valid proposal (--section LS).
+
+    Added (2026-10-01, B1 run loop, verifier round 1). Spec R6 names "the
+    fill failed" as a reason of the unresolved card. A failed section fill
+    already gives fill_failed cards, and the run goes on. Before this fix a
+    failed lstatus session stopped the run with exit 1 and no card, and each
+    rerun started a new paid lstatus session."""
+
+    def setUp(self):
+        # As in LaborStatusAgentTests: DEM runs alone and approves age, so
+        # the lstatus session can run (decision D1).
+        super().setUp()
+        rf.approve_age(self)
+
+    run_ls = LaborStatusAgentTests.run_ls
+
+    def lstatus_sessions(self, script):
+        return [item for item in script.sessions
+                if item.get("kind") == "harmonization_specialist_task"]
+
+    def lstatus_origin(self):
+        pointer = json.loads((self.work / "variables" / "lstatus"
+                              / "current.json").read_text())
+        task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+        return task.get("origin")
+
+    def test_a_failed_session_gives_a_fill_failed_card_and_the_run_goes_on(self):
+        script = rf.RunScript()
+        script.lstatus = failed_lstatus
+        code, lines, held = self.run_ls(script, "a", "reviewed", "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(1, len(self.lstatus_sessions(script)))
+        self.assertEqual(["minlaborage", "labor status", "icls_v"], boxes(lines))
+        self.assertEqual("fill_failed", self.lstatus_origin())
+        self.assertIn("waits for lstatus", text)
+        self.assertIn("LS: 1 approved, 0 skipped, 2 unresolved, 0 open", text)
+
+    def test_a_rerun_shows_the_fill_failed_card_again_with_no_request(self):
+        script = rf.RunScript()
+        script.lstatus = failed_lstatus
+        code, lines, _held = self.run_ls(script, "a", "reviewed", None)
+        self.assertEqual(2, code, "\n".join(lines))
+        code, lines, held = self.run_ls(None, "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(["labor status", "icls_v"], boxes(lines))
+        self.assertIn("LS: 1 approved, 0 skipped, 2 unresolved, 0 open, 0 requests",
+                      text)
+
+    def test_a_failed_attempt_left_by_a_stopped_run_gets_the_card_for_free(self):
+        # A Ctrl-C after the failed session and before its card leaves the
+        # failed model attempt as the current attempt. The next run writes
+        # the card from code and starts no lstatus session.
+        script = rf.RunScript()
+        script.lstatus = failed_lstatus
+        real = section_run._unresolved_attempt
+
+        def stop(*args, **kwargs):
+            if args[2] == "lstatus":
+                raise KeyboardInterrupt
+            return real(*args, **kwargs)
+
+        with mock.patch.object(section_run, "_unresolved_attempt", side_effect=stop):
+            code, lines, _held = self.run_ls(script, "a", "reviewed")
+        self.assertEqual(130, code, "\n".join(lines))
+        self.assertIsNone(self.lstatus_origin())
+        code, lines, held = self.run_ls(None, "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual("fill_failed", self.lstatus_origin())
+        self.assertIn("0 requests", text)
+
+    def test_s_on_the_fill_failed_card_runs_one_session_with_the_note(self):
+        # The other direction: the card does not block a retry. [s] runs one
+        # new lstatus session with the note, and its valid proposal gets the
+        # normal card.
+        script = rf.RunScript()
+        good = script.lstatus
+
+        def bad_then_good(opening):
+            if opening.get("human_review_feedback"):
+                return good(opening)
+            return failed_lstatus(opening)
+
+        script.lstatus = bad_then_good
+        code, lines, held = self.run_ls(script, "a", "reviewed", "s", NOTE,
+                                        "a", "reviewed", "a", "reviewed")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        sessions = self.lstatus_sessions(script)
+        self.assertEqual(2, len(sessions))
+        self.assertEqual(NOTE, sessions[1]["opening"]["human_review_feedback"])
+        self.assertIsNone(self.lstatus_origin())
+        self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open", text)
+
+    def test_a_session_that_stops_before_its_attempt_stops_the_run(self):
+        # The other direction: a session that never wrote its attempt would
+        # stop in the same way again, so the run stops safely, as for a
+        # fill that stops before its attempts exist.
+        def no_attempt(*_args, **_kwargs):
+            raise section_session.SectionSessionError(
+                "The invented session stopped before its attempt.")
+
+        code, lines, _held = self.run_ls(rf.RunScript(), "a", "reviewed",
+                                         route_step=no_attempt)
+        text = "\n".join(lines)
+        self.assertEqual(1, code, text)
+        self.assertIn("The LS run stopped safely before review was completed.", text)
+        self.assertFalse((self.work / "variables" / "lstatus"
+                          / "current.json").exists())
+
+
+class EntryTests(unittest.TestCase):
+    """Spec R3: the entry command and the request maximum."""
+
+    def test_main_connects_the_whole_run_and_the_agent_codes(self):
+        with mock.patch.object(harmonize, "run", return_value=0) as entry:
+            with self.assertRaises(SystemExit):
+                harmonize.main(["/survey"])
+        self.assertIs(harmonize.continue_with_run,
+                      entry.call_args.kwargs["after_confirmation"])
+        self.assertTrue(entry.call_args.kwargs["whole_run"])
+        with mock.patch.object(harmonize, "run", return_value=0) as entry:
+            with self.assertRaises(SystemExit):
+                harmonize.main(["/survey", "--plan-only"])
+        self.assertIsNone(entry.call_args.kwargs["after_confirmation"])
+        self.assertTrue(entry.call_args.kwargs["whole_run"])
+        for code in schema_catalog.AGENT_CODES:
+            with mock.patch.object(harmonize, "run", return_value=0) as entry:
+                with self.assertRaises(SystemExit):
+                    harmonize.main(["/survey", "--section", code])
+            self.assertEqual(code, entry.call_args.kwargs["section"])
+            self.assertFalse(entry.call_args.kwargs["whole_run"])
+        # The other direction: a code outside the agent table is refused.
+        with mock.patch.object(harmonize, "run", return_value=0) as entry, \
+                mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as stopped:
+                harmonize.main(["/survey", "--section", "LAB"])
+        self.assertEqual(2, stopped.exception.code)
+        entry.assert_not_called()
+
+    def test_continue_with_run_calls_the_whole_run(self):
+        with mock.patch.object(survey_run, "run", return_value=0) as whole:
+            self.assertEqual(0, harmonize.continue_with_run(
+                Path("/survey"), "screen", "confirmation"))
+        whole.assert_called_once_with(Path("/survey"), screen="screen",
+                                      confirmation="confirmation")
+
+    def test_lstatus_pilot_has_no_direct_command(self):
+        self.assertFalse(hasattr(lstatus_pilot, "main"))
+        self.assertFalse(hasattr(section_run, "main"))
+        source = Path(lstatus_pilot.__file__).read_text(encoding="utf-8")
+        self.assertNotIn('if __name__ == "__main__"', source)
+
+    def test_the_maximum_is_the_sum_of_the_session_ceilings(self):
+        expected = 0
+        for agent in schema_catalog.AGENTS:
+            if agent.route is None:
+                expected += (questionnaire_extract.SectionFindSession.MAX_REQUESTS
+                             + section_session.MAX_FILL_REQUESTS)
+            else:
+                expected += (questionnaire_extract.QuestionnaireReadSession.MAX_REQUESTS
+                             + section_session.MAX_FILL_REQUESTS
+                             + 2 * section_session.MAX_MODEL_REQUESTS_PER_ATTEMPT)
+        self.assertEqual(expected, survey_run.max_requests())
+        # The sessions take their ceilings from session_limits.
+        self.assertEqual(session_limits.MAX_READ_REQUESTS,
+                         questionnaire_extract.SectionFindSession.MAX_REQUESTS)
+        self.assertEqual(session_limits.MAX_FILL_REQUESTS,
+                         section_session.MAX_FILL_REQUESTS)
+        with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
+                               session_limits.MAX_FILL_REQUESTS + 1):
+            self.assertEqual(expected + len(schema_catalog.AGENTS),
+                             survey_run.max_requests())
+
+
+if __name__ == "__main__":
+    unittest.main()

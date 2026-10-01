@@ -42,7 +42,10 @@ CATALOG_SCOPES = catalog.catalog_scopes()
 TRUE_AUTOMATIC = CATALOG_SCOPES['automatic']
 # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey,
 # so three restored variables stay active.
-RESTORED = ('t_hours_others', 't_hours_total', 'njobs')
+# CHANGED (2026-09-30, B1 run loop): the owner deferred t_hours_total,
+# t_hours_others and njobs: "can we remove t_hours_total and t_hours-others
+# here and njobs?" No restored variable stays active.
+RESTORED = ()
 DEFERRED = CATALOG_SCOPES['deferred']
 
 FINDINGS = {
@@ -86,20 +89,75 @@ FINDINGS = {
         'The owner deferred it on 2026-09-30: it needs the official report to see how the results were disaggregated.',
         'Keep subnatidsurvey missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at acff499.',
     ),
+    'panel': (
+        'approved_deferral',
+        'The owner deferred it on 2026-09-30: "lets ignore panel for now".',
+        'Keep panel missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'ocusec_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep ocusec_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'industry_orig_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep industry_orig_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'industrycat_isic_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep industrycat_isic_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'industrycat10_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep industrycat10_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'occup_orig_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep occup_orig_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'occup_isco_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep occup_isco_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'occup_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep occup_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'whours_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep whours_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+    ),
+    'industrycat4_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now". industrycat4_2 is the automatic recode of industrycat10_2, which is also deferred.',
+        'Keep industrycat4_2 missing and outside the automatic scope until the owner revisits the second job.',
+    ),
+    'occup_skill_2': (
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now". occup_skill_2 is the automatic recode of occup_2, which is also deferred.',
+        'Keep occup_skill_2 missing and outside the automatic scope until the owner revisits the second job.',
+    ),
     't_hours_others': (
-        'false_automatic_exclusion_fixed',
-        'The template is blank and official text conflicts on period. GEO 2024 equates it to secondary-job hours, which conflicts with the other-than-primary-and-secondary definition.',
-        'Restore an active schema that requires other-job coverage plus explicit reference-period and annualization evidence; flag the official ambiguity.',
+        'approved_deferral',
+        'The owner deferred it on 2026-09-30: "can we remove t_hours_total and t_hours-others here and njobs?"',
+        'Keep t_hours_others missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
     ),
     't_hours_total': (
-        'false_automatic_exclusion_fixed',
-        'The template is blank and official text conflicts on period. GEO 2024 adds weekly primary and secondary hours without annualization or other jobs.',
-        'Restore an active schema requiring all-job coverage, no double counting, and explicit reference-period and annualization evidence.',
+        'approved_deferral',
+        'The owner deferred it on 2026-09-30: "can we remove t_hours_total and t_hours-others here and njobs?"',
+        'Keep t_hours_total missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
     ),
     'njobs': (
-        'false_automatic_exclusion_fixed',
-        'The template is blank; GEO 2024 derives one or two jobs from lstatus and Second_Job, which is survey-specific rather than a closed formula.',
-        'Restore an active integer-count schema requiring an exhaustive job definition, reference period, and double-count check.',
+        'approved_deferral',
+        'The owner deferred it on 2026-09-30: "can we remove t_hours_total and t_hours-others here and njobs?"',
+        'Keep njobs missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
     ),
     'educat7': (
         'official_contract_fix',
@@ -117,9 +175,9 @@ FINDINGS = {
         'Map documented apprentices to non-paid employee code 2 and assess other interns or trainees from their own evidence.',
     ),
     'empstat_2': (
-        'official_contract_fix',
-        'The old secondary-job contract omitted the official apprentice rule.',
-        'Map documented secondary-job apprentices to non-paid employee code 2 and keep non-apprentice interns or trainees evidence-dependent.',
+        'approved_deferral',
+        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
+        'Keep empstat_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
     ),
     'hsize': (
         'approved_semantic_override',
@@ -299,6 +357,10 @@ def _module_for(variable, contracts):
     # has no contract. It belongs to the geography module.
     if variable == 'subnatidsurvey':
         return 'MOD-GEO'
+    # CHANGED (2026-09-30, B1 run loop): the owner deferred panel, so it has
+    # no contract. It belongs to the survey module.
+    if variable == 'panel':
+        return 'MOD-SUR'
     return 'MOD-LAB'
 
 
@@ -756,7 +818,7 @@ def build_document(alignment=None):
             'enriched variable guidance at the pinned catalog-guidance revision',
             'historical 50-survey construction frequencies (descriptive only)',
         ],
-        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 64 active + 6 true closed-form derivatives + 3 deferred/dependent blanks.',
+        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 51 active + 4 true closed-form derivatives + 18 deferred/dependent blanks.',
         'summary': summary,
         'rows': rows,
     }
@@ -791,8 +853,9 @@ def render_markdown(document):
         f"- Missing dependency-revision maps rejected: **{s['active_missing_dependency_revisions_rejected']}/{s['active_pairs']}**.",
         f"- Extra dependency-revision entries rejected: **{s['active_extra_dependency_revision_rejected']}/{s['active_pairs']}**.",
         f"- Malformed dependency-revision entries rejected: **{s['active_malformed_dependency_revision_rejected']}/{s['active_pairs']}**.", '',
-        'The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
-        'The three former exclusions `t_hours_others`, `t_hours_total`, and `njobs` now have active schemas. The official template only creates blank placeholders for them. GEO 2024 demonstrates survey-specific code, not closed formulas. The hours contracts expose the official seven-day versus last-12-month ambiguity and require explicit reference-period and annualization evidence. The owner deferred the fourth former exclusion, `subnatidsurvey`, on 2026-09-30: it needs the official report to see how the results were disaggregated.', '',
+        'The four true automatic derivatives are `educat4`, `educat5`, `industrycat4`, and `occup_skill`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
+        'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` are deferred. The official template only creates blank placeholders for them. The owner deferred `subnatidsurvey` on 2026-09-30: it needs the official report to see how the results were disaggregated. The owner deferred the other three on the same day: "can we remove t_hours_total and t_hours-others here and njobs?"', '',
+        'The owner also deferred `panel` on 2026-09-30 ("lets ignore panel for now") and every second-job variable ("Lets not code secondary employment for now"): `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2`, `whours_2`, and the automatic `industrycat4_2` and `occup_skill_2`.', '',
         'Runtime compatibility is audited against adapter commit `9211703240befdfa4da03b7566830b7c08a2f270`. The adapter executes verified/direct copy, recode, fixed values, a defined arithmetic/string-expression subset, single-choice routes, interval imputation, and supplied crosswalk rows. Schema-allowed donor means, date/group/normalization operations, and multi-response storage remain review-required and must fail explicitly rather than be reported as executable.', '',
         f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',

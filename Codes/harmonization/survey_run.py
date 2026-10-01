@@ -1,0 +1,169 @@
+"""Run or resume the whole harmonization run of one survey (build B1).
+
+Added (2026-09-30, B1 run loop). The owner's go-ahead for the build: "R1,
+R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from B1" (the
+runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+
+    python3 Codes/harmonization/harmonize.py <survey folder>
+
+After the plan page and its one yes, the run checks the agent table
+(schema_catalog.check_agent_table), so a drift stops the run before any
+request. Then it runs the 9 agents of schema_catalog.AGENTS in order. Each
+agent builds or loads its payload, runs its find and one fill, and shows one
+card per variable (section_run.run_agent). The run makes one pass: [a] and
+[k] move to the next card. A rerun skips every saved step and starts at the
+first card with no decision.
+
+CHANGED (2026-09-30, B1 run loop, stage 3): one RunState serves the 9
+agents, so the approved columns of an agent feed the payloads, the executors
+and the checks of the later agents (spec R5, approved_columns.py).
+
+One summary line ends the run, and also a pause, a Ctrl-C and a safe
+failure. It gives the approved, skipped, unresolved and open counts, the
+stale approvals when there are some ("(N stale)", decision D4), the deferred
+count, and the requests and tokens of the whole run. Two dim lines
+name the variables that wait for build B2 and for build D. They get no
+model call and no card. No line holds a data value.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import textwrap
+from typing import Any, Callable
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import lstatus_pilot  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_page  # noqa: E402
+import progress  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_run  # noqa: E402
+import session_limits  # noqa: E402
+
+INTERRUPTED = 130
+REVIEW_PENDING = 2
+PAUSED_MESSAGE = ("The review is waiting for your decision. Run the command "
+                  "again to resume.")
+INTERRUPTED_MESSAGE = ("The harmonization run was interrupted. Its completed "
+                       "work was kept.")
+FAILED_MESSAGE = "The run stopped safely before review was completed."
+# The widest line of the summary, in columns.
+LINE_LIMIT = 99
+
+
+def max_requests() -> int:
+    """The most requests that one first run can make, from the session
+    ceilings (spec R8: "Compute the maximum from the session ceilings").
+
+    The ceilings live in session_limits, and the sessions take them from
+    there (session_limits.max_requests gives the rule)."""
+    return session_limits.max_requests(schema_catalog.AGENTS)
+
+
+def agent_variables() -> list[str]:
+    """The variables of the 9 agents, in run order and card order."""
+    return [name for agent in schema_catalog.AGENTS for name in agent.variables]
+
+
+def _fold(screen: plan_page.Screen, parts: list[str], width: int) -> list[str]:
+    """Join the parts with the separator into lines of at most ``width``
+    visible columns. A part is never cut."""
+    lines: list[str] = []
+    for part in parts:
+        if lines and progress.visible_length(lines[-1] + screen.sep + part) <= width:
+            lines[-1] += screen.sep + part
+        else:
+            lines.append(part)
+    return lines
+
+
+def summary_line(screen: plan_page.Screen, survey: Path,
+                 state: section_run.RunState) -> None:
+    """The one summary line of the run and the two waiting lists.
+
+    The counts cover the 39 variables of the 9 agents. A variable of an
+    agent that did not run is open. The mark is done when no variable is
+    open. Lines fold at 99 columns."""
+    variables = agent_variables()
+    counts = section_run.count_outcomes(survey, state, variables)
+    deferred = len(schema_catalog.catalog_scopes()["deferred"])
+    # CHANGED (2026-09-30, B1 run loop): decision D4. "(N stale)" follows the
+    # approved count when an approval used an earlier result of a parent.
+    stale = section_run.stale_count(state, variables)
+    parts = [
+        f"{survey.name}: {section_run.counts_text(counts, stale)}",
+        f"{deferred} deferred",
+        progress.count(state.usage["requests"], "request"),
+        progress.tokens_text(state.usage["tokens"]) or "0 tokens",
+    ]
+    # The mark takes 6 columns in the plain form and 4 in the styled form.
+    lines = _fold(screen, parts, LINE_LIMIT - 8)
+    kind = "done" if not counts["open"] else "flag"
+    screen.mark(kind, lines[0], whole=True)
+    for line in lines[1:]:
+        screen.line(screen.c({"done": "g", "flag": "y"}[kind], line),
+                    6 if screen.styled else 8)
+    for build in ("B2", "D"):
+        text = f"waiting for build {build}: " + ", ".join(schema_catalog.WAITING[build])
+        for piece in textwrap.wrap(text, LINE_LIMIT - 4,
+                                   subsequent_indent="  "):
+            screen.dim(piece)
+
+
+def run(
+    survey_dir: Path | str,
+    *,
+    screen: plan_page.Screen | None = None,
+    say: Callable[[str], None] = print,
+    ask: Callable[[str], str | None] | None = None,
+    runner_factory: Callable | None = None,
+    confirmation: plan_choices.DatasetConfirmation | None = None,
+    **injectables: Any,
+) -> int:
+    """Run or resume the 9 agents in order. The return value is the exit
+    code: 0 when every carded variable has a decision, 2 for a pause, 1 for
+    a safe failure and 130 after a Ctrl-C. ``injectables`` go to
+    section_run.run_agent() for every agent."""
+    survey = Path(survey_dir).resolve()
+    screen = screen or plan_page.Screen(say=say, ask=ask)
+    state = section_run.RunState()
+    try:
+        try:
+            schema_catalog.check_agent_table()
+        except ValueError as error:
+            # The message holds variable names only.
+            screen.mark("fail", " ".join(str(error).split())[:500], whole=True)
+            screen.dim(FAILED_MESSAGE)
+            summary_line(screen, survey, state)
+            return 1
+        for agent in schema_catalog.AGENTS:
+            result = section_run.run_agent(
+                survey, agent.code, screen=screen, state=state,
+                confirmation=confirmation, runner_factory=runner_factory,
+                **injectables)
+            if result == "paused":
+                screen.dim(PAUSED_MESSAGE)
+                summary_line(screen, survey, state)
+                return REVIEW_PENDING
+        summary_line(screen, survey, state)
+        return 0
+    except KeyboardInterrupt:
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.asking = False
+        screen.mark("flag", INTERRUPTED_MESSAGE, whole=True)
+        summary_line(screen, survey, state)
+        return INTERRUPTED
+    except Exception as error:  # the command must never print a false completion
+        screen.mark("fail", lstatus_pilot._safe_error(error, run="harmonization"),
+                    whole=True)
+        if state.attempt is not None:
+            screen.dim(f"Saved work: {lstatus_pilot._durable(state.attempt)}")
+        screen.dim(FAILED_MESSAGE)
+        summary_line(screen, survey, state)
+        return 1

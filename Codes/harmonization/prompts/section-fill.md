@@ -48,9 +48,23 @@ available, retain that evidence gap rather than guessing.
 Take the meaning of a stored code from its printed response option
 through the binding `code_map`, or from the value label of the column.
 
+A stored code that no document explains stays missing. Declare it a missing
+code of the source. Never guess its meaning. When a column clearly matches
+the variable but no document explains its codes, send an unresolved
+proposal. List that column in `sources`, and start the limitation `issue`
+with the words "The codes cannot be read". A person then uses [s] or an
+external crosswalk.
+
 If the assembled data holds a column with the GLD name of a variable, use
 `verified_gld_variable_retained` for it. A direct copy of that column fails
 the input preservation check.
+
+The shared payload lists the approved results of earlier variables in
+`approved_dependencies`. A proposal may use one of them in a condition, for
+example the scope `{"input": {"gld_variable": "lstatus"}, "operator": "eq",
+"value": 1}` for a job variable. List the name in `dependencies`. The runtime
+fills `dependency_revisions`. Use `gld_variable` for a GLD result, not a
+`derived_source`.
 
 Use only the strategies in `runtime.executable_strategies`. The runtime cannot
 run another strategy for a section variable. When no listed strategy fits

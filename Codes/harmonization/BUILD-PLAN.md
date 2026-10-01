@@ -56,6 +56,9 @@ Owner, 2026-09-30:
   it wage agent."
 - DEM runs before GEO, because the household fill of GEO uses the household
   head from the approved relationharm: "Yes add that into build B".
+  The household-head rule moved to build D (section 4, 2026-09-30). DEM
+  stays before GEO in the run order, because the order does no harm and D
+  needs it.
 
 Each agent runs a find session, then a fill session, then one card per
 variable. The run makes one pass through all cards, and the owner decides
@@ -118,6 +121,16 @@ each card as it comes (confirmed 2026-09-30: "yes").
   changes. When the household has no head, two heads, or a head with no
   value, the blank members stay blank, and the card counts them. The head
   comes from the approved relationharm.
+- This household-head rule moved from build B2 to build D. Owner,
+  2026-09-30: "same thing with the urban filling, when there is missing and
+  there is inconsistency within the household (bec when building taht we
+  dont have hhid defined yet), lets also move that to D." The household
+  fill of build A stays as it is.
+- The household checks of relationcs and relationharm also wait for build
+  D, because hhid does not exist before build B2. Owner, 2026-09-30: "can
+  we move the household checks of relationharm to build D?" In B1 these
+  checks do not run and do not block the card. The card shows one review
+  line: "The household checks wait for build D."
 
 **Variables that wait for build D**
 - Owner, 2026-09-30: "Yes lets just do Option B." Build B1 holds back
@@ -245,9 +258,9 @@ CARD-RULES.md sections 3 and 4:
 | Build | Status | Contents |
 |---|---|---|
 | A. Household fill | Landed (f27a5e3) | The household fill for subnatid1 and urban; the universe rule on every card; subnatidsurvey deferred |
-| B1. The run loop | Next | One command runs the 9 agents in order, each with a find and a fill, then one card per variable in one pass; the agent table of section 3 (the version constants go with their agents); labor status inside the loop, on its route path; approved results passed to later agents (for example lstatus sets the LAB universe); the deferrals above (51 coded, 4 automatic, 18 deferred); the four variables that wait for D get no model call, and the summary line names them; the unresolved card for a variable with no source, or with a proposal that needs a construction that cannot run yet; the codes and labels rules above (the card shows the label from the code map; a code that no document explains stays missing; a flag for a clear column whose codes cannot be read); the two geography checker lines removed; only the four constructions that run today (keep a GLD column, copy, recode, fixed value) |
-| B2. The new constructions | After B1 | SUR by code (the six constants on one card, hhid and pid from the prep keys on one card, the hhid contract rule); the ID join and date strategies; the weight card (the sum for the whole file and for each period, next to the WDI total population); the household head's value for the blank members of a household with two values (DEM runs before GEO); the automatic variables; the numbers card for a number; the two-digit rule, the code lists and the tool for the industry and occupation agents, with the check that every output code is in the list; the full-match rule for the versions (the earlier version when two match fully); the short classification card |
-| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the band and summary-statistics cards; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
+| B1. The run loop | Built on branch feat/run-loop (hash: pending); waits for the verifier and the free simulation | One command runs the 9 agents in order, each with a find and a fill, then one card per variable in one pass; the agent table of section 3 (the version constants go with their agents); labor status inside the loop, on its route path; approved results passed to later agents (for example lstatus sets the LAB universe); the deferrals above (51 coded, 4 automatic, 18 deferred); the four variables that wait for D get no model call, and the summary line names them; the unresolved card for a variable with no source, or with a proposal that needs a construction that cannot run yet; the codes and labels rules above (the card shows the label from the code map; a code that no document explains stays missing; a flag for a clear column whose codes cannot be read); the two geography checker lines removed; only the four constructions that run today (keep a GLD column, copy, recode, fixed value) |
+| B2. The new constructions | After B1 | SUR by code (the six constants on one card, hhid and pid from the prep keys on one card, the hhid contract rule); the ID join and date strategies; the weight card (the sum for the whole file and for each period, next to the WDI total population); the automatic variables; the whole numbers card (the bands, and the mean, median, min, max and SD; owner, 2026-09-30: "Yes, move the whole number card to B2."); the two-digit rule, the code lists and the tool for the industry and occupation agents, with the check that every output code is in the list; the full-match rule for the versions (the earlier version when two match fully); industrycat10 and occup derived by code from the approved detailed codes (the section letters of each ISIC version, P and Q to 10), the model's broad map only when no detailed code exists, and the count of disagreements with a broad column on the card; the short classification card |
+| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
 run in the console first. Each part of B2 turns some unresolved cards into

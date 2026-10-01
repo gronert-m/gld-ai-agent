@@ -12,8 +12,10 @@ import re
 
 try:
     from .checker_layer import equal, missing, numeric
+    from . import schema_catalog
 except ImportError:
     from checker_layer import equal, missing, numeric
+    import schema_catalog
 
 
 def _is(value, *options):
@@ -92,7 +94,23 @@ def _age(run):
         run.add('age_source_precedence', 'review', 'Confirm exact age and supported dates were unavailable before using age bands.')
 
 
+# CHANGED (2026-09-30, B1 run loop): the household checks of relationcs and
+# relationharm wait for build D, because hhid does not exist before build B2.
+# Owner, 2026-09-30: "can we move the household checks of relationharm to
+# build D?" The one checker group serves both variables, so the move covers
+# both. They get one review line, which does not block the card. hsize keeps
+# the checks, and build D can call _household_groups for the two variables.
+HOUSEHOLD_CHECKS_WAIT = 'The household checks wait for build D.'
+
+
 def _household(run):
+    if run.variable in ('relationcs', 'relationharm'):
+        run.add('household_groups', 'review', HOUSEHOLD_CHECKS_WAIT)
+        return
+    _household_groups(run)
+
+
+def _household_groups(run):
     period = run.context.get('period_keys', [])
     if run.proposal.get('scope', {}).get('row_unit') == 'person_period' and not period:
         run.add('household_period', 'blocked', 'Person-period data require time keys for household checks.')
@@ -181,11 +199,18 @@ def _labor(run):
                       'Potential labor force values and nonparticipation reasons require outside-LF status.')
         return
     declared_dependencies = set(run.proposal.get('dependencies', []))
+    # CHANGED (2026-09-30, B1 run loop): the check also runs with the
+    # trusted approved columns of the run (the context key approved_columns),
+    # because under decision D1 the lstatus proposal declares neither age nor
+    # minlaborage. A raw assembled column with the same name never counts.
+    trusted = run.context.get('approved_columns')
+    trusted = set(trusted) if isinstance(trusted, (list, tuple)) else set()
     missing_age_inputs = [
         name for name in ('age', 'minlaborage')
-        if (name not in declared_dependencies
-            or name not in run.approved_dependencies
-            or name not in run.after)
+        if name not in run.after or not (
+            name in trusted
+            or (name in declared_dependencies
+                and name in run.approved_dependencies))
     ]
     age_columns = None
     # CHANGED (2026-09-29, check cleanup): no pending line when the approved
@@ -194,9 +219,14 @@ def _labor(run):
     if not missing_age_inputs:
         cols = [run.after['age'], run.after['minlaborage']]
         age_columns = cols
-        run.count('labor_age_universe', sum(not missing(v) and numeric(a) and numeric(m) and a < m
-                                          for v, a, m in zip(run.values, *cols)),
-                  'Labor status must respect the measured labor-module age universe.')
+        # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is
+        # missing when age is below minlaborage or blank". A value with a
+        # blank age or a blank minlaborage also counts.
+        run.count('labor_age_universe', sum(
+            not missing(v) and (missing(a) or missing(m)
+                                or (numeric(a) and numeric(m) and a < m))
+            for v, a, m in zip(run.values, *cols)),
+            'Labor status must respect the measured labor-module age universe.')
     routes = (run.proposal.get('construction') or {}).get('routes', [])
     if routes:
         employment = [r for r in routes if r['assign'].get('value') == 1]
@@ -233,9 +263,28 @@ def _binary(run):
         run.add('contract_scope', 'review', 'Check the documented employee/contract question universe; employment alone does not establish eligibility.')
 
 
+# CHANGED (2026-09-30, B1 run loop): decision D6, "A pair is checked on its
+# second card." On the first card of a pair the second variable has no
+# result yet, so the card gets one review line in place of the blocked pair
+# check. The second card gets the approved first column from the run.
+PAIR_LATER = 'Checked with its pair on the next card.'
+
+
+def _first_of_pair(run, check):
+    """Add the review line of D6 and return True on the first card of a pair
+    whose second variable has no column yet."""
+    later = {first: second for second, first in schema_catalog.PAIRS.items()}
+    second = later.get(run.variable)
+    if second is None or second in run.after:
+        return False
+    run.add(check, 'review', PAIR_LATER, pair=second)
+    return True
+
+
 def _interval(run):
     prefix = 'firmsize' if run.variable.startswith('firmsize') else 'unempldur'
-    cols = run.columns(prefix + '_l', prefix + '_u', check='paired_interval')
+    cols = None if _first_of_pair(run, 'paired_interval') else \
+        run.columns(prefix + '_l', prefix + '_u', check='paired_interval')
     if cols:
         bad = sum(numeric(lo) and numeric(hi) and lo > hi for lo, hi in zip(*cols))
         run.count('paired_interval', bad, 'Lower bounds cannot exceed upper bounds.')
@@ -276,7 +325,8 @@ def _hours(run):
 
 def _wage(run):
     _employed(run)
-    cols = run.columns('wage_no_compen', 'unitwage', check='wage_unit_pair')
+    cols = None if _first_of_pair(run, 'wage_unit_pair') else \
+        run.columns('wage_no_compen', 'unitwage', check='wage_unit_pair')
     if cols:
         run.count('wage_unit_pair', sum(not missing(amount) and missing(unit) for amount, unit in zip(*cols)), 'A reported wage amount needs its reference-period unit.')
         run.count('unit_without_amount', sum(missing(amount) and not missing(unit) for amount, unit in zip(*cols)), 'A unit without an amount requires review.', review=True)
@@ -460,12 +510,13 @@ def _geography(run):
                     'Proposal representativeness claims compared exactly with trusted sampling-design context.')
         return
     _geography_code_coverage(run)
+    # CHANGED (2026-09-30, B1 run loop): the owner removed the two review
+    # lines "geography codes" and "geography representativeness", which
+    # showed on every GEO card: "Yes, remove that its useless". The count
+    # against a trusted lookup stays for the day a context supplies one.
     lookup = run.context.get('geography_codes')
     if lookup is not None:
         run.count('geography_codes', sum(not missing(v) and v not in lookup for v in run.values), 'Geography codes checked against the documented survey-level lookup.')
-    elif run.variable == 'subnatid1':
-        run.add('geography_codes', 'review', 'A documented code/name lookup and geographic level are required.')
-    run.add('geography_representativeness', 'review', 'Presence of a geography column does not establish survey representativeness at that level.')
 
 
 def _metadata(run):

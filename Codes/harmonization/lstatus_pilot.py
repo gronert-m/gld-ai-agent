@@ -11,10 +11,17 @@ explicitly pending.
 All durable files live below ``Work/harmonization``. Reopening the command
 resumes an accepted proposal or an unfinished review without repeating a paid
 model request. The approved assembly is read in memory and is never changed.
+
+CHANGED (2026-09-30, B1 run loop): labor status is one step of the
+harmonization run (survey_run.py, the labor-status agent). The module has no
+direct command now. Its main() could start a paid session with no plan page,
+so it is gone, as the direct command of section_run.py is. The run starts
+only from the plan page of harmonize.py and its one yes. Spec R3: "Remove the
+direct command of lstatus_pilot.py (its main()), which can start a paid
+session with no plan page, as we did for section_run.py."
 """
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -23,7 +30,7 @@ import re
 import sys
 import textwrap
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent / "readiness"):
@@ -519,15 +526,21 @@ def _runtime_inputs(
     proposal: Mapping[str, Any],
     shared: Mapping[str, Any],
     task: Mapping[str, Any],
+    *,
+    approved_names: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Add fallible dataset and cited-page reads after proposal acceptance."""
+    """Add fallible dataset and cited-page reads after proposal acceptance.
+
+    CHANGED (2026-09-30, B1 run loop): the refusal of a dependency is gone.
+    Spec R5: "Remove the two refusals (section_run.py:216,
+    lstatus_pilot.py:527) and pass the dependency columns and revisions to
+    both executors." ``approved_names`` are the approved columns that the
+    executor takes outside the declared dependencies (decision D1: age and
+    minlaborage). The checker reads only these names as trusted columns
+    (the context key ``approved_columns``)."""
     inputs = _validation_inputs(payload, proposal, shared, task)
     scope = shared["scope"]
     row_count = scope["row_count"]
-    if proposal.get("dependencies"):
-        raise LstatusPilotError(
-            "The labor-status pilot cannot yet materialize an approved dependency column."
-        )
     before = _load_columns(payload)
     try:
         extract = questionnaire_extract.saved_extract(
@@ -548,6 +561,7 @@ def _runtime_inputs(
             },
             "evidence_documents": _questionnaire_text(
                 survey, shared, proposal, extract),
+            "approved_columns": sorted(str(name) for name in approved_names),
         },
         "column_types": _column_types(shared),
     })
@@ -612,10 +626,18 @@ def _execute_and_persist(
     attempt: Path,
     *,
     status: Callable[..., None] | None = None,
+    approved: Any = None,
 ) -> proposal_review.ResumeState:
     """Validate, execute and check one saved proposal, then persist aggregates.
 
-    ``status(action=...)`` gets the two local actions for the live line."""
+    ``status(action=...)`` gets the two local actions for the live line.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` is the store of the
+    approved columns of the run (approved_columns.ApprovedColumns). The
+    executor takes the approved age and minlaborage, and the run applies the
+    labor-age rule in Python and in the Stata block. Decision D1: "after age
+    (DEM) and minlaborage are approved, the run applies the GLD labor-age
+    rule to lstatus". The store keeps the result column for [a]."""
     shared, task = _payload_records(payload)
     proposal, proposal_sha256 = _read_json_snapshot(
         attempt / "proposal.json", "labor-status proposal"
@@ -636,10 +658,29 @@ def _execute_and_persist(
         )
     else:
         _verify_acceptance(attempt, proposal_sha256)
-    inputs = _runtime_inputs(survey, payload, proposal, shared, task)
+    chosen = (approved.inputs_for("lstatus", proposal) if approved is not None
+              else None)
+    dependency_columns = dict(chosen.dependency_columns) if chosen else {}
+    approved_columns = dict(chosen.approved_columns) if chosen else {}
+    inputs = _runtime_inputs(survey, payload, proposal, shared, task,
+                             approved_names=tuple(approved_columns))
+    # CHANGED (2026-10-01, B1 run loop, verifier round 1): the approved age
+    # takes the place of a raw column age, as in the do-file after the age
+    # block (`clonevar age_orig = age`, `drop age`, `rename ... age`). The
+    # executor and the checker read the same columns.
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency takes that place too.
+    inputs["before"] = proposal_executor.columns_for_block(
+        inputs["before"], approved_columns,
+        dependency_columns=dependency_columns)
     executor = proposal_executor.LstatusRuntimeExecutor(
-        proposal, inputs["before"], copy_inputs=False
+        proposal, inputs["before"], copy_inputs=False,
+        dependency_columns=dependency_columns,
+        dependency_revisions=dict(chosen.dependency_revisions) if chosen else {},
+        approved_columns=approved_columns,
     )
+    labor_age_rule = {"age", "minlaborage"} <= {*dependency_columns,
+                                                 *approved_columns}
     tell = status or (lambda **_: None)
 
     def run_routes(block: str) -> Any:
@@ -656,16 +697,22 @@ def _execute_and_persist(
         executor=run_routes,
         defensive_copy_before=False,
         render_required=False,
+        labor_age_rule=labor_age_rule,
         **inputs,
     )
     if executor.last_execution is None:
         raise LstatusPilotError(
             "The restricted labor-status executor returned no result."
         )
+    result = executor.last_execution.result
+    if approved is not None:
+        approved.hold(attempt, "lstatus", result.after["lstatus"],
+                      result.result_revision)
     return proposal_review.persist_checked_attempt(
         attempt,
         checked,
         execution_display=executor.last_execution.display,
+        approved_inputs=dict(chosen.pins) if chosen else None,
     )
 
 
@@ -738,6 +785,26 @@ def _decision_outcome(
             screen.dim(ROUTING_FINISHED_MESSAGE)
         else:
             screen.dim(FINISHED_MESSAGE)
+        return None, 0
+    raise LstatusPilotError("The labor-status review returned an unknown decision.")
+
+
+def _run_outcome(
+    decision: proposal_review.ReviewDecision,
+) -> tuple[str | None, int | None]:
+    """The outcome of a review inside the harmonization run, with no line.
+
+    Added (2026-09-30, B1 run loop). An approval and a skip are decisions
+    (0), a pause gives 2, and [s] gives the feedback of the next attempt."""
+    if decision.decision == "retry":
+        if not decision.instructions:
+            raise LstatusPilotError(
+                "The requested agent revision has no review instructions."
+            )
+        return decision.instructions, None
+    if decision.decision == "none":
+        return None, REVIEW_PENDING
+    if decision.decision in {"skip", "approve"}:
         return None, 0
     raise LstatusPilotError("The labor-status review returned an unknown decision.")
 
@@ -957,6 +1024,9 @@ def run(
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     read_questionnaire: Callable = questionnaire_extract.read_or_load,
+    in_run: bool = False,
+    usage: dict[str, int] | None = None,
+    approved: Any = None,
 ) -> int:
     """Run or resume the one-variable labor-status vertical slice.
 
@@ -969,6 +1039,20 @@ def run(
     session and its revision get the extract and not the full PDFs. A read
     that gives no valid extract shows one flag line, and the session gets
     the full PDFs as before.
+
+    CHANGED (2026-09-30, B1 run loop): with ``in_run`` labor status is one
+    step of the harmonization run. The function then prints none of its end
+    texts. A skipped card is a decision, so it is not shown again (one rule
+    for every variable). A pause returns 2 with no line. A Ctrl-C or an
+    error goes up to the run after the live line closes. ``usage`` gets the
+    requests and the tokens of each model reply, so one counter serves the
+    whole run. Without ``in_run`` the function does not change.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved`` is the store of the
+    approved columns of the run. The default check passes it to
+    _execute_and_persist, so the labor-age rule runs with the approved age
+    and minlaborage (decision D1). A partial of _execute_and_persist would
+    stop the live status line, because the default check compares identity.
     """
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
@@ -976,6 +1060,20 @@ def run(
     default_session = run_session is section_session.run_lstatus_pilot
     default_checks = execute_and_persist is _execute_and_persist
     live = _LiveLine(screen)
+
+    def tell(**fields: Any) -> None:
+        """The live line, and the run counter of the model replies."""
+        tokens = fields.get("tokens")
+        if usage is not None and tokens is not None:
+            usage["requests"] = usage.get("requests", 0) + 1
+            usage["tokens"] = usage.get("tokens", 0) + max(int(tokens), 0)
+        live.tell(**fields)
+
+    def outcome(decision: proposal_review.ReviewDecision
+                ) -> tuple[str | None, int | None]:
+        if not in_run:
+            return _decision_outcome(screen, decision)
+        return _run_outcome(decision)
 
     def before_review(review: Callable, finish: Callable[[], None]) -> Callable:
         def call(root: Path, *, screen: plan_page.Screen):
@@ -989,7 +1087,8 @@ def run(
     def check_attempt(survey: Path, payload: Any, root: Path) -> Any:
         live.step("checking", "reading the assembled dataset")
         if default_checks:
-            return execute_and_persist(survey, payload, root, status=live.tell)
+            return execute_and_persist(survey, payload, root, status=tell,
+                                       approved=approved)
         return execute_and_persist(survey, payload, root)
 
     extract_state: dict[str, Any] = {}
@@ -1001,7 +1100,7 @@ def run(
             try:
                 extract_state["value"] = read_questionnaire(
                     survey, payload, runner_factory=runner_factory,
-                    status=live.tell,
+                    status=tell,
                     before_read=lambda: live.step(
                         "reading the questionnaire", child_screen.WAITING),
                 )
@@ -1019,7 +1118,7 @@ def run(
             options["review_feedback"] = feedback
         if default_session:
             options["column_loader"] = _column_loader(payload)
-            options["status"] = live.tell
+            options["status"] = tell
             options["questionnaire_extract"] = extract_for_session()
         return options
 
@@ -1081,30 +1180,36 @@ def run(
                 state = inspect_attempt(attempt)
                 if state.next_action == "complete":
                     if state.decision != "retry":
+                        if in_run:
+                            return 0
                         return _show_completed(screen, attempt, state)
                     if state.failure_stage is None:
                         decision = review_attempt(attempt, screen=screen)
                     else:
                         decision = review_failed_attempt(attempt, screen=screen)
-                    feedback, code = _decision_outcome(screen, decision)
+                    feedback, code = outcome(decision)
                     if code is not None:
                         return code
                     attempt = None
                 elif state.next_action == "review":
+                    if in_run and state.decision == "skip":
+                        return 0
                     decision = review_attempt(attempt, screen=screen)
-                    feedback, code = _decision_outcome(screen, decision)
+                    feedback, code = outcome(decision)
                     if code is not None:
                         return code
                     attempt = None
                 elif state.next_action == "failure_review":
+                    if in_run and state.decision == "skip":
+                        return 0
                     decision = review_failed_attempt(attempt, screen=screen)
-                    feedback, code = _decision_outcome(screen, decision)
+                    feedback, code = outcome(decision)
                     if code is not None:
                         return code
                     attempt = None
                 elif state.next_action in {"acceptance", "execution", "result", "checker"}:
                     decision = execute_review(attempt, feedback)
-                    feedback, code = _decision_outcome(screen, decision)
+                    feedback, code = outcome(decision)
                     if code is not None:
                         return code
                     attempt = None
@@ -1153,12 +1258,14 @@ def run(
                 )
             else:
                 decision = execute_review(attempt, feedback)
-            feedback, code = _decision_outcome(screen, decision)
+            feedback, code = outcome(decision)
             if code is not None:
                 return code
             attempt = None
     except KeyboardInterrupt:
         live.close()
+        if in_run:
+            raise
         if screen.asking:
             screen.end_prompt_line()
         screen.mark("flag", STOPPED_MESSAGE, whole=True)
@@ -1166,6 +1273,8 @@ def run(
     except Exception as error:  # the command must never print a false completion
         # The red line of the error replaces the live line.
         live.close()
+        if in_run:
+            raise
         screen.mark("fail", _safe_error(error), whole=True)
         if attempt is not None:
             screen.dim(f"Saved work: {_durable(attempt)}")
@@ -1173,20 +1282,3 @@ def run(
         return 1
     finally:
         live.close()
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("survey_dir", type=Path,
-                        help="survey folder with a confirmed assembled dataset")
-    parser.add_argument("--plain", action="store_true",
-                        help="show plain text without terminal colors")
-    args = parser.parse_args(argv)
-    raise SystemExit(run(
-        args.survey_dir,
-        screen=plan_page.Screen(plain=args.plain),
-    ))
-
-
-if __name__ == "__main__":
-    main()

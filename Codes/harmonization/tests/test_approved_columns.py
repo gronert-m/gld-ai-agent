@@ -1,0 +1,987 @@
+"""Approved results feed later cards (build B1, spec R5 and D1 to D6).
+
+Added (2026-09-30, B1 run loop, stage 3). The owner's go-ahead: "R5 "Approve
+R5" (after "ok perfect, yes thats exactly the solution im looking for"); D1
+to D6 "approve d1-d6"." Spec R5: "After [a], keep the approved result column
+in memory. No row value goes to disk."
+
+Every column, code, label and value in here is invented. One scripted
+runner answers every session (run_fixtures.py), so no model call and no
+network call happen. The payloads, the finds, the fills, the transport, the
+executor, the Stata render, the checks, the cards and the decisions stay
+real. The invented survey has four people: one below the labor age, one
+employed and two outside the labor force.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import approved_columns  # noqa: E402
+import checker_layer  # noqa: E402
+import lstatus_pilot  # noqa: E402
+import proposal_review  # noqa: E402
+import proposal_transport  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_run  # noqa: E402
+import specialized_checks  # noqa: E402
+import survey_run  # noqa: E402
+import template_adapter  # noqa: E402
+from test_checker_layer import handler_result  # noqa: E402
+from test_schema_catalog import base  # noqa: E402
+import test_section_run as run_tests  # noqa: E402
+from test_unresolved_card import calculation  # noqa: E402
+
+BOX = "GLD HARMONIZATION - TST_2024_LFS - "
+NOTE = "Use the approved labor status."
+SHA = "d" * 64
+# The invented columns of the job tests.
+COLUMNS = {"Region": [1, 2, 3, 2], "Urban_Rural": [1, 2, 1, 1],
+           "age": [12, 35, 48, 62], "hours": [40, 20, 35, 10],
+           "firm_lo": [1, 5, 10, 1], "firm_hi": [4, 9, 49, 4]}
+# q_work is 1, 2, 1, 2, so the fixture lstatus is 1 for a yes and 3 for a
+# no. The person aged 12 is below the labor age of 15 (decision D1).
+LSTATUS = [None, 3, 1, 3]
+COPIES = {"whours": "hours", "firmsize_l": "firm_lo", "firmsize_u": "firm_hi"}
+
+
+def boxes(lines):
+    return [line[len(BOX):] for line in lines if line.startswith(BOX)]
+
+
+def job_copy(variable: str, column: str, *, scope_lstatus: bool = False) -> dict:
+    """An invented copy of one job column. With ``scope_lstatus`` its scope
+    reads the approved lstatus, and it declares the dependency with no pin:
+    the transport fills the pin."""
+    proposal = base(variable)
+    proposal["sources"] = [{"id": column, "kind": "raw_answer", "missing_codes": []}]
+    proposal["evidence"] = [{"id": "e1", "kind": "profile", "reference": column,
+                             "page": None, "quote": None}]
+    proposal["domain"] = {}
+    proposal["construction"] = {
+        "strategy": "direct_copy", "source_id": column,
+        "conversion": "lossless_numeric", "evidence_refs": ["e1"],
+        "explanation": "Copy the invented column.",
+    }
+    if scope_lstatus:
+        proposal["scope"]["applies_if"] = {"input": {"gld_variable": "lstatus"},
+                                           "operator": "eq", "value": 1}
+        proposal["dependencies"] = ["lstatus"]
+        proposal["dependency_revisions"] = {}
+    return proposal
+
+
+APPROVABLE = {"age", "subnatid1", "urban", "minlaborage", "lstatus", "icls_v",
+              *COPIES}
+
+
+def card(variable: str, cards) -> list[str]:
+    """The answers of one card. A name in ``cards`` gets its own answers.
+    Another approvable card gets [a] and "reviewed" (a "reviewed" that no
+    card asks for is asked again and does no harm), and every other card
+    gets [k]."""
+    if variable in cards:
+        return list(cards[variable])
+    return ["a", "reviewed"] if variable in APPROVABLE else ["k"]
+
+
+def run_answers(**cards) -> list[str]:
+    """The answers of every card, in card order."""
+    return [answer for agent in schema_catalog.AGENTS
+            for variable in agent.variables for answer in card(variable, cards)]
+
+
+def start_of(variable: str, **cards) -> int:
+    """The index of the first answer of one card in run_answers()."""
+    count = 0
+    for agent in schema_catalog.AGENTS:
+        for name in agent.variables:
+            if name == variable:
+                return count
+            count += len(card(name, cards))
+    raise AssertionError(f"{variable} is not in the agent table")
+
+
+class JobRunCase(rf.RunCase):
+    """The invented survey with an age below 15, hours and firm sizes."""
+
+    def setUp(self):
+        self.case = rf.payload_fixtures.PayloadBuilderTests(
+            methodName="test_builds_stable_complete_relative_payload")
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        self.case.plant(
+            extra_columns=COLUMNS,
+            extra_labels={"Region": "Region of residence",
+                          "Urban_Rural": "Type of settlement",
+                          "hours": "Hours worked last week",
+                          "firm_lo": "Firm size, lower bound",
+                          "firm_hi": "Firm size, upper bound"},
+            extra_value_labels={"Region": {1: "Alpha", 2: "Beta", 3: "Gamma"},
+                                "Urban_Rural": {1: "Urban", 2: "Rural"}})
+        self.survey = self.case.survey.resolve()
+        self.work = (self.survey / rf.payload_fixtures.HARMONIZED / "Work"
+                     / "harmonization")
+
+    def script(self, *, scope_lstatus=True, **proposals) -> rf.RunScript:
+        script = rf.RunScript()
+        for variable, column in COPIES.items():
+            script.find_columns[variable] = [column]
+            script.proposals[variable] = (
+                lambda _opening, variable=variable, column=column: job_copy(
+                    variable, column,
+                    scope_lstatus=scope_lstatus and variable == "whours"))
+        for variable, build in proposals.items():
+            script.proposals[variable] = build
+        return script
+
+    def run_all(self, script, *answers, **options):
+        ask, lines, held = self.answers(*answers)
+        factory = rf.refuse if script is None else script.factory
+        code = survey_run.run(self.survey, say=lines.append, ask=ask,
+                              runner_factory=factory, **options)
+        return code, lines, held
+
+    def attempt(self, variable) -> Path:
+        pointer = json.loads((self.work / "variables" / variable
+                              / "current.json").read_text())
+        return self.work / pointer["attempt_ref"]
+
+    def record(self, variable, name) -> dict:
+        return json.loads((self.attempt(variable) / name).read_text())
+
+    def finding(self, variable, check) -> dict:
+        report = self.record(variable, proposal_review.CHECKER_RECORD)["report"]
+        return next(item for item in report["findings"] if item["check"] == check)
+
+
+class TheJobCardTests(JobRunCase):
+    """Spec Proof: "a LAB check that reads the approved lstatus"."""
+
+    def test_the_job_card_reads_the_approved_lstatus_in_the_same_pass(self):
+        script = self.script()
+        code, lines, held = self.run_all(script, *run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        # D1: the lstatus approval is complete, and the rule cleared the
+        # person below the labor age.
+        approval = self.record("lstatus", proposal_review.APPROVAL_RECORD)
+        self.assertEqual(proposal_review.COMPLETE_LSTATUS_RESULT,
+                         approval["approval_scope"])
+        result = self.record("lstatus", proposal_review.RESULT_RECORD)
+        self.assertEqual({"status": "applied", "rows_set_missing": 1},
+                         result["diagnostics"]["labor_age_gate"])
+        self.assertEqual({"age", "minlaborage"}, set(result["approved_inputs"]))
+        self.assertIn("replace lstatus = . if missing(age)",
+                      (self.attempt("lstatus") / proposal_review.RENDERED_BLOCK)
+                      .read_text())
+        # The JOB payload lists the approval, and the transport filled the
+        # pin of the whours proposal (the script sent no pin).
+        pin = approval["identity"]["result_revision"]
+        fill = next(item for item in script.sessions
+                    if item.get("kind") == "section_fill_task"
+                    and item["section"] == "JOB")
+        self.assertEqual(pin, fill["opening"]["shared_payload"][
+            "approved_dependencies"]["lstatus"]["result_revision"])
+        proposal = self.record("whours", "proposal.json")
+        self.assertEqual({"lstatus": pin}, proposal["dependency_revisions"])
+        # The whours card passes the employed-universe check with the
+        # approved lstatus, and only the employed person keeps hours.
+        self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
+        self.assertEqual("pass", self.finding("whours", "dependency_revision")["status"])
+        summary = self.record("whours", proposal_review.RESULT_RECORD)
+        self.assertEqual({"lstatus": pin}, summary["approved_inputs"])
+        self.assertEqual(3, summary["summary"]["missing_rows"])
+        self.assertIn("whours approved", text)
+        # A result with no approved input keeps the result.json of before.
+        self.assertNotIn("approved_inputs",
+                         self.record("subnatid1", proposal_review.RESULT_RECORD))
+
+    def test_the_fixed_line_clears_a_job_copy_with_no_declared_dependency(self):
+        # Spec R5: "Apply the fixed lines of the GLD template blocks ... in
+        # Python too". whours declares nothing; the run gives it the
+        # approved lstatus as an approved column.
+        code, lines, _held = self.run_all(self.script(scope_lstatus=False),
+                                          *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        proposal = self.record("whours", "proposal.json")
+        self.assertEqual([], proposal["dependencies"])
+        summary = self.record("whours", proposal_review.RESULT_RECORD)
+        self.assertEqual(3, summary["summary"]["missing_rows"])
+        self.assertEqual({"lstatus"}, set(summary["approved_inputs"]))
+        self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
+
+    def test_an_unapproved_dependency_is_refused_at_the_fill(self):
+        # The other direction of the pins: ocusec names empstat, which has
+        # no approval, so the transport refuses it and the card is unresolved.
+        def ocusec(_opening):
+            proposal = job_copy("ocusec", "hours")
+            proposal["scope"]["applies_if"] = {
+                "input": {"gld_variable": "empstat"}, "operator": "eq", "value": 1}
+            proposal["dependencies"] = ["empstat"]
+            proposal["dependency_revisions"] = {"empstat": SHA}
+            return proposal
+
+        script = self.script(ocusec=ocusec)
+        script.find_columns["ocusec"] = ["hours"]
+        code, lines, _held = self.run_all(script, *run_answers(ocusec=["k"]))
+        self.assertEqual(0, code, "\n".join(lines))
+        task = self.record("ocusec", "task.json")
+        self.assertEqual("fill_failed", task["origin"])
+        self.assertEqual("approved", proposal_review.outcome(self.attempt("whours")))
+
+
+class TheSkippedParentTests(JobRunCase):
+    """Decision D3: "A skipped or unresolved parent makes its dependents
+    unresolved, with no model call.\""""
+
+    def test_a_skipped_lstatus_makes_every_later_card_wait(self):
+        script = self.script()
+        answers = run_answers(lstatus=["k"], icls_v=["k"], firmsize_l=["k"],
+                              firmsize_u=["k"], whours=["s", NOTE, "k"])
+        code, lines, held = self.run_all(script, *answers)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        # No find and no fill for the four agents after LS.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+                         script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
+        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
+                             for name in schema_catalog.agent_variables(code_))]
+        # The card names every parent with no approval, so a version
+        # constant names its partner.
+        parents = {"firmsize_u": "lstatus and firmsize_l",
+                   "unempldur_u": "lstatus and unempldur_l",
+                   "unitwage": "lstatus and wage_no_compen",
+                   "isic_version": "industrycat_isic",
+                   "isco_version": "occup_isco"}
+        for variable in later:
+            task = self.record(variable, "task.json")
+            self.assertEqual(("waits_for", parents.get(variable, "lstatus")),
+                             (task["origin"], task["waits_for"]), variable)
+        # [s] on a waits_for card: the same card again, with no request.
+        self.assertEqual(2, boxes(lines).count("whours"))
+        self.assertIn("TST_2024_LFS: 4 approved, 1 skipped, 34 unresolved", text)
+
+    def test_k_on_firmsize_l_gives_firmsize_u_a_waits_for_card_and_no_new_fill(self):
+        script = self.script()
+        code, lines, _held = self.run_all(script, *run_answers(firmsize_l=["k"],
+                                                               firmsize_u=["k"]))
+        self.assertEqual(0, code, "\n".join(lines))
+        task = self.record("firmsize_u", "task.json")
+        self.assertEqual(("waits_for", "firmsize_l"),
+                         (task["origin"], task["waits_for"]))
+        # The model attempt of firmsize_u stays in its folder.
+        model = self.attempt("firmsize_u").parent / task["model_attempt"]
+        self.assertEqual("direct_copy", json.loads(
+            (model / "proposal.json").read_text())["construction"]["strategy"])
+        self.assertEqual(["JOB"], [section for section in
+                                   script.sections("section_fill_task")
+                                   if section == "JOB"])
+        # The other direction: whours, whose parent is approved, is approved.
+        self.assertEqual("approved", proposal_review.outcome(self.attempt("whours")))
+
+    def test_s_on_the_lstatus_waits_for_card_makes_no_request(self):
+        # C6: "[s] on a waits_for card while the parent is still not
+        # approved gives the same card again with no model call." Here age
+        # has no approval, so lstatus waits for age.
+        script = rf.RunScript()
+        ask, lines, held = self.answers("a", "reviewed", "s", NOTE, "k", "k")
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(["questionnaire_read_task", "section_fill_task"],
+                         script.kinds())
+        self.assertEqual(2, boxes(lines).count("labor status"))
+        self.assertIn("waits for age", text)
+        task = self.record("lstatus", "task.json")
+        self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
+
+    def test_s_on_a_cannot_run_card_makes_one_small_fill(self):
+        # The other direction of the [s] rule: a card whose parents are
+        # approved (GEO has none) runs one small fill on [s].
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = run_tests.Script()
+        script.proposals["subnatid1"] = calculation
+        code, lines = case.front_door(script, "yes", "s", NOTE, "k", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        fills = [item for item in script.sessions
+                 if item.get("opening", {}).get("message_type") == "section_fill_task"]
+        self.assertEqual(2, len(fills))
+        self.assertEqual(NOTE, fills[1]["opening"]["human_review_feedback"])
+
+
+class TheResumeTests(JobRunCase):
+    """Spec R5: "On a resume, execute each approved proposal again in run
+    order, and compare its result_revision with approval.json.\""""
+
+    def test_a_resume_rebuilds_the_approved_columns_with_no_request(self):
+        # The first run pauses at empstat, the first JOB card, after the JOB
+        # fill and before whours runs.
+        answers = run_answers()
+        first = answers[:start_of("empstat")]
+        code, lines, _held = self.run_all(self.script(), *first)
+        self.assertEqual(2, code, "\n".join(lines))
+        self.assertFalse((self.attempt("whours") / proposal_review.RESULT_RECORD).exists())
+        code, lines, held = self.run_all(None, *answers[len(first):])
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertNotIn("labor status", boxes(lines))
+        self.assertIn("0 requests", text)
+        # whours ran in the second pass with the replayed lstatus.
+        self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
+        summary = self.record("whours", proposal_review.RESULT_RECORD)
+        self.assertEqual(3, summary["summary"]["missing_rows"])
+
+    def test_an_approval_from_an_earlier_pass_adds_the_replayed_column(self):
+        # C16: [a] on a card whose attempt ran in an earlier pass. The first
+        # run pauses at the firmsize_l card after its check.
+        answers = run_answers()
+        first = answers[:start_of("firmsize_l")]
+        code, lines, _held = self.run_all(self.script(), *first)
+        self.assertEqual(2, code, "\n".join(lines))
+        self.assertEqual("review", proposal_review.inspect_attempt(
+            self.attempt("firmsize_l")).next_action)
+        code, lines, _held = self.run_all(None, *answers[len(first):])
+        self.assertEqual(0, code, "\n".join(lines))
+        # firmsize_u read the replayed firmsize_l: the pair check ran.
+        pair = self.finding("firmsize_u", "paired_interval")
+        self.assertEqual("pass", pair["status"])
+        self.assertNotEqual(specialized_checks.PAIR_LATER, pair["message"])
+        self.assertEqual({"lstatus", "firmsize_l"}, set(self.record(
+            "firmsize_u", proposal_review.RESULT_RECORD)["approved_inputs"]))
+
+    def test_the_one_agent_command_replays_the_earlier_agents_and_writes_nothing(self):
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        files = sorted(path for path in self.work.rglob("*"))
+        state = section_run.RunState()
+        section_run.replay_earlier(self.survey, "JOB", state=state)
+        self.assertEqual(sorted(path for path in self.work.rglob("*")), files)
+        self.assertEqual({"age", "subnatid1", "urban", "minlaborage", "lstatus",
+                          "icls_v"}, set(state.approved.names()))
+        self.assertEqual(LSTATUS, state.approved.column("lstatus"))
+        # The other direction: an earlier payload that does not load counts
+        # as not approved, and nothing is built.
+        (self.work / "payloads" / "current-DEM.json").unlink()
+        state = section_run.RunState()
+        section_run.replay_earlier(self.survey, "JOB", state=state)
+        self.assertNotIn("age", state.approved)
+        self.assertNotIn("lstatus", state.approved)
+        self.assertFalse((self.work / "payloads" / "current-DEM.json").exists())
+
+    def test_a_changed_replay_gives_result_changed_and_its_dependents_wait(self):
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = approved_columns.replay
+
+        def changed(survey, payload, attempt, **options):
+            values, revision = real(survey, payload, attempt, **options)
+            if Path(attempt).parent.parent.name == "lstatus":
+                return values, SHA
+            return values, revision
+
+        with mock.patch.object(approved_columns, "replay", side_effect=changed):
+            code, lines, held = self.run_all(None, *(["k"] * 5))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(["labor status", "icls_v", "firmsize_l", "firmsize_u",
+                          "whours"], boxes(lines))
+        self.assertIn("the approved result changed", text)
+        self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
+        for variable in ("icls_v", "firmsize_l", "firmsize_u", "whours"):
+            task = self.record(variable, "task.json")
+            self.assertEqual("waits_for", task["origin"], variable)
+        self.assertIn("0 requests", text)
+
+    def test_a_stale_approval_is_counted_and_not_reopened(self):
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = proposal_review.approved_inputs
+
+        def older(attempt):
+            found = real(attempt)
+            if Path(attempt).parent.parent.name == "whours":
+                return {"lstatus": SHA}
+            return found
+
+        with mock.patch.object(proposal_review, "approved_inputs", side_effect=older):
+            code, lines, held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], boxes(lines))
+        self.assertIn("TST_2024_LFS: 9 approved (1 stale), 0 skipped, 30 unresolved",
+                      text)
+        # The other direction: with the real records, nothing is stale.
+        code, lines, _held = self.run_all(None)
+        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped", "\n".join(lines))
+
+
+class TheSameNameTests(JobRunCase):
+    """A parent whose raw column has the name of its GLD variable.
+
+    Added (2026-10-01, B1 run loop, verifier round 1). Spec R5: "Apply the
+    fixed lines of the GLD template blocks ... in Python too, so that Python
+    and Stata give the same rows." The Stata age block keeps the raw column
+    under its preserved name (`clonevar age_orig = age`, `drop age`, `rename
+    ... age`), so the later lstatus block reads the GLD age. Before this fix
+    the executor refused the case, and the lstatus card was a local failure.
+    The invented raw age holds the code 99 for the fourth person, and the
+    age proposal makes 99 missing."""
+
+    RAW_AGE = [12, 35, 48, 99]
+
+    def setUp(self):
+        # The invented survey of the job tests, with the code 99 in age.
+        with mock.patch.dict(COLUMNS, {"age": self.RAW_AGE}):
+            super().setUp()
+
+    def age_script(self) -> rf.RunScript:
+        return self.script(age=lambda _opening: rf.age_copy())
+
+    def test_the_lstatus_card_reads_the_approved_age_in_place_of_the_raw_age(self):
+        script = self.age_script()
+        code, lines, held = self.run_all(script, *run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        # The age card reads the raw column, and the code 99 is missing.
+        self.assertEqual(1, self.record("age", proposal_review.RESULT_RECORD)[
+            "summary"]["missing_rows"])
+        # One lstatus session. Its card is a checked card, not a local
+        # failure, and its approval is complete.
+        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        self.assertIsNone(proposal_review.inspect_attempt(
+            self.attempt("lstatus")).failure_stage)
+        self.assertEqual(proposal_review.COMPLETE_LSTATUS_RESULT, self.record(
+            "lstatus", proposal_review.APPROVAL_RECORD)["approval_scope"])
+        # D1 with the GLD age: the person aged 12 and the person with the
+        # code 99 (a blank GLD age) lose lstatus. The raw age 99 is above
+        # 15, so with the raw age the rule clears 1 row only.
+        result = self.record("lstatus", proposal_review.RESULT_RECORD)
+        self.assertEqual({"status": "applied", "rows_set_missing": 2},
+                         result["diagnostics"]["labor_age_gate"])
+        self.assertEqual({"age", "minlaborage"}, set(result["approved_inputs"]))
+        for check in ("labor_age_universe", "input_preservation"):
+            self.assertEqual("pass", self.finding("lstatus", check)["status"], check)
+        # marital (its parent is age) keeps its no_source card with no
+        # local failure.
+        self.assertEqual("no_source", self.record("marital", "task.json")["origin"])
+        self.assertIsNone(proposal_review.inspect_attempt(
+            self.attempt("marital")).failure_stage)
+        # The later agents use the approved lstatus: only the third person
+        # is employed.
+        for variable in ("icls_v", "whours", "firmsize_l", "firmsize_u"):
+            self.assertEqual("approved", proposal_review.outcome(
+                self.attempt(variable)), variable)
+        self.assertEqual(3, self.record("whours", proposal_review.RESULT_RECORD)[
+            "summary"]["missing_rows"])
+
+    def test_a_rerun_replays_the_approved_age_and_lstatus_with_no_request(self):
+        code, lines, _held = self.run_all(self.age_script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        code, lines, held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], boxes(lines))
+        self.assertIn("0 requests", text)
+        # The replay of age reads the raw column. The replay of lstatus
+        # reads the approved age. Both equal approval.json.
+        state = section_run.RunState()
+        section_run.replay_earlier(self.survey, "JOB", state=state)
+        self.assertEqual([12, 35, 48, None], state.approved.column("age"))
+        self.assertEqual([None, 3, 1, None], state.approved.column("lstatus"))
+
+    def test_a_skipped_age_never_makes_the_raw_age_an_approved_age(self):
+        # The other direction: with no approved age, the raw column age is
+        # no parent. lstatus waits for age, and no lstatus session runs.
+        script = self.age_script()
+        answers = run_answers(age=["k"], lstatus=["k"], icls_v=["k"],
+                              firmsize_l=["k"], firmsize_u=["k"], whours=["k"])
+        code, lines, held = self.run_all(script, *answers)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([], held)
+        task = self.record("lstatus", "task.json")
+        self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
+        self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
+
+
+def age_scope(variable: str, column: str) -> dict:
+    """An invented copy whose scope reads the approved age (age >= 15). It
+    declares the dependency with no pin: the transport fills the pin.
+
+    Added (2026-10-01, B1 run loop, verifier round 2)."""
+    proposal = job_copy(variable, column)
+    proposal["scope"]["applies_if"] = {"input": {"gld_variable": "age"},
+                                       "operator": "ge", "value": 15}
+    proposal["dependencies"] = ["age"]
+    proposal["dependency_revisions"] = {}
+    return proposal
+
+
+class TheDeclaredSameNameTests(JobRunCase):
+    """A declared dependency on an approved variable whose raw column has
+    its name.
+
+    Added (2026-10-01, B1 run loop, verifier round 2). Spec R5: "The fill
+    may then declare a dependency on them". The fill prompt asks for
+    verified_gld_variable_retained for a column with the GLD name, and it
+    lets a proposal declare an approved result. Before this fix the two
+    together gave a local failure card ("Dependency columns collide with
+    assembled columns: age"), and the proposal could never be approved. The
+    invented raw age holds the code 99 for the fourth person."""
+
+    RAW_AGE = [12, 35, 48, 99]
+
+    def setUp(self):
+        with mock.patch.dict(COLUMNS, {"age": self.RAW_AGE}):
+            super().setUp()
+
+    def rerun_shows_nothing(self):
+        """A rerun replays each approval with its declared age: no card and
+        no request."""
+        code, lines, _held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], boxes(lines))
+        self.assertIn("0 requests", text)
+
+    def test_whours_declares_the_retained_age_and_is_approved(self):
+        # The case of the verifier: the raw age is the GLD age
+        # (verified_gld_variable_retained), and whours declares age.
+        script = self.script(whours=lambda _opening: age_scope("whours", "hours"))
+        code, lines, held = self.run_all(script, *run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        attempt = self.attempt("whours")
+        self.assertIsNone(proposal_review.inspect_attempt(attempt).failure_stage)
+        self.assertEqual("approved", proposal_review.outcome(attempt))
+        self.assertIn("whours approved", text)
+        pin = self.record("age", proposal_review.APPROVAL_RECORD)[
+            "identity"]["result_revision"]
+        self.assertEqual({"age": pin}, self.record("whours", "proposal.json")[
+            "dependency_revisions"])
+        for check in ("dependencies", "dependency_revision", "input_preservation",
+                      "employed_universe"):
+            self.assertEqual("pass", self.finding("whours", check)["status"], check)
+        result = self.record("whours", proposal_review.RESULT_RECORD)
+        self.assertEqual({"age", "lstatus"}, set(result["approved_inputs"]))
+        # Only the third person is employed.
+        self.assertEqual(3, result["summary"]["missing_rows"])
+        self.rerun_shows_nothing()
+
+    def test_a_declared_age_reads_the_gld_age_in_place_of_the_raw_age(self):
+        # The age proposal makes the code 99 missing, so the GLD age differs
+        # from the raw age. minlaborage comes after age in template order and
+        # has no fixed line, so its scope alone decides its rows. (Its
+        # template block comes after the age block, so the template accepts
+        # the dependency. The urban block comes before it.)
+        def minlaborage(_opening):
+            proposal = rf.fixed_value("minlaborage", 15)
+            proposal["scope"]["applies_if"] = {"input": {"gld_variable": "age"},
+                                               "operator": "ge", "value": 15}
+            proposal["dependencies"] = ["age"]
+            proposal["dependency_revisions"] = {}
+            return proposal
+
+        script = self.script(age=lambda _opening: rf.age_copy(),
+                             minlaborage=minlaborage)
+        code, lines, held = self.run_all(script, *run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        attempt = self.attempt("minlaborage")
+        self.assertIsNone(proposal_review.inspect_attempt(attempt).failure_stage)
+        self.assertEqual("approved", proposal_review.outcome(attempt))
+        for check in ("dependency_revision", "input_preservation"):
+            self.assertEqual("pass", self.finding("minlaborage", check)["status"],
+                             check)
+        # The GLD age is 12, 35, 48 and blank, so the first and the fourth
+        # person are outside the scope. The raw age 99 would keep the fourth.
+        result = self.record("minlaborage", proposal_review.RESULT_RECORD)
+        self.assertEqual(2, result["summary"]["missing_rows"])
+        self.assertEqual({"age"}, set(result["approved_inputs"]))
+        self.rerun_shows_nothing()
+
+
+def preserved_lstatus(opening):
+    """The lstatus proposal of the run fixture. It keeps the invented raw
+    column lstatus under the preserved name lstatus_orig.
+
+    Added (2026-10-01, B1 run loop, verifier round 2)."""
+    proposal = rf.lstatus_proposal(opening)
+    proposal["sources"].append({"id": "lstatus", "kind": "provided_classification",
+                                "missing_codes": []})
+    proposal["preserve_and_compare"] = {
+        "provided_source_ids": ["lstatus"],
+        "preserved_names": [{"source_id": "lstatus", "name": "lstatus_orig"}],
+        "comparison": "not_needed",
+        "reason": "Keep the supplied lstatus under its own name."}
+    return [("submit_variable_proposal", {"variable": "lstatus", "proposal": proposal})]
+
+
+class TheDeclaredLstatusTests(JobRunCase):
+    """The example of the fill prompt (the scope lstatus == 1) on a survey
+    with a raw column lstatus.
+
+    Added (2026-10-01, B1 run loop, verifier round 2). The invented raw
+    lstatus is 2 for every person, so a scope that read it would leave no
+    hours."""
+
+    def setUp(self):
+        with mock.patch.dict(COLUMNS, {"lstatus": [2, 2, 2, 2]}):
+            super().setUp()
+
+    def test_whours_declares_the_approved_lstatus_and_is_approved(self):
+        script = self.script()
+        script.lstatus = preserved_lstatus
+        code, lines, held = self.run_all(script, *run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        attempt = self.attempt("whours")
+        self.assertIsNone(proposal_review.inspect_attempt(attempt).failure_stage)
+        self.assertEqual("approved", proposal_review.outcome(attempt))
+        self.assertEqual(["lstatus"], self.record("whours", "proposal.json")[
+            "dependencies"])
+        for check in ("dependency_revision", "input_preservation",
+                      "employed_universe"):
+            self.assertEqual("pass", self.finding("whours", check)["status"], check)
+        # The scope reads the GLD lstatus: only the third person is employed.
+        result = self.record("whours", proposal_review.RESULT_RECORD)
+        self.assertEqual(3, result["summary"]["missing_rows"])
+        self.assertEqual({"lstatus"}, set(result["approved_inputs"]))
+
+
+def failed_lstatus(_opening):
+    """An invented lstatus answer that fails the local schema check."""
+    return [("submit_variable_proposal",
+             {"variable": "lstatus", "proposal": {"variable": "lstatus"}})]
+
+
+class TheFailedSessionTests(JobRunCase):
+    """An lstatus session that ends with no valid proposal.
+
+    Added (2026-10-01, B1 run loop, verifier round 1). Spec R6 names "the
+    fill failed" as a reason of the unresolved card, and R3 asks for one
+    pass. Before this fix the run stopped with exit 1 and no card, and each
+    rerun started a new paid lstatus session."""
+
+    def test_a_failed_lstatus_session_gives_a_card_and_the_run_goes_on(self):
+        script = self.script()
+        script.lstatus = failed_lstatus
+        answers = run_answers(lstatus=["k"], icls_v=["k"], firmsize_l=["k"],
+                              firmsize_u=["k"], whours=["k"])
+        code, lines, held = self.run_all(script, *answers)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
+        self.assertIn("labor status", boxes(lines))
+        task = self.record("lstatus", "task.json")
+        self.assertEqual("fill_failed", task["origin"])
+        # The failed model attempt stays in its folder.
+        failed = [path for path in self.attempt("lstatus").parent.iterdir()
+                  if (path / "failure.json").is_file()]
+        self.assertEqual(1, len(failed))
+        # D3: icls_v and every later variable wait for lstatus, and the
+        # four agents after LS make no find and no fill.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+                         script.sections("section_find_task"))
+        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
+                             for name in schema_catalog.agent_variables(code_))]
+        for variable in later:
+            self.assertEqual("waits_for", self.record(variable, "task.json")[
+                "origin"], variable)
+        self.assertIn("TST_2024_LFS: 4 approved, 0 skipped, 35 unresolved, 0 open",
+                      text)
+        # A rerun shows no card and starts no lstatus session.
+        code, lines, _held = self.run_all(None)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], boxes(lines))
+        self.assertIn("0 requests", text)
+
+
+class ThePendingGateTests(JobRunCase):
+    """Decision D1 for a saved lstatus result with the rule pending."""
+
+    def lstatus_alone(self, *answers):
+        """The old lstatus path with no approved columns: the result keeps
+        the labor-age rule pending."""
+        script = rf.RunScript()
+        ask, lines, _held = self.answers(*answers)
+        lstatus_pilot.run(self.survey, say=lines.append, ask=ask,
+                          runner_factory=script.factory)
+        return lines
+
+    def test_a_pending_result_gets_a_free_copy_with_the_rule(self):
+        rf.approve_age(self)
+        for answers in (("a", "reviewed"), (None,)):
+            with self.subTest(answers=answers):
+                if answers == (None,):
+                    self.setUp()
+                    rf.approve_age(self)
+                lines = self.lstatus_alone(*answers)
+                first = self.attempt("lstatus")
+                self.assertEqual("pending_dependencies", self.record(
+                    "lstatus", proposal_review.RESULT_RECORD)[
+                        "diagnostics"]["labor_age_gate"]["status"])
+                script = rf.RunScript()
+                ask, lines, held = self.answers("a", "reviewed", "a", "reviewed",
+                                                "a", "reviewed")
+                code = section_run.run(self.survey, section="LS", say=lines.append,
+                                       ask=ask, runner_factory=script.factory)
+                self.assertEqual(0, code, "\n".join(lines))
+                self.assertEqual([], held)
+                # Only the small LS fill: no read and no lstatus session.
+                self.assertEqual(["section_fill_task"], script.kinds())
+                task = self.record("lstatus", "task.json")
+                self.assertEqual(("labor_age_rule", first.name, first.name),
+                                 (task["origin"], task["copied_from"],
+                                  task["revision_of"]))
+                self.assertEqual(proposal_review.COMPLETE_LSTATUS_RESULT, self.record(
+                    "lstatus", proposal_review.APPROVAL_RECORD)["approval_scope"])
+
+    def test_with_no_approved_age_the_pending_result_stays(self):
+        # The other direction: age has no approval, so no copy is made and
+        # the routing-only approval stays.
+        self.lstatus_alone("a", "reviewed")
+        first = self.attempt("lstatus")
+        script = rf.RunScript()
+        ask, lines, _held = self.answers("a", "reviewed", "k")
+        code = section_run.run(self.survey, section="LS", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(first, self.attempt("lstatus"))
+        self.assertEqual(proposal_review.LSTATUS_ROUTING_PENDING_AGE, self.record(
+            "lstatus", proposal_review.APPROVAL_RECORD)["approval_scope"])
+        # icls_v waits for lstatus, which is not a complete approval.
+        self.assertEqual("waits_for", self.record("icls_v", "task.json")["origin"])
+
+
+class TheStoreTests(unittest.TestCase):
+    """The in-memory store of the approved columns."""
+
+    def identity(self, scope="complete", revision=SHA):
+        return {"survey_id": "TST", "input_revision": {}, "shared_payload_sha256": SHA,
+                "result_revision": revision, "approval_scope": scope}
+
+    def test_add_keeps_a_complete_approval_only(self):
+        store = approved_columns.ApprovedColumns()
+        store.add("lstatus", [1, 3], self.identity())
+        self.assertIn("lstatus", store)
+        self.assertEqual({"lstatus"}, set(store.complete()))
+        with self.assertRaises(approved_columns.ApprovedColumnsError):
+            store.add("age", [10, 20], self.identity(scope="routing_only"))
+        with self.assertRaises(approved_columns.ApprovedColumnsError):
+            store.add("panel", [1, 1], self.identity())
+        with self.assertRaises(approved_columns.ApprovedColumnsError):
+            store.add("age", [10, 20, 30], self.identity())
+        self.assertNotIn("age", store)
+
+    def test_inputs_split_the_declared_dependencies_and_the_parents(self):
+        store = approved_columns.ApprovedColumns()
+        store.add("lstatus", [1, 3], self.identity(revision="1" * 64))
+        store.add("firmsize_l", [5, None], self.identity(revision="2" * 64))
+        store.add("age", [30, 40], self.identity(revision="3" * 64))
+        chosen = store.inputs_for("firmsize_u", {"dependencies": ["lstatus"]})
+        self.assertEqual({"lstatus"}, set(chosen.dependency_columns))
+        self.assertEqual({"lstatus": "1" * 64}, chosen.dependency_revisions)
+        self.assertEqual({"firmsize_l"}, set(chosen.approved_columns))
+        self.assertEqual({"lstatus": "1" * 64, "firmsize_l": "2" * 64}, chosen.pins)
+        # age is no parent of firmsize_u, so the executor does not get it.
+        chosen = store.inputs_for("firmsize_u", {"dependencies": []})
+        self.assertEqual({"lstatus", "firmsize_l"}, set(chosen.approved_columns))
+
+    def test_missing_names_the_parents_without_an_approval(self):
+        store = approved_columns.ApprovedColumns()
+        self.assertEqual(["lstatus", "firmsize_l"], store.missing("firmsize_u"))
+        self.assertEqual(["lstatus"], store.missing("firmsize_u",
+                                                    open_names=["firmsize_l"]))
+        self.assertEqual(["lstatus", "firmsize_l", "age"], store.missing(
+            "firmsize_u", {"dependencies": ["age"]}))
+        store.add("lstatus", [1], self.identity())
+        store.add("firmsize_l", [1], self.identity())
+        self.assertEqual([], store.missing("firmsize_u"))
+        self.assertEqual([], store.missing("subnatid1"))
+        self.assertEqual("age and minlaborage",
+                         approved_columns.names_text(["age", "minlaborage"]))
+
+    def test_result_json_accepts_valid_approved_inputs_only(self):
+        self.assertEqual({"lstatus": SHA},
+                         proposal_review._check_approved_inputs({"lstatus": SHA}))
+        for bad in ({"panel": SHA}, {"lstatus": "x"}, ["lstatus"]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(proposal_review.ProposalReviewError):
+                    proposal_review._check_approved_inputs(bad)
+
+
+class TheParentTableTests(unittest.TestCase):
+    """schema_catalog.NEEDS and PAIRS."""
+
+    def order_errors(self, needs):
+        order = {name: index for index, name in enumerate(
+            name for agent in schema_catalog.AGENTS for name in agent.variables)}
+        return [(variable, parent) for variable, parents in needs.items()
+                for parent in parents
+                if parent not in order or order[parent] >= order[variable]]
+
+    def test_each_parent_comes_earlier_in_run_order(self):
+        self.assertEqual([], self.order_errors(schema_catalog.NEEDS))
+        # The other direction: a later parent is found.
+        self.assertEqual([("lstatus", "whours")],
+                         self.order_errors({"lstatus": ("age", "whours")}))
+
+    def test_each_fixed_line_input_is_a_parent(self):
+        # The 39 agent variables. nlfreason, potential_lf and underemployment
+        # have fixed lines too, but they wait for build D.
+        for agent in schema_catalog.AGENTS:
+            for variable in agent.variables:
+                with self.subTest(variable=variable):
+                    inputs = {name for rule in template_adapter.fixed_rules(variable)
+                              for name in checker_layer.fixed_rule_inputs(rule)}
+                    self.assertLessEqual(inputs, set(schema_catalog.NEEDS.get(variable, ())))
+
+    def test_each_pair_and_version_partner_is_a_parent(self):
+        for second, first in schema_catalog.PAIRS.items():
+            self.assertIn(first, schema_catalog.NEEDS[second])
+        for version, partner in schema_catalog.VERSION_PARTNERS.items():
+            self.assertIn(partner, schema_catalog.NEEDS[version])
+        self.assertLessEqual(set(schema_catalog.NEEDS),
+                             {name for agent in schema_catalog.AGENTS
+                              for name in agent.variables})
+
+
+class ThePairCheckTests(unittest.TestCase):
+    """Decision D6: "A pair is checked on its second card.\""""
+
+    def test_the_first_card_gets_one_review_line(self):
+        for first, group, check in (("firmsize_l", "interval_bounds", "paired_interval"),
+                                    ("unempldur_l", "interval_bounds", "paired_interval"),
+                                    ("wage_no_compen", "wage", "wage_unit_pair")):
+            with self.subTest(variable=first):
+                result = handler_result(first, group, {first: [20, 100],
+                                                       "lstatus": [1, 2]})
+                found = [item for item in result["findings"] if item["check"] == check]
+                self.assertEqual(1, len(found))
+                self.assertEqual(("review", specialized_checks.PAIR_LATER),
+                                 (found[0]["status"], found[0]["message"]))
+                self.assertNotIn("blocked", {item["status"] for item in result["findings"]})
+
+    def test_the_second_card_runs_the_pair_check(self):
+        result = handler_result("firmsize_u", "interval_bounds",
+                                {"firmsize_u": [10, 200], "firmsize_l": [20, 100],
+                                 "lstatus": [1, 1]})
+        pair = next(item for item in result["findings"]
+                    if item["check"] == "paired_interval")
+        self.assertEqual(("fail", 1), (pair["status"], pair["metrics"]["affected_rows"]))
+        # The other direction: the second card with no first column stays
+        # blocked, so it cannot be approved.
+        result = handler_result("firmsize_u", "interval_bounds",
+                                {"firmsize_u": [10, 200], "lstatus": [1, 1]})
+        pair = next(item for item in result["findings"]
+                    if item["check"] == "paired_interval")
+        self.assertEqual("blocked", pair["status"])
+        result = handler_result("unitwage", "wage", {"unitwage": [5, None],
+                                                     "wage_no_compen": [None, 90],
+                                                     "lstatus": [1, 1]})
+        pair = next(item for item in result["findings"]
+                    if item["check"] == "wage_unit_pair")
+        self.assertEqual(("fail", 1), (pair["status"], pair["metrics"]["affected_rows"]))
+
+
+class TheKeyContextTests(rf.RunCase):
+    """Spec R5: "The key checks of wave get person_keys and period_keys from
+    unique-id-findings.json.\""""
+
+    def findings(self, **record):
+        entry = {"dataset": "persons.dta", "candidate_key": ["hhid", "pid"],
+                 "position": "M", "status": "unique_primary_key_found", **record}
+        (self.case.prep / "unique-id-findings.json").write_text(
+            json.dumps({"survey": "TST", "datasets": [entry]}), encoding="utf-8")
+
+    def test_the_keys_come_from_the_master_key(self):
+        payload = section_run._load_or_build_payload(self.survey, section="SUR")
+        self.assertEqual({}, section_run._key_context(self.survey, payload))
+        self.findings()
+        context = section_run._key_context(self.survey, payload)
+        self.assertEqual({"person_keys": ["hhid", "pid"], "period_keys": []}, context)
+        # The key check passes with the keys and is blocked without them.
+        after = {"wave": [1, 1, 1, 1], "hhid": [1, 1, 2, 2], "pid": [1, 2, 1, 2]}
+        result = handler_result("wave", "ids_panel", after, ctx=context)
+        key = next(item for item in result["findings"] if item["check"] == "person_key")
+        self.assertEqual("pass", key["status"])
+        result = handler_result("wave", "ids_panel", after, ctx={})
+        key = next(item for item in result["findings"] if item["check"] == "person_key")
+        self.assertEqual("blocked", key["status"])
+        # A key that is not confirmed, or that names no assembled column,
+        # gives no keys.
+        for record in ({"status": "no_unique_key"}, {"candidate_key": ["hhid", "line"]}):
+            with self.subTest(record=record):
+                self.findings(**record)
+                self.assertEqual({}, section_run._key_context(self.survey, payload))
+
+    def test_the_runtime_inputs_hold_the_keys(self):
+        self.findings()
+        payload = section_run._load_or_build_payload(self.survey, section="SUR")
+        shared, tasks, _categorical, _assigned = section_run._verified_records(
+            payload, "SUR")
+        proposal = copy.deepcopy(json.loads(json.dumps(base("wave"))))
+        inputs = section_run._runtime_inputs(
+            self.survey, payload, proposal, shared, tasks["wave"], section="SUR",
+            variable="wave", approved_names=("age",))
+        context = inputs["checker_context"]
+        self.assertEqual(["hhid", "pid"], context["person_keys"])
+        self.assertEqual(["age"], context["approved_columns"])
+
+
+class TheTransportPinTests(unittest.TestCase):
+    """Spec R5: "The transport fills dependency_revisions from the trusted
+    approvals, so the model does not copy the pins.\""""
+
+    def session(self, expected):
+        return SimpleNamespace(
+            _expected_variable="whours", _expected_input_revision={},
+            _expected_shared_payload_sha256=SHA, _expected_survey_id="TST",
+            _expected_row_unit="person", _expected_dependency_revisions=expected)
+
+    def test_an_approved_name_gets_the_trusted_pin(self):
+        proposal = {"scope": {}, "dependencies": ["lstatus"],
+                    "dependency_revisions": {"lstatus": "0" * 64}}
+        proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
+        self.assertEqual({"lstatus": SHA}, proposal["dependency_revisions"])
+
+    def test_an_unapproved_name_keeps_the_model_pins_and_is_refused(self):
+        proposal = {"scope": {}, "dependencies": ["empstat"],
+                    "dependency_revisions": {"empstat": "0" * 64}}
+        proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
+        self.assertEqual({"empstat": "0" * 64}, proposal["dependency_revisions"])
+        problem = proposal_transport._dependency_problem(proposal, {"lstatus": SHA})
+        self.assertEqual(proposal_transport._UNAPPROVED_DEPENDENCY, problem[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

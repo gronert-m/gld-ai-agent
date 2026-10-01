@@ -64,23 +64,31 @@ The module folders contain many more narrative pages than the current generated
 catalog. There are 176 VAR pages across the repository, while this catalog covers
 an audited 73-variable priority inventory:
 
-- **64 active variables** have both a contract and an output schema.
-- **6 automatic derivatives** are calculated by closed formulas in the official
+- **51 active variables** have both a contract and an output schema.
+- **4 automatic derivatives** are calculated by closed formulas in the official
   template and do not need an agent proposal: educat4, educat5, industrycat4,
-  industrycat4_2, occup_skill, and occup_skill_2.
-- **3 variables are deferred**: educat_isced, isced_version and
-  subnatidsurvey. The second stays blank while educat_isced is deferred. The
-  owner deferred subnatidsurvey on 2026-09-30, because it needs the official
-  report to see how the results were disaggregated.
+  and occup_skill.
+- **18 variables are deferred**: educat_isced, isced_version, subnatidsurvey,
+  panel, the nine second-job variables (empstat_2, ocusec_2, industry_orig_2,
+  industrycat_isic_2, industrycat10_2, occup_orig_2, occup_isco_2, occup_2 and
+  whours_2), the automatic industrycat4_2 and occup_skill_2, and
+  t_hours_total, t_hours_others and njobs. isced_version stays blank while
+  educat_isced is deferred. The owner deferred subnatidsurvey on 2026-09-30,
+  because it needs the official report to see how the results were
+  disaggregated. On the same day, the owner deferred panel ("lets ignore
+  panel for now"), every second-job variable ("Lets not code secondary
+  employment for now"), and the hours and job count ("can we remove
+  t_hours_total and t_hours-others here and njobs?").
 
 The active list is defined by schema-policies.json. The automatic and deferred
 lists are defined by schema-sources.json. The generator refuses overlapping
 groups or a total other than 73.
 
-Three variables that were once treated as automatic are active because the
-official template contains placeholders rather than complete formulas:
-t_hours_others, t_hours_total, and njobs. A fourth, subnatidsurvey, was
-restored in the same way and then deferred by the owner on 2026-09-30.
+Four variables were once treated as automatic, but the official template
+contains placeholders for them rather than complete formulas: subnatidsurvey,
+t_hours_others, t_hours_total, and njobs. They were restored to active scope,
+and the owner deferred all four on 2026-09-30. No restored variable stays
+active.
 
 ## File map
 
@@ -232,7 +240,7 @@ The output schema supplies the full fields required by each strategy.
 | **semantic_requirements** | Named duties, each with id, statement, and source heading | schema-policies.json |
 | **guidance** | The five retained prose sections from the pinned VAR page | Pinned VAR page |
 | **cautions** | Known disagreements, uncertainty, or review boundaries | schema-policies.json |
-| **historical_observations** | The variable's row from the 50-survey table when present; otherwise a scope-restoration marker for one of the four restored variables | construction-strategies.csv or generator |
+| **historical_observations** | The variable's row from the 50-survey table when present; otherwise a scope-restoration marker. Since 2026-09-30 no active variable is a restoration, so every active variable has its table row | construction-strategies.csv or generator |
 | **enforcement_note** | Separates machine assertions from human/model review duties | Generator |
 
 Two distinctions matter:
@@ -272,7 +280,7 @@ summarizes the design but does not replace the JSON Schema.
 ## Output schema anatomy
 
 The output schema is the complete format for one agent proposal. Every one of
-the 64 output schemas requires the same 17 top-level fields. Arrays may be empty
+the 51 output schemas requires the same 17 top-level fields. Arrays may be empty
 and some objects may be empty when that is the honest answer, but the fields
 must still be present.
 
@@ -675,6 +683,10 @@ fills no member. No other variable has the step.
 
 ### Total and other-job hours
 
+The owner deferred t_hours_others and t_hours_total on 2026-09-30, so the
+build writes no schema for them now. The domain below stays in
+schema_catalog.py for the day the owner restores them.
+
 t_hours_others and t_hours_total require:
 
 - **job_coverage**, fixed to excluding_primary_and_secondary for
@@ -695,6 +707,10 @@ t_hours_others and t_hours_total require:
 
 ### Number of jobs
 
+The owner deferred njobs on 2026-09-30, so the build writes no schema for it
+now. The domain below stays in schema_catalog.py for the day the owner
+restores it.
+
 njobs requires:
 
 - **job_definition** and **reference_periods_included**;
@@ -711,13 +727,16 @@ empty maximum-evidence list.
 
 ### Original industry
 
-industry_orig and industry_orig_2 record the selected source and explicit
-treatment of zero. A zero can be marked missing only when a cited authoritative
-source documents that meaning.
+industry_orig records the selected source and explicit treatment of zero. A
+zero can be marked missing only when a cited authoritative source documents
+that meaning. The owner deferred industry_orig_2 on 2026-09-30 with the
+second job. Its domain is the same and stays in schema_catalog.py.
 
 ### ISIC and ISCO classifications
 
-industrycat_isic, industrycat_isic_2, occup_isco, and occup_isco_2 record:
+industrycat_isic and occup_isco record the fields below. The owner deferred
+industrycat_isic_2 and occup_isco_2 on 2026-09-30 with the second job. Their
+domain is the same and stays in schema_catalog.py.
 
 - **system**, **target_revision**, and **revision_evidence_refs**;
 - **crosswalk**, with availability, reference, and reason;
@@ -742,7 +761,7 @@ remains. ISCO does not use a section-letter fallback.
 
 ## Questionnaire behavior
 
-All 64 output schemas include questions and bindings arrays.
+All 51 output schemas include questions and bindings arrays.
 
 Eight variables may use question_id directly in executable conditions or
 expressions:
@@ -861,7 +880,7 @@ schema_catalog.py performs these steps:
 6. add the allowed strategy shapes and any specialized domain;
 7. compile contract guards into the standalone output schema;
 8. remove stale generated schemas for inactive variables; and
-9. write the 64 contract/output pairs.
+9. write the 51 contract/output pairs.
 
 The payload builder later:
 

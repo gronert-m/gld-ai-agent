@@ -64,9 +64,13 @@ COMMAND = REPO / "Codes" / "harmonization" / "harmonize.py"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ")
 PROMPT = plan_page.PROMPT.format(name=fx.SURVEY)
+# CHANGED (2026-09-30, B1 run loop): --plan-only shows the page of the whole
+# run, so its prompt names the harmonization run. Spec R8: "Change every
+# text that names one payload or labor status as the run."
 PLAN_ONLY_PROMPT = (
-    "Type yes to confirm the assembled dataset and stop before labor status "
-    f"starts for {fx.SURVEY}; any other response spawns an agent. "
+    "Type yes to confirm the assembled dataset and stop before the "
+    f"harmonization run starts for {fx.SURVEY}; any other response spawns an "
+    "agent. "
 )
 BOX = "GLD HARMONIZATION - GEO_2024_LFS - plan"
 # The two lines before the planning agent opens.

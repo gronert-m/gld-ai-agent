@@ -490,8 +490,13 @@ class DependencyApprovalTests(unittest.TestCase):
         draft = self.draft(p)
         error = refused(self, draft, p)
         self.assertEqual(('/dependencies',), error.locations)
-        self.assertIn('Dependencies must be empty for the routing run', str(error))
-        self.assertIn('Remove every GLD variable from the conditions', str(error))
+        # CHANGED (2026-09-30, B1 run loop): the message no longer says that
+        # dependencies must be empty, because a proposal may now use an
+        # approved result. Spec R5: "The fill may then declare a dependency
+        # on them, for example the scope lstatus == 1." The repair below is
+        # the same, and the message still names the conditions.
+        self.assertIn('Use only the approved results of this task', str(error))
+        self.assertIn('remove the GLD variable from the conditions', str(error))
         proposal, validation = draft.repair(repair(error.base_revision, [
             {'op': 'replace', 'path': '/dependencies', 'value': []},
             {'op': 'replace', 'path': '/dependency_revisions', 'value': {}},

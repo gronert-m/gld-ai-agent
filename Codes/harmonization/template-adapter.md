@@ -213,6 +213,48 @@ keeps the compiled form. The rule is the one of `checker_layer.household_fill`,
 and `tests/test_geo_stata_parity.py` runs both forms in Stata against the
 Python rows.
 
+### The fixed lines and the labor-age line
+
+Added (2026-09-30, B1 run loop). Many GLD blocks hold fixed lines after the
+slot, for example `replace empstat = . if lstatus != 1`. Spec R5: "Apply the
+fixed lines of the GLD template blocks ... in Python too, so that Python and
+Stata give the same rows." `fixed_rules(variable)` reads the lines after the
+slot of one block and gives them as data:
+
+| Line in the block | Rule |
+|---|---|
+| `replace <v> = . if <x> != <n>` (or `= ""` for a text variable) | `("ne", x, n)` |
+| `replace <v> = . if mi(<x>)` | `("missing", x)` |
+| `replace lstatus = . if age < minlaborage` | `("labor_age",)` |
+| `replace <v> = . if age < minlaborage & !missing(age)` | `("labor_age_known",)` |
+
+Comments, `label`, `la`, `preserve`, `count` and `restore` change no value,
+so the function skips them. Any other line after the slot raises
+`TemplateError`, so Python never differs from Stata in silence. In the pinned
+template, 14 job, wage and classification variables, lstatus, and the three
+variables that wait for build D (nlfreason, potential_lf, underemployment)
+have fixed lines.
+
+`checker_layer.apply_fixed_rules` applies the rules in Python. A rule runs
+only when each of its inputs is a trusted GLD column: a declared, approved
+dependency, or an approved column that the run gives
+(`approved_columns`). A raw assembled column with the same name is never an
+input. Else the rule is pending and the values do not change. The executor
+applies the rules after the construction and the household fill. The checker
+replay applies the same rules with the same trusted names (the checker
+context key `approved_columns`), so the replay equals the executor.
+
+Decision D1 of the B1 spec: "lstatus is missing when age is below
+minlaborage or blank." The fixed line `replace lstatus = . if age <
+minlaborage` keeps a blank age, because Stata sorts a missing age above every
+number. So `render_proposal(..., labor_age_rule=True)` ends the lstatus slot
+with `replace lstatus = . if missing(age)`, and the fixed line follows it. The
+run sets the flag when it gives the approved age and minlaborage. The default
+(false) keeps every block of before. In Python the `labor_age` rule clears a
+row with a blank age, a blank minlaborage, or an age below minlaborage.
+`tests/test_run_stata_parity.py` runs lstatus, empstat, industrycat_isic,
+unempldur_l and unitwage in Stata against the Python rows.
+
 Crosswalks are supplied explicitly as a dictionary keyed by the proposal's
 `crosswalk_reference`, containing `source_codes`/`target` rows. The adapter rejects
 overlapping mappings under Stata equality (including `1` versus `1.0` and `0`

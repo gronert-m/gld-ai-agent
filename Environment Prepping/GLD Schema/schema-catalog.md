@@ -4,13 +4,19 @@ For a plain-language, field-by-field explanation of the contract, output,
 payload, and provenance layers, start with
 [README.md](README.md).
 
-This catalog contains **64 active variable pairs** from an audited inventory of
-73 GEO priority variables. Six variables have closed formulas in the official
-template. `educat_isced` is deferred by an approved decision, and
-`isced_version` is a dependent blank because it must be blank while
-`educat_isced` is blank. The owner deferred `subnatidsurvey` on 2026-09-30,
-because it needs the official report to see how the results were
-disaggregated. The catalog defines the coding agent's proposals. It
+This catalog contains **51 active variable pairs** from an audited inventory of
+73 GEO priority variables. Four variables have closed formulas in the official
+template. 18 variables are deferred. `educat_isced` is deferred by an approved
+decision, and `isced_version` is a dependent blank because it must be blank
+while `educat_isced` is blank. The owner deferred `subnatidsurvey` on
+2026-09-30, because it needs the official report to see how the results were
+disaggregated. On the same day, the owner deferred `panel` ("lets ignore panel
+for now"), every second-job variable ("Lets not code secondary employment for
+now") and `t_hours_total`, `t_hours_others` and `njobs` ("can we remove
+t_hours_total and t_hours-others here and njobs?"). The second-job variables
+are `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`,
+`industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2`, `whours_2` and
+the automatic `industrycat4_2` and `occup_skill_2`. The catalog defines the coding agent's proposals. It
 does not connect a new runner, execute survey data, approve a proposal, or claim
 that a model has produced these examples.
 
@@ -52,17 +58,19 @@ pinned official manual and executable template; official dictionary; enriched
 guidance; then historical frequencies. Each exception is named in the audit, so
 an approved override is not presented as an official rule.
 
-The six closed automatic derivatives are `educat4`, `educat5`, `industrycat4`,
-`industrycat4_2`, `occup_skill` and `occup_skill_2`. Their exact formulas are in
-the pinned official template. A declared prerequisite may be supplied by the
+The four closed automatic derivatives are `educat4`, `educat5`, `industrycat4`
+and `occup_skill`. Their exact formulas are in the pinned official template.
+The template also has formulas for `industrycat4_2` and `occup_skill_2`, but
+the owner deferred them with the second job. A declared prerequisite may be supplied by the
 approved data or another reviewed output; these schemas do not manufacture
 missing dependencies or require a new agent per variable.
 
-Three variables previously treated as automatic are active because their
-official template blocks contain blank placeholders rather than formulas:
-`t_hours_others`, `t_hours_total` and `njobs`. Each needs a survey-specific
-decision. A fourth, `subnatidsurvey`, was restored in the same way and then
-deferred by the owner on 2026-09-30. Their domains bind the representativeness design,
+Four variables previously treated as automatic were restored to active scope,
+because their official template blocks contain blank placeholders rather than
+formulas: `subnatidsurvey`, `t_hours_others`, `t_hours_total` and `njobs`. Each
+needs a survey-specific decision. The owner deferred all four on 2026-09-30, so
+no restored variable stays active. Their domains stay in `schema_catalog.py`
+for the day the owner restores them. Their domains bind the representativeness design,
 job scope, reference period, annualization, routing and double-count decisions
 that a reviewer must be able to inspect. GEO 2024 is evidence that such
 survey-specific code exists, not a canonical formula. In particular, its use of
@@ -70,12 +78,13 @@ secondary-job hours for `t_hours_others` conflicts with the official definition
 of hours in jobs other than the primary and secondary jobs.
 
 The deferred-variable list is separate from the historical construction table.
-This retains the evidence collected for `educat_isced`, `isced_version` and
-`subnatidsurvey` while preventing a catalog contract or output proposal from
-being generated for them. A deferred variable must be in the historical table or
-have an entry in `deferred_guidance_files` (`subnatidsurvey` is not in the
-table, because it was a restored variable).
-The latter is deferred because of the approved dependent-blank rule, not because the
+This retains the evidence collected for the 18 deferred variables while
+preventing a catalog contract or output proposal from being generated for them.
+A deferred variable must be in the historical table or have an entry in
+`deferred_guidance_files` (`subnatidsurvey`, `t_hours_total`,
+`t_hours_others`, `njobs`, `industrycat4_2` and `occup_skill_2` are not in the
+table, because they were restored or automatic variables).
+`isced_version` is deferred because of the approved dependent-blank rule, not because the
 survey's ISCED revision is assumed unavailable. Rebuilding the catalog also
 removes stale generated schemas for deferred variables. The existing runner
 remains unconnected to this catalog, as described above.
@@ -131,8 +140,8 @@ with the currently approved result before executing the proposal. A well-shaped
 but superseded hash is stale and must be refused at that boundary.
 
 `schema_catalog.catalog_scopes()` is the single code API for catalog membership.
-It reads the 64 active variables from `schema-policies.json`, the six automatic
-formula variables and three deferred variables from `schema-sources.json`, returns
+It reads the 51 active variables from `schema-policies.json`, the four automatic
+formula variables and 18 deferred variables from `schema-sources.json`, returns
 sorted collections, and refuses overlap or a total other than 73.
 
 ## Construction strategies
@@ -271,8 +280,10 @@ in `x-gld` remain obligations for the model, domain tools and reviewer. In parti
 the boolean policy declarations in labor-status and classification proposals are
 not evidence that those checks ran.
 
-The official labor sources disagree about `t_hours_others` and
-`t_hours_total`: they appear in a seven-day section and their template labels say
+The owner deferred `t_hours_others` and `t_hours_total` on 2026-09-30, so the
+build writes no schema for them now. Their domain stays in `schema_catalog.py`
+for the day the owner restores them. The official labor sources disagree about
+`t_hours_others` and `t_hours_total`: they appear in a seven-day section and their template labels say
 annualized seven-day recall, while prose for `t_hours_others` describes the last
 12 months. Those contracts therefore require the source and target periods,
 annualization factor and basis, component coverage, exclusions and no-double-count

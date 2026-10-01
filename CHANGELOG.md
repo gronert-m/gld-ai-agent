@@ -17,6 +17,109 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-30: the run loop (build B1) (hash: pending)
+
+What changed: one command now runs the whole survey.
+
+1. **The scope.** The owner deferred 15 more variables: `panel`, the nine
+   second-job variables (`empstat_2`, `ocusec_2`, `industry_orig_2`,
+   `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`,
+   `occup_isco_2`, `occup_2`, `whours_2`), the automatic `industrycat4_2`
+   and `occup_skill_2`, `t_hours_total`, `t_hours_others` and `njobs`. They
+   have no contract and no output schema now, and they stay missing. The
+   catalog keeps 73 variables: 51 coded, 4 automatic and 18 deferred. The
+   job-count check stays in the code.
+2. **The agent table.** `harmonization "<survey folder>"` shows one plan
+   page and asks one yes. Then it runs 9 **agents** in order: SUR, DEM, GEO,
+   EDU, labor status, main job, industry, occupation and wage. Each agent
+   builds its payload, runs one find and one fill, and shows one card per
+   variable. The run makes one pass. `a` and `k` move to the next card, and
+   a skipped card is not shown again. A rerun reuses every saved step and
+   starts at the first card with no decision. A failed find gives the
+   variables of that agent an **unresolved card**, and the run goes on.
+   `--section <code>` runs one agent. The lstatus-only default and the
+   direct command of `lstatus_pilot.py` are gone.
+3. **Two waiting lists.** Twelve variables wait for build B2 (the eight SUR
+   variables that code builds and the four automatic ones), and `hsize`,
+   `nlfreason`, `potential_lf` and `underemployment` wait for build D. They
+   get no model call and no card.
+4. **The labor-status agent.** Its find comes from the saved lstatus
+   questionnaire extract, with no second read of the PDFs. `minlaborage` and
+   `icls_v` get one small fill, and the printed labor universe goes into its
+   evidence. `lstatus` runs on its own route path between their cards.
+5. **Approved results feed later cards.** After `a`, the run keeps the
+   approved result column in memory. No row value goes to disk. A later
+   payload lists the approvals, so a job proposal can use the scope
+   "lstatus = 1"; the runtime fills the pin of the result. The executor and
+   the checker of a later card get the approved columns of its **parents**,
+   for example `lstatus` for every job variable. The fixed lines of the GLD
+   template, for example `replace empstat = . if lstatus != 1`, now run in
+   Python too, and Python and Stata give the same rows. When `age` and
+   `minlaborage` are approved, the **labor-age rule** runs on `lstatus`
+   (missing below the labor age or with a blank age), and the `lstatus`
+   approval is complete. A skipped or unresolved parent gives each variable
+   that needs it an unresolved card ("waits for lstatus"), with no model
+   call. A pair (`firmsize_l` and `firmsize_u`, `unempldur_l` and
+   `unempldur_u`, `wage_no_compen` and `unitwage`) is checked on its second
+   card. On a rerun, each approval runs again for free; a different result
+   gives an unresolved card, and an approval that used an older result of a
+   parent is counted as **stale**. The key checks of `wave` get the person
+   keys from `unique-id-findings.json`. When the dataset has a raw column
+   with the name of an approved variable, for example `age`, a later card
+   reads the approved column in its place, as the Stata do-file does after
+   the earlier block. This is also true when the proposal of the later card
+   declares that variable as a dependency, for example the scope "age is 15
+   or more".
+6. **The unresolved card.** One short card for every unresolved case, with
+   the reason in one LOGIC line and the keys `s` and `k` only. A proposal
+   with a construction that cannot run yet keeps its model attempt, and the
+   card names the build that runs it, for example "needs a calculation
+   (build B2)". An `lstatus` session that ends with no valid proposal gives
+   the `lstatus` card the reason "the fill gave no valid proposal", as a
+   failed fill does, and the run goes on. A rerun shows the same card and
+   starts no new session. A variable whose raw column has its name, for
+   example `weight`, gets the same short card, not a local failure card.
+7. **Codes and labels.** When a source column has no value labels, the
+   recode table shows the label of the code map with its question, for
+   example `1 "widowed" (D2) -> 5 (widowed)`. A code that no document
+   explains stays missing. A clear column whose codes cannot be read gets
+   the flag "A plausible source, but the codes cannot be read".
+8. **The plan page** of the whole run shows the 9 agents with their variable
+   counts, the two waiting lists and the most requests that the run can
+   make (79), computed from the session ceilings.
+9. **Small fixes.** A variable that takes a fixed value (for example
+   `minlaborage`) may get a find entry with questions and no column. The
+   `industry_orig` recode keeps an unmapped code. The two review lines
+   "geography codes" and "geography representativeness" are gone. The
+   household checks of `relationcs` and `relationharm` wait for build D,
+   and their card shows one review line. A test value of the household-fill
+   tests is renamed `SENTINEL`, so the secret scan of the readiness suite
+   passes.
+
+Why: the owner approved the spec on 2026-09-30: "R1, R2, R3, R4, R6 and R7
+"yes"; R8 "sure"; R9 "yes remove it from B1" (the runtime label); R5
+"Approve R5" (after "ok perfect, yes thats exactly the solution im looking
+for"); D1 to D6 "approve d1-d6"." On the scope: "lets ignore panel for
+now", "Lets not code secondary employment for now" and "can we remove
+t_hours_total and t_hours-others here and njobs?". On the split: "Yes split
+it into B1 and B2". On the waiting variables: "Yes lets just do Option B".
+On the geography lines: "Yes, remove that its useless". On the household
+checks: "can we move the household checks of relationharm to build D?"
+
+What you will see: one plan page with the rows of the whole run, then the
+cards of the 39 agent variables in run order. A job card shows "scope:
+approved lstatus = 1" or clears the people who are not employed, and its
+checker passes the employed-universe check. The `lstatus` card says "Labor
+status approved" after `age` and `minlaborage` are approved; before that it
+is an unresolved card that waits for them. The first card of a pair has the
+review line "Checked with its pair on the next card." The run ends with one
+summary line, for example "TST_2024_LFS: 6 approved, 0 skipped, 33
+unresolved, 0 open, 18 deferred, 13 requests, 42,250 tokens", with "(N
+stale)" after the approved count when an approval is stale, and two dim
+lines that name the waiting variables. The same line ends a pause, a Ctrl-C
+and a safe failure. (TST_2024_LFS is the invented survey of the tests, and
+its numbers are not a measurement.)
+
 ## 2026-09-30: household fill, subnatidsurvey deferred, the universe on every card (hash: f27a5e3)
 
 What changed: three things.

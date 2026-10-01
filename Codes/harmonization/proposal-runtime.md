@@ -1,9 +1,9 @@
 # Proposal runtime boundary
 
-> **Integration status:** connected for `lstatus` only. The default
-> `harmonization "<survey-folder>"` command calls this boundary after the model
-> submits a valid labor-status proposal. The remaining variables and the final
-> do-file are not connected.
+> **Integration status:** connected for the harmonization run (build B1).
+> The default `harmonization "<survey-folder>"` command calls this boundary
+> for each carded variable of the 9 agents after the model submits a valid
+> proposal. The final do-file is not connected.
 
 `proposal_runtime.py` is the application-facing boundary for one model proposal.
 It connects the existing components in a fixed order:
@@ -50,7 +50,9 @@ When the adapter raises `UnsupportedConstruction`, the saved block is one Stata
 comment with the reason, `PreparedProposal.render_note` holds the reason, and the
 run continues with the executor's numbers. The card shows the reason as one
 note. A `TemplateError`, which is a fault of the pinned template, still stops the
-run. Every other caller keeps the default and still gets the failure receipt.
+run. The section run passes `render_required=False` for an unresolved proposal
+only, because a person cannot approve its card (build B1, 2026-10-01). Every
+other caller keeps the default and still gets the failure receipt.
 
 ## Trusted inputs
 
@@ -74,8 +76,14 @@ Each approved dependency record has this shape:
 ```
 
 A proposal that references another GLD output must name it in `dependencies`
-and repeat the approved result fingerprint in `dependency_revisions`. The
-adapter and checker compare that pin with the trusted approval store. A result
+and carry the approved result fingerprint in `dependency_revisions`. CHANGED
+(2026-09-30, build B1): in a model session the transport fills that pin from
+the trusted approvals of the payload, so the model does not copy it. The
+executor gets the approved column and its revision from the approved columns
+of the run (`approved_columns.py`), and the checker gets the names of the
+other approved columns that the executor took (the context key
+`approved_columns`). The adapter and checker compare that pin with the trusted
+approval store. A result
 generated earlier in the same unapproved batch does not satisfy the dependency.
 The upstream result must be reviewed first; the downstream proposal is then
 rebuilt against its approved revision. Its approval must match the downstream

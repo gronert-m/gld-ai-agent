@@ -65,6 +65,20 @@ def finding(result, check):
     return next(f for f in result['findings'] if f['check'] == check)
 
 
+def handler_result(variable, group, after, *, p=None, ctx=None):
+    """Run one specialized handler directly and return its findings.
+
+    Added (2026-09-30, B1 run loop): the owner deferred the second job,
+    t_hours_total, t_hours_others and njobs. check_result gives a deferred
+    variable the deferred rule only, so the tests of these handlers call
+    the handler directly. The handler code stays tested for the day the
+    owner restores the variables.
+    """
+    run = checks.Run(variable, {}, after, p or {}, ctx or {})
+    HANDLERS[group](run)
+    return {'findings': run.findings}
+
+
 def alternate_forms_proposal():
     p = proposal('lstatus-routing')
     p['sources'].append({'id': 'form', 'kind': 'raw_answer', 'missing_codes': []})
@@ -148,8 +162,14 @@ class RegistryTests(unittest.TestCase):
     def test_exact_catalog_and_handler_coverage(self):
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary
+        # employment for now" and "can we remove t_hours_total and
+        # t_hours-others here and njobs?" 51 active, 4 automatic, 18
+        # deferred. No active variable uses the job_count group now, but its
+        # handler stays, so the handlers equal the groups of GROUPS.
         counts = checks.check_registry()
-        self.assertEqual(counts, {'active': 64, 'automatic': 6, 'deferred': 3})
+        self.assertEqual(counts, {'active': 51, 'automatic': 4, 'deferred': 18})
         scopes = {scope: set(variables)
                   for scope, variables in checks.schema_catalog.catalog_scopes().items()}
         for scope, variables in scopes.items():
@@ -158,8 +178,43 @@ class RegistryTests(unittest.TestCase):
                 {name for name, rule in checks.REGISTRY.items()
                  if rule['scope'] == scope},
             )
-        self.assertEqual(set(HANDLERS), {r['group'] for r in checks.REGISTRY.values()} - {'deferred'})
+        self.assertEqual(set(HANDLERS), set(checks.GROUPS) | {'automatic'})
+        self.assertNotIn('job_count', {r['group'] for r in checks.REGISTRY.values()})
         self.assertEqual(len(checks.registry()), 73)
+
+    def test_the_registry_check_keeps_a_handler_whose_variables_are_deferred(self):
+        # Added (2026-09-30, B1 run loop): the owner deferred njobs ("can we
+        # remove t_hours_total and t_hours-others here and njobs?"). The
+        # check passes with the job_count handler, and it still finds a
+        # removed handler and an extra handler.
+        self.assertIn('njobs', checks.DEFERRED)
+        self.assertIn('job_count', HANDLERS)
+        self.assertEqual(checks.check_registry()['deferred'], 18)
+        import specialized_checks
+        from unittest import mock
+        removed = {name: handler for name, handler in HANDLERS.items()
+                   if name != 'job_count'}
+        with mock.patch.dict(specialized_checks.HANDLERS, removed, clear=True):
+            with self.assertRaisesRegex(ValueError, r"missing=\['job_count'\]"):
+                checks.check_registry()
+        with mock.patch.dict(specialized_checks.HANDLERS, {'invented': len}):
+            with self.assertRaisesRegex(ValueError, r"extra=\['invented'\]"):
+                checks.check_registry()
+        self.assertEqual(checks.check_registry()['active'], 51)
+
+    def test_the_deferred_rule_checks_the_b1_deferrals(self):
+        # Added (2026-09-30, B1 run loop): the owner deferred njobs,
+        # t_hours_total ("can we remove t_hours_total and t_hours-others here
+        # and njobs?") and empstat_2 ("Lets not code secondary employment for
+        # now"). A value fails the deferred rule. All missing passes.
+        for variable in ('njobs', 't_hours_total', 'empstat_2'):
+            with self.subTest(variable=variable):
+                self.assertEqual(checks.REGISTRY[variable]['scope'], 'deferred')
+                r = result(variable, [1, None, None])
+                self.assertEqual(finding(r, 'deferred')['status'], 'fail')
+                self.assertEqual(finding(r, 'deferred')['metrics']['affected_rows'], 1)
+                r = result(variable, [None, None, None])
+                self.assertEqual(finding(r, 'deferred')['status'], 'pass')
 
     def test_every_registered_variable_has_a_deterministic_report(self):
         for variable in checks.REGISTRY:
@@ -832,13 +887,23 @@ class CommonTests(unittest.TestCase):
 
 class SpecializedTests(unittest.TestCase):
     def test_household_heads_allow_multiple_reported_heads(self):
-        r = result('relationharm', [1, 1, 2], columns={'hhid': ['h', 'h', 'h']},
-                   ctx={'reported_relation_values': [1, 1, 2]})
-        f = finding(r, 'household_heads')
+        # CHANGED (2026-09-30, B1 run loop): the household checks of
+        # relationharm wait for build D. Owner: "can we move the household
+        # checks of relationharm to build D?" The test calls the household
+        # group checks directly (_household_groups), with the same cases.
+        import specialized_checks
+
+        def heads(values, reported):
+            run = checks.Run('relationharm', {}, {'relationharm': values,
+                                                  'hhid': ['h', 'h', 'h']},
+                             {}, {'reported_relation_values': reported})
+            specialized_checks._household_groups(run)
+            return {'findings': run.findings}
+
+        f = finding(heads([1, 1, 2], [1, 1, 2]), 'household_heads')
         self.assertEqual(f['status'], 'pass')
         self.assertEqual(f['metrics']['multiple_head_households'], 1)
-        r = result('relationharm', [1, 2, 2], columns={'hhid': ['h', 'h', 'h']},
-                   ctx={'reported_relation_values': [1, 1, 2]})
+        r = heads([1, 2, 2], [1, 1, 2])
         self.assertEqual(finding(r, 'reported_heads_preserved')['status'], 'fail')
 
     def test_hsize_requires_complete_roster_to_compare_count(self):
@@ -882,9 +947,15 @@ class SpecializedTests(unittest.TestCase):
                 self.assertEqual(finding(r, 'employed_universe')['metrics']['affected_rows'], 2)
 
     def test_second_job_needs_its_own_universe(self):
-        r = result('empstat_2', [1], columns={'lstatus': [1]})
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred empstat_2:
+        # "Lets not code secondary employment for now". The test calls the
+        # handler directly (handler_result), with the same cases.
+        r = handler_result('empstat_2', 'employment_arrangement',
+                           {'empstat_2': [1], 'lstatus': [1]})
         self.assertEqual(finding(r, 'second_job_universe')['status'], 'blocked')
-        r = result('empstat_2', [1], columns={'lstatus': [1]}, ctx={'second_job_mask': [False]})
+        r = handler_result('empstat_2', 'employment_arrangement',
+                           {'empstat_2': [1], 'lstatus': [1]},
+                           ctx={'second_job_mask': [False]})
         self.assertEqual(finding(r, 'second_job_universe')['status'], 'fail')
 
     def test_interval_bounds_and_open_ends(self):
@@ -900,18 +971,28 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(finding(r, 'wage_nonnegative')['status'], 'pass')
 
     def test_annual_hours_are_not_rejected_as_weekly_hours(self):
-        r = result('t_hours_total', [2000], columns={'lstatus': [3]})
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred the two
+        # annual hours variables: "can we remove t_hours_total and
+        # t_hours-others here and njobs?" The test calls the handler
+        # directly (handler_result), with the same cases.
+        r = handler_result('t_hours_total', 'work_time',
+                           {'t_hours_total': [2000], 'lstatus': [3]})
         self.assertEqual(finding(r, 'annual_hours_nonnegative')['status'], 'pass')
         self.assertNotIn('weekly_hours', [f['check'] for f in r['findings']])
         self.assertNotIn('employed_universe', [f['check'] for f in r['findings']])
-        r = result('t_hours_others', [300])
+        r = handler_result('t_hours_others', 'work_time', {'t_hours_others': [300]})
         self.assertEqual(finding(r, 'other_jobs_definition')['status'], 'review')
 
     def test_secondary_hours_and_classification_do_not_repeat_findings(self):
-        for variable in ('whours_2', 'industry_orig_2'):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred whours_2 and
+        # industry_orig_2: "Lets not code secondary employment for now". The
+        # test calls each handler directly (handler_result), with the same
+        # cases.
+        for variable, group in (('whours_2', 'work_time'),
+                                ('industry_orig_2', 'classification')):
             with self.subTest(variable=variable):
-                r = result(variable, [1], columns={'lstatus': [1]},
-                           ctx={'second_job_mask': [True]})
+                r = handler_result(variable, group, {variable: [1], 'lstatus': [1]},
+                                   ctx={'second_job_mask': [True]})
                 ids = [item['check'] for item in r['findings']]
                 self.assertEqual(ids.count('employed_universe'), 1)
                 self.assertEqual(ids.count('second_job_universe'), 1)
@@ -963,6 +1044,54 @@ class SpecializedTests(unittest.TestCase):
         r = result('year', [2024, 2025], ctx={'metadata_expected': {'year': 2024}})
         self.assertEqual(finding(r, 'metadata_value')['metrics']['affected_rows'], 1)
 
+    def test_the_geography_review_lines_are_gone(self):
+        # Added (2026-09-30, B1 run loop): the owner removed the two review
+        # lines "geography codes" and "geography representativeness": "Yes,
+        # remove that its useless".
+        for variable, values in (('subnatid1', ['01', '02']), ('urban', [1, 0])):
+            with self.subTest(variable=variable):
+                ids = [item['check'] for item in
+                       handler_result(variable, 'geography', {variable: values})['findings']]
+                # With no recode and no lookup, nothing is left to report.
+                self.assertEqual([], ids)
+        # The count against a trusted lookup stays: a wrong code fails and a
+        # listed code passes.
+        r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01']})
+        self.assertEqual(finding(r, 'geography_codes')['status'], 'fail')
+        r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01', '02']})
+        self.assertEqual(finding(r, 'geography_codes')['status'], 'pass')
+
+    def test_the_relationship_household_checks_wait_for_build_d(self):
+        # Added (2026-09-30, B1 run loop): owner, "can we move the household
+        # checks of relationharm to build D?" The one group serves relationcs
+        # and relationharm. Each gets one review line, and no household check
+        # runs, even with a household key.
+        import specialized_checks
+        for variable in ('relationcs', 'relationharm'):
+            with self.subTest(variable=variable):
+                r = handler_result(variable, 'relationship_hsize',
+                                   {variable: [1, 2, 1], 'hhid': ['h', 'h', 'k']},
+                                   ctx={'reported_relation_values': [1, 2, 1]})
+                self.assertEqual([{'check': 'household_groups', 'status': 'review',
+                                   'message': specialized_checks.HOUSEHOLD_CHECKS_WAIT,
+                                   'metrics': {}}], r['findings'])
+                self.assertEqual('The household checks wait for build D.',
+                                 specialized_checks.HOUSEHOLD_CHECKS_WAIT)
+                # The whole report is not blocked by the household checks.
+                report = result(variable, [1, 2, 1])
+                self.assertEqual('review', finding(report, 'household_groups')['status'])
+                self.assertNotIn('household_identifiers',
+                                 [item['check'] for item in report['findings']])
+        # hsize keeps the household checks: with a key they run, and without
+        # a key they are blocked.
+        r = handler_result('hsize', 'relationship_hsize',
+                           {'hsize': [2, 2, 1], 'hhid': ['h', 'h', 'k']})
+        ids = [item['check'] for item in r['findings']]
+        self.assertIn('household_identifiers', ids)
+        self.assertEqual('pass', finding(r, 'household_size_consistency')['status'])
+        r = handler_result('hsize', 'relationship_hsize', {'hsize': [2, 2, 1]})
+        self.assertEqual('blocked', finding(r, 'household_groups')['status'])
+
     def test_subnatidsurvey_requires_exact_trusted_sampling_design(self):
         design = {
             'representative_level': 'admin1',
@@ -993,15 +1122,23 @@ class SpecializedTests(unittest.TestCase):
                               if item['check'] == 'subnatidsurvey_design')['status'], 'blocked')
 
     def test_current_job_count_has_strict_employment_universe(self):
-        r = result('njobs', [0, None, 2, None],
-                   columns={'lstatus': [1, 1, 2, 3]},
-                   ctx={'job_count_current_reference': True})
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs: "can
+        # we remove t_hours_total and t_hours-others here and njobs?" The
+        # test calls the handler directly (handler_result), with the same
+        # cases.
+        r = handler_result('njobs', 'job_count',
+                           {'njobs': [0, None, 2, None], 'lstatus': [1, 1, 2, 3]},
+                           ctx={'job_count_current_reference': True})
         self.assertEqual(finding(r, 'job_count_employment')['metrics']['affected_rows'], 3)
-        r = result('njobs', [0, 2], columns={'lstatus': [1, 2]},
-                   ctx={'job_count_current_reference': False})
+        r = handler_result('njobs', 'job_count', {'njobs': [0, 2], 'lstatus': [1, 2]},
+                           ctx={'job_count_current_reference': False})
         self.assertEqual(finding(r, 'job_count_employment')['status'], 'review')
 
     def test_job_count_respects_documented_questionnaire_maximum(self):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs: "can
+        # we remove t_hours_total and t_hours-others here and njobs?" The
+        # test calls the handler directly (handler_result), with the same
+        # case.
         p = proposal()
         p['variable'] = 'njobs'
         p['domain'] = {
@@ -1016,8 +1153,8 @@ class SpecializedTests(unittest.TestCase):
             'outside_employed_universe': 'missing',
             'evidence_refs': ['e1'],
         }
-        r = result('njobs', [2, 3], columns={'lstatus': [1, 1]}, p=p,
-                   ctx={'job_count_current_reference': True})
+        r = handler_result('njobs', 'job_count', {'njobs': [2, 3], 'lstatus': [1, 1]}, p=p,
+                           ctx={'job_count_current_reference': True})
         maximum = finding(r, 'job_count_documented_maximum')
         self.assertEqual(maximum['status'], 'fail')
         self.assertEqual(maximum['metrics']['affected_rows'], 1)

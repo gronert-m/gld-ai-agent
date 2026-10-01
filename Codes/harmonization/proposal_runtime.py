@@ -227,13 +227,20 @@ def prepare_submission(
     column_types: Mapping[str, str] | None = None,
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
     render_required: bool = True,
+    labor_age_rule: bool = False,
 ) -> PreparedProposal:
     """Validate a tool submission and render its official template block.
 
     With ``render_required=False`` a construction that the template adapter
     cannot write does not stop the run. The block is then one Stata comment,
     and ``render_note`` gives the reason. A fault of the pinned template
-    still stops the run."""
+    still stops the run.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` goes to the
+    template adapter. The run sets it for lstatus when it gives the
+    approved age and minlaborage (decision D1)."""
+    if type(labor_age_rule) is not bool:
+        raise ProposalRuntimeError("labor_age_rule must be boolean")
     proposal, validation = validate_submission(
         arguments,
         expected_variable=expected_variable,
@@ -260,6 +267,7 @@ def prepare_submission(
             approved_dependencies=approved_dependencies,
             column_types=column_types,
             crosswalks=crosswalks,
+            labor_age_rule=labor_age_rule,
         )
     except template_adapter.UnsupportedConstruction as error:
         if render_required:
@@ -316,8 +324,12 @@ def run_submission(
     crosswalks: Mapping[str, list[dict[str, Any]]] | None = None,
     defensive_copy_before: bool = True,
     render_required: bool = True,
+    labor_age_rule: bool = False,
 ) -> CheckedProposal:
     """Run one submission through the fixed validation-to-check sequence.
+
+    CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` goes to
+    prepare_submission.
 
     External executors receive the historical defensive snapshot by default.
     The trusted in-process interpreter may opt into read-only shared column
@@ -398,6 +410,7 @@ def run_submission(
         column_types=column_types,
         crosswalks=crosswalks,
         render_required=render_required,
+        labor_age_rule=labor_age_rule,
     )
     execution = executor(prepared.rendered_block)
     if not isinstance(execution, ExecutionResult):

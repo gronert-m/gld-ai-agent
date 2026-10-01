@@ -496,6 +496,19 @@ def _fill_task_identity(proposal: dict[str, Any],
     scope = proposal.get("scope")
     if session._expected_row_unit is not None and isinstance(scope, dict):
         scope["row_unit"] = session._expected_row_unit
+    # CHANGED (2026-09-30, B1 run loop): the pins of the declared
+    # dependencies come from the trusted approvals of the payload, so the
+    # model does not copy them. Spec R5: "The transport fills
+    # dependency_revisions from the trusted approvals, so the model does not
+    # copy the pins." A name without an approval keeps the model's pins, and
+    # the dependency check then refuses the proposal.
+    expected = session._expected_dependency_revisions
+    dependencies = proposal.get("dependencies")
+    if expected is not None and isinstance(dependencies, list) \
+            and all(isinstance(name, str) and name in expected
+                    for name in dependencies):
+        proposal["dependency_revisions"] = {
+            name: expected[name] for name in dependencies}
 
 
 def load_output_schema(variable: str) -> dict[str, Any]:
@@ -717,10 +730,13 @@ def _assert_bound_proposal(
 # CHANGED (2026-09-29, check cleanup): the message names the conditions too.
 # A repair that empties only the two lists leaves the GLD condition, and the
 # next error then ends the attempt.
+# CHANGED (2026-09-30, B1 run loop): a proposal may use the approved results
+# of earlier variables. Spec R5: "The fill may then declare a dependency on
+# them, for example the scope lstatus == 1."
 _UNAPPROVED_DEPENDENCY = (
-    "The proposal names a dependency without an approved result. Dependencies "
-    "must be empty for the routing run. Remove every GLD variable from the "
-    "conditions and empty dependencies and dependency_revisions."
+    "The proposal names a dependency without an approved result. Use only the "
+    "approved results of this task, or remove the GLD variable from the "
+    "conditions and from dependencies."
 )
 _STALE_DEPENDENCY = (
     "The proposal dependency revisions do not match the approved results"

@@ -44,28 +44,34 @@ class ContractOutputAuditTests(unittest.TestCase):
         # "I think we should leave subnatidsurvey missing for now because that
         # requires looking into the official report to determine how they
         # disaggregated the results." 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" 51 active, 4 automatic,
+        # 18 deferred. The post-audit label counts follow the active pairs:
+        # 8 exact and 43 different.
         document = audit.write_or_check(check=True)
         expected_core = {
             'initial_total': 73,
-            'active_pairs': 64,
-            'closed_automatic_derivatives': 6,
-            'deferred_or_dependency_blank': 3,
-            'active_constructive_pass': 64,
-            'active_unsupported_strategy_rejected': 64,
-            'active_unsupported_operation_rejected': 64,
-            'active_missing_dependency_revisions_rejected': 64,
-            'active_extra_dependency_revision_rejected': 64,
-            'active_malformed_dependency_revision_rejected': 64,
+            'active_pairs': 51,
+            'closed_automatic_derivatives': 4,
+            'deferred_or_dependency_blank': 18,
+            'active_constructive_pass': 51,
+            'active_unsupported_strategy_rejected': 51,
+            'active_unsupported_operation_rejected': 51,
+            'active_missing_dependency_revisions_rejected': 51,
+            'active_extra_dependency_revision_rejected': 51,
+            'active_malformed_dependency_revision_rejected': 51,
         }
         self.assertEqual(
             {key: document['summary'][key] for key in expected_core}, expected_core)
         self.assertEqual(document['summary']['initial_guidance_template_label_exact'], 7)
         self.assertEqual(document['summary']['initial_guidance_template_label_mismatch'], 55)
-        self.assertEqual(document['summary']['post_audit_active_template_label_exact'], 9)
-        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 55)
+        self.assertEqual(document['summary']['post_audit_active_template_label_exact'], 8)
+        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 43)
         active = [row for row in document['rows']
                   if row['post_audit_status'] == 'active_contract_output_pair']
-        self.assertEqual(len(active), 64)
+        self.assertEqual(len(active), 51)
         self.assertTrue(all(row['constructive_probe'] == 'PASS' for row in active))
         self.assertTrue(all(row['unsupported_strategy_probe'] == 'PASS_REJECTED' for row in active))
         self.assertTrue(all(row['unsupported_operation_probe'] == 'PASS_REJECTED' for row in active))
@@ -77,7 +83,7 @@ class ContractOutputAuditTests(unittest.TestCase):
                             for row in active))
         self.assertEqual(document['proposal_schema_version'], '3.4')
         self.assertEqual({name: len(values) for name, values in document['catalog_scopes'].items()},
-                         {'active': 64, 'automatic': 6, 'deferred': 3})
+                         {'active': 51, 'automatic': 4, 'deferred': 18})
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
@@ -101,7 +107,13 @@ class ContractOutputAuditTests(unittest.TestCase):
         # guidance for the deferred row, but it has no contract now.
         self.assertFalse((catalog.ROOT / 'contract schema' /
                           'contract_subnatidsurvey.json').exists())
-        for variable in corrected - {'subnatidsurvey'}:
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # The empstat_2 override stays, as the subnatidsurvey one does, but
+        # empstat_2 has no contract now.
+        self.assertFalse((catalog.ROOT / 'contract schema' /
+                          'contract_empstat_2.json').exists())
+        for variable in corrected - {'subnatidsurvey', 'empstat_2'}:
             contract = json.loads((catalog.ROOT / 'contract schema' /
                                    f'contract_{variable}.json').read_text())
             self.assertEqual(contract['x-gld']['source']['commit'],
@@ -117,7 +129,10 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assert_valid_values('minlaborage', [0, 15, 20], [-1, 20.5, 21])
         # CHANGED (2026-09-30, household fill): the subnatidsurvey line is
         # gone. The owner deferred it, so it has no contract.
-        self.assert_valid_values('njobs', [0, 1, 7], [-1, 1.5])
+        # CHANGED (2026-09-30, B1 run loop): the njobs line is gone. The
+        # owner deferred njobs: "can we remove t_hours_total and
+        # t_hours-others here and njobs?" It has no contract now. Its last
+        # active policy is in git at 0950e05.
 
     def test_high_risk_semantic_rules_are_pinned(self):
         policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
@@ -139,7 +154,11 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assertIn('empstat = 2', wage['nonpaid_zero'])
         self.assertIn('period', wage['unit_link'])
 
-        for variable in ('empstat', 'empstat_2'):
+        # CHANGED (2026-09-30, B1 run loop): the empstat_2 subtests are gone.
+        # The owner deferred every second-job variable: "Lets not code
+        # secondary employment for now". empstat_2 has no policy and no
+        # contract now.
+        for variable in ('empstat',):
             apprentice = requirements[variable]['apprentice_nonpaid']
             self.assertIn('apprentice', apprentice.lower())
             self.assertIn('code 2', apprentice)
@@ -148,13 +167,13 @@ class ContractOutputAuditTests(unittest.TestCase):
         contracts = {
             variable: json.loads((catalog.ROOT / 'contract schema' /
                                   f'contract_{variable}.json').read_text())
-            for variable in ('educat7', 'wage_no_compen', 'empstat', 'empstat_2')
+            for variable in ('educat7', 'wage_no_compen', 'empstat')
         }
         self.assertIn('automatic `educat5` and `educat4` derivatives missing',
                       contracts['educat7']['x-gld']['guidance']['Construction notes'])
         self.assertIn('net revenue after operating costs but before tax payments',
                       contracts['wage_no_compen']['x-gld']['guidance']['Construction notes'])
-        for variable in ('empstat', 'empstat_2'):
+        for variable in ('empstat',):
             self.assertIn('Map every apprentice to code 2',
                           contracts[variable]['x-gld']['guidance']['Construction notes'])
 
@@ -190,46 +209,71 @@ class ContractOutputAuditTests(unittest.TestCase):
         # "I think we should leave subnatidsurvey missing for now because that
         # requires looking into the official report to determine how they
         # disaggregated the results." 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" 18 deferred, no
+        # restoration stays active, and 4 automatic variables stay.
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
-        self.assertEqual(set(sources['deferred_variables']),
-                         {'educat_isced', 'isced_version', 'subnatidsurvey'})
+        self.assertEqual(set(sources['deferred_variables']), {
+            'educat_isced', 'isced_version', 'subnatidsurvey', 'panel',
+            'empstat_2', 'ocusec_2', 'industry_orig_2', 'industrycat_isic_2',
+            'industrycat10_2', 'occup_orig_2', 'occup_isco_2', 'occup_2',
+            'whours_2', 'industrycat4_2', 'occup_skill_2', 't_hours_total',
+            't_hours_others', 'njobs'})
         for variable in sources['deferred_variables']:
             self.assertFalse((catalog.ROOT / 'contract schema' / f'contract_{variable}.json').exists())
             self.assertFalse((catalog.ROOT / 'output schema' / f'output_{variable}.json').exists())
         restored = set(sources['catalog_scope_restorations'])
-        self.assertEqual(restored, {'t_hours_others', 't_hours_total', 'njobs'})
-        for variable in restored:
-            self.assertTrue((catalog.ROOT / 'contract schema' / f'contract_{variable}.json').exists())
-            self.assertTrue((catalog.ROOT / 'output schema' / f'output_{variable}.json').exists())
+        self.assertEqual(restored, set())
         self.assertEqual(set(sources['excluded_downstream_variables']['closed_automatic_derivatives']), {
-            'educat4', 'educat5', 'industrycat4', 'industrycat4_2', 'occup_skill', 'occup_skill_2'})
+            'educat4', 'educat5', 'industrycat4', 'occup_skill'})
 
     def test_restored_domains_bind_review_decisions(self):
         # CHANGED (2026-09-30, household fill): the subnatidsurvey part is
         # gone. The owner deferred it, so no proposal of it validates
         # (test_a_subnatidsurvey_proposal_is_refused_while_deferred).
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred the three
+        # restored variables: "can we remove t_hours_total and t_hours-others
+        # here and njobs?" They have no output schema now, so a whole
+        # proposal of each is refused. Their domain rules stay in
+        # schema_catalog.domain_shape for the day the owner restores them,
+        # so the test checks each domain directly against that shape. Every
+        # case of the old test stays.
+        def domain_ok(proposal):
+            Draft7Validator(catalog.domain_shape(proposal['variable'], {})).validate(
+                proposal['domain'])
+
+        def domain_refused(proposal):
+            with self.assertRaises(ValidationError):
+                domain_ok(proposal)
+
+        for variable in ('t_hours_others', 't_hours_total', 'njobs'):
+            with self.assertRaisesRegex(ValueError, 'Unknown GLD variable'):
+                catalog.validate_proposal(audit.constructive_proposal(variable),
+                                          available_columns={'raw_value'})
         for variable in ('t_hours_others', 't_hours_total'):
             p = audit.constructive_proposal(variable)
-            catalog.validate_proposal(p, available_columns={'raw_value'})
-            q = json.loads(json.dumps(p)); q['domain'].pop('annualization'); self.reject(q)
-            q = json.loads(json.dumps(p)); q['domain']['annualization']['factor'] = 0; self.reject(q)
-            q = json.loads(json.dumps(p)); q['domain']['double_count_treatment'] = 'ignore'; self.reject(q)
+            domain_ok(p)
+            q = json.loads(json.dumps(p)); q['domain'].pop('annualization'); domain_refused(q)
+            q = json.loads(json.dumps(p)); q['domain']['annualization']['factor'] = 0; domain_refused(q)
+            q = json.loads(json.dumps(p)); q['domain']['double_count_treatment'] = 'ignore'; domain_refused(q)
         p = audit.constructive_proposal('t_hours_others')
         p['domain']['excluded_job_scopes'] = ['primary']
-        self.reject(p)
+        domain_refused(p)
         p = audit.constructive_proposal('t_hours_total')
         p['domain']['excluded_job_scopes'] = ['secondary']
-        self.reject(p)
+        domain_refused(p)
 
         p = audit.constructive_proposal('njobs')
-        catalog.validate_proposal(p, available_columns={'raw_value'})
+        domain_ok(p)
         p['domain']['routing_exhaustive'] = False
-        self.reject(p)
+        domain_refused(p)
         p = audit.constructive_proposal('njobs')
         p['domain'].update(documented_maximum=2, documented_maximum_evidence_refs=[])
-        self.reject(p)
+        domain_refused(p)
         p['domain']['documented_maximum_evidence_refs'] = ['e1']
-        catalog.validate_proposal(p, available_columns={'raw_value'})
+        domain_ok(p)
 
     def test_questionnaire_evidence_is_universal_but_routes_remain_scoped(self):
         self.assertEqual(catalog.STRUCTURED_ROUTE_VARIABLES, {
@@ -238,7 +282,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         })
         # CHANGED (2026-09-30, household fill): the three restored variables
         # that stay active. The owner deferred subnatidsurvey.
-        for variable in ('t_hours_others', 't_hours_total', 'njobs'):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred the three
+        # restored variables: "can we remove t_hours_total and t_hours-others
+        # here and njobs?" The test now reads every active variable outside
+        # the route set, which holds more cases than the three of before.
+        for variable in sorted(set(catalog.catalog_scopes()['active'])
+                               - catalog.STRUCTURED_ROUTE_VARIABLES):
             schema = json.loads((catalog.ROOT / 'output schema' / f'output_{variable}.json').read_text())
             self.assertIn('questions', schema['properties'])
             self.assertIn('bindings', schema['properties'])
@@ -275,7 +324,12 @@ class ContractOutputAuditTests(unittest.TestCase):
             self.assertIn('condition:contains_any', row['runtime_review_required_operation_cases'])
         self.assertIn('expression:age_at_interview', rows['age']['runtime_review_required_operation_cases'])
         self.assertIn('expression:normalize_weights', rows['weight']['runtime_review_required_operation_cases'])
-        self.assertIn('expression:count_by_group', rows['njobs']['runtime_review_required_operation_cases'])
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs ("can
+        # we remove t_hours_total and t_hours-others here and njobs?"), so
+        # its row has no runtime case now. hsize is an active variable with
+        # the same operation case.
+        self.assertEqual('', rows['njobs']['runtime_review_required_operation_cases'])
+        self.assertIn('expression:count_by_group', rows['hsize']['runtime_review_required_operation_cases'])
         self.assertIn('imputation:donor_mean', rows['wage_no_compen']['runtime_review_required_strategy_cases'])
         self.assertIn('multi_response_storage', rows['lstatus']['runtime_review_required_strategy_cases'])
 
@@ -285,7 +339,10 @@ class ContractOutputAuditTests(unittest.TestCase):
             contract = json.loads(path.read_text())
             if 'guidance_metadata_overrides' in contract['x-gld']:
                 annotated.add(contract['properties']['variable']['const'])
-        self.assertEqual(annotated, {'age', 'njobs', 'survey'})
+        # CHANGED (2026-09-30, B1 run loop): njobs has no contract now. The
+        # owner deferred it: "can we remove t_hours_total and t_hours-others
+        # here and njobs?"
+        self.assertEqual(annotated, {'age', 'survey'})
 
     def test_manual_template_slots_and_labels_are_extracted(self):
         document = audit.build_document()

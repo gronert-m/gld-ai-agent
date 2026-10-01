@@ -180,13 +180,20 @@ class VariableCardTests(unittest.TestCase):
         self.assertIn("basis: The invented cover page names the survey type.", text)
 
     def test_an_unresolved_card_cannot_be_approved(self):
+        # CHANGED (2026-09-30, B1 run loop): an unresolved proposal gets the
+        # short card. Spec R6: "One short card for every unresolved case".
+        # The card has one LOGIC line, no NUMBERS and no CHECKER block, and
+        # [a] gives the new refusal line.
         root = self.attempt(unresolved("urban"))
         screen, lines = self.screen("a", "k")
         decision = review.review_attempt(root, screen=screen)
         text = "\n".join(lines)
-        self.assertIn("no construction (the proposal is unresolved)", text)
-        self.assertIn("A blocked result cannot be approved.", text)
+        self.assertIn("the agent found no construction that runs today", text)
+        self.assertNotIn("NUMBERS", text)
+        self.assertNotIn("CHECKER", text)
+        self.assertIn("An unresolved card cannot be approved.", text)
         self.assertNotIn("[a] approve", text)
+        self.assertNotIn("[c]", text)
         self.assertEqual("skip", decision.decision)
         self.assertTrue((root / review.SKIP_RECORD).is_file())
         self.assertIn("urban skipped for now", text)
@@ -245,19 +252,69 @@ class VariableCardTests(unittest.TestCase):
         self.assertEqual("review", review.inspect_attempt(root).next_action)
 
     def test_approve_saves_the_complete_result_scope(self):
+        # CHANGED (2026-09-30, B1 run loop): the owner removed the two review
+        # lines "geography codes" and "geography representativeness": "Yes,
+        # remove that its useless". The urban checker status goes from
+        # "review" to "pass", so [a] saves at once with no "reviewed", and
+        # review_acknowledged is false. The test still proves the complete
+        # result scope.
         root = self.attempt(geo.urban_recode())
-        self.assertEqual("review", json.loads(
+        self.assertEqual("pass", json.loads(
             (root / review.CHECKER_RECORD).read_text())["status"])
-        screen, lines = self.screen("a", "reviewed")
+        screen, lines = self.screen("a")
         decision = review.review_attempt(root, screen=screen)
         self.assertEqual("approve", decision.decision)
         self.assertEqual(review.COMPLETE_RESULT, decision.approval_scope)
         record = json.loads((root / review.APPROVAL_RECORD).read_text())
         self.assertEqual(review.COMPLETE_RESULT, record["approval_scope"])
         self.assertEqual("complete", record["identity"]["approval_scope"])
-        self.assertTrue(record["review_acknowledged"])
+        self.assertFalse(record["review_acknowledged"])
         self.assertIn("urban approved", "\n".join(lines))
         self.assertEqual("complete", review.inspect_attempt(root).next_action)
+
+    def relationharm_recode(self):
+        """An invented relationharm recode of the invented Region column."""
+        proposal = geo.base("relationharm")
+        proposal["sources"] = [geo.source("Region")]
+        proposal["evidence"] = [{"id": "e1", "kind": "profile", "reference": "Region",
+                                 "page": None, "quote": None}]
+        proposal["construction"] = {
+            "strategy": "recode_or_standardize", "source_id": "Region",
+            "mapping": [{"source_codes": [code], "target": code,
+                         "evidence_refs": ["e1"]} for code in (1, 2, 3)],
+            "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
+            "explanation": "Invented relationship codes."}
+        return proposal
+
+    def test_the_relationship_cards_show_one_household_line_and_are_approvable(self):
+        # Added (2026-09-30, B1 run loop): owner, "can we move the household
+        # checks of relationharm to build D?" The card shows one review line
+        # and the person can approve it.
+        for proposal in (self.relationharm_recode(),
+                         copy_proposal("relationcs", "Region", "identity")):
+            variable = proposal["variable"]
+            with self.subTest(variable=variable):
+                root = self.attempt(proposal, name="r-" + variable)
+                text = "\n".join(self.card(root))
+                self.assertIn("household groups: The household checks wait for "
+                              "build D.", text)
+                self.assertNotIn("household identifiers", text)
+                screen, lines = self.screen("a", "reviewed")
+                decision = review.review_attempt(root, screen=screen)
+                self.assertEqual("approve", decision.decision)
+                self.assertEqual(review.COMPLETE_RESULT, decision.approval_scope)
+
+    def test_the_geo_cards_show_no_geography_review_line(self):
+        # Added (2026-09-30, B1 run loop): owner, "Yes, remove that its
+        # useless".
+        cases = (("u-1", geo.urban_recode()), ("s-1", geo.subnatid1_recode()),
+                 ("s-2", copy_proposal()))
+        for name, proposal in cases:
+            with self.subTest(variable=proposal["variable"], attempt=name):
+                text = "\n".join(self.card(self.attempt(proposal, name=name)))
+                self.assertIn("CHECKER", text)
+                self.assertNotIn("geography codes", text)
+                self.assertNotIn("geography representativeness", text)
 
     def test_c_prints_the_block_in_color(self):
         root = self.attempt(geo.urban_recode())

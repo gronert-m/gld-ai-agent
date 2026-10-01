@@ -1,15 +1,21 @@
 # Deterministic proposal and result checks
 
-> **Integration status:** connected for `lstatus` only. The default
-> `harmonization "<survey-folder>"` command runs these checks after restricted
-> local Python calculates labor status. The remaining variables are not
-> connected to a product flow.
+> **Integration status:** connected for the harmonization run (build B1).
+> The default `harmonization "<survey-folder>"` command runs the 9 agents of
+> the agent table, and it runs these checks after restricted local Python
+> calculates each carded variable. The waiting and deferred variables get no
+> check in the run.
 
 `checker_layer.check_result()` checks one locally computed variable. It never
 executes model-written code, edits a dataset or grants approval. Registry coverage
-is 65 active variables, six deterministic template derivatives and two deferred
-outputs (`educat_isced` and its dependent `isced_version`). `check_registry()`
-compares active assignments with `schema-policies.json` and refuses scope drift.
+is 51 active variables, four deterministic template derivatives and 18 deferred
+outputs. The deferred outputs are `educat_isced`, its dependent `isced_version`,
+and the 16 variables that the owner deferred on 2026-09-30 (`subnatidsurvey`,
+`panel`, the second job, `t_hours_total`, `t_hours_others` and `njobs`).
+`check_registry()` compares active assignments with `schema-policies.json` and
+refuses scope drift. It also compares the handlers with the groups of `GROUPS`.
+A group whose variables are all deferred (Job count) keeps its handler, so the
+check accepts it.
 
 ```python
 report = check_result(
@@ -181,21 +187,21 @@ overwrite a source or silently reconcile them.
 | Group | Checks and remaining review duties |
 | --- | --- |
 | Age | Ages from zero through 120, fractional ages allowed below five, whole years from age five, independent imputation result and source precedence |
-| Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed |
+| Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed. These checks run for `hsize`. For `relationcs` and `relationharm` they wait for build D, because `hhid` does not exist before build B2. The owner, 2026-09-30: "can we move the household checks of relationharm to build D?" Their card shows one review line, "The household checks wait for build D.", and the line does not block the card |
 | Marital status | Review against a supplied age threshold; no invented legal marriage age |
 | Education | Country-specific attainment ages, completion versus attendance and documented participation universe |
 | Labor status | Labor age (when `age` and `minlaborage` are approved), employment precedence, unknown routes, outside-LF universe, incomplete components and the eligible-coverage limit below |
-| Employment arrangement | Employed universe and separate documented second-job membership |
+| Employment arrangement | Employed universe. The second-job membership check stays in the code, but the owner deferred `empstat_2` and `ocusec_2` on 2026-09-30 ("Lets not code secondary employment for now"), so the deferred rule checks them |
 | Employed binary | Contract/underemployment domains and applicable job universe |
-| Intervals | Lower/upper ordering, nonnegative bounds and documented open ends |
-| Work time | Weekly bounds for `whours`; annual totals require their own period and universe; `t_hours_others` must exclude primary and secondary jobs |
-| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency |
+| Intervals | Lower/upper ordering, nonnegative bounds and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run |
+| Work time | Weekly bounds for `whours`. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
+| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line |
 | ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result |
 | Weights | Finite positive weights, weight sum and documented population/normalization benchmark |
-| Identifiers/panel | Missingness and unique documented person/person-period keys |
-| Geography | Documented code lookup; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it |
+| Identifiers/panel | Missingness and unique documented person/person-period keys. In the run, the key checks of `wave` get `person_keys` (the confirmed unique key of the master dataset in `unique-id-findings.json`, when each key is an assembled column) and `period_keys` (the shared period column of the assembly plan when it is in that key). With no file the check stays blocked |
+| Geography | A count against a trusted code lookup when the context supplies one; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it. The owner removed the two review lines "geography codes" and "geography representativeness" on 2026-09-30: "Yes, remove that its useless" |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
-| Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review |
+| Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review. The owner deferred `njobs` on 2026-09-30 ("can we remove t_hours_total and t_hours-others here and njobs?"), so the deferred rule checks it. The handler stays for the day the owner restores it |
 
 ### Labor-status review limit
 
@@ -262,24 +268,70 @@ result therefore goes to a person, also when every limit passes.
   claims must exactly equal the proposal domain; evidence references are checked
   separately.
 
-Six automatic derivatives require an exact executed `derivation` record and a
+Four automatic derivatives require an exact executed `derivation` record and a
 `trusted_derivation_registry` entry keyed by the variable, plus `expected_values`.
 Both records must match exactly and contain `formula`, `parents`,
 `has_formula: true`, a verified `formula_sha256`, and pinned `provenance`
 (`repository`, `commit`, `path`, `sha256`). The adapter obtains these from the
 pinned official GLD template. The audit baseline is
 `worldbank/gld@29cca2513c7e66f0fa5443aeb06c4e9efa71b0ca`. The checker does not invent
-parent lists or duplicate the template formulas. Three formerly excluded blank
-template placeholders (`njobs`, `t_hours_others`, `t_hours_total`) require
-active survey-specific proposals. The fourth, `subnatidsurvey`, is deferred by
-the owner (2026-09-30) and must stay missing.
+parent lists or duplicate the template formulas. The owner deferred the four
+formerly excluded blank template placeholders (`subnatidsurvey`, `njobs`,
+`t_hours_others`, `t_hours_total`) on 2026-09-30, so they must stay missing.
+The owner also deferred the automatic `industrycat4_2` and `occup_skill_2` with
+the second job.
 
-The labor-status controller calls this checker and shows its findings in the
-console before a human decision. Because the current front door has not
-materialized reviewed `age` and `minlaborage`, that result is a preliminary
-routing calculation. Its detailed approval is
-`lstatus_routing_pending_labor_age_rule` and its nested dependency identity is
+## Approved columns in the run (build B1)
+
+Spec R5: "Give the checker the approved columns that its checks read
+(lstatus, age, the partner of a pair) as trusted context, also inside one
+agent." After [a], the run keeps the approved result column in memory
+(`approved_columns.py`). It never writes a row value. The executor of a later
+card gets the approved columns of the parents of its variable
+(`schema_catalog.NEEDS`) and of its declared dependencies. They go into
+`after`, so a check such as the employed universe reads the approved
+`lstatus`. The context key `approved_columns` lists the names of the parents
+that the executor took. The checker replay and the labor-age check trust only
+these names and the declared, approved dependencies, never a raw assembled
+column with the same name.
+
+An approved column can have the name of an assembled column, for example a
+raw column `age` and the approved GLD `age` with the code 99 as a blank. The
+Stata block of the earlier variable keeps the raw column under its preserved
+name and gives the GLD result the name of the variable (`clonevar age_orig =
+age`, `drop age`, `rename ... age`), so a later block reads the GLD column.
+The run gives the later card the same view:
+`proposal_executor.columns_for_block` puts the approved column in the place
+of the raw column, for the executor, the checker and the replay. The names
+stay the names of the assembly. A direct call of the executor with the raw
+column and another approved column is still refused (verifier round 1,
+2026-10-01). A declared dependency takes the place of the raw column in the
+same way, and the executor accepts a dependency that is equal to the
+assembled column with its name. A raw column with other values is still
+refused (verifier round 2, 2026-10-01).
+
+An unresolved proposal of a variable whose raw column has its name, for
+example a raw `weight`, has no construction. Its result is a missing column,
+so the check `input_preservation` names the raw column, and a person cannot
+approve the card. The Stata block of that card is one comment, because the
+template never writes an unresolved block over an assembled column.
+
+A proposal may declare an approved result as a dependency, for example the
+scope `lstatus == 1` of a job variable. The payload of a later agent lists the
+complete approvals of the earlier agents in `approved_dependencies`, and the
+transport fills `dependency_revisions` from them, so the model does not copy
+the pins. A name without an approval keeps the model's pins and is refused.
+result.json records the result revision of each approved column that the
+result used (`approved_inputs`), with names and fingerprints only.
+
+When age and minlaborage are approved, the run gives them to the lstatus
+executor, applies the labor-age rule in Python and in the Stata block, and the
+lstatus approval is complete (`complete_lstatus_result`). Without them, the
+lstatus card waits for them and no paid session runs. A saved lstatus result
+with the rule pending, from before, has the detailed approval
+`lstatus_routing_pending_labor_age_rule` and the nested dependency identity
 `routing_only`, so this checker and the other downstream boundaries will not
-accept it as complete input. The wider registry remains callable wiring for
-later variables. Synthetic tests establish checks on controlled inputs; they
-are not a GEO run, model evaluation or proof of successful harmonization.
+accept it as complete input. The run copies such a result into a new attempt
+for free and runs it with the rule. Synthetic tests establish checks on
+controlled inputs; they are not a GEO run, model evaluation or proof of
+successful harmonization.

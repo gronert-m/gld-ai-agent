@@ -212,6 +212,15 @@ def wage_brackets():
     return result
 
 
+# Added (2026-09-30, B1 run loop): the 15 variables that the owner deferred
+# on 2026-09-30 (BUILD-PLAN.md section 2).
+B1_DEFERRED = (
+    'panel', 'empstat_2', 'ocusec_2', 'industry_orig_2', 'industrycat_isic_2',
+    'industrycat10_2', 'occup_orig_2', 'occup_isco_2', 'occup_2', 'whours_2',
+    'industrycat4_2', 'occup_skill_2', 't_hours_total', 't_hours_others', 'njobs',
+)
+
+
 class SchemaCatalogTests(unittest.TestCase):
     def reject(self, proposal):
         with self.assertRaises((ValueError,ValidationError)):
@@ -226,10 +235,18 @@ class SchemaCatalogTests(unittest.TestCase):
         variables=(historical-deferred)|restorations
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
-        self.assertEqual(deferred,{'educat_isced','isced_version','subnatidsurvey'})
-        self.assertEqual(restorations,{'t_hours_others','t_hours_total','njobs'})
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary
+        # employment for now" and "can we remove t_hours_total and
+        # t_hours-others here and njobs?" 51 active, 18 deferred, and no
+        # restoration stays active.
+        self.assertEqual(deferred,{'educat_isced','isced_version','subnatidsurvey',
+            'panel','empstat_2','ocusec_2','industry_orig_2','industrycat_isic_2',
+            'industrycat10_2','occup_orig_2','occup_isco_2','occup_2','whours_2',
+            'industrycat4_2','occup_skill_2','t_hours_total','t_hours_others','njobs'})
+        self.assertEqual(restorations,set())
         self.assertEqual(len(historical),63)
-        self.assertEqual(len(variables),64)
+        self.assertEqual(len(variables),51)
         for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
             paths=list((catalog.ROOT/folder).glob('*.json'))
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)
@@ -261,13 +278,47 @@ class SchemaCatalogTests(unittest.TestCase):
         self.assertEqual(tuple(scopes),('active','automatic','deferred'))
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary
+        # employment for now" and "can we remove t_hours_total and
+        # t_hours-others here and njobs?" 51 active, 4 automatic, 18 deferred.
+        # industrycat4_2 and occup_skill_2 leave the automatic scope with the
+        # second job.
         self.assertEqual({name:len(values) for name,values in scopes.items()},
-                         {'active':64,'automatic':6,'deferred':3})
+                         {'active':51,'automatic':4,'deferred':18})
         self.assertTrue(all(tuple(sorted(values))==values for values in scopes.values()))
         self.assertEqual(len(set().union(*(set(values) for values in scopes.values()))),73)
-        self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version','subnatidsurvey'})
+        self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version','subnatidsurvey',
+            'panel','empstat_2','ocusec_2','industry_orig_2','industrycat_isic_2',
+            'industrycat10_2','occup_orig_2','occup_isco_2','occup_2','whours_2',
+            'industrycat4_2','occup_skill_2','t_hours_total','t_hours_others','njobs'})
         self.assertEqual(set(scopes['automatic']),{
-            'educat4','educat5','industrycat4','industrycat4_2','occup_skill','occup_skill_2'})
+            'educat4','educat5','industrycat4','occup_skill'})
+
+    def test_the_fifteen_b1_deferrals_have_no_schema_and_no_payload(self):
+        # Added (2026-09-30, B1 run loop): the owner deferred 15 variables:
+        # "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" The catalog is 51 active, 4 automatic and 18 deferred.
+        import payload_builder
+        scopes=catalog.catalog_scopes()
+        counts={name:len(values) for name,values in scopes.items()}
+        self.assertEqual(counts,{'active':51,'automatic':4,'deferred':18})
+        self.assertEqual(sum(counts.values()),73)
+        for variable in B1_DEFERRED:
+            with self.subTest(variable=variable):
+                self.assertIn(variable,scopes['deferred'])
+                self.assertFalse((catalog.ROOT/'contract schema'/f'contract_{variable}.json').exists())
+                self.assertFalse((catalog.ROOT/'output schema'/f'output_{variable}.json').exists())
+                with self.assertRaisesRegex(payload_builder.PayloadBuildError,'not active'):
+                    payload_builder._schema_packet(variable)
+        # The correct case: an active variable of the same family still gets
+        # its schema packet.
+        for variable in ('empstat','whours','industry_orig','occup'):
+            with self.subTest(active=variable):
+                contract,output=payload_builder._schema_packet(variable)
+                self.assertTrue(contract['ref'].endswith(f'contract_{variable}.json'))
+                self.assertTrue(output['ref'].endswith(f'output_{variable}.json'))
 
     def test_every_variable_has_honest_unresolved_path(self):
         policies=json.loads((catalog.ROOT/'schema-policies.json').read_text())
@@ -463,7 +514,10 @@ class SchemaCatalogTests(unittest.TestCase):
         catalog.validate_proposal(p)
 
     def test_classification_uses_the_most_detailed_supported_candidate(self):
-        for variable in ('industrycat_isic','industrycat_isic_2'):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # industrycat_isic_2 has no output schema now, so its subtest is removed.
+        for variable in ('industrycat_isic',):
             with self.subTest(variable=variable):
                 p=classification_fallback(variable,'section_letter')
                 p['sources'].append(source('detailed_industry'))
@@ -479,7 +533,10 @@ class SchemaCatalogTests(unittest.TestCase):
                 review.update(status='invalid_after_supported_formats',candidate_ids=['detailed-four'],
                               explanation='The detailed candidate failed all supported formats.')
                 catalog.validate_proposal(p)
-        for variable in ('occup_isco','occup_isco_2'):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # occup_isco_2 has no output schema now, so its subtest is removed.
+        for variable in ('occup_isco',):
             with self.subTest(variable=variable):
                 p=classification_fallback(variable,detail=2)
                 p['sources'].append(source('detailed_occupation'))
@@ -497,10 +554,12 @@ class SchemaCatalogTests(unittest.TestCase):
                 catalog.validate_proposal(p)
 
     def test_classification_fallback_requires_each_higher_detail_review(self):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # industrycat_isic_2 and occup_isco_2 have no output schema now, so
+        # their two cases are removed.
         for proposal in [classification_fallback('industrycat_isic','section_letter'),
-                         classification_fallback('industrycat_isic_2','section_letter'),
-                         classification_fallback('occup_isco',detail=2),
-                         classification_fallback('occup_isco_2',detail=2)]:
+                         classification_fallback('occup_isco',detail=2)]:
             with self.subTest(variable=proposal['variable']):
                 catalog.validate_proposal(proposal)
                 proposal['domain']['source_selection']['higher_detail_reviews'].pop()
@@ -522,7 +581,10 @@ class SchemaCatalogTests(unittest.TestCase):
         p=classification();p['domain']['accepted_detail_digits']=3;self.reject(p)
 
     def test_original_industry_zero_is_not_silently_lost(self):
-        for variable in ('industry_orig','industry_orig_2'):
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # industry_orig_2 has no output schema now, so its subtest is removed.
+        for variable in ('industry_orig',):
             with self.subTest(variable=variable):
                 p=industry_original(variable);catalog.validate_proposal(p)
                 p['sources'][0]['missing_codes']=[0];self.reject(p)

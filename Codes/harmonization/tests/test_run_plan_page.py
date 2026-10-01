@@ -1,0 +1,183 @@
+"""The plan page of the whole harmonization run (build B1, spec R8).
+
+Added (2026-09-30, B1 run loop). The owner approved the layout of the page
+in the B1 spec: R8 "sure". The golden files tests/golden/run-plan-plain.txt
+and run-plan-styled.txt were made once from the page and checked by eye
+against the R8 layout. Never change a golden file to make a change pass.
+
+The page imports no model module, opens no network socket and writes no
+file. The fixture survey is the plan-page fixture (plan_fixtures.py).
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import harmonize  # noqa: E402
+import plan_choices  # noqa: E402
+import plan_fixtures as fx  # noqa: E402
+import schema_catalog  # noqa: E402
+import session_limits  # noqa: E402
+from test_plan_page import _theme_env, rooted  # noqa: E402
+
+GOLDEN = HERE / "golden"
+YELLOW_BILLABLE = "\x1b[33mbillable\x1b[0m"
+
+
+def page_text(root: Path, survey: Path, schema: Path, form: str, *,
+              confirmation_only: bool = False, section: str | None = None,
+              whole_run: bool = True) -> tuple[int, str]:
+    """The screen of the page and its prompt, answered by the end of input."""
+    stream = fx.Capture(tty=form == "styled")
+    with mock.patch.dict(os.environ, _theme_env(), clear=True), \
+            fx.no_process():
+        code = harmonize.run(survey, gld_schema=schema,
+                             ask=fx.answering(stream, None), stream=stream,
+                             plain=form == "plain", clock=lambda: fx.CLOCK,
+                             proposal_only=True,
+                             confirmation_only=confirmation_only,
+                             section=section, whole_run=whole_run)
+    return code, rooted(stream.getvalue(), root)
+
+
+class RunPlanPageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.schema = fx.build_schema(self.root)
+        self.survey = fx.build_survey(self.root, "prepped")
+
+    def text(self, form="plain", **options) -> str:
+        code, text = page_text(self.root, self.survey, self.schema, form,
+                               **options)
+        self.assertEqual(0, code, text)
+        return text
+
+    def plant(self, variable: str) -> None:
+        work = Path(plan_choices.plan_file(self.survey)).parent
+        pointer = work / "variables" / variable / "current.json"
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text("{}\n", encoding="utf-8")
+
+    def test_the_page_is_the_golden_page_in_both_forms(self):
+        for form in ("plain", "styled"):
+            with self.subTest(form=form):
+                golden = (GOLDEN / f"run-plan-{form}.txt").read_text(encoding="utf-8")
+                self.assertEqual(golden, self.text(form))
+
+    def test_the_page_has_the_approved_rows(self):
+        lines = self.text().splitlines()
+        body = [line.split(" ", 1)[1] if line[:2].isdigit() else line
+                for line in lines]
+        self.assertIn("3  run 9 agents in order            billable", body)
+        self.assertIn("     SUR 6, DEM 5, GEO 2, EDU 5, labor status 3, main job 8,", body)
+        self.assertIn("     industry 4, occupation 4, wage 2 variables", body)
+        self.assertIn("     each agent: one questionnaire read and one fill; at most 79",
+                      body)
+        self.assertIn("waiting for build B2: 12 variables; waiting for build D: "
+                      "4 variables", body)
+        self.assertIn(YELLOW_BILLABLE, self.text("styled"))
+
+    def test_the_prompt_names_the_run(self):
+        text = self.text()
+        self.assertIn("Type yes to run the 9 agents in order, start their billable "
+                      "sessions when needed, and show one card per variable for "
+                      f"{fx.SURVEY}; any other response spawns an agent. ", text)
+
+    def test_the_plan_only_form(self):
+        text = self.text(confirmation_only=True)
+        self.assertIn("-- planned harmonization run", text)
+        self.assertIn("Plan-only mode: yes confirms the assembled dataset and stops. "
+                      "No payload or model session starts.", text)
+        self.assertIn("Type yes to confirm the assembled dataset and stop before "
+                      f"the harmonization run starts for {fx.SURVEY}", text)
+        self.assertIn("run 9 agents in order", text)
+
+    def test_the_resumed_form_is_one_line(self):
+        self.plant("empstat")
+        text = self.text()
+        self.assertIn("A saved run exists. yes resumes it. A model request starts "
+                      "only when a variable needs one.", text)
+        self.assertNotIn("run 9 agents in order", text)
+        # The plan-only form shows the full page, also with a saved run.
+        self.assertIn("run 9 agents in order", self.text(confirmation_only=True))
+
+    def test_a_waiting_variable_does_not_make_a_resumed_run(self):
+        # The other direction: a saved attempt of a variable that waits for
+        # build D is not a saved run of the 9 agents.
+        self.plant("hsize")
+        text = self.text()
+        self.assertNotIn("A saved run exists", text)
+        self.assertIn("run 9 agents in order", text)
+
+    def test_the_counts_and_the_maximum_come_from_the_constants(self):
+        with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
+                               session_limits.MAX_FILL_REQUESTS + 1):
+            text = self.text()
+        self.assertIn("at most 88", text)
+        agents = tuple(agent for agent in schema_catalog.AGENTS
+                       if agent.code != "WAGE")
+        with mock.patch.object(schema_catalog, "AGENTS", agents):
+            text = self.text()
+        self.assertIn("run 8 agents in order", text)
+        self.assertNotIn("wage 2", text)
+        self.assertIn("at most 72", text)
+
+    def test_section_ls_shows_the_fill_row_and_the_labor_age_line(self):
+        text = self.text(section="LS", whole_run=False)
+        self.assertIn("fill minlaborage and icls_v billable", text)
+        self.assertIn("One session, at most 4 requests.", text)
+        self.assertIn("The labor-age rule runs after age and minlaborage are "
+                      "approved.", text)
+        self.assertNotIn("The labor-age rule waits", text)
+        self.assertIn("Type yes to build the labor-status payloads, start the "
+                      "billable questionnaire read, fill and lstatus session", text)
+        # The other direction: the labor-status page of before has no fill row.
+        old = self.text(whole_run=False)
+        self.assertNotIn("fill minlaborage", old)
+        self.assertIn("The labor-age rule waits for reviewed age and minimum "
+                      "labor age.", old)
+
+    def test_section_geo_keeps_its_page(self):
+        text = self.text(section="GEO", whole_run=False)
+        self.assertIn("find the GEO sources", text)
+        self.assertIn("GEO variables: subnatid1, urban.", text)
+        self.assertNotIn("run 9 agents", text)
+
+    def test_the_run_page_imports_no_model_module(self):
+        names = ("model_adapter", "openai", "wb_auth", "readiness_chat",
+                 "section_session", "survey_run")
+        held = {name: sys.modules.pop(name) for name in names
+                if name in sys.modules}
+        try:
+            self.text()
+            for name in names:
+                self.assertNotIn(name, sys.modules)
+        finally:
+            sys.modules.update(held)
+
+
+def write_golden_files() -> None:
+    """Make the two golden files once. Check each file by eye against the
+    R8 layout before it is used."""
+    for form in ("plain", "styled"):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            schema = fx.build_schema(root)
+            survey = fx.build_survey(root, "prepped")
+            _code, text = page_text(root, survey, schema, form)
+        (GOLDEN / f"run-plan-{form}.txt").write_text(text, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    unittest.main()

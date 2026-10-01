@@ -42,6 +42,11 @@ Put one entry for each assigned variable in `shortlist`:
 - When no column of the index can give the variable, send
   `{"no_source": true, "reason": "..."}` in place of the two lists. Write the
   reason in one short sentence with names only and no data value.
+- When the variable takes a fixed value (for example an age limit or a
+  classification version) and no column holds it, send an empty `columns`
+  list with the ids of the questions that document the value. This is
+  allowed only when the brief lists `fixed_value_or_metadata` among the
+  allowed strategies of the variable.
 - When the brief marks a variable `household_level`, you may add the columns
   that identify a household to its `columns`, after the columns that can give
   the variable. A key column never takes the place of a source column in the

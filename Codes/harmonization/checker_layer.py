@@ -113,8 +113,12 @@ def check_registry() -> dict:
         from .specialized_checks import HANDLERS
     except ImportError:
         from specialized_checks import HANDLERS
-    groups = {rule['group'] for rule in REGISTRY.values()
-              if rule['scope'] != 'deferred'}
+    # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs ("can we
+    # remove t_hours_total and t_hours-others here and njobs?"), so no active
+    # variable uses the job_count group now. Every group of GROUPS keeps its
+    # handler for the day the owner restores its variables, so the check
+    # compares the handlers with the groups and not with the active rules.
+    groups = set(GROUPS) | {'automatic'}
     if groups != set(HANDLERS):
         raise ValueError(
             'Checker handler drift: '
@@ -301,6 +305,105 @@ def stata_missing(value: Any) -> bool:
 # The counts of one household fill, after the key names.
 HOUSEHOLD_FILL_COUNTS = ('filled_rows', 'conflict_households',
                          'conflict_blank_rows')
+
+
+def fixed_rule_inputs(rule: Sequence[Any]) -> tuple:
+    """The GLD columns that one fixed template rule reads.
+
+    Added (2026-09-30, B1 run loop). The rules come from
+    template_adapter.fixed_rules."""
+    kind = rule[0] if rule else None
+    if kind in ('ne', 'missing') and len(rule) >= 2:
+        return (str(rule[1]),)
+    if kind in ('labor_age', 'labor_age_known'):
+        return ('age', 'minlaborage')
+    raise ValueError('The fixed template rule is not known.')
+
+
+def _labor_age_numbers(age: Any, minimum: Any) -> None:
+    if not numeric(age) or not numeric(minimum):
+        raise ValueError('The labor-age inputs must be numbers.')
+
+
+def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
+                       row: int) -> bool:
+    kind = rule[0]
+    if kind == 'ne':
+        value = columns[rule[1]][row]
+        # Stata: a missing input differs from every code.
+        return missing(value) or not equal(value, rule[2])
+    if kind == 'missing':
+        return stata_missing(columns[rule[1]][row])
+    age, minimum = columns['age'][row], columns['minlaborage'][row]
+    if kind == 'labor_age':
+        # Decision D1: lstatus is missing when age is blank, when minlaborage
+        # is blank, or when age is below minlaborage.
+        if missing(age) or missing(minimum):
+            return True
+        _labor_age_numbers(age, minimum)
+        return age < minimum
+    # labor_age_known: `age < minlaborage & !missing(age)`. Stata sorts a
+    # missing minlaborage above every number, so a known age is then below it.
+    if missing(age):
+        return False
+    if missing(minimum):
+        return True
+    _labor_age_numbers(age, minimum)
+    return age < minimum
+
+
+def apply_fixed_rules(variable: str, values: Sequence[Any],
+                      rules: Sequence[Sequence[Any]],
+                      columns: Mapping[str, Sequence[Any]]) -> tuple:
+    """Apply the fixed template lines of one variable to its values.
+
+    Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
+    GLD template blocks, for example `replace empstat = . if lstatus != 1`,
+    in Python too, so that Python and Stata give the same rows."
+
+    ``columns`` holds the trusted GLD columns only: the declared, approved
+    dependencies and the approved columns that the run gives. A raw
+    assembled column with the same name is never an input. A rule applies
+    only when each of its input columns is in ``columns``; else it is
+    pending. The return value is (values, cleared rows, pending rules). A
+    cleared row had a value and is missing now.
+    """
+    result = list(values)
+    cleared = 0
+    pending = []
+    for rule in rules:
+        inputs = fixed_rule_inputs(rule)
+        if any(name not in columns for name in inputs):
+            pending.append(tuple(rule))
+            continue
+        if any(len(columns[name]) != len(result) for name in inputs):
+            raise ValueError(f'A fixed rule input of {variable} has another row count.')
+        for row, value in enumerate(result):
+            if stata_missing(value):
+                continue
+            if _fixed_rule_clears(rule, columns, row):
+                result[row] = None
+                cleared += 1
+    return result, cleared, tuple(pending)
+
+
+def fixed_rule_columns(run: Any) -> dict:
+    """The trusted inputs of the fixed rules in the checker replay.
+
+    Added (2026-09-30, B1 run loop). These are the columns that the executor
+    takes: the declared dependencies with an approval, and the names that
+    the run lists in the trusted context key ``approved_columns``. A name is
+    never taken only because it is in ``run.after``, because ``after`` holds
+    every assembled column."""
+    declared = run.proposal.get('dependencies', []) \
+        if isinstance(run.proposal, Mapping) else []
+    names = {name for name in declared if isinstance(name, str)
+             and name in run.approved_dependencies and name in run.after}
+    trusted = run.context.get('approved_columns')
+    if isinstance(trusted, (list, tuple)):
+        names |= {name for name in trusted
+                  if isinstance(name, str) and name in run.after}
+    return {name: run.after[name] for name in sorted(names)}
 
 
 def _household_part(value: Any) -> tuple:
@@ -1090,6 +1193,22 @@ def _mapping(run, states):
     if fill is not None:
         expected_rows, _counts = household_fill(
             expected_rows, {key: run.before[key] for key in keys}, compared)
+    # CHANGED (2026-09-30, B1 run loop): the replay applies the fixed lines
+    # of the template block with the same trusted inputs as the executor, so
+    # the replay equals the executor. Spec R5: "Apply the fixed lines of the
+    # GLD template blocks ... in Python too".
+    try:
+        try:
+            from . import template_adapter
+        except ImportError:
+            import template_adapter
+        expected_rows, _cleared, _pending = apply_fixed_rules(
+            run.variable, expected_rows, template_adapter.fixed_rules(run.variable),
+            fixed_rule_columns(run))
+    except ValueError:
+        run.add('mapping', 'blocked',
+                'The fixed lines of the template block could not be replayed.')
+        return
     for row, actual in enumerate(run.values):
         if compared[row]:
             errors += not equal(expected_rows[row], actual)

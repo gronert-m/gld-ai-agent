@@ -175,7 +175,12 @@ class TemplateAdapterTests(unittest.TestCase):
 
     def test_all_active_variables_map_and_keep_every_nonconstruction_byte(self):
         policies = json.loads((catalog.ROOT / 'schema-policies.json').read_text())
-        self.assertGreater(len(policies), 60)
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 variables:
+        # "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" The catalog has 51 active policies now, so the old bound
+        # "more than 60" fails. The test now asserts the exact count.
+        self.assertEqual(51, len(policies))
         self.template.check_catalog()
         for variable in policies:
             with self.subTest(variable=variable):
@@ -679,14 +684,20 @@ class TemplateAdapterTests(unittest.TestCase):
 
     def test_automatic_metadata_distinguishes_formulas_from_placeholders(self):
         records = adapter.automatic_derivatives()
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred every
+        # second-job variable: "Lets not code secondary employment for now".
+        # industrycat4_2 and occup_skill_2 leave the automatic registry. Their
+        # template formulas stay in the diagnostics, so their parents are
+        # checked there.
         self.assertEqual(set(records), {
-            'educat4', 'educat5', 'industrycat4', 'industrycat4_2',
-            'occup_skill', 'occup_skill_2',
+            'educat4', 'educat5', 'industrycat4', 'occup_skill',
         })
         self.assertEqual(records['educat4']['parents'], ['educat7'])
-        self.assertEqual(records['occup_skill_2']['parents'], ['occup_2'])
-        self.assertEqual(records['industrycat4_2']['parents'], ['industrycat10_2'])
         diagnostics = adapter.derivative_diagnostics()
+        self.assertEqual(diagnostics['occup_skill_2']['parents'], ['occup_2'])
+        self.assertEqual(diagnostics['industrycat4_2']['parents'], ['industrycat10_2'])
+        self.assertTrue(diagnostics['occup_skill_2']['has_formula'])
+        self.assertTrue(diagnostics['industrycat4_2']['has_formula'])
         self.assertEqual(len(diagnostics), 10)
         for variable in ['njobs', 'subnatidsurvey', 't_hours_others', 't_hours_total']:
             self.assertFalse(diagnostics[variable]['has_formula'])

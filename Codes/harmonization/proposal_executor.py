@@ -172,6 +172,134 @@ def _copy_columns(
     return _prepare_columns(columns, label=label, copy_inputs=True)
 
 
+def columns_for_block(
+    before: Mapping[str, Sequence[Any]],
+    approved_columns: Optional[Mapping[str, Sequence[Any]]],
+    *,
+    dependency_columns: Optional[Mapping[str, Sequence[Any]]] = None,
+) -> Mapping[str, Sequence[Any]]:
+    """The columns that the block of a later variable reads.
+
+    Added (2026-10-01, B1 run loop, verifier round 1). Spec R5: "Apply the
+    fixed lines of the GLD template blocks ... in Python too, so that Python
+    and Stata give the same rows." The do-file runs the blocks in template
+    order. An earlier block keeps a raw column under its preserved name and
+    gives the GLD result the name of its variable, for example `clonevar
+    age_orig = age`, `drop age` and `rename ... age`. So a later block reads
+    the approved age, not the raw column age. Here each approved column
+    that has the name of an assembled column takes the place of that column.
+    The names stay the names of the assembly, so the inventory check of the
+    runtime holds. The function makes a new mapping and does not change
+    ``before``. A name that is not an assembled column is not added.
+
+    CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    dependency (``dependency_columns``) takes the place of the assembled
+    column with its name too. Spec R5: "The fill may then declare a
+    dependency on them". In the do-file the later block reads the GLD result
+    under that name, as for an approved column."""
+    trusted = {**(approved_columns or {}), **(dependency_columns or {})}
+    replaced = {name: column for name, column in trusted.items()
+                if name in before}
+    if not replaced:
+        return before
+    return {**before, **replaced}
+
+
+def _approved_inputs(
+    approved_columns: Optional[Mapping[str, Sequence[Any]]],
+    base_columns: Mapping[str, Sequence[Any]],
+    dependency_values: Mapping[str, Sequence[Any]],
+    variable: str,
+    *,
+    copy_inputs: bool,
+) -> tuple[dict[str, Sequence[Any]], dict[str, Sequence[Any]]]:
+    """The trusted approved GLD columns of the run, outside the declared
+    dependencies.
+
+    Added (2026-09-30, B1 run loop). Spec R5: "Give the checker the approved
+    columns that its checks read (lstatus, age, the partner of a pair) as
+    trusted context". The first mapping holds every approved column; it is
+    an input of the fixed template lines. The second holds the columns that
+    go into ``after``. A name that is also an assembled column stays out of
+    ``after`` when its values equal the assembled column. When the values
+    differ, the executor refuses the card, because a raw column and an
+    approved result with one name cannot both hold.
+
+    CHANGED (2026-10-01, B1 run loop, verifier round 1): the run gives
+    ``before`` from columns_for_block(), so in the run an approved column and
+    the assembled column with its name are equal. The refusal stays for a
+    caller that gives the raw column."""
+    approved = _prepare_columns(approved_columns or {}, label="approved_columns",
+                                copy_inputs=copy_inputs)
+    if variable in approved:
+        raise ProposalExecutionError(
+            f"The approved columns cannot hold the result {variable} itself")
+    both = sorted(set(approved) & set(dependency_values))
+    if both:
+        raise ProposalExecutionError(
+            "An approved column is also a declared dependency: " + ", ".join(both))
+    extra: dict[str, Sequence[Any]] = {}
+    for name, column in approved.items():
+        if name not in base_columns:
+            extra[name] = column
+            continue
+        assembled = base_columns[name]
+        if len(assembled) != len(column) or any(
+                not _equal(left, right) for left, right in zip(assembled, column)):
+            raise ProposalExecutionError(
+                f"The approved {name} differs from the assembled column {name}")
+    return approved, extra
+
+
+def _refuse_dependency_overlap(
+    base_columns: Mapping[str, Sequence[Any]],
+    dependency_values: Mapping[str, Sequence[Any]],
+) -> None:
+    """Refuse a declared dependency whose name is an assembled column with
+    other values.
+
+    Added (2026-10-01, B1 run loop, verifier round 2). Spec R5: "The fill may
+    then declare a dependency on them". The run gives ``before`` from
+    columns_for_block(), so the assembled column with the name of a declared
+    dependency holds the approved result, and the two are equal. A raw
+    column with other values is still refused, because a raw column and a
+    GLD result with one name cannot both hold."""
+    collide = sorted(
+        name for name in set(base_columns) & set(dependency_values)
+        if len(base_columns[name]) != len(dependency_values[name]) or any(
+            not _equal(left, right)
+            for left, right in zip(base_columns[name], dependency_values[name])))
+    if collide:
+        raise ProposalExecutionError(
+            "Dependency columns collide with assembled columns: "
+            + ", ".join(collide)
+        )
+
+
+def _apply_fixed_rules(
+    variable: str,
+    values: Sequence[Any],
+    columns: Mapping[str, Sequence[Any]],
+) -> tuple[list[Any], int, tuple]:
+    """The fixed template lines of one variable, with trusted inputs only.
+
+    Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
+    GLD template blocks, for example `replace empstat = . if lstatus != 1`,
+    in Python too, so that Python and Stata give the same rows." A rule
+    whose input is not given stays pending, and the values do not change."""
+    try:
+        try:
+            from . import template_adapter  # noqa: PLC0415
+        except ImportError:
+            import template_adapter  # noqa: PLC0415
+        return checker_layer.apply_fixed_rules(
+            variable, values, template_adapter.fixed_rules(variable), columns)
+    except ValueError as error:
+        raise ProposalExecutionError(
+            f"The fixed lines of the {variable} block cannot run "
+            f"({type(error).__name__})") from None
+
+
 def _row_count(*column_sets: Mapping[str, Sequence[Any]]) -> int:
     lengths = {len(column) for columns in column_sets for column in columns.values()}
     if len(lengths) > 1:
@@ -569,12 +697,19 @@ def execute_lstatus(
     dependency_columns: Optional[Mapping[str, Sequence[Any]]] = None,
     dependency_revisions: Optional[Mapping[str, str]] = None,
     copy_inputs: bool = True,
+    approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
 ) -> LstatusExecution:
     """Execute one schema-valid lstatus proposal over trusted in-memory columns.
 
     Provided-source fallback is executed only when the proposal explicitly uses
     that source through direct copy, recoding, or an ordered route.  Merely
     listing a provided comparator never turns it into an implicit fallback.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved_columns`` are trusted
+    approved GLD columns outside the declared dependencies (decision D1: the
+    run gives the approved age and minlaborage). The labor-age gate is the
+    fixed line of the template block, with inputs from the dependency columns
+    or the approved columns.
     """
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
@@ -589,13 +724,13 @@ def execute_lstatus(
         dependency_columns or {}, label="dependency_columns",
         copy_inputs=copy_inputs,
     )
-    overlap = set(base_columns) & set(dependency_values)
-    if overlap:
-        raise ProposalExecutionError(
-            "Dependency columns collide with assembled columns: "
-            + ", ".join(sorted(overlap))
-        )
-    row_count = _row_count(base_columns, dependency_values)
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency equal to the assembled column with its name is accepted.
+    _refuse_dependency_overlap(base_columns, dependency_values)
+    approved_values, approved_extra = _approved_inputs(
+        approved_columns, base_columns, dependency_values, "lstatus",
+        copy_inputs=copy_inputs)
+    row_count = _row_count(base_columns, dependency_values, approved_values)
     revisions = dict(dependency_revisions or {})
     expected_dependencies = set(proposal_copy.get("dependencies", []))
     if set(dependency_values) != expected_dependencies:
@@ -629,6 +764,7 @@ def execute_lstatus(
     # aliases need new storage.
     after = dict(base_columns)
     after.update(dependency_values)
+    after.update(approved_extra)
     for item in proposal_copy.get("preserve_and_compare", {}).get(
         "preserved_names", []
     ):
@@ -654,8 +790,12 @@ def execute_lstatus(
             "preserved_names", []
         )
     )
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): an unresolved
+    # proposal has no construction, so nothing replaces the raw column. Its
+    # result is missing, and a person cannot approve it (spec R6).
     if (
         "lstatus" in base_columns
+        and construction is not None
         and strategy != "verified_gld_variable_retained"
         and not preserved_target
     ):
@@ -738,23 +878,16 @@ def execute_lstatus(
             no_true_route_rows += 1
 
     # The official lstatus template applies the labor-age rule after its main
-    # construction.  Reproduce that rule only when both inputs are approved,
-    # materialized dependencies.  Raw same-named assembly columns are never
-    # silently treated as approved GLD outputs.
-    labor_age_gate_status = "pending_dependencies"
-    labor_age_rows_set_missing = 0
-    if {"age", "minlaborage"} <= set(dependency_values):
-        labor_age_gate_status = "applied"
-        ages = dependency_values["age"]
-        minimum_ages = dependency_values["minlaborage"]
-        for row, (age, minimum_age) in enumerate(zip(ages, minimum_ages)):
-            if (_missing(values[row]) or _missing(age) or _missing(minimum_age)
-                    or not checker_layer.numeric(age)
-                    or not checker_layer.numeric(minimum_age)):
-                continue
-            if age < minimum_age:
-                values[row] = None
-                labor_age_rows_set_missing += 1
+    # construction.  Reproduce that rule only when both inputs are approved
+    # GLD results.  Raw same-named assembly columns are never silently
+    # treated as approved GLD outputs.
+    # CHANGED (2026-09-30, B1 run loop): the gate is the fixed line of the
+    # template block (template_adapter.fixed_rules), and its inputs are the
+    # approved dependencies or the approved columns of the run. Decision D1:
+    # "lstatus is missing when age is below minlaborage or blank".
+    values, labor_age_rows_set_missing, pending = _apply_fixed_rules(
+        "lstatus", values, {**dependency_values, **approved_values})
+    labor_age_gate_status = "pending_dependencies" if pending else "applied"
 
     revision = _result_revision(values)
     after["lstatus"] = values
@@ -798,6 +931,7 @@ class LstatusRuntimeExecutor:
         dependency_columns: Optional[Mapping[str, Sequence[Any]]] = None,
         dependency_revisions: Optional[Mapping[str, str]] = None,
         copy_inputs: bool = True,
+        approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
     ) -> None:
         self._proposal = copy.deepcopy(dict(proposal))
         self._before = _prepare_columns(
@@ -808,6 +942,11 @@ class LstatusRuntimeExecutor:
             copy_inputs=copy_inputs,
         )
         self._dependency_revisions = copy.deepcopy(dict(dependency_revisions or {}))
+        # CHANGED (2026-09-30, B1 run loop): the approved columns of the run.
+        self._approved_columns = _prepare_columns(
+            approved_columns or {}, label="approved_columns",
+            copy_inputs=copy_inputs,
+        )
         self.last_execution: Optional[LstatusExecution] = None
 
     def __call__(self, rendered_block: str) -> proposal_runtime.ExecutionResult:
@@ -819,6 +958,7 @@ class LstatusRuntimeExecutor:
             dependency_columns=self._dependency_columns,
             dependency_revisions=self._dependency_revisions,
             copy_inputs=False,
+            approved_columns=self._approved_columns,
         )
         return self.last_execution.result
 
@@ -1082,6 +1222,7 @@ def execute_variable(
     copy_inputs: bool = True,
     column_types: Optional[Mapping[str, str]] = None,
     categorical_profiles: Optional[Mapping[str, Any]] = None,
+    approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
 ) -> LstatusExecution | VariableExecution:
     """Execute one schema-valid proposal of any active variable.
 
@@ -1090,6 +1231,13 @@ def execute_variable(
     each source column. ``categorical_profiles`` is the hash-checked profile
     of the payload; it decides whether the summary may list the recode
     targets. Each error message holds names and fixed text only.
+
+    CHANGED (2026-09-30, B1 run loop): ``approved_columns`` are trusted
+    approved GLD columns outside the declared dependencies, for example the
+    approved lstatus for a job variable. They go into ``after``, so the
+    checker reads them. After the construction and the household fill, the
+    fixed lines of the template block run with the dependency columns and
+    the approved columns as inputs (template_adapter.fixed_rules).
     """
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
@@ -1097,6 +1245,7 @@ def execute_variable(
         return execute_lstatus(
             proposal, before, dependency_columns=dependency_columns,
             dependency_revisions=dependency_revisions, copy_inputs=copy_inputs,
+            approved_columns=approved_columns,
         )
     proposal_copy = copy.deepcopy(dict(proposal))
     variable = proposal_copy.get("variable")
@@ -1110,13 +1259,13 @@ def execute_variable(
         dependency_columns or {}, label="dependency_columns",
         copy_inputs=copy_inputs,
     )
-    overlap = set(base_columns) & set(dependency_values)
-    if overlap:
-        raise ProposalExecutionError(
-            "Dependency columns collide with assembled columns: "
-            + ", ".join(sorted(overlap))
-        )
-    row_count = _row_count(base_columns, dependency_values)
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
+    # dependency equal to the assembled column with its name is accepted.
+    _refuse_dependency_overlap(base_columns, dependency_values)
+    approved_values, approved_extra = _approved_inputs(
+        approved_columns, base_columns, dependency_values, variable,
+        copy_inputs=copy_inputs)
+    row_count = _row_count(base_columns, dependency_values, approved_values)
     revisions = dict(dependency_revisions or {})
     expected_dependencies = set(proposal_copy.get("dependencies", []))
     if set(dependency_values) != expected_dependencies:
@@ -1145,6 +1294,7 @@ def execute_variable(
 
     after = dict(base_columns)
     after.update(dependency_values)
+    after.update(approved_extra)
     preserved = proposal_copy.get("preserve_and_compare", {}).get(
         "preserved_names", [])
     for item in preserved:
@@ -1164,7 +1314,11 @@ def execute_variable(
             f"Unsupported {variable} construction strategy: {strategy}"
         )
     preserved_target = any(item["source_id"] == variable for item in preserved)
+    # CHANGED (2026-10-01, B1 run loop, verifier round 2): an unresolved
+    # proposal has no construction, so nothing replaces the raw column. Its
+    # result is missing, and a person cannot approve it (spec R6).
     if (variable in base_columns
+            and construction is not None
             and strategy != "verified_gld_variable_retained"
             and not preserved_target):
         raise ProposalExecutionError(
@@ -1203,9 +1357,17 @@ def execute_variable(
     if strategy == "recode_or_standardize":
         if source_id not in base_columns:
             raise ProposalExecutionError(f"The selected {variable} source is unavailable")
-        if construction.get("unmapped") != "missing_and_flag":
+        # CHANGED (2026-09-30, B1 run loop): the recode takes the unmapped
+        # rule of its output schema. Spec R9: "the executor accepts the
+        # unmapped rule of its output schema". industry_orig keeps a source
+        # code with no mapping row.
+        unmapped_rule = schema_catalog.recode_unmapped_rule(variable)
+        if construction.get("unmapped") != unmapped_rule:
+            if unmapped_rule == "missing_and_flag":
+                raise ProposalExecutionError(
+                    f"The {variable} recode must leave an unmapped code missing")
             raise ProposalExecutionError(
-                f"The {variable} recode must leave an unmapped code missing")
+                f"The {variable} recode must keep an unmapped source code")
         for row in construction.get("mapping") or []:
             for code in row.get("source_codes") or []:
                 if isinstance(code, str) and not code.strip():
@@ -1258,7 +1420,11 @@ def execute_variable(
             if value is _UNKNOWN:
                 raise ProposalExecutionError(
                     f"The selected {variable} source is unavailable")
-            if _missing(value):
+            # CHANGED (2026-09-30, B1 run loop): a recode that keeps an
+            # unmapped code copies the source first in Stata, so it reads a
+            # blank as the copy does: a text of spaces is a value.
+            keeps = construction.get("unmapped") == "preserve_nonmissing_source"
+            if (_stata_missing(value) if keeps else _missing(value)):
                 continue
             matches = [item["target"] for item in construction["mapping"]
                        if _has(value, item["source_codes"])]
@@ -1268,6 +1434,11 @@ def execute_variable(
                 )
             if matches:
                 values[row] = copy.deepcopy(matches[0])
+            elif construction.get("unmapped") == "preserve_nonmissing_source":
+                # The Stata block copies the source as text first, then the
+                # mapping rows replace the listed codes.
+                values[row] = (value if isinstance(value, str)
+                               else _whole_text(value, variable))
             else:
                 unmapped_rows += 1
             continue
@@ -1286,6 +1457,11 @@ def execute_variable(
         # unmapped_rows keeps the count before the fill.
         values, fill_counts = checker_layer.household_fill(
             values, {name: base_columns[name] for name in fill_keys}, in_scope)
+    # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
+    # block, for example `replace empstat = . if lstatus != 1`. A line whose
+    # input is not given stays pending, and the values do not change.
+    values, _cleared, _pending = _apply_fixed_rules(
+        variable, values, {**dependency_values, **approved_values})
 
     revision = _result_revision(values, variable)
     after[variable] = values
@@ -1329,6 +1505,7 @@ class VariableRuntimeExecutor:
         copy_inputs: bool = True,
         column_types: Optional[Mapping[str, str]] = None,
         categorical_profiles: Optional[Mapping[str, Any]] = None,
+        approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
     ) -> None:
         self._proposal = copy.deepcopy(dict(proposal))
         self._before = _prepare_columns(
@@ -1339,6 +1516,11 @@ class VariableRuntimeExecutor:
             copy_inputs=copy_inputs,
         )
         self._dependency_revisions = copy.deepcopy(dict(dependency_revisions or {}))
+        # CHANGED (2026-09-30, B1 run loop): the approved columns of the run.
+        self._approved_columns = _prepare_columns(
+            approved_columns or {}, label="approved_columns",
+            copy_inputs=copy_inputs,
+        )
         self._column_types = dict(column_types or {})
         self._categorical = (copy.deepcopy(dict(categorical_profiles))
                              if isinstance(categorical_profiles, Mapping) else None)
@@ -1355,5 +1537,6 @@ class VariableRuntimeExecutor:
             copy_inputs=False,
             column_types=self._column_types,
             categorical_profiles=self._categorical,
+            approved_columns=self._approved_columns,
         )
         return self.last_execution.result

@@ -24,7 +24,7 @@ import proposal_executor as executor  # noqa: E402
 import proposal_runtime  # noqa: E402
 import template_adapter  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
-from test_schema_catalog import base, source, unresolved  # noqa: E402
+from test_schema_catalog import base, industry_original, source, unresolved  # noqa: E402
 from test_template_adapter import output_schema, render  # noqa: E402
 
 NAN = float("nan")
@@ -135,6 +135,22 @@ def name_recode() -> dict:
                      "evidence_refs": ["e1"]}],
         "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
         "explanation": "Each invented name maps to its code.",
+    }
+    return proposal
+
+
+def industry_recode(unmapped="preserve_nonmissing_source", codes=(1,),
+                    target="0001") -> dict:
+    """An invented industry_orig recode of the column raw_value.
+
+    Added (2026-09-30, B1 run loop, R9)."""
+    proposal = industry_original("industry_orig")
+    proposal["construction"] = {
+        "strategy": "recode_or_standardize", "source_id": "raw_value",
+        "mapping": [{"source_codes": list(codes), "target": target,
+                     "evidence_refs": ["e1"]}],
+        "unmapped": unmapped, "evidence_refs": ["e1"],
+        "explanation": "Pad the invented code 1 and keep the other codes.",
     }
     return proposal
 
@@ -501,6 +517,139 @@ class VariableExecutorTests(unittest.TestCase):
         for variable in ("lstatus", "male", "age"):
             fake = SimpleNamespace(proposal=geo.urban_recode(), variable=variable)
             self.assertIsNone(template_adapter._section_readable_lines(fake))
+
+
+class IndustryRecodeTests(unittest.TestCase):
+    """Added (2026-09-30, B1 run loop, R9): the industry_orig recode takes the
+    unmapped rule of its output schema. Spec R9: "The industry_orig recode:
+    the executor accepts the unmapped rule of its output schema"."""
+
+    def test_the_rule_comes_from_one_function(self):
+        self.assertEqual("preserve_nonmissing_source",
+                         executor.schema_catalog.recode_unmapped_rule("industry_orig"))
+        self.assertEqual("missing_and_flag",
+                         executor.schema_catalog.recode_unmapped_rule("subnatid1"))
+        schema = output_schema("industry_orig")
+        recode = next(choice for choice in schema["properties"]["construction"]["oneOf"]
+                      if choice.get("properties", {}).get("strategy", {}).get("const")
+                      == "recode_or_standardize")
+        self.assertEqual({"const": "preserve_nonmissing_source"},
+                         recode["properties"]["unmapped"])
+
+    def test_a_numeric_source_keeps_an_unmapped_code_as_text(self):
+        before = {"raw_value": [1.0, 25.0, NAN, 1.0, 0.0]}
+        result = run(industry_recode(), before, column_types={"raw_value": "numeric"})
+        self.assertEqual(["0001", "25", None, "0001", "0"],
+                         result.result.after["industry_orig"])
+        self.assertEqual(0, result.display["unmapped_rows"])
+
+    def test_the_checker_replay_passes_on_the_kept_codes(self):
+        for before, types, proposal in (
+                ({"raw_value": [1.0, 25.0, NAN, 1.0, 0.0]}, {"raw_value": "numeric"},
+                 industry_recode()),
+                ({"raw_value": ["A1", " ", "", "B22"]}, {"raw_value": "string"},
+                 industry_recode(codes=("A1",), target="0101"))):
+            with self.subTest(kind=types["raw_value"]):
+                self.replay_passes(before, types, proposal)
+
+    def test_the_checker_replay_fails_when_a_kept_code_is_lost(self):
+        before = {"raw_value": ["A1", " ", "", "B22"]}
+        proposal = industry_recode(codes=("A1",), target="0101")
+        context = {"expected_revision": proposal["input_revision"],
+                   "actual_revision": proposal["input_revision"],
+                   "row_ids_before": [0, 1, 2, 3], "row_ids_after": [0, 1, 2, 3]}
+
+        def mapping(values):
+            report = executor.checker_layer.check_result(
+                "industry_orig", before, {**before, "industry_orig": values},
+                proposal=proposal, context=context)
+            return next(item for item in report["findings"]
+                        if item["check"] == "mapping")["status"]
+
+        self.assertEqual("pass", mapping(["0101", " ", None, "B22"]))
+        # A kept code that is lost fails, and so does a wrong mapped code.
+        self.assertEqual("fail", mapping(["0101", " ", None, None]))
+        self.assertEqual("fail", mapping(["B22", " ", None, "B22"]))
+        # The checker reads a text of spaces as missing, so it cannot tell
+        # the kept " " from a blank. The Stata parity test proves that row.
+        self.assertEqual("pass", mapping(["0101", None, None, "B22"]))
+
+    def replay_passes(self, before, types, proposal):
+        checked = proposal_runtime.run_submission(
+            {"variable": "industry_orig", "proposal": proposal},
+            expected_variable="industry_orig", before=before,
+            available_columns=set(before),
+            expected_survey_id=proposal["survey_id"],
+            expected_row_unit="person",
+            expected_input_revision=proposal["input_revision"],
+            expected_shared_payload_sha256=proposal["shared_payload_sha256"],
+            proposal_schema=output_schema("industry_orig"),
+            approved_dependencies={}, questionnaire_documents={},
+            checker_context={"actual_revision": copy.deepcopy(
+                proposal["input_revision"])},
+            executor=executor.VariableRuntimeExecutor(
+                proposal, before, column_types=types),
+            column_types=types, render_required=False,
+        )
+        findings = {item["check"]: item for item in checked.report["findings"]}
+        self.assertEqual("pass", findings["mapping"]["status"])
+
+    def test_a_string_source_keeps_an_unmapped_code_as_it_is(self):
+        before = {"raw_value": ["A1", "B22", "", "A1"]}
+        proposal = industry_recode(codes=("A1",), target="0101")
+        result = run(proposal, before, column_types={"raw_value": "string"})
+        self.assertEqual(["0101", "B22", None, "0101"],
+                         result.result.after["industry_orig"])
+
+    def test_a_text_of_spaces_is_kept_as_the_stata_copy_keeps_it(self):
+        # The Stata block copies the source first, so a text of spaces is a
+        # value of industry_orig. "" stays blank.
+        before = {"raw_value": ["A1", " ", ""]}
+        proposal = industry_recode(codes=("A1",), target="0101")
+        result = run(proposal, before, column_types={"raw_value": "string"})
+        self.assertEqual(["0101", " ", None], result.result.after["industry_orig"])
+        # A recode that leaves an unmapped code missing still reads a text of
+        # spaces as blank, as before.
+        names = geo.subnatid1_recode()
+        names["sources"] = [source("Region_name")]
+        names["construction"]["source_id"] = "Region_name"
+        names["construction"]["mapping"] = [
+            {"source_codes": ["Beta"], "target": "2 - Beta", "evidence_refs": ["e1"]}]
+        result = run(names)
+        self.assertEqual([None, None, None, "2 - Beta", None],
+                         result.result.after["subnatid1"])
+        self.assertEqual(2, result.display["unmapped_rows"])
+
+    def test_a_fraction_is_refused_and_not_kept(self):
+        before = {"raw_value": [1.0, 2.5]}
+        with self.assertRaisesRegex(executor.ProposalExecutionError, "fraction"):
+            run(industry_recode(), before, column_types={"raw_value": "numeric"})
+
+    def test_the_other_rule_is_refused_for_industry_orig(self):
+        before = {"raw_value": [1.0, 25.0]}
+        with self.assertRaises(executor.ProposalExecutionError):
+            run(industry_recode("missing_and_flag"), before)
+        # The executor guard refuses it too, after the schema check.
+        with mock.patch.object(executor.schema_catalog, "validate_proposal"):
+            with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                        "must keep an unmapped source code"):
+                run(industry_recode("missing_and_flag"), before)
+
+    def test_another_variable_with_the_industry_rule_still_fails(self):
+        proposal = geo.subnatid1_recode(("1 - Alpha", "2 - Beta"))
+        proposal["construction"]["unmapped"] = "preserve_nonmissing_source"
+        with self.assertRaises(executor.ProposalExecutionError):
+            run(proposal, categorical_profiles=profile())
+        with mock.patch.object(executor.schema_catalog, "validate_proposal"):
+            with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                        "must leave an unmapped code missing"):
+                run(proposal, categorical_profiles=profile())
+        # The same recode with its own rule still runs.
+        proposal["construction"]["unmapped"] = "missing_and_flag"
+        result = run(proposal, categorical_profiles=profile())
+        self.assertEqual(["1 - Alpha", "2 - Beta", None, None, None],
+                         result.result.after["subnatid1"])
+
 
 if __name__ == "__main__":
     unittest.main()

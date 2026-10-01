@@ -38,13 +38,16 @@ for _folder in (HERE, HERE.parent / "readiness"):
 
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
+import session_limits  # noqa: E402
 from section_session import SectionSessionError  # noqa: E402
 
 VARIABLE = "lstatus"
 AGENT_NAME = "lstatus-questionnaire-reader"
 PROMPT = HERE / "prompts" / "lstatus-questionnaire-reader.md"
 TOOL_NAME = "submit_questionnaire_extract"
-MAX_READ_REQUESTS = 3
+# CHANGED (2026-09-30, B1 run loop): the value lives in session_limits, so
+# the plan page can read it with no model module.
+MAX_READ_REQUESTS = session_limits.MAX_READ_REQUESTS
 FOLDER = "questionnaire-extracts"
 MAX_LOCATIONS = 40
 # The find session of a section (2026-09-30, GEO section run).
@@ -53,6 +56,10 @@ FIND_PROMPT = HERE / "prompts" / "section-find.md"
 FIND_TOOL = "submit_section_find"
 FIND_FOLDER = "find"
 SECTIONS_FOLDER = "sections"
+# The find of the labor-status agent, built by code from the saved lstatus
+# extract (2026-09-30, B1 run loop). Only the agent LS has it.
+EXTRACT_FIND_AGENT = "lstatus-extract"
+EXTRACT_FIND_SECTION = "LS"
 MAX_FIND_COLUMNS = 5
 MAX_REASON_CHARS = 300
 
@@ -531,6 +538,14 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     column names with the related question ids, or no_source with a reason.
     The section is refused when its output schemas differ in their question
     shape, because the find has one question list.
+
+    CHANGED (2026-09-30, B1 run loop): a variable whose output schema allows
+    ``fixed_value_or_metadata`` also accepts an entry with an empty
+    ``columns`` list and at least one question id. The questions document
+    the fixed value, for example an age limit or a classification version.
+    Then minlaborage, ed_mod_age, icls_v and the version constants do not get
+    a false "no source" card. The other variables keep the schema of before,
+    so a saved GEO find stays valid.
     """
     names = list(dict.fromkeys(str(item) for item in variables))
     if not names:
@@ -573,14 +588,34 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
         "required": ["no_source", "reason"],
         "additionalProperties": False,
     }
+    fixed = {
+        "type": "object",
+        "description": (
+            "No column holds the value. The variable takes a fixed value, "
+            "and the listed questions document it."),
+        "properties": {
+            "columns": {"type": "array", "maxItems": 0},
+            "question_ids": {"type": "array", "minItems": 1,
+                             "uniqueItems": True,
+                             "items": {"type": "string", "minLength": 1}},
+        },
+        "required": ["columns", "question_ids"],
+        "additionalProperties": False,
+    }
+
+    def branches(name: str) -> list[dict[str, Any]]:
+        found = [copy.deepcopy(columns), copy.deepcopy(no_source)]
+        if allows_fixed_value(output_schemas[name]):
+            found.append(copy.deepcopy(fixed))
+        return found
+
     return {
         "type": "object",
         "properties": {
             "questions": {"type": "array", "items": question, "minItems": 0},
             "shortlist": {
                 "type": "object",
-                "properties": {name: {"oneOf": [copy.deepcopy(columns),
-                                                copy.deepcopy(no_source)]}
+                "properties": {name: {"oneOf": branches(name)}
                                for name in names},
                 "required": names,
                 "additionalProperties": False,
@@ -591,18 +626,50 @@ def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
     }
 
 
+def allows_fixed_value(output_schema: Any) -> bool:
+    """True when the output schema allows the strategy fixed_value_or_metadata.
+
+    Added (2026-09-30, B1 run loop) for the fixed-value find entry.
+    """
+    properties = output_schema.get("properties") \
+        if isinstance(output_schema, Mapping) else None
+    construction = properties.get("construction") \
+        if isinstance(properties, Mapping) else None
+    choices = construction.get("oneOf") \
+        if isinstance(construction, Mapping) else None
+    for choice in choices if isinstance(choices, list) else []:
+        shape = choice.get("properties") if isinstance(choice, Mapping) else None
+        strategy = shape.get("strategy") if isinstance(shape, Mapping) else None
+        if isinstance(strategy, Mapping) \
+                and strategy.get("const") == "fixed_value_or_metadata":
+            return True
+    return False
+
+
 def _branch_errors(error: Any) -> list[Any]:
     """The errors of the shortlist branch that the entry means.
 
     A oneOf error names only the entry. An entry with no_source means the
     second branch, any other object the first. The branch errors then name
     the exact field.
+
+    CHANGED (2026-09-30, B1 run loop): for a variable with the fixed-value
+    branch (the third branch), an entry with an empty ``columns`` list means
+    that branch. Then a repair names ``question_ids (minItems)`` and not
+    ``columns (minItems)``.
     """
     if error.validator != "oneOf" or not error.context:
         return [error]
     instance = error.instance
-    branch = 1 if isinstance(instance, Mapping) and "no_source" in instance \
-        else 0
+    has_fixed = isinstance(error.validator_value, list) \
+        and len(error.validator_value) > 2
+    if isinstance(instance, Mapping) and "no_source" in instance:
+        branch = 1
+    elif has_fixed and isinstance(instance, Mapping) \
+            and instance.get("columns") == []:
+        branch = 2
+    else:
+        branch = 0
     chosen = [item for item in error.context
               if list(item.relative_schema_path)[:1] == [branch]]
     return chosen or [error]
@@ -1045,10 +1112,15 @@ def saved_find(
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise problem from None
+    # CHANGED (2026-09-30, B1 run loop): the agent LS saves a find that code
+    # builds from the lstatus extract (find_from_extract). Its agent name is
+    # EXTRACT_FIND_AGENT, and only the section LS accepts it.
+    agents = {FIND_AGENT} | ({EXTRACT_FIND_AGENT}
+                             if section == EXTRACT_FIND_SECTION else set())
     if (not isinstance(record, Mapping)
             or record.get("schema_version") != "1.0"
             or record.get("section") != section
-            or record.get("agent") != FIND_AGENT
+            or record.get("agent") not in agents
             or record.get("payload_revision") != payload.revision):
         raise problem
     find = record.get("find")
@@ -1061,6 +1133,94 @@ def saved_find(
                      _column_names(shared), variables):
         raise problem
     return copy.deepcopy(dict(find))
+
+
+def find_from_extract(
+    survey: Path | str,
+    payload: Any,
+    extract: Mapping[str, Any] | None,
+    *,
+    section: str,
+    extract_revision: str,
+) -> dict[str, Any]:
+    """The find of the labor-status agent, built by code from the extract.
+
+    Added (2026-09-30, B1 run loop). Spec R4: "minlaborage and icls_v get one
+    small fill. Its find is built by code from the saved lstatus extract,
+    with no second read of the PDFs."
+
+    ``payload`` is the payload of the agent LS (minlaborage and icls_v).
+    ``extract`` is the questionnaire extract of the lstatus payload, and
+    ``extract_revision`` is the revision of that lstatus payload. The find
+    holds every question of the extract, and each assigned variable gets an
+    entry with no column and every question id (the fixed-value entry).
+
+    The find is saved at the place of a section find, with the revision of
+    the LS payload, so the next run loads it with no request. The record also
+    holds ``extract_payload_revision``. A saved find of another extract
+    revision is built again from the current extract. The function never
+    makes a model request. An extract that is None or has no question raises
+    SectionSessionError, and the run then gives each variable of the agent an
+    unresolved card ("the find failed").
+    """
+    survey = Path(survey).resolve()
+    section = str(section).upper()
+    if section != EXTRACT_FIND_SECTION:
+        raise SectionSessionError(
+            "Only the labor-status agent builds its find from the extract")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(extract_revision)):
+        raise SectionSessionError("The trusted lstatus payload revision is invalid")
+    shared, tasks, _categorical, assigned = _verified_find_inputs(
+        payload, section)
+    root = _harmonization_root(survey)
+    path = find_path(root, section, payload.revision)
+    section_session._assert_confined_output(path, root)
+    if path.exists():
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = None
+        # A record that does not parse goes to saved_find, which stops the
+        # run with SavedFindError. A record of another extract is built again.
+        if not (isinstance(record, Mapping)
+                and record.get("agent") == EXTRACT_FIND_AGENT
+                and record.get("extract_payload_revision") != extract_revision):
+            saved = saved_find(survey, payload, section, assigned, shared, tasks)
+            if saved is not None:
+                return saved
+    questions = [copy.deepcopy(dict(item))
+                 for item in (extract or {}).get("questions") or []
+                 if isinstance(item, Mapping)] \
+        if isinstance(extract, Mapping) else []
+    ids = list(dict.fromkeys(str(item.get("id")) for item in questions
+                             if item.get("id")))
+    if not ids:
+        raise SectionSessionError(
+            "The questionnaire extract has no question, so the labor-status "
+            "find cannot be built")
+    find = {
+        "questions": questions,
+        "shortlist": {name: {"columns": [], "question_ids": list(ids)}
+                      for name in assigned},
+    }
+    errors = validate_find(
+        find, _find_schema_of(tasks, assigned),
+        section_session.questionnaire_page_counts(shared),
+        _column_names(shared), assigned)
+    if errors:
+        raise SectionSessionError(
+            "The questionnaire extract does not give a valid labor-status "
+            "find: " + "; ".join(errors[:5]))
+    section_session._atomic_json(path, {
+        "schema_version": "1.0",
+        "section": section,
+        "agent": EXTRACT_FIND_AGENT,
+        "payload_revision": payload.revision,
+        "extract_payload_revision": str(extract_revision),
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "find": find,
+    }, root=root)
+    return copy.deepcopy(find)
 
 
 def load_saved_find(survey: Path | str, payload: Any, *,

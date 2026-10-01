@@ -1,0 +1,26 @@
+
+[36m╔══════════════════════════════════════════════════════════════════╗[0m
+[36m║  GLD HARMONIZATION · GEO_2024_LFS · plan                         ║[0m
+[36m╚══════════════════════════════════════════════════════════════════╝[0m
+
+[36m── what this run does ──────────────────────────────────────────────[0m
+  [36m1[0m  use approved assembly            [2mfree[0m
+  [36m2[0m  build the payload of each agent  [2mfree, one Python profile pass each[0m
+  [36m3[0m  run 9 agents in order            [33mbillable[0m
+       [2mSUR 6, DEM 5, GEO 2, EDU 5, labor status 3, main job 8,[0m
+       [2mindustry 4, occupation 4, wage 2 variables[0m
+       [2meach agent: one questionnaire read and one fill; at most 79[0m
+       [2mrequests in all[0m
+  [36m4[0m  calculate and check              [2mfree, local Python[0m
+  [36m5[0m  show one card per variable       [2mfree[0m
+  [2mwaiting for build B2: 12 variables; waiting for build D: 4 variables[0m
+
+[36m── the assembled dataset ───────────────────────────────────────────[0m
+  The harmonization uses this assembled dataset:
+  70,816 rows [2m·[0m 141 columns [2m·[0m one row per person
+  master    LFS_Persons_2024.dta
+  merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
+  [2mPrep assembled it on 2026-09-24.[0m
+
+[1mType yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. [0m
+  [2mNothing ran.[0m

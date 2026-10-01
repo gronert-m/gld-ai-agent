@@ -12,6 +12,12 @@ requires looking into the official report to determine how they
 disaggregated the results." GEO has two variables, so each answer list
 loses the answer of the subnatidsurvey card and each end line counts two
 variables. The no_source and unresolved cases use urban (Script.no_source).
+
+CHANGED (2026-09-30, B1 run loop): the owner removed the two review lines
+"geography codes" and "geography representativeness": "Yes, remove that its
+useless". The GEO cards of the fixture now pass, so [a] saves at once and
+asks no "reviewed". Every "reviewed" answer of a GEO card is gone from the
+answer lists of this file, and an approval has review_acknowledged false.
 """
 from __future__ import annotations
 
@@ -196,7 +202,9 @@ class SectionRunTests(unittest.TestCase):
         return [item for item in script.sessions
                 if item.get("kind") == "section_fill_task"]
 
-    FULL = ("yes", "a", "reviewed", "a", "reviewed")
+    # CHANGED (2026-09-30, B1 run loop): no "reviewed" answer. Owner: "Yes,
+    # remove that its useless" (see the module note).
+    FULL = ("yes", "a", "a")
 
     # -- the whole run ---------------------------------------------------
 
@@ -214,12 +222,16 @@ class SectionRunTests(unittest.TestCase):
         self.assertIn("subnatid1 approved", text)
         self.assertIn("urban approved", text)
         self.assertNotIn("subnatidsurvey", text)
-        self.assertIn("GEO: 2 approved, 0 skipped, 0 open, 2 requests, "
+        # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
+        # apart. Spec R6: "The counts keep unresolved apart from skipped."
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 2 requests, "
                       "2,400 tokens", text)
         approval = json.loads((self.current("subnatid1")
                                / proposal_review.APPROVAL_RECORD).read_text())
         self.assertEqual("complete_result", approval["approval_scope"])
-        self.assertTrue(approval["review_acknowledged"])
+        # CHANGED (2026-09-30, B1 run loop): the card passes, so the approval
+        # needs no "reviewed". Owner: "Yes, remove that its useless".
+        self.assertFalse(approval["review_acknowledged"])
         # The LAB pointer is untouched: the section has its own pointer.
         self.assertFalse((self.work / "payloads" / "current.json").exists())
         self.assertTrue((self.work / "payloads" / "current-GEO.json").is_file())
@@ -246,13 +258,16 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(0, code)
         code, lines = self.run_section(None)
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(["ok    GEO: 2 approved, 0 skipped, 0 open, 0 requests, "
+        # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
+        # apart. Spec R6: "The counts keep unresolved apart from skipped."
+        self.assertEqual(["ok    GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
+                          "0 requests, "
                           "0 tokens"], lines)
 
     def test_a_rerun_starts_at_the_first_open_variable(self):
-        code, _ = self.front_door(Script(), "yes", "a", "reviewed", None)
+        code, _ = self.front_door(Script(), "yes", "a", None)
         self.assertEqual(2, code)
-        code, lines = self.run_section(None, "a", "reviewed")
+        code, lines = self.run_section(None, "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("TST_2024_LFS - subnatid1", text)
@@ -263,14 +278,15 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         self.assertIn("The GEO review is waiting for your decision.", text)
-        self.assertIn("GEO: 0 approved, 0 skipped, 2 open", text)
+        # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
+        # apart. Spec R6: "The counts keep unresolved apart from skipped."
+        self.assertIn("GEO: 0 approved, 0 skipped, 0 unresolved, 2 open", text)
 
     # -- [s], no_source and failures ---------------------------------------
 
     def test_s_runs_one_small_fill_with_the_note(self):
         script = Script()
-        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "reviewed",
-                                      "a", "reviewed")
+        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         fills = self.fills(script)
         self.assertEqual(2, len(fills))
@@ -288,7 +304,7 @@ class SectionRunTests(unittest.TestCase):
     def test_s_on_a_no_source_card_runs_with_an_empty_slice(self):
         script = Script()
         script.no_source = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "s", NOTE,
+        code, lines = self.front_door(script, "yes", "a", "s", NOTE,
                                       "k")
         self.assertEqual(0, code, "\n".join(lines))
         small = self.fills(script)[1]["opening"]
@@ -301,7 +317,7 @@ class SectionRunTests(unittest.TestCase):
     def test_a_no_source_variable_gets_no_model_call(self):
         script = Script()
         script.no_source = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
+        code, lines = self.front_door(script, "yes", "a", "k")
         self.assertEqual(0, code)
         batch = self.fills(script)[0]["opening"]
         self.assertEqual(["subnatid1"],
@@ -318,7 +334,7 @@ class SectionRunTests(unittest.TestCase):
     def test_a_failed_fill_variable_gets_an_unresolved_card(self):
         script = Script()
         script.skip_fill = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
+        code, lines = self.front_door(script, "yes", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("GEO proposals received: 1 of 2", text)
@@ -332,15 +348,69 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(1, len(model))
         self.assertIn("reason", json.loads((model[0] / "failure.json").read_text()))
 
-    def test_a_failed_find_stops_the_run(self):
+    # CHANGED (2026-09-30, B1 run loop): the test was
+    # test_a_failed_find_stops_the_run, and the run ended with exit 1. Spec
+    # decision D5: "A failed find makes that agent's variables unresolved,
+    # and the run goes on." The run now gives each GEO variable an unresolved
+    # card with the origin find_failed, and no fill runs.
+    def test_a_failed_find_gives_unresolved_cards_and_no_fill(self):
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.front_door(script, "yes")
+        code, lines = self.front_door(script, "yes", "k", "k")
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
-        self.assertIn("The GEO find gave no valid result, so no fill ran.", text)
+        self.assertEqual(0, code, text)
+        self.assertIn("The GEO find gave no valid result. Its variables get "
+                      "unresolved cards.", text)
         self.assertEqual([], self.fills(script))
+        for variable in GEO:
+            task = json.loads((self.current(variable) / "task.json").read_text())
+            self.assertEqual("find_failed", task["origin"])
+        self.assertIn("the find failed, so no fill ran", text)
+        self.assertIn("GEO: 0 approved, 0 skipped, 2 unresolved, 0 open", text)
+
+    def test_s_on_a_find_failed_card_runs_the_find_again(self):
+        # Added (2026-09-30, B1 run loop). The first find fails, and [s] on
+        # the first card runs the find again. The second find is valid, so
+        # one small fill runs for subnatid1 with the note.
+        script = Script()
+        finds = []
+
+        def find(opening):
+            finds.append(opening)
+            if len(finds) == 1:
+                return [("submit_section_find", {"questions": [], "shortlist": {}})]
+            script.find_calls = None
+            return script.find(opening)
+
+        script.find_calls = find
+        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(2, len(finds))
+        fills = self.fills(script)
+        self.assertEqual(1, len(fills))
+        self.assertEqual(NOTE, fills[0]["opening"]["human_review_feedback"])
+        self.assertIn("subnatid1 approved", text)
+        task = json.loads((self.current("urban") / "task.json").read_text())
+        self.assertEqual("find_failed", task["origin"])
+
+    def test_a_second_failed_find_gives_a_new_find_failed_card(self):
+        # Added (2026-09-30, B1 run loop): the other direction. [s] runs the
+        # find again, it fails again, and the card is a new find_failed card.
+        script = Script()
+        script.find_calls = lambda opening: [("submit_section_find", {
+            "questions": [], "shortlist": {}})]
+        code, lines = self.front_door(script, "yes", "s", NOTE, "k", "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(2, text.count("The GEO find gave no valid result."
+                                       " Its variables get unresolved cards."))
+        self.assertEqual([], self.fills(script))
+        attempts = sorted((self.work / "variables" / "subnatid1" / "attempts")
+                          .iterdir())
+        self.assertEqual(2, len(attempts))
+        self.assertTrue(all("find-failed" in path.name for path in attempts))
 
     def test_a_skipped_failure_card_counts_as_a_decision(self):
         script = Script()
@@ -356,7 +426,7 @@ class SectionRunTests(unittest.TestCase):
             "evidence_refs": ["e1"], "explanation": "Invented.",
         }
         script.proposals["urban"] = lambda: bad
-        code, lines = self.front_door(script, "yes", "a", "reviewed", "k")
+        code, lines = self.front_door(script, "yes", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("local failure", text)
@@ -381,8 +451,7 @@ class SectionRunTests(unittest.TestCase):
         first = self.current("subnatid1")
         self.assertTrue((first / proposal_review.RETRY_RECORD).is_file())
         script = Script()
-        code, lines = self.run_section(script, "a", "reviewed", "a",
-                                       "reviewed")
+        code, lines = self.run_section(script, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["section_fill_task"],
                          [item.get("kind") for item in script.sessions])
@@ -411,8 +480,7 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual("interrupted", json.loads(
             (stopped / "failure.json").read_text())["status"])
         script = Script()
-        code, lines = self.run_section(script, "a", "reviewed", "a",
-                                       "reviewed")
+        code, lines = self.run_section(script, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(script.sessions))
         opening = script.sessions[0]["opening"]
@@ -426,7 +494,7 @@ class SectionRunTests(unittest.TestCase):
         saved = list((self.work / "sections" / "GEO" / "find").glob("*.json"))
         self.assertEqual(1, len(saved))
         saved[0].unlink()
-        code, lines = self.run_section(None, "a", "reviewed", "a", "reviewed")
+        code, lines = self.run_section(None, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn("TST_2024_LFS - urban", "\n".join(lines))
 
@@ -447,17 +515,18 @@ class SectionRunTests(unittest.TestCase):
         held = proposal_review._shared_payload(attempt)
         self.assertIsNotNone(held)
         self.assertEqual("GEO", held[0]["section"])
-        code, lines = self.run_section(None, "a", "reviewed", "k")
+        code, lines = self.run_section(None, "a", "k")
         text = "\n".join(lines)
         self.assertIn("questionnaire  Labor Form.pdf", text)
 
     def test_the_end_line_sums_every_session(self):
         script = Script(tokens=(3000, 250))
-        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "reviewed",
-                                      "a", "reviewed")
+        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(3, sum(item["requests"] for item in script.sessions))
-        self.assertIn("GEO: 2 approved, 0 skipped, 0 open, 3 requests, "
+        # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
+        # apart. Spec R6: "The counts keep unresolved apart from skipped."
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 3 requests, "
                       "9,750 tokens", "\n".join(lines))
 
     # -- the screen, the files and the entry --------------------------------
@@ -522,8 +591,7 @@ class SectionRunTests(unittest.TestCase):
                                 "Urban_Rural": {1: "Urban", 2: "Rural"}})
         script = Script()
         script.proposals["subnatid1"] = lambda: with_fill(geo.subnatid1_recode())
-        code, lines = self.front_door(script, "yes", "c", "a", "reviewed",
-                                      "a", "reviewed")
+        code, lines = self.front_door(script, "yes", "c", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("then fill from the household (hhid): a member with no "
@@ -549,12 +617,16 @@ class SectionRunTests(unittest.TestCase):
         self.assertIs(harmonize.continue_with_section, after.func)
         self.assertEqual({"section": "GEO"}, after.keywords)
         self.assertEqual("GEO", entry.call_args.kwargs["section"])
+        # CHANGED (2026-09-30, B1 run loop): no flag gives the whole run.
+        # Spec R3: "With no flag, `harmonization "<folder>"` runs the whole
+        # survey. The lstatus-only default goes."
         with mock.patch.object(harmonize, "run", return_value=0) as entry:
             with self.assertRaises(SystemExit):
                 harmonize.main(["/survey"])
         self.assertIsNone(entry.call_args.kwargs["section"])
-        self.assertIs(harmonize.continue_with_lstatus,
+        self.assertIs(harmonize.continue_with_run,
                       entry.call_args.kwargs["after_confirmation"])
+        self.assertTrue(entry.call_args.kwargs["whole_run"])
 
     def test_section_and_plan_only_are_refused(self):
         with mock.patch.object(harmonize, "run", return_value=0) as entry, \

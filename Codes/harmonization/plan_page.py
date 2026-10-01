@@ -2,9 +2,16 @@
 
 The owner set the first milestone on 2026-09-26. The command shows the
 plan page that the harmonization branch showed at c104cea, and it asks
-for one typed yes. The entry command then builds or resumes the labor-status
-proposal, calculates and checks it locally, and shows the result for review.
-This module only draws the plan page; it does not run that next stage itself.
+for one typed yes. The entry command then runs the harmonization run: the 9
+agents in order, with one card per variable (survey_run.py). This module
+only draws the plan page; it does not run that next stage itself.
+
+CHANGED (2026-09-30, B1 run loop): the page of the whole run (whole_run)
+gives the 9 agents with their variable counts, the paid sessions, the
+maximum request count and the two waiting lists. The owner approved the
+layout in the B1 spec (R8, "sure"). The labor-status page stays for the
+lstatus tests and for ``--section LS``; the section page stays for the
+other agents.
 
 This module builds the page. It keeps the words, the layout, the colors
 and the plain form of c104cea (pilot.py: plan and plan_fresh). The
@@ -554,12 +561,15 @@ class PlanPage:
     def __init__(self, screen: Screen, tasks: PlanTasks,
                  survey_name: str, *, proposal_only: bool = False,
                  confirmation_only: bool = False,
-                 section: str | None = None) -> None:
+                 section: str | None = None,
+                 whole_run: bool = False) -> None:
         self.screen = screen
         self.tasks = tasks
         self.survey_name = survey_name
         self.proposal_only = proposal_only
         self.confirmation_only = confirmation_only
+        # CHANGED (2026-09-30, B1 run loop): the page of the whole run.
+        self.whole_run = bool(whole_run)
         # CHANGED (2026-09-30, GEO section run): a page for one section run
         # (--section GEO). Without a section the page does not change.
         self.section = section.upper() if section else None
@@ -567,8 +577,12 @@ class PlanPage:
         if self.section:
             import schema_catalog  # noqa: PLC0415
 
+            # CHANGED (2026-09-30, B1 run loop): an agent of the agent
+            # table gives its variables in card order.
             self.section_variables = tuple(
-                schema_catalog.section_variables(self.section))
+                schema_catalog.agent_variables(self.section)
+                if self.section in schema_catalog.AGENT_CODES
+                else schema_catalog.section_variables(self.section))
         # The facts of the assembled dataset that the page showed
         # (assembly_facts). A yes saves this dataset.
         self.facts: dict[str, Any] | None = None
@@ -576,7 +590,11 @@ class PlanPage:
     def show(self) -> None:
         s = self.screen
         s.box(f"GLD HARMONIZATION · {self.survey_name} · plan")
-        if self.section:
+        if self.whole_run:
+            self.run_pilot()
+        elif self.section == "LS":
+            self.pilot(agent=True)
+        elif self.section:
             self.section_pilot()
         else:
             self.pilot() if self.proposal_only else self.fresh()
@@ -586,17 +604,67 @@ class PlanPage:
         """Whether a saved labor-status attempt exists for this survey.
 
         For a section run: whether a saved attempt of one of its variables
-        exists."""
+        exists. For the whole run: whether a saved attempt of one of the
+        variables of the 9 agents exists."""
         try:
             import plan_choices  # noqa: PLC0415
 
             folder = Path(plan_choices.plan_file(self.tasks.survey)).parent
         except Exception:  # noqa: BLE001 - no Work folder means a first run
             return False
+        if self.whole_run:
+            import schema_catalog  # noqa: PLC0415
+
+            return any((folder / "variables" / name / "current.json").is_file()
+                       for agent in schema_catalog.AGENTS
+                       for name in agent.variables)
         if self.section:
             return any((folder / "variables" / name / "current.json").is_file()
                        for name in self.section_variables)
         return (folder / "variables" / "lstatus" / "current.json").is_file()
+
+    def run_pilot(self) -> None:
+        """The scope and consent screen of the whole harmonization run.
+
+        Added (2026-09-30, B1 run loop). The owner approved this layout in
+        the B1 spec (R8, "sure"). The agent counts come from the agent table,
+        and the maximum comes from the session ceilings. A resumed run prints
+        one line. The page imports no model module: session_limits holds the
+        ceilings."""
+        import schema_catalog  # noqa: PLC0415
+        import session_limits  # noqa: PLC0415
+
+        s = self.screen
+        if not self.confirmation_only and self.resuming():
+            s.rule("harmonization run")
+            s.line("A saved run exists. yes resumes it. A model request starts "
+                   "only when a variable needs one.")
+            return
+        s.rule("planned harmonization run" if self.confirmation_only
+               else "what this run does")
+        if self.confirmation_only:
+            s.dim("Plan-only mode: yes confirms the assembled dataset and stops. "
+                  "No payload or model session starts.")
+        agents = schema_catalog.AGENTS
+        width = 33
+        self.row(1, "use approved assembly", s.c("dim", "free"), width=width)
+        self.row(2, "build the payload of each agent",
+                 s.c("dim", "free, one Python profile pass each"), width=width)
+        self.row(3, f"run {len(agents)} agents in order", s.c("y", "billable"),
+                 width=width)
+        counts = (", ".join(f"{agent.page_name} {len(agent.variables)}"
+                            for agent in agents) + " variables")
+        limit = ("each agent: one questionnaire read and one fill; at most "
+                 f"{session_limits.max_requests(agents)} requests in all")
+        for text in (counts, limit):
+            for piece in textwrap.wrap(text, 60):
+                s.dim(piece, 7)
+        self.row(4, "calculate and check", s.c("dim", "free, local Python"),
+                 width=width)
+        self.row(5, "show one card per variable", s.c("dim", "free"), width=width)
+        waiting = schema_catalog.WAITING
+        s.dim(f"waiting for build B2: {progress.count(len(waiting['B2']), 'variable')}; "
+              f"waiting for build D: {progress.count(len(waiting['D']), 'variable')}")
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).
@@ -624,12 +692,18 @@ class PlanPage:
         s.dim(f"The run stays within {name}. Approve or skip moves to the next "
               "variable.")
 
-    def pilot(self) -> None:
+    def pilot(self, *, agent: bool = False) -> None:
         """Truthful scope and consent screen for the first lstatus run.
 
         CHANGED (2026-09-29, lstatus MVP): the request limits and the payload
         policy are one line. A resumed run prints one line instead of the
         step list.
+
+        CHANGED (2026-09-30, B1 run loop): ``agent`` gives the page of the
+        labor-status agent (``--section LS``): one more row for the fill of
+        minlaborage and icls_v, the rule that the labor-age rule runs after
+        the approvals, and the cards of the three variables. Without
+        ``agent`` the page does not change.
         """
         s = self.screen
         if not self.confirmation_only and self.resuming():
@@ -648,6 +722,18 @@ class PlanPage:
         s.dim("One questionnaire read, then one model session: at most 8 "
               "requests, up to two schema repairs, and one revision when the "
               "checker fails or the proposal is partial.", 4)
+        if agent:
+            import session_limits  # noqa: PLC0415
+
+            self.row(4, "fill minlaborage and icls_v", s.c("y", "billable"))
+            s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
+                  "requests.", 4)
+            self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
+            self.row(6, "show one card per variable", s.c("dim", "free"))
+            s.dim("The labor-age rule runs after age and minlaborage are approved.")
+            s.dim("The run stays within the labor-status agent. Approve or skip "
+                  "moves to the next variable.")
+            return
         self.row(4, "calculate/check routing", s.c("dim", "free, local Python"))
         self.row(5, "show routing for review", s.c("dim", "free"))
         s.dim("The labor-age rule waits for reviewed age and minimum labor age.")
@@ -655,9 +741,12 @@ class PlanPage:
 
     # -- the pieces of a row -------------------------------------------
 
-    def row(self, number: int, label: str, text: str) -> None:
+    def row(self, number: int, label: str, text: str, *,
+            width: int = 28) -> None:
+        """One numbered row. CHANGED (2026-09-30, B1 run loop): ``width``
+        is the width of the label column (33 on the page of the run)."""
         s = self.screen
-        s.line(f"{s.c('c', str(number))}  {label:<28}{text}")
+        s.line(f"{s.c('c', str(number))}  {label:<{width}}{text}")
 
     def detail(self, head: str, parts: list[str]) -> str:
         """The head word, then the dim facts: "billable · 23 pages"."""
@@ -793,7 +882,27 @@ class PlanPage:
     # -- the prompt ----------------------------------------------------
 
     def prompt(self) -> str:
-        """The owner's prompt. It is the same in every state."""
+        """The owner's prompt. It is the same in every state.
+
+        CHANGED (2026-09-30, B1 run loop): the prompts of the whole run and
+        of the labor-status agent."""
+        if self.whole_run:
+            import schema_catalog  # noqa: PLC0415
+
+            if self.confirmation_only:
+                return ("Type yes to confirm the assembled dataset and stop "
+                        "before the harmonization run starts for "
+                        f"{self.survey_name}; any other response spawns an "
+                        "agent. ")
+            return (f"Type yes to run the {len(schema_catalog.AGENTS)} agents "
+                    "in order, start their billable sessions when needed, and "
+                    f"show one card per variable for {self.survey_name}; any "
+                    "other response spawns an agent. ")
+        if self.section == "LS" and not self.confirmation_only:
+            return ("Type yes to build the labor-status payloads, start the "
+                    "billable questionnaire read, fill and lstatus session when "
+                    f"needed, and show the labor-status cards for "
+                    f"{self.survey_name}; any other response spawns an agent. ")
         if self.section and not self.confirmation_only:
             return (f"Type yes to build the {self.section} payload, start the "
                     "billable find and fill sessions when needed, and show the "

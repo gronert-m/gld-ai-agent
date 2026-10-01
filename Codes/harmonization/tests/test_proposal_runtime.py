@@ -42,8 +42,12 @@ class ProposalRuntimeTests(unittest.TestCase):
         root = runtime.proposal_transport.schema_catalog.ROOT / "output schema"
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
+        # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
+        # variables: "lets ignore panel for now", "Lets not code secondary employment for
+        # now" and "can we remove t_hours_total and t_hours-others here and
+        # njobs?" 51 active.
         paths = sorted(root.glob("output_*.json"))
-        self.assertEqual(len(paths), 64)
+        self.assertEqual(len(paths), 51)
         states = {
             path.stem.removeprefix("output_"):
                 json.loads(path.read_text(encoding="utf-8"))["x-contract"]

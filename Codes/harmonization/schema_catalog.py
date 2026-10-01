@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parents[2]
 ROOT = REPO / 'Environment Prepping' / 'GLD Schema'
@@ -98,6 +99,195 @@ def section_variables(section):
         if (contract.get('x-gld') or {}).get('module') == module:
             found.append(variable)
     return tuple(found)
+
+
+# CHANGED (2026-09-30, B1 run loop): the agent table replaces the module
+# rule of section_variables() for the run. The owner set the agents and their
+# order in BUILD-PLAN.md section 3 (2026-09-30), and he approved this table
+# in the B1 spec: "we need a separate agent for isic-version and isic,
+# industrycat... and the isco-version and isco, occupisco, all the
+# occupations" and "wage_no_compen and unitwage should be last... and be
+# separate. lets call it wage agent." section_variables() stays for the GEO
+# tests.
+class Agent(NamedTuple):
+    """One agent of the harmonization run.
+
+    ``variables`` holds the variables in card order. ``route`` is None, or
+    the one variable that runs on its own route path (lstatus for LS).
+    """
+    code: str
+    name: str
+    page_name: str
+    variables: tuple
+    route: str | None = None
+
+
+AGENTS = (
+    Agent('SUR', 'Survey', 'SUR',
+          ('wave', 'int_year', 'int_month', 'weight', 'weight_q', 'survey')),
+    Agent('DEM', 'Demography', 'DEM',
+          ('age', 'male', 'marital', 'relationcs', 'relationharm')),
+    Agent('GEO', 'Geography', 'GEO', ('subnatid1', 'urban')),
+    Agent('EDU', 'Education', 'EDU',
+          ('ed_mod_age', 'educat7', 'educat_orig', 'literacy', 'school')),
+    Agent('LS', 'Labor status', 'labor status',
+          ('minlaborage', 'lstatus', 'icls_v'), route='lstatus'),
+    Agent('JOB', 'Main job', 'main job',
+          ('empstat', 'ocusec', 'contract', 'firmsize_l', 'firmsize_u',
+           'whours', 'unempldur_l', 'unempldur_u')),
+    Agent('IND', 'Industry', 'industry',
+          ('industry_orig', 'industrycat_isic', 'industrycat10', 'isic_version')),
+    Agent('OCC', 'Occupation', 'occupation',
+          ('occup_orig', 'occup_isco', 'occup', 'isco_version')),
+    Agent('WAGE', 'Wage', 'wage', ('wage_no_compen', 'unitwage')),
+)
+AGENT_CODES = tuple(agent.code for agent in AGENTS)
+
+# The two waiting lists. They get no model call and no card, and the summary
+# line of the run names them. B2 builds the eight SUR variables by code
+# (decision D2 of the B1 spec) and the four automatic variables, which are the
+# last four names. D holds the four variables that the owner held back: "Yes
+# lets just do Option B" (2026-09-30).
+WAITING = {
+    'B2': ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
+           'veralt', 'hhid', 'pid', 'educat4', 'educat5', 'industrycat4',
+           'occup_skill'),
+    'D': ('hsize', 'nlfreason', 'potential_lf', 'underemployment'),
+}
+
+# A version constant comes after its partner card in the same agent. Owner,
+# 2026-09-30: "the version constants should be in industrycat_isic, etc...
+# wherever they are".
+VERSION_PARTNERS = {
+    'icls_v': 'lstatus',
+    'isic_version': 'industrycat_isic',
+    'isco_version': 'occup_isco',
+}
+
+# The words and the build of each construction that the run cannot execute
+# yet. The unresolved card names them, for example "needs a calculation
+# (build B2)".
+STRATEGY_BUILDS = {
+    'calculation_or_derivation': ('a calculation', 'build B2'),
+    'multi_question_construction': ('several questions', 'build D'),
+    'classification_crosswalk': ('a crosswalk', 'build D'),
+    'imputation': ('an imputation', 'a later build'),
+}
+
+# CHANGED (2026-09-30, B1 run loop): the parents of each agent variable. A
+# parent is an input of a fixed line of the template block, a GLD column that
+# a check of the variable reads, or the partner of a version constant. Spec
+# R5: "A skipped or unresolved parent gives each variable that needs it an
+# unresolved card from code ("waits for lstatus"), with no model call"
+# (decision D3). The run gives the approved column of each parent to the
+# executor and to the checker. A parent always comes earlier in run order.
+NEEDS = {
+    'marital': ('age',),
+    'lstatus': ('age', 'minlaborage'),
+    'icls_v': ('lstatus',),
+    'empstat': ('lstatus',),
+    'ocusec': ('lstatus',),
+    'contract': ('lstatus',),
+    'firmsize_l': ('lstatus',),
+    'firmsize_u': ('lstatus', 'firmsize_l'),
+    'whours': ('lstatus',),
+    'unempldur_l': ('lstatus',),
+    'unempldur_u': ('lstatus', 'unempldur_l'),
+    'industry_orig': ('lstatus',),
+    'industrycat_isic': ('lstatus',),
+    'industrycat10': ('lstatus',),
+    'isic_version': ('industrycat_isic',),
+    'occup_orig': ('lstatus',),
+    'occup_isco': ('lstatus',),
+    'occup': ('lstatus',),
+    'isco_version': ('occup_isco',),
+    'wage_no_compen': ('lstatus',),
+    'unitwage': ('lstatus', 'wage_no_compen'),
+}
+
+# The pairs that the checker checks on the second card, as second: first.
+# Decision D6: "A pair is checked on its second card." The first card gets
+# one review line, and the second card gets the approved first column.
+PAIRS = {
+    'firmsize_u': 'firmsize_l',
+    'unempldur_u': 'unempldur_l',
+    'unitwage': 'wage_no_compen',
+}
+
+
+def agent_variables(code):
+    """Return the variables of one agent, in card order."""
+    for agent in AGENTS:
+        if agent.code == code:
+            return agent.variables
+    raise ValueError(f'Unknown agent: {code}')
+
+
+def agent_of(variable):
+    """Return the code of the agent that holds a variable, or None."""
+    for agent in AGENTS:
+        if variable in agent.variables:
+            return agent.code
+    return None
+
+
+def check_agent_table():
+    """Check that the agents and the waiting lists equal the active scope.
+
+    The agents, the code-built names of WAITING['B2'] and WAITING['D'] must
+    equal the active catalog. The automatic names of WAITING['B2'] must equal
+    the automatic catalog. No name can be in two places. A version constant
+    must come after its partner in the same agent. The function raises
+    ValueError for a drift and returns the counts of each part.
+    """
+    places = {}
+    for agent in AGENTS:
+        for variable in agent.variables:
+            places.setdefault(variable, []).append(agent.code)
+        if agent.route is not None and agent.route not in agent.variables:
+            raise ValueError(f'The route variable of {agent.code} is not in the agent: '
+                             f'{agent.route}')
+    for build, variables in WAITING.items():
+        for variable in variables:
+            places.setdefault(variable, []).append('waiting ' + build)
+    twice = sorted(name for name, where in places.items() if len(where) > 1)
+    if twice:
+        raise ValueError('A variable is in two places of the agent table: '
+                         + ', '.join(twice))
+    codes = [agent.code for agent in AGENTS]
+    if len(set(codes)) != len(codes):
+        raise ValueError('Two agents have the same code.')
+    scopes = catalog_scopes()
+    automatic = set(scopes['automatic'])
+    waiting_b2 = set(WAITING['B2'])
+    if waiting_b2 & automatic != automatic:
+        raise ValueError('The automatic names of the B2 waiting list differ from the '
+                         'automatic scope: missing '
+                         + ', '.join(sorted(automatic - waiting_b2)))
+    in_agents = {variable for agent in AGENTS for variable in agent.variables}
+    stray_automatic = sorted((in_agents | set(WAITING['D'])) & automatic)
+    if stray_automatic:
+        raise ValueError('An automatic variable is outside the B2 waiting list: '
+                         + ', '.join(stray_automatic))
+    coded = in_agents | (waiting_b2 - automatic) | set(WAITING['D'])
+    active = set(scopes['active'])
+    if coded != active:
+        raise ValueError(
+            'The agent table differs from the active scope: '
+            f'missing={sorted(active - coded)}, extra={sorted(coded - active)}')
+    for version, partner in VERSION_PARTNERS.items():
+        code = agent_of(version)
+        if code is None or code != agent_of(partner):
+            raise ValueError(f'{version} is not in the agent of its partner {partner}.')
+        order = agent_variables(code)
+        if order.index(version) < order.index(partner):
+            raise ValueError(f'{version} comes before its partner {partner}.')
+    return {
+        'agents': len(in_agents),
+        'waiting_B2': len(waiting_b2 - automatic),
+        'automatic': len(waiting_b2 & automatic),
+        'waiting_D': len(WAITING['D']),
+    }
 
 
 def obj(properties, required=None, **extra):
@@ -301,6 +491,19 @@ def household_fill_shape():
         'value.'))
 
 
+def recode_unmapped_rule(variable):
+    """The rule for a recode row with no mapping, from the output schema.
+
+    CHANGED (2026-09-30, B1 run loop): one function holds the rule, so the
+    output schema and the executor use the same rule. An original industry
+    code keeps a nonmissing source code that has no mapping row. Every other
+    recode leaves it missing and counts it.
+    """
+    if str(variable).startswith('industry_orig'):
+        return 'preserve_nonmissing_source'
+    return 'missing_and_flag'
+
+
 def strategy_shapes(variable, policy=None):
     common = {'evidence_refs':refs(1), 'explanation':TEXT}
     def shape(strategy, fields):
@@ -317,7 +520,7 @@ def strategy_shapes(variable, policy=None):
                                           'conversion':{'enum':direct_copy_conversions}}),
         'recode_or_standardize':shape('recode_or_standardize',{'source_id':TEXT,
             'mapping':arr(obj({'source_codes':arr(SCALAR,1),'target':ref('value'),'evidence_refs':refs(1)}),1),
-            'unmapped':{'const':'missing_and_flag'}}),
+            'unmapped':{'const':recode_unmapped_rule(variable)}}),
         'multi_question_construction':shape('multi_question_construction',{
             'routes':arr(ref('route'),1), 'assignment_policy':{'const':'first_conclusive_route'},
             'otherwise':{'const':'unresolved_missing'}, 'unknown_conditions':{'const':'preserve_unknown'}}),
@@ -329,9 +532,6 @@ def strategy_shapes(variable, policy=None):
             'unmatched':{'const':'missing_and_flag'}}),
         'fixed_value_or_metadata':shape('fixed_value_or_metadata',{'value':ref('value'),'context_basis':TEXT}),
     }
-    if variable.startswith('industry_orig'):
-        shapes['recode_or_standardize']['properties']['unmapped']={
-            'const':'preserve_nonmissing_source'}
     imputation = shape('imputation', {'method':{'enum':['age_band_median','interval_midpoint','donor_mean']},
         'band_source_id':TEXT, 'intervals':arr(ref('interval'),1), 'declared_imputation':{'const':True},
         'closed_band_rule':{'enum':['lower_integer_median','midpoint']},

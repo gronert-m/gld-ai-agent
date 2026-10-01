@@ -407,5 +407,83 @@ class SectionFindTests(unittest.TestCase):
         self.assertFalse(rows["Urban_Rural"][4])
 
 
+
+class FixedValueFindEntryTests(unittest.TestCase):
+    """Added (2026-09-30, B1 run loop, R9): a variable whose output schema
+    allows fixed_value_or_metadata may have a find entry with question ids
+    and no column. Spec R9: "Then ed_mod_age, minlaborage, icls_v and the
+    version constants do not get a false "no source" card."
+    """
+
+    PAGES = {"labor-form": 2}
+    COLUMNS = ["Region", "Age"]
+
+    @staticmethod
+    def output(variable):
+        root = payload_builder.schema_catalog.ROOT / "output schema"
+        return json.loads((root / f"output_{variable}.json").read_text())
+
+    def check(self, shortlist):
+        variables = list(shortlist)
+        schema = qx.find_schema({name: self.output(name) for name in variables},
+                                variables)
+        find = {"questions": [geo.question("Q10", 1), geo.question("Q11", 2)],
+                "shortlist": shortlist}
+        return qx.validate_find(find, schema, self.PAGES, self.COLUMNS, variables)
+
+    def test_the_fixed_value_branch_is_only_for_variables_that_allow_it(self):
+        for variable in ("minlaborage", "ed_mod_age", "icls_v", "isic_version",
+                         "isco_version"):
+            with self.subTest(variable=variable):
+                self.assertTrue(qx.allows_fixed_value(self.output(variable)))
+        for variable in ("subnatid1", "urban", "lstatus", "empstat"):
+            with self.subTest(variable=variable):
+                self.assertFalse(qx.allows_fixed_value(self.output(variable)))
+        # The GEO find schema keeps its two branches, so a saved GEO find
+        # stays valid.
+        schema = qx.find_schema({name: self.output(name) for name in geo.GEO}, geo.GEO)
+        for name in geo.GEO:
+            self.assertEqual(2, len(schema["properties"]["shortlist"]["properties"]
+                                    [name]["oneOf"]))
+
+    def test_a_fixed_value_entry_passes_for_minlaborage_and_ed_mod_age(self):
+        self.assertEqual([], self.check({
+            "minlaborage": {"columns": [], "question_ids": ["Q10"]},
+            "ed_mod_age": {"columns": [], "question_ids": ["Q11"]},
+        }))
+        # The column entry of before still passes for the same variables.
+        self.assertEqual([], self.check({
+            "minlaborage": {"columns": ["Age"], "question_ids": []},
+            "ed_mod_age": {"no_source": True, "reason": "No column."},
+        }))
+
+    def test_the_same_entry_fails_for_subnatid1(self):
+        found = self.check({"subnatid1": {"columns": [], "question_ids": ["Q10"]}})
+        self.assertEqual(["/shortlist/subnatid1/columns (minItems)"], found)
+
+    def test_an_entry_with_no_column_and_no_question_fails_for_minlaborage(self):
+        found = self.check({"minlaborage": {"columns": [], "question_ids": []}})
+        self.assertEqual(["/shortlist/minlaborage/question_ids (minItems)"], found)
+        # An unknown question id is named, as for a column entry.
+        found = self.check({"minlaborage": {"columns": [], "question_ids": ["Q99"]}})
+        self.assertEqual(["/shortlist/minlaborage/question_ids/0 (unknown question id)"],
+                         found)
+
+    def test_the_trim_keeps_the_questions_of_a_fixed_value_entry(self):
+        shared = {"columns": [{"variable": "Region"}, {"variable": "Age"}]}
+        find = {"questions": [geo.question("Q10", 1), geo.question("Q11", 2)],
+                "shortlist": {"minlaborage": {"columns": [], "question_ids": ["Q11"]}}}
+        evidence = section_session.trim_evidence(shared, {"columns": []}, find,
+                                                 ["minlaborage"])
+        self.assertEqual("columns shown: 0 of 2", evidence["columns_shown"])
+        self.assertEqual([], evidence["columns"])
+        self.assertEqual(["Q11"], [question["id"] for question in evidence["questions"]])
+
+    def test_the_find_prompt_explains_the_fixed_value_entry(self):
+        prompt = qx.FIND_PROMPT.read_text(encoding="utf-8")
+        self.assertIn("When the variable takes a fixed value", prompt)
+        self.assertIn("send an empty `columns`", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

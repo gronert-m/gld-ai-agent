@@ -117,4 +117,11 @@ pattern sends that variable to the SUR fill batch instead.
   results were disaggregated. `subnatid1` and `urban` are coded at the
   household level: a proposal can add the household fill, and the card
   shows it in LOGIC and in NUMBERS.
+- Built on feat/run-loop (build B1, hash: pending): the unresolved card
+  (WHAT, SOURCE when a column is named, one LOGIC line with the reason,
+  NOTES, a flag, and the keys [s] and [k] only), and the label of the code
+  map on the recode table of a column with no value labels, for example
+  `1 "widowed" (D2) -> 5 (widowed)`. A job card reads the approved lstatus,
+  and the first card of a pair has the review line "Checked with its pair
+  on the next card."
 - Not built yet: rules 2, 4 and 5 (with the SUR, DEM and LAB builds).

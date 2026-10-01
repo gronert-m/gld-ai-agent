@@ -917,21 +917,119 @@ optional, so "not fetched" never blocks the chain.
 
 > Added on 2026-09-30 (the GEO section run). The owner approved it with
 > the words "Ok i would rather build that now than use a variable
-> session". Only GEO can run in this build.
+> session". Only GEO could run in that build. Build B1 runs all 9 agents.
 
-**Section run.** The run of one GLD section after the yes of the **plan
-page**. You type `harmonization "<survey folder>" --section GEO`. The run
-builds the section payload, which has its own current pointer
-(`payloads/current-GEO.json`), so the labor-status payload stays. Then the
-**find session** runs, the evidence is trimmed to the **shortlist**, and
-the **fill session** runs. After that the run shows one card per variable
-in catalog order: `subnatid1`, `urban`. The owner deferred `subnatidsurvey`
-on 2026-09-30, so the run does not propose it. `a` or `k` moves
-to the next variable. `s` asks for a note and starts one small fill
-session for that variable alone. A rerun makes no request for a saved step
-and starts at the first variable with no decision. The last line gives the
-decisions, the requests and the tokens of the run. The code is
-`section_run.py`.
+**Section run.** The run of one **agent** of the **whole run**, for tests
+and reruns. You type `harmonization "<survey folder>" --section <code>`,
+where the code is one of the 9 codes of the **agent table** (for example
+`GEO` or `LS`). The run builds or loads the payload of the agent, which has
+its own current pointer (for example `payloads/current-GEO.json`), so the
+labor-status payload stays. Then the **find session** runs, the evidence is
+trimmed to the **shortlist**, and the **fill session** runs. After that the
+run shows one card per variable in card order. `a` or `k` moves to the next
+variable. `s` asks for a note and starts one small fill session for that
+variable alone. A rerun makes no request for a saved step and starts at the
+first variable with no decision. Before the agent runs, the section run
+replays the **approved columns** of the earlier agents for free and writes
+nothing for them. The last line gives the decisions, the requests and the
+tokens of the agent. The code is `section_run.py`. (Changed on 2026-09-30,
+build B1: before, only GEO could run.)
+
+> Added on 2026-09-30 (build B1, the run loop). The owner approved the
+> spec: "R1, R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from
+> B1" (the runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
+
+**Whole run.** The run of the whole survey after one yes on the **plan
+page**. You type `harmonization "<survey folder>"` with no flag. The run
+checks the **agent table**, then runs the 9 **agents** in order and shows
+one card per variable in one pass. `a` and `k` move to the next card. A
+rerun skips every saved step and starts at the first card with no
+decision. A skipped card is not shown again. The run ends with the
+**summary line**. The code is `survey_run.py`.
+
+**Agent.** One part of the **whole run** with its own payload, its own
+find and one fill. There are 9: SUR (survey), DEM (demography), GEO
+(geography), EDU (education), LS (labor status), JOB (main job), IND
+(industry), OCC (occupation) and WAGE (wage). The labor-status agent has no
+model find. Code builds its find from the saved lstatus questionnaire
+extract (the **extract find**), and lstatus runs on its own route path
+between the cards of `minlaborage` and `icls_v`.
+
+**Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
+run order, each with its variables in card order. A check
+(`check_agent_table`) makes sure that the agents, the **waiting lists** and
+the automatic variables equal the 51 coded variables and the 4 automatic
+variables of the catalog, with no variable in two places. A drift stops the
+run before any request.
+
+**Waiting list.** The variables that wait for a later build. They get no
+model call and no card, and the **summary line** names them. Build B2: the
+eight SUR variables that code builds (`harmonization`, `countrycode`,
+`year`, `survname`, `vermast`, `veralt`, `hhid`, `pid`) and the automatic
+`educat4`, `educat5`, `industrycat4` and `occup_skill`. Build D: `hsize`,
+`nlfreason`, `potential_lf` and `underemployment`.
+
+**Summary line.** The last line of the **whole run**, also after a pause, a
+Ctrl-C or a safe failure. It gives the approved, skipped, unresolved and
+open counts, the **stale approvals** when there are some, the deferred
+count, and the requests and tokens of the whole run. One counter serves
+all agents, and a reused saved step counts 0 requests. Two dim lines below
+it name the two **waiting lists**.
+
+**Unresolved card.** The short card of a variable with no runnable result:
+WHAT, SOURCE when a column is named, one LOGIC line with the reason, NOTES
+with the missing evidence, a flag mark, and the keys `s` and `k` only. The
+reasons: no source, the find failed, the fill failed, a **parent** with no
+approval ("waits for lstatus"), the codes cannot be read, a construction
+that a later build runs (for example "needs a calculation (build B2)"), and
+an approved result that changed. The counts keep unresolved apart from
+skipped.
+
+**Parent (of a variable).** A variable whose approved result another
+variable needs: an input of a **fixed template line**, a GLD column that a
+check reads, or the partner of a version constant. The table is
+`schema_catalog.NEEDS`; for example `lstatus` needs `age` and
+`minlaborage`, and every job variable needs `lstatus`. A parent always
+comes earlier in run order. When a parent is skipped or unresolved, the
+variable gets an **unresolved card** from code, with no model call. `s` on
+that card gives the same card again while the parent has no approval.
+
+**Approved column.** The result column of an approved variable, kept in
+memory for the rest of the run. No row value goes to disk. A later payload
+lists the approval identity, so a proposal can use the result, for example
+the scope "lstatus = 1" of a job variable; the runtime fills the pin of the
+result. The executor and the checker of a later card get the approved
+columns of its **parents**. On a rerun, each approved proposal runs again
+for free, and its result revision must equal the one of approval.json. A
+different revision gives an **unresolved card** ("the approved result
+changed"), and the variables that need it wait. The code is
+`approved_columns.py`.
+
+**Stale approval.** An approval whose result used an earlier result of a
+**parent**. result.json records the revision of each **approved column**
+that the result used (`approved_inputs`). When a later run has another
+approval of that parent, the approval is stale. The **summary line**
+counts it as "(N stale)" after the approved count, and the run does not
+reopen it.
+
+**Fixed template line.** A line of the GLD template block after the slot of
+a variable, for example `replace empstat = . if lstatus != 1`. The Python
+executor applies the same line with the **approved columns**, so Python and
+Stata give the same rows. A line whose input has no approval stays
+pending, and the values do not change.
+
+**Labor-age rule.** The GLD rule that `lstatus` is missing when `age` is
+below `minlaborage` or blank. After `age` and `minlaborage` are approved,
+the run applies it to `lstatus` in Python and in the Stata block, and the
+`lstatus` approval is then complete. A saved `lstatus` result with the rule
+pending gets a free copy that runs with the rule. Before both approvals,
+`lstatus` waits for them, and no paid session runs.
+
+**Extract find.** The find of the labor-status agent. Code builds it from
+the saved lstatus questionnaire extract, with no second read of the PDFs.
+`minlaborage` and `icls_v` get every question of the extract and no column,
+and the printed labor universe of the extract goes into the evidence of the
+fill.
 
 **Find session.** The first model session of a **section run**. It gets
 the section brief (the label, the data type, the value labels and the

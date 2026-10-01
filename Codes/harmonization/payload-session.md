@@ -1,11 +1,15 @@
 # Payload and variable proposal sessions
 
-This is the first complete model-to-review path in harmonization-2. The current
-command runs labor status only. It builds or resumes the trusted payload, gets
-one structured labor-status proposal from the model when one is still needed,
-calculates the proposed result with restricted local Python, runs deterministic
-checks, and shows the proposal and result for a human decision. It then stops.
-No other GLD variable runs and no final harmonization do-file is built.
+This file describes the labor-status step of the harmonization run, the
+first complete model-to-review path in harmonization-2. CHANGED (2026-09-30,
+build B1): the default command runs the whole survey, the 9 agents of the
+agent table in order (`survey_run.py`). Labor status is one step of the
+labor-status agent (LS), between the cards of `minlaborage` and `icls_v`. The
+step builds or resumes the trusted lstatus payload, gets one structured
+labor-status proposal from the model when one is still needed, calculates the
+proposed result with restricted local Python, runs deterministic checks, and
+shows the proposal and result for a human decision. Then the run goes on to
+the next card. No final harmonization do-file is built.
 
 Run it through the existing plan page:
 
@@ -13,12 +17,19 @@ Run it through the existing plan page:
 harmonization "<survey-folder>"
 ```
 
-The default plan page previews the current labor-status run. Its `yes` both
-confirms the assembled dataset and builds or resumes one current `lstatus`
-attempt. That is the run consent; there is no second yes before each payload or
-attempt artifact. Use `--plan-only` to preview the planned labor-status run,
-confirm the dataset, and stop without building an `lstatus` payload or starting
-its specialist model session.
+The default plan page previews the whole harmonization run. Its `yes` both
+confirms the assembled dataset and starts or resumes the run. That is the run
+consent; there is no second yes before each payload or attempt artifact. Use
+`--plan-only` to preview the planned run, confirm the dataset, and stop
+without building a payload or starting a model session. `--section LS` runs
+the labor-status agent alone.
+
+The approved results of the earlier agents feed this step (spec R5). The
+lstatus payload itself never lists an approved dependency, so the saved
+lstatus attempts stay valid. When `age` and `minlaborage` are approved, the
+run gives their approved columns to the executor and the checker, and it
+applies the labor-age rule in Python and in the Stata block. Without both
+approvals, the lstatus card waits for them, and no paid session runs.
 
 ## Inputs
 
@@ -206,9 +217,13 @@ not check the questionnaire citations against the document/page manifest. A
 citation changes no number, and the quote check shows a bad citation as missing
 evidence. Every GLD dependency is reduced from its structured
 identity to the exact approved-result revision only after its survey, assembly,
-and shared-payload identities match. A dependency without an approved result is
-a repairable error: the message asks the specialist to remove the GLD variable
-from the conditions and to empty `dependencies` and `dependency_revisions`. A
+and shared-payload identities match. CHANGED (2026-09-30, build B1): the
+payload of a later agent lists the complete approvals of the earlier agents,
+and the runtime fills `dependency_revisions` of the declared dependencies from
+them, so the model does not copy the pins. A dependency without an approved
+result is a repairable error: the message asks the specialist to use only the
+approved results of the task, or to remove the GLD variable from the
+conditions and from `dependencies`. A
 semantic rule error gives the rule text, the ids of the items at fault and the
 exact locations to repair. An id is shown only in a short safe form, and no data
 value is shown. A source of kind `derived_source` that `dependencies` does not
@@ -314,11 +329,12 @@ The console shows:
 A `partial` proposal also shows the rows that stay missing without a supported
 route.
 
-The official template also contains the labor-age rule. In the current front
-door, reviewed `age` and `minlaborage` dependency columns are not materialized.
-The screen therefore labels the distribution as preliminary and says that
-approval covers the routing proposal only. A later run must apply and check the
-age rule before the final dataset.
+The official template also contains the labor-age rule. CHANGED (2026-09-30,
+build B1): when `age` and `minlaborage` are approved, the run applies the rule
+(decision D1). Without them, for example in an old attempt, the screen labels
+the distribution as preliminary and says that approval covers the routing
+proposal only. A later run then copies that saved proposal into a new attempt
+for free and applies and checks the age rule.
 The checker compares every provided classification with the result by code.
 When a provided classification has no code alignment, the CHECKER block says
 that the comparison needs one.
@@ -354,32 +370,31 @@ decision deliberately creates a new attempt and another billable model session.
 The initial plan-page yes remains the run consent; the review decision is not a
 second yes.
 
-The current result cannot yet include the labor-age rule. Its approval record
-therefore has the detailed top-level `approval_scope`
-`lstatus_routing_pending_labor_age_rule`; the nested dependency identity uses
-`approval_scope: routing_only`. A future fully age-gated approval uses the
-top-level `complete_lstatus_result` and nested `approval_scope: complete`.
+A result without the labor-age rule has the detailed top-level
+`approval_scope` `lstatus_routing_pending_labor_age_rule`; the nested
+dependency identity uses `approval_scope: routing_only`. CHANGED (2026-09-30,
+build B1): a result with the rule, which the run makes after `age` and
+`minlaborage` are approved, has the top-level `complete_lstatus_result` and the
+nested `approval_scope: complete`, and later agents can use it.
 Downstream payload, adapter, runtime, and checker boundaries require the nested
 scope to be `complete` and reject `routing_only` as a dependency.
 
-After the current routing approval, success exits 0 and prints:
+Inside the harmonization run, the labor-status step prints no end text of
+its own. CHANGED (2026-09-30, build B1): an approval or a skip is a decision,
+and the run goes on to the `icls_v` card. A skipped card is not shown again,
+for every variable, labor status included (spec R3, one rule). The summary
+line of the run counts the decision. The old labor-status page (`pilot()`)
+and its end texts stay for the lstatus tests only, for example:
 
 ```text
 Labor-status routing review finished; the labor-age rule remains pending. No other GLD variable ran.
 ```
 
-After `skip` or `skip for now`, success exits 0 but says that labor status was
-skipped and remains unapproved. The same checked result is shown again on a
-later run, so it can be approved or sent back without another model session.
-That later approval or retry creates its own decision artifact and supersedes
-the earlier skip for current use; the create-once `skip.json` itself is not
-rewritten.
-
 End-of-input at the review prompt saves no decision, leaves the attempt ready
-to resume, exits 2, and says that labor-status review is waiting for a decision.
+to resume, exits 2, and the run prints the summary line.
 A failure exits nonzero and never prints a completion claim. At the initial
 plan prompt, end-of-input or Ctrl-C says only `Nothing ran.` when no agent has
-started. After a planning-agent conversation, the ending says labor status did
-not start and completed planning work was kept. After yes, Ctrl-C exits 130 and
-says that completed harmonization work was kept. The remaining variables and
-final do-file are later milestones.
+started. After a planning-agent conversation, the ending says the
+harmonization run did not start and completed planning work was kept. After yes, Ctrl-C exits 130 and
+says that completed harmonization work was kept. The final do-file is a later
+milestone.
