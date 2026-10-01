@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Reason not in the labor force (7-day ref period)"
 variable_name: nlfreason
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -43,6 +43,8 @@ country_parameters: []
 prerequisites:
   - variable_id: VAR-minlaborage
     condition: "Apply the labour-module age universe before constructing this variable."
+  - variable_id: VAR-lstatus
+    condition: "Construct nlfreason after lstatus and populate it only when lstatus = 3."
 
 # --- Cross-references ---
 rules: []
@@ -72,7 +74,13 @@ This variable standardizes reason not in the labor force
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `nlfreason` after the employment and unemployment decisions are complete. Populate it only for people with `lstatus = 3`.
+
+Prefer the source question that asks why the person was not available to work. This question usually identifies the binding reason for being outside the labour force. If the questionnaire asks only why the person did not look for work, use that question and document the limitation. Do not combine answers from separate branches to create a reason that the questionnaire did not report.
+
+If more than one source reason applies, follow the questionnaire's own category order or routing unless the documentation gives another priority. State the priority in the harmonization note. Partial coverage is valid when the skip pattern asks a reason on only one branch of the outside-labour-force population.
+
+Do not use `nlfreason` to assign `lstatus = 3`. The reason variable depends on the completed `lstatus` decision, so using it as the status source creates a circular derivation.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -90,18 +98,26 @@ label values nlfreason lblnlfreason
 
 - Every populated value must be one of: 1, 2, 3, 4, 5.
 - Apply the labour-module age universe before constructing this variable.
+- Every populated value must have `lstatus = 3`.
+- The source reason and any priority among multiple reasons must be documented.
+- Missing values that follow a documented questionnaire branch are not coding errors.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- Availability-reason and search-reason variables give conflicting categories for the same person.
+- Several source reasons apply and neither the questionnaire nor its routing supports a priority.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Preferring a reason for not searching when a reason for not being available is observed and more informative.
+- Creating a synthetic reason from separate questionnaire branches.
+- Using `nlfreason` to assign or revise `lstatus`.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mixing seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -109,3 +125,4 @@ label values nlfreason lblnlfreason
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added source priority, reason ordering, universe, and non-circular construction | GLADA knowledge audit |

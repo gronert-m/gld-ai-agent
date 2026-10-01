@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Firm size (upper bracket), secondary job (12-mon ref period)"
 variable_name: firmsize_u_2_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -67,7 +67,13 @@ secondary job
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `firmsize_l_2_year` and `firmsize_u_2_year` together for the same secondary job in the 12-month reference family. Preserve the exact workplace unit named by the questionnaire, such as an establishment, firm, enterprise, workplace, or local unit. Do not silently convert one workplace unit into another. Do not substitute unrelated counts such as people supervised by the respondent, household workers, or owners.
+
+If the source gives an exact worker count `n`, set both bounds to `n`. If the source gives a closed interval, set `firmsize_l_2_year` to its lower endpoint and `firmsize_u_2_year` to its upper endpoint. For a bottom interval, use only the smallest count stated or implied by the question. Do not assume zero or one. For an open top interval, set the lower bound to the stated threshold and leave the upper bound missing unless the source gives a real cap.
+
+Map bracket labels to their numeric endpoints. Do not store the raw category code as a bound. Keep unknown, refused, and not-applicable categories missing.
+
+Do not copy or inherit the matching seven-day value.
 
 Template implementation:
 
@@ -78,25 +84,34 @@ label var firmsize_u_2_year "Firm size (upper bracket) secondary job 12 month re
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
-- Populate this job variable only in the employed universe defined by lstatus_year = 1.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be numeric and must exclude source placeholder codes.
+- When both bounds are observed, `firmsize_u_2_year` must be greater than or equal to `firmsize_l_2_year`.
+- An exact count must produce equal values in `firmsize_l_2_year` and `firmsize_u_2_year`.
+- Each closed bracket must reproduce the questionnaire endpoints. An open top bracket must have a missing upper bound unless a cap is documented.
+- Populate the pair only in the 12-month employed universe defined by `lstatus_year = 1` and the questionnaire's secondary-job routing.
+- Compare coverage with employment status and questionnaire routing for the workplace unit named by the questionnaire.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The questionnaire does not identify the workplace unit covered by the count, or the raw variable conflicts with the questionnaire wording.
+- A bracket label or endpoint is missing, overlaps another interval, or conflicts with the raw codebook.
+- The top bracket is open but an upper bound is required by a downstream use.
+- The source does not identify the secondary job or the 12-month reference family.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Using the raw bracket code as the number of workers.
+- Using the number of workers supervised by the respondent as firm size.
+- Inventing an upper bound for an open top interval.
+- Assigning zero or one to an unclear bottom interval.
+- Constructing lower and upper bounds from different source questions.
+- Filling a secondary-job or 12-month bound from another job or reference family.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

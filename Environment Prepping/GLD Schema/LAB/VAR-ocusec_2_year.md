@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Sector of activity, secondary job (12-mon ref period)"
 variable_name: ocusec_2_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -57,6 +57,10 @@ source_hints:
     - "government owned"
     - "state owned"
     - "type of employer"
+    - "international organization"
+    - "foreign embassy"
+    - "cooperative"
+    - "household employer"
   typical_section_names:
     - "Labour"
 ---
@@ -73,12 +77,18 @@ This variable standardizes sector of activity, secondary job
 
 ## Construction notes
 
+Require an ownership or institutional-sector item that explicitly refers to the annual secondary job. Also require a documented questionnaire route for secondary-job holders in the 12-month reference period. `lstatus_year = 1` or evidence of annual secondary employment alone is not enough to populate `ocusec_2_year`. If annual secondary employment exists but the survey has no annual secondary-job sector detail, leave `ocusec_2_year` missing. Do not copy the annual primary-job value or the seven-day secondary-job value.
+
 Map the source enterprise ownership or institutional-sector information as follows:
 
 - Code 1 for government bodies, central or local public administration, and the armed forces.
 - Code 2 for privately controlled enterprises and NGOs. A public company or public limited company whose shares are publicly traded remains private unless the government controls the enterprise.
 - Code 3 for state-owned enterprises, including parastatals and other enterprises where government ownership or control exceeds 50 percent.
 - Code 4 only when the source combines public administration and state-owned enterprises and does not permit them to be distinguished.
+
+Review every observed ownership category for the annual secondary job. Record the source variable, raw code and label, questionnaire or codebook meaning, secondary-job-holder route, and chosen GLD code. Do not omit categories that are excluded or left missing. When a raw label conflicts with the questionnaire or codebook, use the questionnaire or codebook meaning and document the conflict.
+
+Explicitly review international organizations, foreign embassies, cooperatives, and household employers. If the source evidence supports grouping one of these categories into code 2, document the category and the reason for the grouping. Do not collapse any of them silently into `Private, NGO`. Leave the category missing and flag it for review when the available meaning does not support one of the four GLD codes.
 
 Do not derive `ocusec_2_year` from occupation (ISCO) or industry (ISIC) codes. When the ownership or sector question is asked only of wage employees and therefore excludes own-account and other non-wage workers, classify those excluded workers as private sector (code 2).
 
@@ -99,14 +109,19 @@ label values ocusec_2_year lblocusec_2_year
 - Publicly traded or public limited companies must map to code 2 unless government control is documented.
 - Enterprises with government ownership or control above 50 percent must map to code 3.
 - Code 4 requires a combined public/state-owned source category that cannot be separated.
+- Every observed ownership category must have a documented mapping or a documented reason for remaining missing.
+- Any international organization, foreign embassy, cooperative, or household-employer category mapped to code 2 must have a documented source-based reason.
 - Apply the labour-module age universe before constructing this variable.
-- Populate this job variable only in the employed universe defined by lstatus_year = 1.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- A populated value requires `lstatus_year = 1`, a documented annual secondary-job-holder route, and an annual secondary-job ownership response.
+- The variable's population and missingness must follow the annual secondary-job questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - Government participation is reported but the available information does not establish whether government control exceeds 50 percent.
+- Annual secondary employment exists, but the questionnaire does not provide an annual secondary-job ownership item or route.
+- The meaning of an international organization, foreign embassy, cooperative, or household-employer category does not support a documented mapping.
+- A raw ownership label conflicts with the questionnaire or codebook meaning.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
@@ -114,9 +129,11 @@ label values ocusec_2_year lblocusec_2_year
 - Treating source placeholder codes as valid harmonized values.
 - Treating a publicly traded or public limited company as public sector solely because its name contains "public."
 - Classifying NGOs as public sector.
+- Silently grouping an international organization, foreign embassy, cooperative, or household employer into code 2.
 - Deriving institutional sector from ISCO occupation or ISIC industry codes.
 - Leaving non-wage workers missing when they were excluded from an employee-only sector question instead of applying the documented private-sector rule.
 - Filling observations outside the applicable questionnaire universe.
+- Filling `ocusec_2_year` from another job or from an annual secondary-employment flag without an annual secondary-job ownership item.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
@@ -125,3 +142,4 @@ label values ocusec_2_year lblocusec_2_year
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added exhaustive ownership review and annual secondary-job routing rules | GLADA knowledge audit |

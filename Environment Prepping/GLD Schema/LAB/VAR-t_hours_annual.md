@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Total hours worked in all jobs in the previous 12 months"
 variable_name: t_hours_annual
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -63,7 +63,9 @@ in the previous 12 months for comparable use across GLD surveys while preserving
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Prefer a direct source total for hours worked in all jobs during the previous 12 months. If no matching total exists, sum non-overlapping annual job components only after each component covers the same 12-month window and the same hours concept.
+
+Do not copy a seven-day or usual-week value into this variable. A current-period measure can contribute only through a documented annualization method that also uses valid exposure information, such as weeks or months worked, for the same job. Include every job once and do not add a reported all-jobs total to its components.
 
 Template implementation:
 
@@ -74,24 +76,32 @@ label var t_hours_annual "Total hours worked in all jobs in the previous 12 mont
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be numeric and must exclude source placeholder codes.
+- All components must cover the same previous 12 months and use the same actual or usual hours concept.
+- Each job must appear once in the total.
+- Any annualization from a shorter period must show the hours measure, exposure measure, and conversion rule.
+- Compare the result with months worked, job count, and annual labour-force routing.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- Only a current-week hours value is available and annual exposure is missing.
+- Job components overlap or cover different 12-month windows.
+- Actual and usual hours cannot be distinguished.
+- The annualization factor requires an unsupported number of weeks or months.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Copying current-week hours into an annual total.
+- Multiplying by 52 without evidence about weeks worked.
+- Adding an all-jobs annual total to its job components.
+- Counting the same job in more than one component.
+- Mixing actual and usual hours without documentation.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

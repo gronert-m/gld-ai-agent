@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Annualized wage in all but primary and secondary jobs (12-mon 
 variable_name: t_wage_others_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -65,7 +65,11 @@ but primary and secondary jobs
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `t_wage_others_year` for jobs other than the primary and secondary jobs in the 12-month reference family. Use a direct aggregate for these other jobs when its scope is clear. Otherwise, sum distinct job-level amounts after each amount is converted to the same currency, scale, and annual basis. Include the compensation components allowed by the target definition.
+
+Include each other job once. Do not include the primary or secondary job, and do not add a direct other-jobs aggregate to its job-level components. A residual from an all-jobs total is allowed only when the all-jobs total and both subtracted job components use the same concept, currency, scale, period, and annualization method. Review any negative residual.
+
+Apply the exact-versus-bracket rules at the job-component level. Do not treat business or self-employment income as wage unless the target definition and source concept permit it. Do not use seven-day components for this 12-month variable.
 
 Template implementation:
 
@@ -76,24 +80,35 @@ label var t_wage_others_year "Annualized wage in all but primary and secondary j
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be numeric and must exclude source placeholder codes.
+- All components must use the same currency, scale, annual basis, wage concept, and reference family.
+- Each job and each compensation component must appear once in the total.
+- Compare a constructed sum with any direct aggregate that has the same scope. Investigate material differences.
+- Check missing component treatment against job-count and questionnaire-routing information.
+- The population must follow the 12-month labour and job universe.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- An aggregate and its components overlap, or job identities cannot be matched across modules.
+- Components use currencies, scales, pay periods, or annualization rules that cannot be aligned.
+- The source cannot separate bonuses and other compensation as required by the target.
+- A residual for other jobs is negative or uses non-comparable components.
+- The available values belong only to the seven-day reference family.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Adding an all-jobs total to one or more of its components.
+- Counting the primary or secondary job again in the other-jobs component.
+- Adding amounts before aligning currency, scale, reference unit, and annual basis.
+- Treating a missing job component as zero without routing evidence.
+- Mixing wage concepts that include and exclude bonuses.
+- Filling a 12-month total with values from the other reference family.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

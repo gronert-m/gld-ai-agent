@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Total annual individual labor income in all jobs, incl. bonuse
 variable_name: laborincome
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -55,9 +55,7 @@ source_hints:
 ## Definition
 
 `laborincome` is the GLD variable for total annual individual labor income
-in all jobs, incl. bonuses, etc..
-
-Difference to t_wage_total_year?
+in all jobs, incl. bonuses, etc. It is derived from `t_wage_total_year`.
 
 ## Conceptual intent
 
@@ -66,7 +64,7 @@ in all jobs, incl. bonuses, etc. for comparable use across GLD surveys while pre
 
 ## Construction notes
 
-Construct this variable from the preferred GLD source variable(s) listed in `derived_from` whenever those sources can be harmonized reliably.
+Construct `laborincome` only as an exact copy of `t_wage_total_year`. Resolve job coverage, compensation components, currency, scale, and annualization in `t_wage_total_year` before this derivation. Do not substitute a direct raw income variable or add wage, business, self-employment, or other income components in the `laborincome` block.
 
 Template implementation:
 
@@ -77,24 +75,26 @@ label var laborincome "Total annual individual labor income in all jobs, incl. b
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
 - Apply the labour-module age universe before constructing this variable.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The population and missingness of this variable must follow the questionnaire universe and skip pattern.
+- Populated values must be numeric and must exclude source placeholder codes.
+- `laborincome` and `t_wage_total_year` must have the same values, units, and missingness.
+- Any issue with job coverage, compensation components, currency, scale, or annualization must be resolved in `t_wage_total_year`.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- `t_wage_total_year` is unavailable or its construction is not cleared.
+- A requirement would make `laborincome` differ from `t_wage_total_year`. Escalate the contract question instead of changing this derivation.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Constructing `laborincome` directly from a raw income variable.
+- Adding wage, business, self-employment, or other income components after copying `t_wage_total_year`.
+- Changing the units, values, universe, or missingness during the copy.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |

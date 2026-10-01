@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Survey weights for each month"
 variable_name: weight_m
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -50,17 +50,17 @@ source_hints:
 
 ## Definition
 
-`weight_m` is the GLD variable for survey weights for each month.
-
-If present in the data and the survey reports calculate estimates per month, weight to national level for each month
+`weight_m` is the sampling weight used to produce estimates for each survey month.
 
 ## Conceptual intent
 
-This variable standardizes survey weights for each month for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable preserves a delivered monthly weight and its monthly estimation basis. It does not represent an annual weight unless the source documentation says so.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Populate `weight_m` only when the source documentation or weight behavior establishes that the weight expands one survey month. Record whether it is a person or household weight and which population universe it covers.
+
+Keep the delivered monthly scale. Do not divide or multiply `weight_m` to make an annual total. If an annual weight is also needed, construct `weight` separately and document the evidence for that construction.
 
 Template implementation:
 
@@ -72,22 +72,24 @@ label var weight_m "Survey sampling weight to obtain national estimates for each
 ## Consistency checks
 
 - Populated values must be numeric and must exclude source placeholder codes.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- The month identified by `wave` or `int_month` must agree with the source weight's time basis.
+- Missingness must match the documented universe in every monthly file or stacked month.
+- Monthly weighted totals should be compared across months and with a matched monthly or population benchmark when available.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source weight cannot be distinguished from an annual or quarterly weight.
+- Monthly files use different weight definitions or universes.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Copying an annual or quarterly weight into `weight_m` because monthly records are present.
+- Rescaling the delivered monthly weight inside `weight_m`.
+- Filling people outside the documented monthly weight universe.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added monthly scale, universe, and preservation rules | GLADA knowledge audit |

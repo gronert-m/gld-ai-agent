@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,17 +9,23 @@ canonical_label: "Skill level based on ISCO standard"
 variable_name: occup_skill_2
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
 # --- Nature of the variable ---
 unit_of_analysis: individual
 mapping_role: derived_preferred
-data_type: numeric_continuous
+data_type: categorical_ordered
 
 # --- Allowed output values ---
-value_codes: null
+value_codes:
+  - value: 1
+    label: "Low skill"
+  - value: 2
+    label: "Medium skill"
+  - value: 3
+    label: "High skill"
 allowed_range: null
 
 # --- Derivation graph ---
@@ -66,9 +72,9 @@ This variable standardizes skill level based on isco standard for comparable use
 
 ## Construction notes
 
-Construct this variable from the preferred GLD source variable(s) listed in `derived_from` whenever those sources can be harmonized reliably.
+`occup_skill_2` is a closed template derivation. Construct it only from `occup_2` after the occupation hierarchy is complete. Map `occup_2` codes 1 through 3 to code 3, High skill; codes 4 through 8 to code 2, Medium skill; and code 9 to code 1, Low skill.
 
-Construct `occup_skill_2` only after `occup_2` has been constructed through its ISCO-first hierarchy. Do not derive skill level directly from `occup_orig_2` or from a source classification that has not been mapped defensibly to `occup_2`.
+Leave `occup_skill_2` missing when `occup_2` is 10, Armed forces; 99, Other or unspecified; missing; or outside the supported codes. Do not derive skill level directly from `occup_orig_2`, `occup_isco_2`, or a raw source variable.
 
 Template implementation:
 
@@ -84,25 +90,28 @@ label var occup_skill_2 "Skill based on ISCO standard secondary job 7 day recall
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
+- Every populated value must be one of: 1, 2, 3.
+- `occup_skill_2` must equal 3 for `occup_2` codes 1 through 3, 2 for codes 4 through 8, and 1 for code 9.
+- `occup_skill_2` must be missing when `occup_2` is 10, 99, missing, or unsupported.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus = 1.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- A populated `occup_skill_2` value does not agree with its `occup_2` parent.
+- `occup_skill_2` is populated for `occup_2` code 10, code 99, a missing value, or an unsupported value.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
+- Deriving `occup_skill_2` directly from a raw or detailed occupation variable.
+- Assigning a skill level to armed forces or other or unspecified occupations.
 - Filling observations outside the applicable questionnaire universe.
 - Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added categorical codes and restricted construction to the closed occup derivation | GLADA knowledge audit |

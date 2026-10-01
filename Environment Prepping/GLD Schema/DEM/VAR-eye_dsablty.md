@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Difficulty seeing"
 variable_name: eye_dsablty
 module_id: MOD-DEM
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -43,7 +43,8 @@ prerequisites: []
 # --- Cross-references ---
 rules: []
 exceptions: []
-external_standards: []
+external_standards:
+  - "Washington Group Short Set on Functioning"
 
 # --- Discovery hints ---
 source_hints:
@@ -56,17 +57,17 @@ source_hints:
 
 ## Definition
 
-`eye_dsablty` is the GLD variable for difficulty seeing.
-
-See "Recommended Short Set of Questions" on https://www.cdc.gov/nchs/washington_group/wg_questions.htm
+`eye_dsablty` records the person's degree of difficulty seeing.
 
 ## Conceptual intent
 
-This variable standardizes difficulty seeing for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable records functional difficulty in the seeing domain. It does not record a general health condition or a medical diagnosis.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use a domain-specific question about difficulty seeing, including the source wording about glasses when present. Map response meanings to no difficulty, some difficulty, a lot of difficulty, and cannot see at all.
+
+Do not construct this variable from a generic disability flag, poor health, a named eye condition, use of glasses, or a work-limitation question. A binary source response that combines all degrees of difficulty cannot support codes 2 through 4 without more evidence.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -81,18 +82,23 @@ label var eye_dsablty "Disability related to eyesight"
 ## Consistency checks
 
 - Every populated value must be one of: 1, 2, 3, 4.
+- Each populated value must come from a seeing-specific functional-difficulty question.
+- Source severity order must match the GLD order from no difficulty to cannot at all.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- The source measures a diagnosis, aid use, or general disability but not degree of difficulty seeing.
+- The response scale cannot distinguish the required severity levels.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Inferring seeing difficulty from glasses, blindness status, or a generic health variable.
+- Mapping a binary yes response to an unsupported severity code.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -100,3 +106,4 @@ label var eye_dsablty "Disability related to eyesight"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added seeing-domain evidence and severity rules | GLADA knowledge audit |

@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Primary Sampling unit"
 variable_name: psu
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -57,7 +57,9 @@ This variable standardizes primary sampling unit for comparable use across GLD s
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Populate `psu` only from a variable delivered in the survey files and documented as the primary sampling unit. Preserve the delivered codes as strings, including meaningful leading zeros.
+
+Primary sampling units are normally frame or design information rather than questionnaire responses. The absence of a questionnaire item is therefore not evidence that the variable is unavailable. If the sampling documentation says that the design uses primary sampling units but the delivered files contain no PSU variable, leave `psu` missing and record the omission. Do not synthesize a PSU from geographic names, administrative codes, or other location fields.
 
 Template implementation:
 
@@ -69,18 +71,23 @@ label var psu "Primary sampling units"
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- Every populated value must trace to the delivered, documented primary-sampling-unit variable.
+- When the documented design uses primary sampling units but the files omit the variable, `psu` must remain missing and the omission must be recorded.
+- Missingness must match the delivered PSU variable and the sample coverage documented for that design field.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- Several delivered fields could be the primary sampling unit and the design documentation does not identify the correct source.
+- A candidate field is described only as geography and is not documented as the primary sampling unit.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Treating questionnaire silence as evidence that no PSU variable exists.
+- Constructing `psu` from region, district, or another geographic field that is not the delivered PSU variable.
+- Inventing a PSU code when the documented design variable is absent from the files.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -88,3 +95,4 @@ label var psu "Primary sampling units"
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added delivered-design-source and missing-variable safeguards | GLADA knowledge audit |

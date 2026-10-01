@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Underemployment (12-mon ref period)"
 variable_name: underemployment_year
 module_id: MOD-LAB
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -37,6 +37,8 @@ country_parameters: []
 prerequisites:
   - variable_id: VAR-minlaborage
     condition: "Apply the labour-module age universe before constructing this variable."
+  - variable_id: VAR-lstatus_year
+    condition: "Construct underemployment_year after lstatus_year and populate it only when lstatus_year = 1."
 
 # --- Cross-references ---
 rules: []
@@ -66,7 +68,11 @@ This variable standardizes underemployment
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Construct `underemployment_year` only when the questionnaire asks an explicit annual underemployment question. The question must refer to the annual job or annual labour-status concept. Do not carry the seven-day `underemployment` value into this variable, and do not infer it from annual hours alone.
+
+Construct the variable after `lstatus_year`. Populate it only for people with `lstatus_year = 1`. Use annual source evidence that the person wanted more work, more hours, or another job and would take that work if it were available. When desire and availability are separate annual questions, code 1 only when both parts are supported. Code 0 only for annual workers who were asked the applicable annual question and did not meet the condition.
+
+Do not use `underemployment_year` to assign or revise `lstatus_year`. Its universe depends on the completed annual status decision.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -85,18 +91,26 @@ label values underemployment_year lblunderemployment_year
 
 - Every populated value must be one of: 0, 1.
 - Apply the labour-module age universe before constructing this variable.
+- Every populated value must have `lstatus_year = 1`.
+- Every populated value must come from an explicit annual underemployment question.
+- Code 0 only when the person was in the annual question universe and the source response supports 0.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
+- The questionnaire has no explicit annual underemployment question.
+- Annual desire and availability evidence cannot be combined without an unsupported assumption.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
 
 - Treating source placeholder codes as valid harmonized values.
+- Carrying the seven-day `underemployment` value into the annual variable.
+- Inferring annual underemployment from annual hours or current underemployment alone.
+- Using `underemployment_year` to construct `lstatus_year`.
 - Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
+- Mixing seven-day and 12-month reference periods.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -104,3 +118,4 @@ label values underemployment_year lblunderemployment_year
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added explicit annual evidence, employed-universe, and non-circular construction rules | GLADA knowledge audit |

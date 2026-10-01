@@ -1,6 +1,6 @@
 ---
 # ================================================================
-# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.1
+# VARIABLE SPECIFICATION - GLD Canonical Variable Schema v0.2
 # ================================================================
 
 # --- Identity ---
@@ -9,7 +9,7 @@ canonical_label: "Wave of the survey (e.g., Q1 for quarter 1)"
 variable_name: wave
 module_id: MOD-SUR
 gld_version: "1.0"
-schema_version: "0.1"
+schema_version: "0.2"
 status: draft
 tier: "TO BE DEFINED"
 
@@ -49,15 +49,17 @@ source_hints:
 
 ## Definition
 
-`wave` is the GLD variable for wave of the survey (e.g., q1 for quarter 1).
+`wave` identifies the survey round represented by each record. For a quarterly survey, values can be `Q1`, `Q2`, `Q3`, and `Q4`.
 
 ## Conceptual intent
 
-This variable standardizes wave of the survey (e.g., q1 for quarter 1) for comparable use across GLD surveys while preserving the scope and reference period defined by the source questionnaire.
+This variable separates repeated survey rounds or periods within one harmonized file. It is a string and does not identify panel membership or visit order.
 
 ## Construction notes
 
-Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.
+Use an explicit round, quarter, or wave variable when available. When each raw file represents one documented round, assign the round from the file identity during append. Use short, stable string values and apply one format across the survey.
+
+Keep the source order in the mapping. Do not assume that raw numeric codes start at 1 or that file order equals wave order. Use `panel` for panel membership and `visit_no` for repeated visits.
 
 Template implementation:
 
@@ -69,22 +71,25 @@ label var wave "Survey wave"
 ## Consistency checks
 
 - Populated values must be stored as strings and must preserve meaningful leading zeros.
-- The variable's population and missingness must follow the questionnaire universe and skip pattern.
+- Every record in a multi-wave file must have a nonblank value.
+- Each raw round or source file must map to one documented wave value.
+- `wave` must agree with the time basis of `weight_m` or `weight_q` when those variables are populated.
 
 ## Escalation triggers
 
-- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
-- The questionnaire, data, and documentation imply contradictory universes or reference periods.
+- Round labels or file identities cannot be ordered or reconciled across the survey.
+- The source mixes wave, panel, and visit concepts without enough documentation to separate them.
 
 ## Common mistakes
 
-- Treating source placeholder codes as valid harmonized values.
-- Filling observations outside the applicable questionnaire universe.
-- Mixing primary and secondary jobs or seven-day and 12-month reference periods.
-- Applying an undocumented mapping when the source categories are ambiguous.
+- Storing `wave` as a numeric variable.
+- Using row or append order as the wave without source evidence.
+- Copying a panel identifier or visit number into `wave`.
+- Leaving `wave` blank in a file that stacks several rounds.
 
 ## Change log
 
 | Date       | Version | Change        | Authority |
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
+| 2026-09-24 | 0.2     | Added string-wave construction and period consistency rules | GLADA knowledge audit |
