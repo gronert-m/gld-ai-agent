@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-30: the run loop (build B1) (hash: pending)
+## 2026-09-30: the run loop (build B1) (hash: 6b5c8e0)
 
 What changed: one command now runs the whole survey.
 
