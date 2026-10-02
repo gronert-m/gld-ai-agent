@@ -972,7 +972,10 @@ variable of the 9 **agents** has a saved attempt: one row per agent with a
 saved payload, with its decided cards and ", a saved find", or "nothing:"
 and the cause when the saved payload no longer loads (for example "the
 files in Doc/Questionnaires changed (new: Extra.pdf)"), and one dim line
-for the agents with no saved work. The prompt is then "Continue where you
+for the agents with no saved work. The block ends with the line "at most
+N requests in this run", where N is the most requests that the run can
+still make, or with "no model request in this run" (B4b simulation fix
+F3, 2026-10-01). The prompt is then "Continue where you
 left off at <variable>?", where the variable is the first agent variable,
 in run order and card order, with no decision that the run can reuse. With
 every variable decided, the prompt asks to replay the run for free. During
@@ -1163,8 +1166,11 @@ other three are built by code only, so the fill does not show them, and a
 model proposal that uses one gets an **unresolved card**. A model operation
 may read an approved GLD column (`schema_catalog.OPERATION_INPUTS`):
 `band_midpoint` reads the approved `empstat`, so a skipped `empstat` gives
-the card "waits for empstat". A calculation with an expression is no
-operation, and build D runs it.
+the card "waits for empstat". The proposal may list `empstat` in
+`dependencies` or leave it out. Code removes it when no condition names it,
+so both forms give the same saved proposal (B4b simulation fix F1,
+2026-10-01). A calculation with an expression is no operation, and build D
+runs it.
 
 **Weight rule.** The rule of build B4b for `weight` and `weight_q` (owner,
 2026-10-01: "compare the sums with the population of the weight's
@@ -1443,9 +1449,15 @@ its share of the people asked, and the shares add up to 100%. "Blank" is
 a person inside the universe with no value. **Not asked** counts the
 people outside the universe. **Answered anyway** counts the people outside
 the universe who still have a value in a counted source column. A counted
-column is a source of kind `raw_answer` that the scope does not read (not
-the scope columns, not the columns bound to a question of the scope or of
-its skip rules) and that is not a household key. A value counts when it is
+column is a source of kind `raw_answer` that gives the variable's value,
+because the construction reads it (its source, a column of a route
+condition, a substitute), and that the scope does not read (not the scope
+columns, not the columns bound to a question of the scope or of its skip
+rules). A household key, a donor group, the period column of a weight and
+a column that only a printed filter reads are not counted. A fixed value
+reads no column, so its count is 0. Before the B4b simulation fixes
+(2026-10-01), every `raw_answer` source counted, and the GEO wage cards
+counted the filter column Employed. A value counts when it is
 not blank under the blank reading of the data logic, so a declared
 missing code and a stored code outside a code map do not count. A count
 above zero is flagged, because it points to a wrong universe rule or to

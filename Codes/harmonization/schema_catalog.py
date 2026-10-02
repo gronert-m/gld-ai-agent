@@ -326,6 +326,51 @@ OPERATION_INPUTS = {
     'band_midpoint': ('empstat',),
 }
 
+
+def operation_reads(proposal):
+    """The approved GLD outputs that the operation of a proposal reads
+    (OPERATION_INPUTS), or () for any other proposal.
+
+    Added (2026-10-01, B4b simulation fix F1). The operation must be
+    registered for the variable of the proposal. The run takes these outputs
+    as approved columns (decision B4b-D7), so a proposal may list them in
+    dependencies or leave them out."""
+    if not isinstance(proposal, dict):
+        return ()
+    construction = proposal.get('construction')
+    name = construction.get('operation') if isinstance(construction, dict) else None
+    operation = OPERATIONS.get(name) if isinstance(name, str) else None
+    if operation is None or proposal.get('variable') not in operation.variables:
+        return ()
+    return tuple(OPERATION_INPUTS.get(name, ()))
+
+
+def named_gld_outputs(proposal):
+    """The GLD outputs that a condition, an expression or a derived_source
+    of a proposal names: each gld_variable input and each source of kind
+    derived_source.
+
+    Added (2026-10-01, B4b simulation fix F1). It is the set that
+    validate_proposal calls the referenced GLD outputs. The walk uses a
+    stack, so a deep proposal raises no RecursionError."""
+    found = set()
+    if not isinstance(proposal, dict):
+        return found
+    for source in proposal.get('sources') or []:
+        if isinstance(source, dict) and source.get('kind') == 'derived_source' \
+                and isinstance(source.get('id'), str):
+            found.add(source['id'])
+    stack = [proposal]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get('gld_variable'), str):
+                found.add(node['gld_variable'])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
 # CHANGED (2026-10-01, B2 new constructions): the variables of the weight
 # card (spec S5). Their result summary has the weights form.
 WEIGHT_VARIABLES = ('weight', 'weight_q')
@@ -1511,8 +1556,14 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     # its location in dependencies. Every source of kind derived_source counts
     # as a referenced GLD output.
     undeclared=sorted(referenced_gld_variables-declared_dependencies)
+    # CHANGED (2026-10-01, B4b simulation fix F1): an approved GLD output
+    # that the operation reads (operation_reads) counts as used. Before, a
+    # band_midpoint proposal that listed empstat was refused, and on the GEO
+    # simulation this used the only repair of wage_no_compen. The operation
+    # still reads empstat when the proposal leaves it out.
+    reads=set(operation_reads(proposal))
     unused=[index for index,name in enumerate(dependency_list)
-            if name not in referenced_gld_variables]
+            if name not in referenced_gld_variables and name not in reads]
     if undeclared or unused:
         sentences=[_DEPENDENCY_RULE]
         locations=[]

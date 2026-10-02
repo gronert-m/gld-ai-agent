@@ -1386,6 +1386,14 @@ def _operation_mapping(run, states):
     construction = run.proposal.get('construction') or {}
     trusted = run.context.get('approved_columns')
     trusted = set(trusted) if isinstance(trusted, (list, tuple)) else set()
+    # CHANGED (2026-10-01, B4b simulation fix F1): an approved output that
+    # the operation reads may be a declared dependency, when a condition of
+    # the proposal names it. The controlled runtime pins it in the trusted
+    # key actual_dependency_revisions, so the replay reads it too.
+    pinned = run.context.get('actual_dependency_revisions')
+    if isinstance(pinned, Mapping):
+        trusted |= {name for name in schema_catalog.operation_reads(run.proposal)
+                    if name in pinned}
     approved = {name: run.after[name] for name in trusted
                 if isinstance(name, str) and name in run.after}
     formats = run.context.get('column_formats')

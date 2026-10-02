@@ -128,9 +128,11 @@ earnings bands and no exact amount, use the operation `band_midpoint`.
 List each band code with the lower and the upper bound that the
 questionnaire prints; the open top band has the upper bound null. Code
 gives the midpoint of each closed band, the lower bound of the open top
-band, and 0 to a non-paid worker (approved empstat 2). unitwage then
-takes the period of the band question: a fixed value, with that
-question as evidence.
+band, and 0 to a non-paid worker (approved empstat 2). Code reads the
+approved empstat itself, so leave empstat out of `dependencies`. List it
+only when a condition of the proposal uses it. unitwage then takes the
+period of the band question: a fixed value, with that question as
+evidence.
 
 industrycat_isic and occup_isco: two operations pad a code on the left to
 its width. Use `pad_full` when every code, padded on the left to the width

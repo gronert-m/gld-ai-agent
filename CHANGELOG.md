@@ -17,6 +17,61 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: four fixes from the free simulation of build B4b (hash: pending)
+
+What changed: the free simulation of landing step L4 ran the whole GEO run
+two times on build B4b and found four faults. This change fixes them.
+
+1. **A wage proposal that lists empstat.** The operation `band_midpoint`
+   reads the approved `empstat`. Before, the program refused a proposal
+   that listed `empstat` in `dependencies`: "No condition, expression or
+   derived_source uses these dependencies: empstat". Now the program
+   accepts both forms. When no condition of the proposal names `empstat`,
+   code removes it from `dependencies`, so both forms give the same saved
+   proposal. A skipped `empstat` still gives the card "waits for empstat",
+   with no repair. When a condition names `empstat`, it stays a
+   dependency, and the calculation and the check read that column. The
+   fill prompt now says: "Code reads the approved empstat itself, so leave
+   empstat out of `dependencies`. List it only when a condition of the
+   proposal uses it."
+2. **"of which answered anyway" counts the right columns.** The count now
+   means what its label says: the people outside the universe who still
+   have an answer in a column that gives the variable's value. That is a
+   raw answer that the construction reads. Before, every raw answer of the
+   proposal counted, also a column that only a printed filter reads. A
+   fixed value reads no column, so its count is 0.
+3. **The maximum of a resumed run.** The plan page of a resumed run now
+   ends the block "the saved run" with the line "at most N requests in
+   this run", where N is the most requests that the run can still make.
+   An agent whose cards are all decided adds nothing, and a saved find
+   saves its find. With every card decided, the line is "no model request in this
+   run". Before, only the page of a first run gave a maximum.
+4. **Whole column names on the labor-status card.** "codes used" shows the
+   whole column name. When the name leaves too little room, the variable
+   label goes on the next line. In the route table, a cell folds between
+   words. A name that is longer than its column folds after an underscore.
+
+Why: the owner approved build B4b on 2026-10-01 ("yes approve"). The
+simulation showed that B4b did not do what he approved:
+
+- On GEO, the refusal of fault 1 used the only repair of `wage_no_compen`,
+  so the card got "fill_failed" and showed no band rows.
+- The GEO wage cards showed "of which answered anyway 30,195" and "37,605".
+  These counts were the people outside the universe with a value in the
+  filter column Employed. The owner's rule (2026-09-30): "lets also show
+  asked but outside the universe and show it under not asked".
+- The resumed page showed no maximum, and a resume is the common case.
+- "codes used" showed "G5_Type_of_employ...", and the route table showed
+  "G5_Type_of_emp" over "loyment_sought". The owner's items 20, 21 and 24
+  ask for no cut: "can we just show as many lines".
+
+What you will see: on GEO, `wage_no_compen` gets its proposal and a card
+with its band rows. The wage cards show the true "answered anyway" count.
+The resumed plan page gives its maximum. The labor-status card shows
+`G5_Type_of_employment_sought (Type of desired workload)` in "codes used",
+and the route table folds that name as "G5_Type_of_" and
+"employment_sought".
+
 ## 2026-10-01: the cards, the [s] conversation and the rules (build B4b) (hash: e5c90ee)
 
 What changed: build B4b changes the cards, the [s] key and three coding

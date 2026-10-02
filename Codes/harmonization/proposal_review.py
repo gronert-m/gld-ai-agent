@@ -1642,11 +1642,13 @@ def _variable_labels(root: Path) -> dict[str, str]:
 
 # The room for a column line of "codes used": 88 - 2 - CARD_LABEL.
 COLUMN_LINE_ROOM = 88 - 2 - CARD_LABEL
-COLUMN_NAME_LIMIT = 20
+# The least room for a label in parentheses after the name. With less room,
+# the label goes on its own line under the name.
+COLUMN_LABEL_ROOM = 12
 
 
-def _column_head(screen: plan_page.Screen, name: str, label: str) -> str:
-    """The line of one source column in "codes used": the name, then its
+def _column_head(screen: plan_page.Screen, name: str, label: str) -> list[str]:
+    """The lines of one source column in "codes used": the name, then its
     variable label in parentheses when it has one.
 
     Added (2026-10-01, B4b item 20). Owner, 2026-10-01: "we are seeing the
@@ -1654,12 +1656,21 @@ def _column_head(screen: plan_page.Screen, name: str, label: str) -> str:
     what the variable label is... maybe here we could put the label in
     parentheses like wklw (label)". The name keeps its cyan color. A long
     label is cut inside the parentheses, so the line stays within
-    COLUMN_LINE_ROOM characters and keeps its closing parenthesis."""
+    COLUMN_LINE_ROOM characters and keeps its closing parenthesis.
+
+    CHANGED (2026-10-01, B4b simulation fix F4): the whole column name
+    shows. Before, a name longer than 20 characters was cut, for example
+    "G5_Type_of_employ...", against the owner's "no cut" items 20, 21 and
+    24. When the name leaves less than COLUMN_LABEL_ROOM characters for the
+    label, the label goes on the next line."""
+    shown = _terminal_text(name).strip()
     if not label:
-        return screen.c("c", _cut(name, 70))
-    shown = _cut(name, COLUMN_NAME_LIMIT)
+        return [screen.c("c", shown)]
     room = COLUMN_LINE_ROOM - len(shown) - len(" ()")
-    return screen.c("c", shown) + f" ({_cut(label, room)})"
+    if room < COLUMN_LABEL_ROOM:
+        room = COLUMN_LINE_ROOM - len("  ()")
+        return [screen.c("c", shown), f"  ({_cut(label, room)})"]
+    return [screen.c("c", shown) + f" ({_cut(label, room)})"]
 
 
 def _label_key(text: str) -> str:
@@ -1865,6 +1876,32 @@ def _table(header: Sequence[str], rows: Sequence[tuple[str, Sequence[str]]],
     return lines
 
 
+class _CellWrapper(textwrap.TextWrapper):
+    """The fold of a table cell: between words, and inside a word that is
+    longer than a whole line only after an underscore.
+
+    Added (2026-10-01, B4b simulation fix F4). TextWrapper calls
+    _handle_long_word for a word longer than a whole line. This wrapper puts
+    the part of the word up to its last underscore that fits on the line.
+    With no such underscore it starts the word on the next line, and on an
+    empty line it cuts the word at the width, as TextWrapper does."""
+
+    def _handle_long_word(self, reversed_chunks, cur_line, cur_len, width):
+        room = max(width - cur_len, 1)
+        chunk = reversed_chunks[-1]
+        # An underscore at the start of the word is no fold point.
+        end = chunk.rfind("_", 1, room) + 1
+        if end > 0:
+            cur_line.append(chunk[:end])
+            reversed_chunks[-1] = chunk[end:]
+        elif cur_line:
+            # The line ends here, and the next line starts with the word.
+            return
+        else:
+            cur_line.append(chunk[:room])
+            reversed_chunks[-1] = chunk[room:]
+
+
 def _table_lines(cells: Sequence[str], widths: Sequence[int],
                  number: str = "") -> list[str]:
     """One table row in fixed columns after a route number column of 3.
@@ -1876,9 +1913,14 @@ def _table_lines(cells: Sequence[str], widths: Sequence[int],
     folded over as many lines as it needs, with no cut. The line limit of
     fix 5 (2026-09-30) is gone. Owner, 2026-10-01: "can we just show as many
     lines".
+
+    CHANGED (2026-10-01, B4b simulation fix F4): a cell folds between words
+    (_CellWrapper). A name longer than its column folds after an
+    underscore, for example "G5_Type_of_" and "employment_sought". Before,
+    the fold fell in the middle of a name ("G5_Type_of_emp", "loyment_sought").
     """
-    held = [textwrap.wrap(_terminal_text(cell), width - 2, subsequent_indent="  ",
-                          break_on_hyphens=False) or [""]
+    held = [_CellWrapper(width=width - 2, subsequent_indent="  ",
+                         break_on_hyphens=False).wrap(_terminal_text(cell)) or [""]
             for cell, width in zip(cells[:-1], widths)]
     held.append([_terminal_text(cells[-1])])
     lines = []
@@ -2025,8 +2067,8 @@ def _codes_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     variable_labels = _variable_labels(root) if root is not None else {}
     lines = ["codes used"]
     for index, (name, held) in enumerate(groups.items()):
-        lines += ([""] if index else []) + [
-            _column_head(screen, name, variable_labels.get(name, ""))]
+        lines += ([""] if index else []) + _column_head(
+            screen, name, variable_labels.get(name, ""))
         column = profile.get(name)
         labels: dict[str, str] = {}
         if column is not None and column.get("status") == "withheld":

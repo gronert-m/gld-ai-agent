@@ -32,9 +32,11 @@ review: it does not block [a].
 3. Below a line, "not asked (outside the universe)" gives the count of
    the people outside the universe. It is not part of any percentage.
 4. Under "not asked", "of which answered anyway" gives the people outside
-   the universe who still have a value in a source column of the proposal.
-   A count above zero is flagged. It points to a wrong universe rule or to
-   data-entry errors.
+   the universe who still have an answer in a column that gives the
+   variable's value: a raw answer that the construction reads. A column
+   that only a printed filter or the scope reads does not count (B4b
+   simulation fix F2, 2026-10-01). A count above zero is flagged. It points
+   to a wrong universe rule or to data-entry errors.
 5. The weighted column uses the same universe.
 
 For lstatus, employed, unemployed, outside the labor force and no status

@@ -139,6 +139,10 @@ REPLAY_PROMPT = ("Type yes to replay the run for free and show its summary for "
 # The line of a resumed run when the saved run cannot be read (decision D19).
 SAVED_RUN_LINE = ("A saved run exists. yes resumes it. A model request starts "
                   "only when a variable needs one.")
+# CHANGED (2026-10-01, B4b simulation fix F3): the maximum of a resumed run.
+# Before, only the page of a first run gave "at most 200 requests in all".
+REQUESTS_LEFT = "at most {count} requests in this run"
+NO_REQUEST_LEFT = "no model request in this run"
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -746,8 +750,15 @@ class PlanPage:
         a saved payload: its decided cards and ", a saved find", or
         "nothing: <cause>" when its saved payload no longer loads. One dim
         line names the agents with no saved work. The scan imports no model
-        module. Any error of the scan gives the old line (decision D19)."""
+        module. Any error of the scan gives the old line (decision D19).
+
+        CHANGED (2026-10-01, B4b simulation fix F3): the page ends with the
+        maximum of the requests that this run can still make
+        (session_limits.requests_left). With no scan, the maximum of a first
+        run holds, because the run then builds every agent again."""
         import resume_scan  # noqa: PLC0415
+        import schema_catalog  # noqa: PLC0415
+        import session_limits  # noqa: PLC0415
 
         s = self.screen
         try:
@@ -756,6 +767,8 @@ class PlanPage:
             self.scan = None
             s.rule("harmonization run")
             s.line(SAVED_RUN_LINE)
+            s.dim(REQUESTS_LEFT.format(
+                count=session_limits.max_requests(schema_catalog.AGENTS)))
             return
         self.scan = scan
         s.rule(SAVED_RUN_RULE)
@@ -787,6 +800,11 @@ class PlanPage:
                 s.dim(piece)
         if scan.all_decided:
             s.line(ALL_DECIDED)
+        left = session_limits.requests_left(
+            schema_catalog.AGENTS,
+            {agent.code: agent.decided for agent in scan.agents},
+            {agent.code for agent in scan.agents if agent.saved_find})
+        s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).

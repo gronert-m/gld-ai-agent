@@ -189,8 +189,24 @@ class ExecutorCountTests(unittest.TestCase):
             {"input": {"source_id": "Age"}, "operator": "ge", "value": 15},
             {"input": {"question_id": "Q3"}, "operator": "eq", "value": 1}]}
         proposal["sources"] += [dict(source("q5"), missing_codes=[9]),
+                                source("q6"),
                                 source("emp", "provided_classification"),
                                 source("age", "derived_source")]
+        # CHANGED (2026-10-01, B4b simulation fix F2): a second route reads
+        # q5, so q5 gives a value of lstatus. The new column q6 is a raw
+        # answer that no route reads. Reason: only a column that gives the
+        # value of the variable counts now. The owner's rule, 2026-09-30:
+        # "lets also show asked but outside the universe and show it under
+        # not asked". On the GEO simulation the old rule counted a filter
+        # column, and the wage card showed 30,195 people who "answered
+        # anyway". The count of this test stays 2, and row 2 (q6) is the new
+        # case that must not count.
+        second = copy.deepcopy(proposal["construction"]["routes"][0])
+        second["when"] = {"input": {"source_id": "q5"}, "operator": "eq", "value": 3}
+        second["questionnaire_when"] = {"input": {"question_id": "Q1"},
+                                        "operator": "eq", "value": 2}
+        second["assign"] = {"variable": "lstatus", "value": 2}
+        proposal["construction"]["routes"].append(second)
         proposal["dependencies"] = ["age"]
         proposal["dependency_revisions"] = {"age": "f" * 64}
         blank = float("nan")
@@ -202,16 +218,17 @@ class ExecutorCountTests(unittest.TestCase):
             "q3": [1, blank, blank, 1, blank, blank, blank, blank, blank, blank],
             "q4": [1, blank, blank, blank, 1, blank, blank, blank, blank, blank],
             "q5": [blank, blank, blank, blank, blank, 9, blank, blank, blank, 3],
+            "q6": [blank, blank, 4, blank, blank, blank, blank, blank, blank, blank],
             "emp": [blank, blank, blank, blank, blank, blank, blank, 1, blank, blank],
         }
         result = executor.execute_lstatus(
             proposal, before,
             dependency_columns={"age": [40, 10, 10, 10, 10, 10, 10, 10, 30, 10]},
             dependency_revisions={"age": "f" * 64})
-        # Row 1 (q1 = 1) and row 9 (q5 = 3) count. Row 2 has no value; rows
-        # 3 and 4 hold only scope columns; row 5 a declared missing code;
-        # row 6 a stored code outside the code map; row 7 a provided
-        # classification; row 8 a derived source.
+        # Row 1 (q1 = 1) and row 9 (q5 = 3) count. Row 2 holds only q6,
+        # which no route reads; rows 3 and 4 hold only scope columns; row 5
+        # a declared missing code; row 6 a stored code outside the code map;
+        # row 7 a provided classification; row 8 a derived source.
         self.assertEqual(9, result.display["out_of_scope_rows"])
         self.assertEqual(2, result.display["answered_anyway_rows"])
         self.assertEqual([1] + [None] * 9, result.result.after["lstatus"])
@@ -250,10 +267,19 @@ class ExecutorCountTests(unittest.TestCase):
         }
         result = executor.execute_variable(
             proposal, before, column_types={name: "numeric" for name in before})
-        # Rows 1 (Urban_Rural), 3 (q9 = 4) and 5 (q8 = 1) count. Age and
-        # hhid hold a value in every row and never count.
+        # CHANGED (2026-10-01, B4b simulation fix F2): the count is 1, not 3.
+        # Row 1 (Urban_Rural, the column of the recode) counts. Rows 3
+        # (q9 = 4) and 5 (q8 = 1) no longer count, because the recode reads
+        # neither q9 nor q8, so they give no value of urban. Reason: the
+        # owner's rule, 2026-09-30, "lets also show asked but outside the
+        # universe and show it under not asked", counts the people who
+        # answered the variable's question. On the GEO simulation the old
+        # rule counted a filter column (30,195 on wage_no_compen). Age and
+        # hhid hold a value in every row and never count. The declared
+        # missing code and the code map rules keep their cases in the
+        # lstatus test above.
         self.assertEqual(7, result.display["out_of_scope_rows"])
-        self.assertEqual(3, result.display["answered_anyway_rows"])
+        self.assertEqual(1, result.display["answered_anyway_rows"])
 
     def test_a_scope_of_everyone_counts_zero(self):
         result = executor.execute_variable(
@@ -307,19 +333,29 @@ class VariableBlockTests(unittest.TestCase):
                           "  of which answered anyway             0"], rest)
 
     def test_answered_anyway_is_saved_and_flagged(self):
-        # The scope Urban_Rural == 1 leaves out rows 2, 4 and 5. Region is a
-        # counted source, and rows 2 and 4 hold a Region code.
+        # CHANGED (2026-10-01, B4b simulation fix F2): the scope is
+        # Region == 1, and Region_name is a raw answer that the recode does
+        # not read. Before, the scope was Urban_Rural == 1 and Region, a
+        # column that the recode does not read, gave the count 2. Reason:
+        # only a column that gives the value of the variable counts now
+        # (the owner's rule, 2026-09-30: "lets also show asked but outside
+        # the universe and show it under not asked"). The scope leaves out
+        # rows 2 to 5 of the card fixture. Urban_Rural, the column of the
+        # recode, holds a code in rows 2, 3 and 5, so the count is 3. Row 4
+        # holds only a Region_name value and does not count (the old rule
+        # gave 4).
         proposal = geo.urban_recode()
-        proposal["sources"].append(source("Region"))
+        proposal["sources"] += [source("Region"), source("Region_name")]
         proposal["scope"]["applies_if"] = {
-            "input": {"source_id": "Urban_Rural"}, "operator": "eq", "value": 1}
+            "input": {"source_id": "Region"}, "operator": "eq", "value": 1}
         root = self.attempt(proposal)
         saved = json.loads((root / review.RESULT_RECORD).read_text())
-        self.assertEqual(2, saved["diagnostics"]["answered_anyway_rows"])
+        self.assertEqual(4, saved["diagnostics"]["out_of_scope_rows"])
+        self.assertEqual(3, saved["diagnostics"]["answered_anyway_rows"])
         screen = plain_screen()
         _line, _rows, rest = block(self.numbers(root, screen))
         self.assertEqual(f"{screen.marks['flag']} of which answered anyway"
-                         "             2", rest[1])
+                         "             3", rest[1])
         self.assertEqual(saved, review._read_result(root))
 
     def test_a_display_without_the_count_saves_no_key(self):

@@ -504,6 +504,9 @@ def _fill_task_identity(proposal: dict[str, Any],
     scope = proposal.get("scope")
     if session._expected_row_unit is not None and isinstance(scope, dict):
         scope["row_unit"] = session._expected_row_unit
+    # CHANGED (2026-10-01, B4b simulation fix F1): an approved output that
+    # only the operation reads leaves dependencies before the pins are set.
+    _drop_operation_inputs(proposal)
     # CHANGED (2026-09-30, B1 run loop): the pins of the declared
     # dependencies come from the trusted approvals of the payload, so the
     # model does not copy them. Spec R5: "The transport fills
@@ -517,6 +520,35 @@ def _fill_task_identity(proposal: dict[str, Any],
                     for name in dependencies):
         proposal["dependency_revisions"] = {
             name: expected[name] for name in dependencies}
+
+
+def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
+    """Remove from dependencies an approved output that only the operation
+    reads.
+
+    Added (2026-10-01, B4b simulation fix F1). band_midpoint reads the
+    approved empstat as an approved column (schema_catalog.OPERATION_INPUTS,
+    decision B4b-D7). A proposal may list empstat in dependencies or leave
+    it out, and code removes it when no condition, expression or
+    derived_source names it. So both forms give the same saved proposal,
+    the same execution and the same pins, and a skipped empstat gives
+    "waits for empstat" (decision D3) with no repair. A name that a
+    condition uses stays, because the condition reads the declared
+    column. Its revision goes too."""
+    reads = schema_catalog.operation_reads(proposal)
+    dependencies = proposal.get("dependencies")
+    if not reads or not isinstance(dependencies, list):
+        return
+    named = schema_catalog.named_gld_outputs(proposal)
+    dropped = {name for name in reads if name in dependencies and name not in named}
+    if not dropped:
+        return
+    proposal["dependencies"] = [name for name in dependencies
+                                if not (isinstance(name, str) and name in dropped)]
+    revisions = proposal.get("dependency_revisions")
+    if isinstance(revisions, dict):
+        for name in dropped:
+            revisions.pop(name, None)
 
 
 def load_output_schema(variable: str) -> dict[str, Any]:

@@ -11,7 +11,7 @@ This module imports no model module and makes no request.
 """
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Mapping
 
 # CHANGED (2026-10-01, B4b item 26): one limit of 10 requests for every
 # model session. Owner, 2026-10-01: "I think request calls limits are
@@ -68,5 +68,37 @@ def max_requests(agents: Iterable | None = None) -> int:
     for agent in agents:
         total += MAX_READ_REQUESTS + MAX_FILL_REQUESTS
         if agent.route is not None:
+            total += 2 * MAX_MODEL_REQUESTS_PER_ATTEMPT
+    return total
+
+
+def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
+                  saved_finds: Iterable[str]) -> int:
+    """The most requests that a resumed run can still make.
+
+    Added (2026-10-01, B4b simulation fix F3). Before, a resumed run showed
+    no maximum on its plan page. ``decided`` maps the code of an agent to the
+    variables that the run reuses, and ``saved_finds`` holds the codes of
+    the agents with a saved find. An agent whose variables are all decided
+    makes no request. Any other agent makes its find (none when its find is
+    saved), one fill when a variable other than its route is open, and,
+    when its route variable is open, the questionnaire read and the lstatus
+    session with its one automatic revision. When the route variable is
+    open, the read counts even with a saved find: the saved find of the
+    agent can be its section find alone, and the lstatus session needs the
+    extract of the current LAB payload. So the count stays a maximum. Like
+    max_requests, the count does not include [s]."""
+    finds = set(saved_finds)
+    total = 0
+    for agent in agents:
+        done = set(decided.get(agent.code, ()))
+        if all(name in done for name in agent.variables):
+            continue
+        route_open = agent.route is not None and agent.route not in done
+        if route_open or agent.code not in finds:
+            total += MAX_READ_REQUESTS
+        if any(name not in done for name in agent.variables if name != agent.route):
+            total += MAX_FILL_REQUESTS
+        if route_open:
             total += 2 * MAX_MODEL_REQUESTS_PER_ATTEMPT
     return total

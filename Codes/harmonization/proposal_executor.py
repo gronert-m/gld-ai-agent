@@ -532,6 +532,49 @@ def _condition_source_ids(condition: Any) -> set[str]:
     return found
 
 
+# The construction keys whose source ids give no value of a row: the
+# household keys of a fill, the donor groups of an imputation, the period
+# column of a weight, the printed route of lstatus and the evidence.
+_NOT_VALUE_KEYS = frozenset({"household_fill", "group_source_ids", "period_id",
+                             "questionnaire_when", "evidence_refs"})
+
+
+def _value_columns(proposal: Mapping[str, Any]) -> set[str]:
+    """The source columns that give the value of the variable: the columns
+    that the construction reads.
+
+    Added (2026-10-01, B4b simulation fix F2). A column counts when the
+    construction names it as a source id (source_id, a key that ends in
+    _source_id, a list that ends in source_ids), or binds it to a question
+    that a data condition of the construction reads. The keys of
+    _NOT_VALUE_KEYS give no value. A fixed value, an unresolved proposal and
+    a derived operation read no source column."""
+    found: set[str] = set()
+    questions: set[str] = set()
+    stack: list[Any] = [proposal.get("construction")]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                if key in _NOT_VALUE_KEYS:
+                    continue
+                if isinstance(value, str) and (key == "source_id"
+                                               or key.endswith("_source_id")):
+                    found.add(value)
+                elif isinstance(value, str) and key == "question_id":
+                    questions.add(value)
+                elif isinstance(value, list) and key.endswith("source_ids"):
+                    found.update(item for item in value if isinstance(item, str))
+                else:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    for binding in proposal.get("bindings") or []:
+        if isinstance(binding, Mapping) and binding.get("question_id") in questions:
+            found.update(str(name) for name in binding.get("source_ids") or [])
+    return found
+
+
 def _answered_anyway_columns(
     proposal: Mapping[str, Any],
 ) -> dict[str, tuple[list[Any], list[Any] | None]]:
@@ -539,12 +582,20 @@ def _answered_anyway_columns(
 
     CHANGED (2026-09-30, universe rule): the owner asked on 2026-09-30, "lets
     also show asked but outside the universe and show it under not asked."
-    A column counts when it is a source of kind raw_answer. A provided
-    classification is the NSO's own code, often filled for every person, and
-    a derived source is a GLD output, so neither counts. Every column that the
-    scope reads is left out: the source ids of the scope, the bound columns of
-    each question of the scope, and, in turn, those of each question in the
-    usable skip rule of such a question. The household keys are left out too.
+    A provided classification is the NSO's own code, often filled for every
+    person, and a derived source is a GLD output, so neither counts. Every
+    column that the scope reads is left out: the source ids of the scope, the
+    bound columns of each question of the scope, and, in turn, those of each
+    question in the usable skip rule of such a question. The household keys
+    are left out too.
+
+    CHANGED (2026-10-01, B4b simulation fix F2): a column counts only when
+    it is a source of kind raw_answer that gives the value of the variable
+    (_value_columns). Before, every raw_answer source counted. On the GEO
+    simulation the wage cards counted the column Employed, which a printed
+    filter of B8 reads, and showed 30,195 and 37,605 people who "answered
+    anyway". So the count now means what its label says: the people outside
+    the universe who still have an answer in a column that gives the value.
 
     Each column maps to its declared missing codes and, for a column that a
     matched binding maps with a non-empty code map, the stored codes that the
@@ -588,10 +639,12 @@ def _answered_anyway_columns(
         for link in code_map:
             if isinstance(link, Mapping) and link.get("source_id") in listed:
                 listed[link["source_id"]].extend(link.get("stored_codes") or [])
+    values = _value_columns(proposal)
     return {
         item["id"]: (list(item.get("missing_codes") or []), listed.get(item["id"]))
         for item in sources
-        if item.get("kind") == "raw_answer" and item["id"] not in left_out
+        if item.get("kind") == "raw_answer" and item["id"] in values
+        and item["id"] not in left_out
     }
 
 
@@ -1511,10 +1564,20 @@ def execute_variable(
     if operation is not None:
         # CHANGED (2026-10-01, B2 new constructions): the operation inputs
         # are checked before the row loop, and no strategy branch runs.
+        # CHANGED (2026-10-01, B4b simulation fix F1): an approved output
+        # that the operation reads (schema_catalog.operation_reads) may also
+        # be a declared dependency, when a condition of the proposal names
+        # it. The operation then reads the declared column. Before, it gave
+        # "The approved empstat column is unavailable".
+        declared_reads = {
+            name: dependency_values[name]
+            for name in schema_catalog.operation_reads(proposal_copy)
+            if name in dependency_values}
         try:
             operation_row = constructions.row_function(
                 proposal_copy, base_columns, column_types=column_types,
-                column_formats=column_formats, approved_columns=approved_values)
+                column_formats=column_formats,
+                approved_columns={**approved_values, **declared_reads})
         except constructions.OperationError as error:
             raise ProposalExecutionError(str(error)) from None
     elif strategy in {"verified_gld_variable_retained", "direct_copy"}:
