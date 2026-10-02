@@ -226,7 +226,18 @@ class VariableCardTests(unittest.TestCase):
         # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
         self.assertIn("Observed source code was not mapped: 1 row", values)
         self.assertNotIn("1 rows", values)
+        # CHANGED (2026-10-02, short text table). Owner, 2026-10-02: "For
+        # wave it should tabulate it not do this". The copy gives 4 short
+        # texts, at most 12 of at most 30 characters, so NUMBERS has one row
+        # for each value in place of "distinct values 4". Blank does not
+        # change. A longer text keeps the counts: the next lines.
         counts = "\n".join(self.card(self.attempt(copy_proposal(), name="a-2")))
+        self.assertRegex(counts, r"\n +99\s+1\s+20.0%")
+        self.assertNotIn("distinct values", counts)
+        self.assertRegex(counts, r"Blank\s+1\s+20.0%")
+        with mock.patch.object(executor, "TEXT_TABLE_VALUES", 3):
+            counts = "\n".join(self.card(self.attempt(copy_proposal(),
+                                                       name="a-3")))
         self.assertRegex(counts, r"distinct values\s+4")
         self.assertRegex(counts, r"Blank\s+1\s+20.0%")
 

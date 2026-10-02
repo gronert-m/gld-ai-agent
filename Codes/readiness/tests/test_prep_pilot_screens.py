@@ -49,6 +49,7 @@ import duplicate_agent  # noqa: E402
 import duplicate_fixtures as df  # noqa: E402
 import key_agent  # noqa: E402
 import key_tools  # noqa: E402
+import link_fixtures as lf  # noqa: E402
 import prep_run  # noqa: E402
 import prep_screen  # noqa: E402
 import propose_from_documents  # noqa: E402
@@ -362,9 +363,19 @@ class TestTheStopsOfPartOne(ThaCase):
         self.assertIn("has no .dta file", held["lines"][0])
         self.assertEqual([], ran["prompts"])
 
+    # CHANGED (2026-10-02, the courtesy check): the REVIEW is now real, a
+    # second copy of the master dataset in Data/Stata. Before, the REVIEW
+    # was a log entry only. The owner: "whne harmonization-prep runs, it
+    # should do a courtesy data and doc check, only if BLOCKED/Review".
+    # prep runs data-check again on a REVIEW record, so a REVIEW with no
+    # cause on the disk now clears. The screen words are asserted as
+    # before.
     def test_no_readiness_stops_with_the_words_of_screen_1(self):
         survey = prep_run.build_survey(self.root / "early",
                                        data_state="REVIEW")
+        stata = Path(survey) / lf.THA_MASTER / "Data" / "Stata"
+        (stata / "second copy.dta").write_bytes(
+            (stata / lf.THA_MASTER_FILE).read_bytes())
         env = {**PILOT, "GLD_STOP_FILE": str(self.stop_file())}
         ran = run_pilot(survey, [], exe=self.exe, env=env)
         shown = visible(ran["screen"])

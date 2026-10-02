@@ -325,14 +325,36 @@ class VariableExecutorTests(unittest.TestCase):
         self.assertEqual("counts", empty.display["summary"]["form"])
 
     def test_the_counts_summary_holds_no_value(self):
+        # CHANGED (2026-10-02, short text table). Owner, 2026-10-02: "For
+        # wave it should tabulate it not do this". A text result with at
+        # most 12 values of at most 30 characters now keeps one count for
+        # each value. The guard of this test stays for a text that can be
+        # free text: the planted value now has 31 characters, one more than
+        # the limit, and the summary still holds no value. The short case
+        # is the next test.
+        secret = SECRET_TEXT.ljust(executor.TEXT_TABLE_CHARS + 1, "Z")
         before = columns()
-        before["Region_name"] = [SECRET_TEXT, "", "Other", SECRET_TEXT, "x"]
+        before["Region_name"] = [secret, "", "Other", secret, "x"]
         result = run(copy_proposal(column="Region_name", conversion="identity"),
                      before)
         summary = result.display["summary"]
         self.assertEqual({"form": "counts", "total_rows": 5,
                           "distinct_values": 3, "missing_rows": 1}, summary)
         self.assertNotIn(SECRET_TEXT, json.dumps(result.display))
+
+    def test_a_short_text_result_keeps_one_count_for_each_value(self):
+        # Added (2026-10-02, short text table): 3 values of at most 30
+        # characters give one count for each value.
+        before = columns()
+        before["Region_name"] = ["Q2", "", "Q1", "Q2", "Q3"]
+        result = run(copy_proposal(column="Region_name", conversion="identity"),
+                     before)
+        self.assertEqual({"form": "counts", "total_rows": 5,
+                          "distinct_values": 3, "missing_rows": 1,
+                          "values": [{"value": "Q1", "rows": 1},
+                                     {"value": "Q2", "rows": 2},
+                                     {"value": "Q3", "rows": 1}]},
+                         result.display["summary"])
 
     def test_the_revision_names_the_variable(self):
         values = ["1 - Alpha", None]

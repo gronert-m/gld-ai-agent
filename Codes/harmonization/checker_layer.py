@@ -908,6 +908,80 @@ def _python_scalar(value: Any) -> Any:
     return value
 
 
+# CHANGED (2026-10-02, domain flag): the storage kind of a contract value.
+# A value of another kind is a type fault: the output column cannot store
+# it. Owner, 2026-10-02: "It should just show me the numbers rather than
+# deny the coding proposal."
+def _storage_kind(value_schema: Mapping[str, Any]) -> str | None:
+    """"number", "string" or None (no single kind) for a value schema."""
+    declared = value_schema.get('type')
+    codes = value_schema.get('enum')
+    if declared is None and isinstance(codes, list) and codes:
+        if all(numeric(code) for code in codes):
+            declared = 'number'
+        elif all(isinstance(code, str) for code in codes):
+            declared = 'string'
+    if declared in ('number', 'integer'):
+        return 'number'
+    return 'string' if declared == 'string' else None
+
+
+def domain_range(value_schema: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The minimum and the maximum of a value schema, or None."""
+    bounds = {name: value_schema.get(key) for name, key in
+              (('min', 'minimum'), ('max', 'maximum'))}
+    return bounds if any(numeric(item) for item in bounds.values()) else None
+
+
+def _type_domain(run: Run, value_schema: Mapping[str, Any]) -> None:
+    """The check type_domain of a variable with a contract.
+
+    A value of another storage kind (text in a number, a number in a text,
+    True or False, a non-finite number) is a type fault: 'fail'. A value of
+    the right kind outside the contract (the range, the codes, a whole
+    number, a text pattern) is outside the domain: 'review' with its count.
+    The card shows the count and the person decides."""
+    from jsonschema import Draft7Validator
+    validator = Draft7Validator(value_schema)
+    kind = _storage_kind(value_schema)
+    bounds = domain_range(value_schema)
+    low = bounds.get('min') if bounds else None
+    high = bounds.get('max') if bounds else None
+    counts = dict.fromkeys(('type_rows', 'range_rows', 'codes_rows',
+                            'whole_rows', 'format_rows'), 0)
+    for value in run.values:
+        if missing(value):
+            continue
+        value = _python_scalar(value)
+        if (isinstance(value, Real) and not isinstance(value, bool)
+                and not math.isfinite(value)) \
+                or kind == 'number' and not numeric(value) \
+                or kind == 'string' and not isinstance(value, str):
+            counts['type_rows'] += 1
+        elif validator.is_valid(value):
+            continue
+        elif isinstance(value_schema.get('enum'), list):
+            counts['codes_rows'] += 1
+        elif numeric(value) and (numeric(low) and value < low
+                                 or numeric(high) and value > high):
+            counts['range_rows'] += 1
+        elif numeric(value) and value != int(value):
+            counts['whole_rows'] += 1
+        else:
+            counts['format_rows'] += 1
+    bad = sum(counts.values())
+    status = ('fail' if counts['type_rows'] else 'review') if bad else 'pass'
+    # Only the kinds with rows are metrics, so a clean result keeps the
+    # finding of before: affected_rows 0.
+    metrics = {'affected_rows': bad,
+               **{name: count for name, count in counts.items() if count}}
+    if counts['range_rows']:
+        metrics['range'] = bounds
+    run.add('type_domain', status,
+            'Nonmissing results checked against the variable contract.',
+            **metrics)
+
+
 def _common(run):
     p, ctx, var = run.proposal, run.context, run.variable
     if run.rule['scope'] == 'active':
@@ -1044,25 +1118,16 @@ def _common(run):
     run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)
     schema = contract(var)
     if schema:
-        from jsonschema import Draft7Validator
-        validator = Draft7Validator(schema['$defs']['value'])
-        if var == 'age':
-            # Fractional ages are valid for children under five; from age five
-            # onward GLD stores completed whole years.
-            bad = sum(not missing(v) and
-                      (not numeric(v) or v < 0 or v > 120 or
-                       v >= 5 and v != int(v))
-                      for v in run.values)
-        else:
-            # CHANGED (2026-10-01, B2 new constructions, stage 3): late
-            # addition L1 of the B1 free simulation. A numpy scalar, for
-            # example the int64 of a direct copy of Year, is checked as its
-            # Python value. The JSON Schema validator does not count a numpy
-            # integer as "integer", so a correct int_year failed every row.
-            bad = sum(not missing(v) and (isinstance(v, Real) and not math.isfinite(v)
-                                          or not validator.is_valid(_python_scalar(v)))
-                      for v in run.values)
-        run.count('type_domain', bad, 'Nonmissing results checked against the variable contract.')
+        # CHANGED (2026-10-01, B2 new constructions, stage 3): late addition
+        # L1 of the B1 free simulation. A numpy scalar, for example the int64
+        # of a direct copy of Year, is checked as its Python value.
+        # CHANGED (2026-10-02, domain flag): a value outside the domain of
+        # the contract is a review with its count, never a fail. Owner,
+        # 2026-10-02: "This is over engineered. It should just show me the
+        # numbers rather than deny the coding proposal." Only a type fault
+        # fails. The range comes from the contract; age has no own branch
+        # now (owner: "Use 200 as the age cap").
+        _type_domain(run, schema['$defs']['value'])
     elif run.rule['scope'] == 'automatic' and isinstance(ctx.get('automatic_codes'), (list, tuple)):
         # CHANGED (2026-10-01, B2 new constructions): an automatic variable
         # has no contract. Its codes are the value labels of its pinned

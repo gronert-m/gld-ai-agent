@@ -44,7 +44,14 @@ NAN = float("nan")
 # suite refused the line. Spec R9: "Rename the test value ... to
 # SENTINEL". The value stays a respondent value that must never reach a
 # display, a summary or a saved file.
-SENTINEL = "SENTINEL_HOUSEHOLD_PLACE_7713"
+# CHANGED (2026-10-02, short text table). Owner, 2026-10-02: "For wave it
+# should tabulate it not do this". A text result with at most 12 values of at
+# most 30 characters now shows each value on the card. The old sentinel had
+# 29 characters, so the card showed it. The sentinel now has 39 characters,
+# more than the 30 of the rule, so it stays a free text that the display,
+# the summary and the saved files must never hold. The assertions of the
+# tests do not change.
+SENTINEL = "SENTINEL_HOUSEHOLD_PLACE_7713_FREE_TEXT"
 TYPES = {"Region": "numeric", "Urban_Rural": "numeric",
          "Region_name": "string", "hhid": "numeric", "hhtext": "string",
          "pid": "numeric", "Age": "numeric"}

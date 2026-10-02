@@ -13,8 +13,8 @@
 <Work> is the survey's durable Work folder, found as
 run_readiness.find_work_folder finds it: the Work folder of the newest
 *_A_GLD folder, or <survey>/Work when there is none. The readiness
-outputs stay in <Work>/harmonization-readiness, and prep only reads them
-there, for its gate.
+outputs stay in <Work>/harmonization-readiness. Prep reads them there,
+for its gate, and only its courtesy check writes run records there.
 
 Until 2026-09-19 prep wrote into the readiness folder,
 <Work>/harmonization-readiness/metadata. old_place_sentence says so when

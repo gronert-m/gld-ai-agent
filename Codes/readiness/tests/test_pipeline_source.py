@@ -793,8 +793,13 @@ class TestTheChatMountsThem(unittest.TestCase):
         # this test also proves that it never runs from a read-only tool.
         # The owner approved the tool: "No let me copy data files, stop
         # being so strict". The test grows; nothing is removed.
+        # CHANGED (2026-10-02, write_readme): write_readme joins the
+        # writers too. The owner: "Can you also let it create or edit a
+        # readme.txt just to document things? i meant that for all
+        # agents". The test grows; nothing is removed.
         writers = ("log_proposal", "waive", "revoke_waiver", "rename_file",
-                   "move_file", "copy_file", "convert_document", "create_folder",
+                   "move_file", "copy_file", "write_readme",
+                   "convert_document", "create_folder",
                    "split_pdf", "merge_pdfs", "apply_proposed_action",
                    "promote_doc", "apply_label_proposals", "run_doc_check",
                    "rerun_check", "assess_readiness")

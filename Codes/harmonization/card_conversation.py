@@ -22,14 +22,49 @@ B4b-D8). section_run decides on which cards [s] opens a conversation.
 No line on the screen and no saved file holds a respondent value: the
 screen shows the agent's reply, which the prompt keeps free of values, and
 the request log holds counts and names only.
+
+CHANGED (2026-10-02, write_readme). Owner, 2026-10-02: "Can you also let it
+create or edit a readme.txt just to document things? i meant that for all
+agents". The conversation offers write_readme, the gated note tool of
+survey_tools, when the survey has its readiness metadata folder (the
+change records). The panel prints on the screen, the person types yes, and
+the write is recorded as move_file records a move. A fill has no person at
+the keyboard and never offers it.
+
+CHANGED (2026-10-02, the [s] conversation screen). Owner, 2026-10-02: "in
+the spawn agent, can you change the color of the 'Ask the agent a question
+...' into someting else because i mix that up with the response". The
+question is cyan. The reply comes under one dim label line "agent". The
+styled screen renders the reply as ui.chat_reply does (markdown in a dim
+panel). Owner: "I thought i have already fixed this with the previous
+chats where the responses are more formatted see readiness and prep
+chats". The plain screen puts the bar "│ " before each reply line and
+removes the markers ** and backticks.
+
+CHANGED (2026-10-02, stop one message). Owner, 2026-10-02: "how do i
+escape when a run is onoing? lets say i have a question then i sent it to
+the agent, and i dont like it to check it". A Ctrl-C while the agent works
+on a message cancels that message only. The conversation goes back to its
+state before the message (the runner rewinds its chain), and the question
+comes again. A second Ctrl-C at the question, or within
+DOUBLE_CUT_SECONDS of the first, stops the run as before.
+
+CHANGED (2026-10-02, direct instruction). Owner, 2026-10-02: "it should
+just do what i told it to do". A message offers the document tools only
+when it asks for a look-up (asks_lookup). The person's message is the
+basis of a revised proposal, so it counts as the evidence of the
+questionnaire rule (ProposalDraftSession.person_basis).
 """
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
+import io
 from pathlib import Path
 import re
 import sys
 import textwrap
+import time
 from typing import Any, Callable, Mapping
 import uuid
 
@@ -39,11 +74,12 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import proposal_review  # noqa: E402
+import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
 
 TALK_PROMPT = HERE / "prompts" / "card-conversation.md"
-TALK_AGENT_NAME = "card-conversation"
+TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 MAX_MESSAGE_CHARS = 4000
 REPLY_LINES = 40
@@ -57,6 +93,51 @@ REVISED = "Revised {variable} proposal received"
 STOPPED = "The conversation stopped: {reason}."
 # The transport text of a turn that the session stopped. It is not shown.
 FINISHED = "(the session has finished)"
+README_TOOL = "write_readme"
+# CHANGED (2026-10-02, the [s] conversation screen): the question is cyan,
+# and the reply comes under the dim label AGENT_LABEL. The plain reply
+# lines start with REPLY_BAR. MARKERS are the markdown markers that the
+# plain screen removes.
+QUESTION_COLOR = "c"
+AGENT_LABEL = "agent"
+REPLY_BAR = "│ "
+MARKERS = re.compile(r"\*\*|`")
+_BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+# CHANGED (2026-10-02, direct instruction): the words of a look-up request,
+# in any case, at the start of a word. A message with one of them offers
+# the document tools (DOCUMENT_TOOLS); another message does not.
+LOOKUP_WORDS = ("look", "search", "find", "check", "questionnaire",
+                "codebook", "page", "document")
+_LOOKUP = re.compile(r"\b(?:" + "|".join(LOOKUP_WORDS) + ")", re.IGNORECASE)
+DOCUMENT_TOOLS = section_session.QuestionnaireToolProvider.TOOL_NAMES
+TALK_HELP = ("The agent reads the documents only when your message asks it "
+             "to (" + ", ".join(LOOKUP_WORDS) + "). Ctrl-C stops one "
+             "message.")
+NOT_ASKED = ("The person did not ask you to look in the documents in this "
+             "message. Answer from the card facts and the evidence of the "
+             "first message, or say in one line that the answer needs a "
+             "document.")
+# CHANGED (2026-10-02, stop one message).
+CUT_LINE = ("Stopped. That message was not answered. The gateway may still "
+            "bill the request that was cut.")
+DOUBLE_CUT_SECONDS = 2.0
+CLOCK = time.monotonic
+# The state of a slot that a cut message gives back, and the draft fields.
+_SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
+                "last_check_message", "no_valid_path_remaining",
+                "consecutive_no_progress", "_evidence_reads")
+_DRAFT_FIELDS = ("_draft", "_validation", "_revision")
+
+
+def asks_lookup(message: Any) -> bool:
+    """True when the message asks the agent to look in the documents: it
+    holds a word that starts with one of LOOKUP_WORDS, in any case."""
+    return bool(_LOOKUP.search(str(message or "")))
+
+
+class MessageCut(Exception):
+    """A Ctrl-C cut the agent's work on one message. The conversation is
+    back at its state before the message (CardConversation.ask)."""
 
 
 def _message_text(message: Any) -> str:
@@ -84,25 +165,70 @@ class CardConversation(section_session.SectionFillSession):
     AGENT_NAME = TALK_AGENT_NAME
 
     def __init__(self, *, card_facts: Mapping[str, Any], card_attempt: str,
-                 message: str, **fill_options: Any) -> None:
+                 message: str,
+                 readme: Callable[[Mapping[str, Any]], str] | None = None,
+                 **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
+        # ``readme`` runs the gated write_readme (readme_tool); None offers
+        # no note tool.
+        self._readme = readme
         self.card_facts = dict(card_facts)
         self.card_attempt = str(card_attempt)
         self.message = _message_text(message)
         self._message_limit = MAX_TALK_REQUESTS
         self._asked = False
+        self._lookup = asks_lookup(self.message)
         super().__init__(review_feedback=None, **fill_options)
         if len(self.variables) != 1:
             raise section_session.SectionSessionError(
                 "A card conversation has exactly one variable")
         # The request log names the attempt of the conversation.
         self.request_logger.attempt_id = f"{self.batch_id}-{self.variables[0]}"
+        # CHANGED (2026-10-02, direct instruction): every tool of the
+        # session; ask() offers the document tools only for a look-up. The
+        # runner holds self.tools, so ask() changes that list in place.
+        self._all_tools = list(self.tools)
+        # The person's message is the basis of a revised proposal.
+        for slot in self.slots.values():
+            slot.draft.person_basis = True
+        # CHANGED (2026-10-02, stop one message): True after a cut that the
+        # runner could not rewind; talk() then starts a new conversation.
+        self.chain_lost = False
 
     def _prompt_text(self) -> str:
         """The fill rules, a blank line, then the conversation rules."""
         return (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
+
+    def _person_tools(self) -> list[dict[str, Any]]:
+        """write_readme, when the conversation has a note tool."""
+        if self._readme is None:
+            return []
+        return [readme_schema()]
+
+    def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
+        """write_readme goes to the gated note tool; the rest to the fill.
+
+        CHANGED (2026-10-02, direct instruction): a document tool that the
+        message did not offer is refused, with no read."""
+        if name in DOCUMENT_TOOLS and not self._lookup:
+            if self.should_stop():
+                return self._stopped_reply()
+            return self._refused(NOT_ASKED)
+        if name == README_TOOL and self._readme is not None:
+            if self.should_stop():
+                return self._stopped_reply()
+            try:
+                result = str(self._readme(
+                    arguments if isinstance(arguments, Mapping) else {}))
+            except Exception as error:  # noqa: BLE001 - said, the card stays
+                result = (f"write_readme failed: {type(error).__name__}: "
+                          f"{error}")
+            # Every tool of the session answers in JSON.
+            return section_session._canonical_json(
+                {"tool": README_TOOL, "result": result})
+        return super().dispatch(name, arguments)
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         parts = [(key, "card_conversation_task" if key == "message_type" else value)
@@ -155,8 +281,21 @@ class CardConversation(section_session.SectionFillSession):
 
         The first call sends the opening, which holds the first message. A
         later call sends {"message_type": "person_message", "text": ...}.
-        Each call allows MAX_TALK_REQUESTS more requests."""
+        Each call allows MAX_TALK_REQUESTS more requests.
+
+        CHANGED (2026-10-02, direct instruction): the message offers the
+        document tools only when it asks for a look-up (asks_lookup).
+
+        CHANGED (2026-10-02, stop one message): a Ctrl-C during the turn
+        raises MessageCut. Each cut request gets one value-free log row,
+        the runner rewinds its chain, and the session and its slots go
+        back to their state before the message, unless the runtime already
+        accepted the proposal. A second Ctrl-C during that work goes up as
+        a KeyboardInterrupt."""
         self.message = _message_text(message)
+        self._lookup = asks_lookup(self.message)
+        self.tools[:] = [tool for tool in self._all_tools
+                         if self._lookup or tool.get("name") not in DOCUMENT_TOOLS]
         self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
         self.consecutive_no_progress = 0
         try:
@@ -172,8 +311,19 @@ class CardConversation(section_session.SectionFillSession):
                 {"message_type": "person_message", "text": self.message})
         else:
             text = self._opening_text()
+        asked = self._asked
+        mark = _chain_mark(self.runner)
+        saved = self._saved_state()
         self._asked = True
-        reply = self.runner.run_turn(text, retry_text=self._rehydrate)
+        try:
+            reply = self.runner.run_turn(text, retry_text=self._rehydrate)
+        except KeyboardInterrupt:
+            self._log_cut_requests()
+            if not self.accepted:
+                self._asked = asked
+                self._restore(saved)
+                self.chain_lost = not _chain_rewind(self.runner, mark)
+            raise MessageCut() from None
         requests = self._requests()
         if requests - before > MAX_TALK_REQUESTS:
             raise section_session.SectionSessionError(
@@ -185,18 +335,134 @@ class CardConversation(section_session.SectionFillSession):
                 "The value-free request audit is incomplete.")
         return "" if reply is None else str(reply)
 
+    def _saved_state(self) -> dict[str, Any]:
+        """The state that a cut message gives back: the evidence reads of
+        the session, and the submission state and draft of each slot."""
+        slots = {}
+        for name, slot in self.slots.items():
+            fields = {field: copy.deepcopy(getattr(slot, field))
+                      for field in _SLOT_FIELDS if hasattr(slot, field)}
+            draft = {field: copy.deepcopy(getattr(slot.draft, field))
+                     for field in _DRAFT_FIELDS if hasattr(slot.draft, field)}
+            slots[name] = (fields, draft)
+        return {"evidence_reads": set(self._evidence_reads), "slots": slots}
+
+    def _restore(self, saved: Mapping[str, Any]) -> None:
+        """Put back the state of _saved_state. A slot that saved a
+        proposal keeps its state, because its file exists."""
+        self._evidence_reads = set(saved["evidence_reads"])
+        self._request_made_progress = False
+        self._request_stalled = False
+        for name, (fields, draft) in saved["slots"].items():
+            slot = self.slots[name]
+            if slot.proposal_persisted or slot.accepted_persisted:
+                continue
+            for field, value in fields.items():
+                setattr(slot, field, value)
+            for field, value in draft.items():
+                setattr(slot.draft, field, value)
+
+    def _log_cut_requests(self) -> None:
+        """One value-free log row, status "interrupted", for each request
+        that the runner counted and the log did not get (a request that a
+        Ctrl-C cut before its reply). The next message then passes the
+        request audit."""
+        requests = self._requests()
+        names = frozenset(tool.get("name") for tool in self._all_tools)
+        while requests > self.request_logger.records \
+                and not self.request_audit_failed:
+            self._observe_request(readiness_chat.request_record(
+                request_no=self.request_logger.records + 1,
+                status="interrupted", tool_names=names))
+
+
+def _chain_mark(runner: Any) -> Any:
+    """The chain mark of the runner, or None when it cannot rewind."""
+    mark = getattr(runner, "chain_mark", None)
+    return mark() if callable(mark) else None
+
+
+def _chain_rewind(runner: Any, mark: Any) -> bool:
+    """Rewind the runner to ``mark``. False when it cannot."""
+    rewind = getattr(runner, "rewind", None)
+    return bool(rewind(mark)) if callable(rewind) and mark is not None else False
+
+
+def readme_schema() -> dict[str, Any]:
+    """The schema of write_readme, from survey_tools (one source)."""
+    import survey_tools  # noqa: PLC0415 - Codes/readiness
+
+    return next(tool for tool in survey_tools.tool_schemas()
+                if tool["name"] == README_TOOL)
+
+
+def readme_tool(survey: Path | str, screen: Any, *,
+                pause: Callable[[], None] | None = None,
+                resume: Callable[[], None] | None = None
+                ) -> Callable[[Mapping[str, Any]], str] | None:
+    """The gated write_readme of the conversation, or None.
+
+    None when the survey has no readiness metadata folder: the change
+    records live there, and a write with no record is refused. ``pause``
+    stops the live line before the panel and the question, and
+    ``resume`` starts it again after the answer.
+    """
+    import prep_paths  # noqa: PLC0415 - Codes/readiness
+    import survey_tools  # noqa: PLC0415
+
+    survey = Path(survey)
+    metadata = (prep_paths.prep_folder(survey).parent
+                / "harmonization-readiness" / "metadata")
+    if not survey.is_dir() or not metadata.is_dir():
+        return None
+    tools = survey_tools.SurveyTools(survey, metadata_dir=metadata)
+
+    def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
+        screen.blank()
+        for line in lines:
+            screen.line(line, 4)
+
+    def confirm(prompt: str) -> str:
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            return ""
+        return answer
+
+    def write(arguments: Mapping[str, Any]) -> str:
+        if pause is not None:
+            pause()
+        try:
+            return tools.write_readme(
+                str(arguments.get("text") or ""),
+                str(arguments.get("mode") or "add"),
+                str(arguments.get("folder") or ""),
+                str(arguments.get("name") or ""),
+                confirm=confirm, panel=panel)
+        finally:
+            if resume is not None:
+                resume()
+
+    return write
+
 
 def reply_lines(reply: str) -> list[str]:
     """The reply folded at the card width, one paragraph per line of the
     reply, with control characters removed. The transport text of a stopped
-    session gives no line."""
+    session gives no line.
+
+    CHANGED (2026-10-02, conversation reply): the markdown markers ** and
+    backticks are removed, and a bullet line keeps its bullet. Its folded
+    lines start two spaces in."""
     if str(reply).strip() == FINISHED:
         return []
-    width = proposal_review.LINE_LIMIT - 4
+    width = proposal_review.LINE_LIMIT - 6
     lines: list[str] = []
     for raw in str(reply).splitlines():
-        text = proposal_review._terminal_text(raw).rstrip()
-        lines += textwrap.wrap(text, width=width) if text.strip() else [""]
+        text = MARKERS.sub("", proposal_review._terminal_text(raw)).rstrip()
+        indent = "  " if _BULLET.match(text) else ""
+        lines += (textwrap.wrap(text, width=width, subsequent_indent=indent)
+                  if text.strip() else [""])
     while lines and not lines[0]:
         lines.pop(0)
     while lines and not lines[-1]:
@@ -204,12 +470,51 @@ def reply_lines(reply: str) -> list[str]:
     return lines
 
 
+def panel_lines(reply: str, width: int) -> list[str] | None:
+    """The reply as ui.chat_reply shows it: the markdown in a dim panel,
+    as ANSI lines of ``width`` characters. None when rich is missing.
+    Control characters are removed first. Added (2026-10-02, conversation
+    reply)."""
+    try:
+        from rich.console import Console  # noqa: PLC0415
+        import ui  # noqa: PLC0415 - Codes/readiness
+    except ImportError:
+        return None
+    text = "\n".join(proposal_review._terminal_text(line).rstrip()
+                     for line in str(reply).splitlines()).strip("\n")
+    buffer = io.StringIO()
+    console = Console(file=buffer, width=width, force_terminal=True,
+                      color_system="standard", highlight=False, emoji=False,
+                      legacy_windows=False)
+    console.print(ui.reply_panel(text))
+    return buffer.getvalue().rstrip("\n").split("\n")
+
+
 def _show_reply(screen: Any, reply: str) -> None:
+    """The reply under the dim label "agent". CHANGED (2026-10-02, the [s]
+    conversation screen): the styled screen with the unicode glyphs shows
+    the markdown panel of ui.chat_reply. Another screen shows the bar
+    REPLY_BAR (dim when styled) before each folded line. Both keep
+    REPLY_LINES lines and say how many more there are."""
     lines = reply_lines(reply)
-    for line in lines[:REPLY_LINES]:
-        screen.line(line, 4)
-    if len(lines) > REPLY_LINES:
-        screen.dim(MORE_LINES.format(count=len(lines) - REPLY_LINES), 4)
+    if not lines:
+        return
+    screen.dim(AGENT_LABEL, 4)
+    panel = (panel_lines(reply, proposal_review.LINE_LIMIT - 4)
+             if screen.styled and getattr(screen, "glyph_set", "") == "unicode"
+             else None)
+    if panel is not None and len(panel) > 2:
+        body = panel[1:-1]
+        for line in [panel[0], *body[:REPLY_LINES], panel[-1]]:
+            screen.line(line, 4)
+        hidden = len(body) - REPLY_LINES
+    else:
+        bar = screen.c("dim", REPLY_BAR.rstrip())
+        for line in lines[:REPLY_LINES]:
+            screen.line(f"{bar} {line}" if line else bar, 4)
+        hidden = len(lines) - REPLY_LINES
+    if hidden > 0:
+        screen.dim(MORE_LINES.format(count=hidden), 4)
 
 
 def _stop_reason(error: BaseException) -> str:
@@ -234,23 +539,32 @@ def talk(
     labor_universe: Mapping[str, Any] | None = None,
     before_turn: Callable[[], None] | None = None,
     after_turn: Callable[[], None] | None = None,
+    readme: Callable[[Mapping[str, Any]], str] | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
     the person ended the conversation or a turn failed.
 
     An empty line or the end of input ends it. A message of more than 4,000
-    characters gets one line and no request. A KeyboardInterrupt goes up.
-    Another error ends the conversation with one line, and nothing is
-    saved."""
+    characters gets one line and no request. A Ctrl-C at the question goes
+    up. CHANGED (2026-10-02, stop one message): a Ctrl-C while the agent
+    works on a message cancels that message only (CUT_LINE), and the
+    question comes again. A second cut within DOUBLE_CUT_SECONDS goes up
+    as a KeyboardInterrupt. ``clock`` gives the seconds (CLOCK by
+    default). Another error
+    ends the conversation with one line, and nothing is saved. ``readme``
+    is the gated note tool (readme_tool), or None."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
     card_root = Path(card_attempt)
     session: CardConversation | None = None
     held: dict[str, Any] = {}
+    cut_at: float | None = None
+    screen.dim(TALK_HELP)
     while True:
-        answer = screen.ask(TALK_QUESTION)
+        answer = screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
         if answer is None:
             screen.end_prompt_line()
             return False
@@ -262,16 +576,36 @@ def talk(
             continue
         try:
             if session is None:
-                session = _start(survey, payload, variable=variable,
-                                 card_root=card_root, section=section, find=find,
-                                 message=message, column_loader=column_loader,
-                                 runner_factory=runner_factory, status=status,
-                                 labor_universe=labor_universe, held=held)
+                try:
+                    session = _start(survey, payload, variable=variable,
+                                     card_root=card_root, section=section,
+                                     find=find, message=message,
+                                     column_loader=column_loader,
+                                     runner_factory=runner_factory,
+                                     status=status,
+                                     labor_universe=labor_universe, held=held,
+                                     readme=readme)
+                except KeyboardInterrupt:
+                    raise MessageCut() from None
             if before_turn is not None:
                 before_turn()
             reply = session.ask(message)
-        except KeyboardInterrupt:
-            raise
+        except MessageCut:
+            if session is None or not session.accepted:
+                if after_turn is not None:
+                    after_turn()
+                now = (clock or CLOCK)()
+                if cut_at is not None and now - cut_at <= DOUBLE_CUT_SECONDS:
+                    raise KeyboardInterrupt from None
+                cut_at = now
+                if session is not None and session.chain_lost:
+                    session = None
+                screen.mark("flag", CUT_LINE, whole=True)
+                continue
+            # The runtime accepted the proposal before the cut. Its folder
+            # exists, so the attempt gets its task.json and the new card
+            # comes, as after a whole turn.
+            reply = ""
         except Exception as error:  # noqa: BLE001 - one line, and the card stays
             if after_turn is not None:
                 after_turn()
@@ -304,7 +638,9 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            runner_factory: Callable[..., Any] | None,
            status: Callable[..., None] | None,
            labor_universe: Mapping[str, Any] | None,
-           held: dict[str, Any]) -> CardConversation:
+           held: dict[str, Any],
+           readme: Callable[[Mapping[str, Any]], str] | None = None
+           ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
     name, the card facts and the session. No folder is made here; the slot
@@ -335,6 +671,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
                 started_at=datetime.now(timezone.utc).isoformat())
     return CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
+        readme=readme,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

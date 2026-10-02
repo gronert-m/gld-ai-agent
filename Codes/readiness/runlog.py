@@ -246,6 +246,13 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"Moved {get('from')} to {get('to')}."
     if kind == "copied":
         return f"Copied {get('from')} to {get('to')}."
+    if kind == "readme_written":
+        words = {"create": "Created the note", "add": "Added a dated entry to",
+                 "edit": "Edited the note"}
+        text = f"{words.get(get('mode'), 'Wrote the note')} {get('path')}"
+        if get("history"):
+            text += f"; the old version is in {get('history')}"
+        return text + "."
     if kind == "waived":
         return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
     if kind == "waiver_void":

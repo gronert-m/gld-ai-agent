@@ -17,6 +17,161 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: the checks run again after an agent change, a courtesy check in prep, the questionnaire flags, a note tool for every agent, the [s] conversation follow-ups, the domain flag and the age cap of 200 (hash: pending)
+
+What changed: four follow-ups to the agents of **harmonization-readiness**
+and **harmonization-prep**, five changes to the `[s]` card conversation
+and the card of harmonization, and two changes to the checks of a result
+(the domain flag and the age cap).
+
+1. **Fresh checks after an agent change.** When an agent of
+   harmonization-readiness closes and it changed something in its session
+   (a move, rename, copy, waiver, filing, conversion, archive or note
+   write), data-check and the doc check run again, so the recorded runs
+   describe the survey as it is now. This holds for the data agent and the
+   final readiness chat. After the doc-check agent, only data-check runs
+   again, because doc-review already reads the survey again after its
+   agent and records that state. The doc check runs free
+   from the answer cache. When it needs fresh paid calls, it asks first
+   with the cost text of `run_doc_check`, and a no leaves the old record
+   and says so. It does not ask again when you said no to doc-review in
+   the same run, or gave `--no-docs`. With no change, nothing runs again.
+   Before, the data agent always ran data-check again, and nothing ran the
+   doc check again. Why: "if i make changes with the agent in the
+   harmnization-readiness, it should automatically re-run the check so
+   that the recorded run is updated". What you see: one line names the
+   changes, for example "The agent made 1 change(s) (1 moved). data-check
+   and the doc check run again." After the final chat, the closing prints
+   the verdict of the **readiness rule** on the fresh records.
+2. **A courtesy check in harmonization-prep.** At the gate, when the last
+   recorded state of a check is not clean (`REVIEW`, `BLOCKED`, `NOT RUN`
+   or another word), prep runs data-check again and the doc check again,
+   and the readiness rule then decides on the fresh records. A cause that
+   is gone no longer stops prep. A state that was never recorded runs
+   nothing: prep says to run harmonization-readiness first, as before.
+   When the doc check cannot run (for example, no `live_config.yaml`),
+   one line says so and prep decides on the old record. `--force` still
+   overrides. Why: "whne harmonization-prep runs, it should do a courtesy
+   data and doc check, only if BLOCKED/Review". What you see: "Courtesy
+   check: a recorded state was not clean, so prep ran the checks again:
+   data-check REVIEW -> OK; the doc check still PROCEED."
+3. **The questionnaire never holds a survey.** An image-scan questionnaire
+   gave the doc check the reason "the questionnaire needs a look", and the
+   state was `REVIEW`. It is a flag now: the screen keeps the line, and the
+   state can be `PROCEED`. The agents read a scanned page as an image. No
+   questionnaire and a waived questionnaire were flags already; the chat,
+   the closing, prep and the screens were checked, and nothing else stops
+   a survey with no questionnaire. A questionnaire file that needs a
+   person still counts in "file(s) need a person", as every such file
+   does. Why: "the missing questionnaire is a bit of a problem, we should
+   allow that to be waived!"
+4. **`write_readme`, a note tool for every agent.** The readiness chat,
+   the doc-check agent, the prep agent, the harmonization planning agent
+   and the `[s]` card conversation can write a **note file**: by default
+   `Work/readme.txt` in the survey's `_A_GLD` folder, where no check reads
+   it. `create` writes a new file and never replaces one, `add` puts a
+   dated entry at the end, and `edit` replaces the text and keeps the old
+   version in the **note history**, `readme.history.txt`. The panel shows
+   the exact text (the changed lines for an edit), and the write waits for
+   a typed yes and is recorded like `move_file`. A note in `Data` or `Doc`
+   is flagged ("data-check will report this file", "the doc check will try
+   to file it") with "Are you sure you want to proceed?". It never writes
+   the provenance ReadMe, and says why. The agents write notes about
+   decisions, files and steps, never values from the data. Why: "Can you
+   also let it create or edit a readme.txt just to document things? i
+   meant that for all agents".
+
+5. **The question and the reply of `[s]` look different.** The question
+   "Ask the agent a question ..." is cyan now; it was bold, like the reply.
+   The reply comes under a dim label line "agent". Why: "in the spawn
+   agent, can you change the color of the 'Ask the agent a question ...'
+   into someting else because i mix that up with the response".
+6. **Ctrl-C stops one message, not the run.** A Ctrl-C while the `[s]`
+   agent works on a message cancels that message only. The screen says
+   "Stopped. That message was not answered. The gateway may still bill the
+   request that was cut." The card stays, the conversation goes back to
+   its state before that message, and the question comes again. A second
+   Ctrl-C at the question, or within 2 seconds, stops the run as before,
+   and the completed work is kept. Before, one Ctrl-C stopped the whole
+   run. Why: "how do i escape when a run is onoing? lets say i have a
+   question then i sent it to the agent, and i dont like it to check it".
+7. **A direct instruction is not searched.** The `[s]` agent looks in the
+   documents only when your message asks it to: a word that starts with
+   look, search, find, check, questionnaire, codebook, page or document.
+   Code enforces it: another message does not offer the search and read
+   tools. "Set wave to quarter" gives the revised proposal in one request,
+   and the card shows "set by you in the conversation: <your message>" in
+   NOTES. Your message counts as the questionnaire evidence of that
+   proposal, so the fixed-value rule does not refuse it for a missing
+   question. A question gets its answer from the card facts; when it needs
+   a document, the agent says so in one line. One help line under the card
+   names the words. Why: "No i dont like that... its token waste... it
+   should just do what i told it to do".
+8. **The `[s]` reply is formatted like the chats.** The styled screen shows
+   the reply as the readiness and prep chats do: markdown in a dim panel.
+   The plain screen puts "│ " before each reply line and removes the
+   markers `**` and backticks. Before, the reply showed raw markdown. Why:
+   "I thought i have already fixed this with the previous chats where the
+   responses are more formatted see readiness and prep chats".
+9. **A short text variable is tabulated on its card.** A text result with
+   at most 12 distinct values, each of at most 30 characters (for example
+   `wave`), shows one NUMBERS row for each value with its count and share.
+   A text result with more values, or with a longer value, keeps the
+   counts only, because it can hold free text. The payloads and the
+   column profiles do not change, so no agent builds its payload again,
+   and the facts that a model gets (the `[s]` conversation, the automatic
+   revision) keep the counts only. A card saved before shows the counts
+   until its result is checked again. Note: a short text that a person
+   typed, for example two names in a very small file, now shows on the
+   card too. Why: "For wave it should tabulate it not do this".
+10. **A value outside the GLD domain is a flag, not a denied proposal.**
+    The check `type_domain` gives a value outside the range or the codes
+    of the contract (for example an age above the cap, a code that the
+    contract does not list, a fraction in a whole-number variable)
+    'review' with its count, so the card keeps `[a]`. Only a type fault
+    still fails: text in a number, a number in a text, or a number that is
+    not finite, because the output column cannot store it. The card
+    NUMBERS shows one flag line for each kind with the count and no value,
+    for example "outside the GLD range (0 to 200): 1 person", and the
+    "Unexpected ... values" line of a coded variable gets the flag mark.
+    For age, a negative age and a fraction from age 5 are review lines
+    too. The same holds for a month outside 1 to 12 (`int_month`) and a
+    negative `ed_mod_age` or `minlaborage`. The fill and the `[s]` prompts tell the agent to propose the plain
+    construction (for age, the copy of the age column) and never to declare
+    a variable unresolved only because of such values. A value of the
+    automatic codes of a template block still fails, because an automatic
+    card shows no review line. Why: "This is over engineered. It should
+    just show me the numbers rather than deny the coding proposal."
+11. **The age cap is 200.** The age contract, its output schema, the policy
+    of `schema-policies.json` and the VAR page `DEM/VAR-age.md` say 0 to
+    200 now; the official GLD manual rejects ages above 120. The checks and
+    the age bands of the card read the cap from the contract. An age of
+    150 passes with no flag; 201 gives the flag with its count. **The next
+    run:** the DEM payload changes, so the DEM agent runs its find and fill
+    again once (paid). The VAR page must be pinned to the landing commit in
+    `schema-sources.json` and the catalog rebuilt at landing. Why: "Dont
+    restrict the age!! Use 200 as the age cap".
+
+Where: `Codes/readiness/fresh_checks.py` (new), `run_readiness.py`,
+`run_harmonization_prep.py`, `survey_tools.py` (`write_readme`, and the
+doc-check re-run that the chat, readiness and prep share), `runlog.py`,
+`readiness_chat.py` (the chain mark and rewind of the runner), `ui.py`
+(`reply_panel`), `Codes/docreview/doc_check.py`,
+`Codes/harmonization/card_conversation.py`, `section_session.py`,
+`section_run.py`, `plan_page.py`, `proposal_transport.py`
+(`person_basis`), `proposal_executor.py` and `proposal_review.py` (the
+short text table and the NOTES line), `CARD-RULES.md` and
+`prompts/card-conversation.md`. Items 10 and 11: `checker_layer.py`
+(`type_domain`), `specialized_checks.py` (the age checks and the range
+checks of `int_month`, `ed_mod_age` and `minlaborage`),
+`proposal_executor.py` (the age bands), `proposal_review.py` (the domain
+flag line), `prompts/section-fill.md`, `CHECKERS.md`, and in
+`Environment Prepping/GLD Schema`: `schema-policies.json`,
+`contract_age.json`, `output_age.json`, `DEM/VAR-age.md`, `README.md` and
+`schema-catalog.md`.
+
+---
+
 ## 2026-10-02: prep's label fill reads every filed document on demand and proposes variable labels only (hash: 9d3434c)
 
 What changed:

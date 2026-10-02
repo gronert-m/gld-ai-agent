@@ -221,7 +221,8 @@ They are illustrations of proposal structure, not real survey harmonizations.
 
 - Age: exact age (including lossless numeric-text conversion), completed years
   from supported birth/interview inputs, band imputation, and unresolved.
-- Age values range from zero through 120. Fractions are allowed only below age
+- Age values range from zero through 200, the owner's cap of 2026-10-02 (the
+  official manual rejects ages above 120). Fractions are allowed only below age
   five; completed-year values from age five onward must be integers.
 - Age bands: prefer exact age, then supported dates; use the lower integer median
   of a closed band and the lower bound of the final open upper band. Open lower

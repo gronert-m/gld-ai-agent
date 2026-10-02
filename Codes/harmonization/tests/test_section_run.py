@@ -49,6 +49,7 @@ import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
+import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -650,10 +651,20 @@ class SectionRunTests(unittest.TestCase):
         self.assertIn(fx.CLOCK, text)
 
     def test_the_card_and_result_hold_no_value(self):
+        # CHANGED (2026-10-02, short text table). Owner, 2026-10-02: "For
+        # wave it should tabulate it not do this". A text result with at
+        # most 12 values of at most 30 characters now shows each value on
+        # the card. The planted column respondent_name has 2 short values,
+        # so under that rule the card would show them. The test keeps its
+        # guard for a text that can be free text: it lowers the limit of
+        # the rule to 1 value, so the 2 names count as free text, and every
+        # assertion stays. The short case is tested in
+        # test_card_talk_followups.TheShortTextTableTests.
         script = Script()
         script.proposals["subnatid1"] = lambda: copy_proposal(
             column="respondent_name", conversion="identity")
-        code, lines = self.front_door(script, *self.FULL)
+        with mock.patch.object(proposal_executor, "TEXT_TABLE_VALUES", 1):
+            code, lines = self.front_door(script, *self.FULL)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("copy respondent_name to subnatid1 (identity)", text)

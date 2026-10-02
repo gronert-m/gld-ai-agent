@@ -334,8 +334,16 @@ class TestEachOpenItemStops(Case):
         self.assert_stops(s, "not_ready",
                           "data-check's last recorded run was never run")
 
+    # CHANGED (2026-10-02, the courtesy check): the first survey now has
+    # no dataset on the disk, so the NOTHING DELIVERED record is true.
+    # Before, hh.dta stayed in Data/Stata under the invented record. The
+    # owner: "whne harmonization-prep runs, it should do a courtesy data
+    # and doc check, only if BLOCKED/Review". prep runs data-check again
+    # on a record that is not clean, and data-check then reads the disk.
+    # The stop and its words are asserted as before.
     def test_nothing_delivered_or_no_dta(self):
         s = self.make()
+        (s.stata / "hh.dta").unlink()
         write_records(s.meta, data={"state": "NOTHING DELIVERED",
                                     "can_begin": False},
                       doc={"state": "PROCEED"})
@@ -381,10 +389,24 @@ class TestEachOpenItemStops(Case):
                        "why": readiness_rule.WHY_VOID},
                       s.decide().waivers_not_counted)
 
+    # CHANGED (2026-10-02, the courtesy check): the two files are now a
+    # real pair of alternate representations, codes with value labels and
+    # the same records with text labels (the datacheck variant fixture).
+    # Before, the two files were the same frame, and only the invented
+    # record said "possible variant group". The owner: "whne
+    # harmonization-prep runs, it should do a courtesy data and doc check,
+    # only if BLOCKED/Review". prep runs data-check again on the REVIEW
+    # record, so the disk must hold the group. The assertions are as
+    # before.
     def test_data_review_from_a_variant_group_with_both_files_waived(self):
         s = self.make()
-        pd.DataFrame({"hhid": [1, 2, 3], "age": [30, 41, 52]}).to_stata(
-            s.stata / "hh_text.dta", write_index=False)
+        datacheck_tests = str(CODES / "datacheck" / "tests")
+        if datacheck_tests not in sys.path:
+            sys.path.insert(0, datacheck_tests)
+        import variant_fixtures as vf  # noqa: PLC0415
+
+        vf.write_dta(vf.frame(), s.stata / "hh.dta", value_labels=True)
+        vf.write_dta(vf.as_text_labels(vf.frame()), s.stata / "hh_text.dta")
         write_records(s.meta,
                       data={"state": "REVIEW",
                             "stops": {"possible_variant_groups": 1}},

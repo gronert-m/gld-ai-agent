@@ -10,8 +10,8 @@ an answer to that question, and mixing the two meant a survey with perfect
 data and documents still read as unfinished because forty variables had no
 label.
 
-So this command does not run inside readiness, and it does not re-run
-readiness either. It asks the one readiness rule, readiness_rule.
+So this command does not run inside readiness. It asks the one
+readiness rule, readiness_rule.
 decide_readiness, which the readiness chat and the closing of
 harmonization-readiness also ask. The rule reads readiness's OWN LOGS,
 data_log.jsonl and doc_log.jsonl in the survey's
@@ -22,10 +22,21 @@ reasons and the next steps, because there is no point profiling variables
 in a dataset that is still going to be converted, or labelling a survey
 whose documents nobody has filed. Pass --force to override.
 
+THE COURTESY CHECK. Before the rule decides, the gate reads the last
+recorded state of each check. When a state is not clean (REVIEW, BLOCKED,
+NOT RUN or another word), prep runs data-check again (free) and the doc
+check again (free from the answer cache; a paid run asks first, with the
+cost text of the chat's run_doc_check), and the rule then decides on the
+fresh records (fresh_checks.courtesy_check). One line says what changed.
+When a state was never recorded, nothing runs, and prep says to run
+harmonization-readiness first. When the doc check cannot run, for
+example with no live_config.yaml from an earlier live doc run, one line
+says so and the rule decides on the old record.
+
 The steps, in order:
 
-  1. The readiness gate asks the readiness rule and stops a run that is
-     early.
+  1. The readiness gate runs the courtesy check, asks the readiness rule
+     and stops a run that is early.
   2. ONE QUESTION: "Run the variable and categories profile and the
      labels?" One yes covers the profile, the label check and the label
      proposals. --profile answers yes and --no-profile answers no. A run
@@ -110,7 +121,8 @@ THE SIGN-IN QUESTION. After the readiness gate and before any model step,
 the run asks once which sign-in to use: App (client credentials, World
 Bank network only, not on the VPN) or Desktop (gateway_sign_in.py).
 --sign-in app or --sign-in desktop answers with no prompt. A run with no
-person at the keyboard takes WB_AUTH_METHOD from the settings. The answer
+person at the keyboard takes WB_AUTH_METHOD from the settings. A paid doc
+check of the courtesy check asks it after its own typed yes. The answer
 reaches the agent and every other child process. --profiles-only, a run
 with no team name, a run with every billable step off and the short form
 (GLD_PILOT=1, a child form) do not ask.
@@ -120,8 +132,9 @@ into the survey's durable Work/harmonization-prep folder (prep_paths.py):
 the reports, the profile workbook with its CSVs, receipt and logs in
 varprofile/, assembly.do, the prep log, the Stata logs and scratch, the
 assembled dataset in assembly/ and the label do-file in labels/. The
-readiness outputs stay in Work/harmonization-readiness, and this command
-only reads them there, for the gate. Until 2026-09-19 prep wrote into
+readiness outputs stay in Work/harmonization-readiness. This command
+reads them there, for the gate, and only the courtesy check's data-check
+and doc check write their run records there. Until 2026-09-19 prep wrote into
 Work/harmonization-readiness/metadata. It never moves or deletes a file
 there, and --chat-only says so when a survey has prep outputs only there.
 
@@ -176,6 +189,9 @@ from readiness_rule import (  # noqa: E402
     CHECK_NAME, CLEAN_STATE, decide_readiness, find_doc_dir,
     last_check_state, readiness_gate,
 )
+# The courtesy check at the gate: both checks again on a record that is
+# not clean.
+import fresh_checks  # noqa: E402
 
 # Prep runs independently of readiness, including when main is called twice
 # in one process. Only this run's outcomes may decide its exit status.
@@ -3078,6 +3094,44 @@ def _pilot_end(args: argparse.Namespace, view, survey: Path,
     return prep_screen.part_done(view, open_agent=opener)
 
 
+def run_courtesy_check(args: argparse.Namespace, survey: Path,
+                       metadata_dir: Path, docreview_dir: Path,
+                       view=None) -> fresh_checks.Courtesy:
+    """The courtesy check at the readiness gate (fresh_checks).
+
+    The owner, 2026-10-02: "whne harmonization-prep runs, it should do a
+    courtesy data and doc check, only if BLOCKED/Review". When the last
+    recorded state of a check is not clean, data-check and the doc check
+    run again, so the rule decides on fresh records. A paid doc check
+    asks first, and the sign-in question comes after the yes. Nothing
+    runs when both records are clean or a record is missing. The lines
+    go on the screen, through the pilot view when there is one.
+    """
+    backend = detect_model_backend()
+    if view is not None:
+        def confirm(prompt: str) -> str:
+            return view.ask(prompt) or ""
+
+        def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
+            view.blank()
+            for line in lines:
+                view.line(line)
+
+        say = view.dim
+    else:
+        confirm, panel = ui.ask, None
+
+        def say(text: str) -> None:
+            ui.styled(text, "dim")
+    result = fresh_checks.courtesy_check(
+        survey, metadata_dir, docreview_dir, confirm=confirm, panel=panel,
+        may_ask=backend is not None, why_not_ask="no model route is set",
+        before_paid=lambda: settle_sign_in(args, backend))
+    for line in result.lines:
+        say(line)
+    return result
+
+
 def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
                durable_out_root: Path, view=None) -> int:
     run_started = time.perf_counter()
@@ -3155,6 +3209,9 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
         ui.styled(f"\n{ending} Reports are under {durable_out_root}", wrap=False)
         return 1 if failed else 0
 
+    # The courtesy check: a recorded state that is not clean makes both
+    # checks run again first, so the rule decides on fresh records.
+    run_courtesy_check(args, survey, metadata_dir, docreview_dir, view)
     # The one readiness rule, computed again on every run. It writes
     # nothing, so a refused run leaves the Work folder as it was.
     readiness = decide_readiness(metadata_dir, survey)

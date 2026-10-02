@@ -526,7 +526,11 @@ class CommonTests(unittest.TestCase):
     def test_literal_domain_and_nonfinite_values(self):
         r = result('male', [0, 1, 2, True, math.inf, None])
         self.assertEqual(finding(r, 'type_domain')['metrics']['affected_rows'], 3)
-        r = result('age', [4.5, 5.5, -1, 121, 0])
+        # CHANGED (2026-10-02, domain flag): the age above the cap is 201, not
+        # 121. Owner, 2026-10-02: "Dont restrict the age!! Use 200 as the age
+        # cap". 121 is an ordinary age now; 201 keeps the three values
+        # outside the domain of this test.
+        r = result('age', [4.5, 5.5, -1, 201, 0])
         self.assertEqual(finding(r, 'type_domain')['metrics']['affected_rows'], 3)
         self.assertEqual(finding(r, 'age_integer')['metrics']['affected_rows'], 1)
 

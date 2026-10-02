@@ -56,13 +56,30 @@ class TheNumpyTypeTests(unittest.TestCase):
                 self.assertEqual("pass", finding(report, "type_domain")["status"])
 
     def test_a_fraction_still_fails_integer(self):
+        # CHANGED (2026-10-02, domain flag): a fraction in an integer variable
+        # and a month outside 1 to 12 are a review with their count, not a
+        # fail. Owner, 2026-10-02: "This is over engineered. It should just
+        # show me the numbers rather than deny the coding proposal." Only a
+        # type fault (text in a number, a non-finite number) still fails,
+        # because the output column cannot store it. The count is checked,
+        # so the review still finds every such value.
         for values in ([1.5, 2024], [numpy.float64(2024.5)]):
             with self.subTest(values=values):
                 report = result("int_year", values, p=copy_of("int_year"))
-                self.assertEqual("fail", finding(report, "type_domain")["status"])
-        # A month outside 1 to 12 still fails, as a numpy integer too.
+                domain = finding(report, "type_domain")
+                self.assertEqual(("review", 1, 1), (domain["status"],
+                                                    domain["metrics"]["affected_rows"],
+                                                    domain["metrics"]["whole_rows"]))
+        # A month outside 1 to 12, as a numpy integer too, is outside the range.
         report = result("int_month", [numpy.int64(13)], p=copy_of("int_month"))
-        self.assertEqual("fail", finding(report, "type_domain")["status"])
+        domain = finding(report, "type_domain")
+        self.assertEqual(("review", 1, {"min": 1, "max": 12}),
+                         (domain["status"], domain["metrics"]["range_rows"],
+                          domain["metrics"]["range"]))
+        # The other direction: text in int_year still fails.
+        report = result("int_year", ["2024", 2024], p=copy_of("int_year"))
+        domain = finding(report, "type_domain")
+        self.assertEqual(("fail", 1), (domain["status"], domain["metrics"]["type_rows"]))
 
 
 class TheFixedLineTests(unittest.TestCase):

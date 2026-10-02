@@ -29,8 +29,9 @@ Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
 assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
-(rename, move, copy, convert, create a folder, split, merge) change survey files,
-each behind its own typed yes; nothing is ever deleted or overwritten. No file
+(rename, move, copy, convert, create a folder, split, merge, write a note)
+change survey files, each behind its own typed yes; nothing is ever deleted
+or overwritten, and an edit of a note keeps the old version. No file
 verb puts a file or a folder inside an archive folder at any depth in
 Data/Original or Data/Stata; see _misplaced_data_archive. Every change and
 every decline lands in the run log (doc_log or data_log, by the path it
@@ -148,6 +149,32 @@ COPY_DATA_FLAG = (
 _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
                 "recorded in the run log; nothing changed. Open the chat "
                 "through the pipeline, which passes the metadata folder.")
+
+# --- write_readme ----------------------------------------------------------
+# The owner, 2026-10-02: "Can you also let it create or edit a readme.txt
+# just to document things? i meant that for all agents". One gated tool
+# writes a note file: a new file, a dated entry at the end, or an edit that
+# keeps the old version in a history file next to it.
+README_NAME = "readme.txt"
+README_MODES = ("create", "add", "edit")
+# The history file of readme.txt is readme.history.txt.
+README_HISTORY_SUFFIX = ".history.txt"
+# One write holds at most this many characters, so one call cannot flood a
+# note. A note file larger than README_MAX_BYTES is not a note: it can be a
+# dataset, so add and edit refuse it before any question.
+README_MAX_CHARS = 20_000
+README_MAX_BYTES = 1_000_000
+# The most changed lines that the edit panel shows.
+README_DIFF_LINES = 60
+README_DATA_FLAG = ("This folder is read by data-check. data-check will "
+                    "report this file.")
+README_DOC_FLAG = ("This folder is read by the doc check. The doc check "
+                   "will try to file it.")
+README_PROVENANCE_REFUSAL = (
+    f"refusing: write_readme never writes the provenance ReadMe "
+    f"({PROTECTED_FILENAME!r}). It records where the data comes from, and "
+    "only a person changes it by hand. Write the note in Work/readme.txt "
+    "instead. Nothing changed.")
 
 # A master folder is CCC_YYYY_Survey_V##_M and a harmonized one adds
 # _V##_A_GLD. Matched by name, because create_folder is called both on the
@@ -969,6 +996,150 @@ def _write_json_atomic(path: Path, value: dict) -> None:
             temporary.unlink()
 
 
+# --- the doc-check re-run, shared ----------------------------------------
+# run_doc_check in the chat, the fresh checks after an agent of
+# harmonization-readiness, and the courtesy check of harmonization-prep all
+# re-run the doc check the same way: one pre-count, one cost text, one
+# command line. fresh_checks.py calls these functions, so the cost text a
+# person reads before a paid call is the same in every place.
+
+
+@dataclass
+class DocCheckCount:
+    """The pre-count of a doc-check re-run: what it reads and what it costs.
+
+    ``fresh`` names the model-bound files with no cached answer. Each of
+    them needs a billable call. ``ceiling`` is 0 when the run is free.
+    """
+
+    config_path: Path
+    config: object
+    contracts: object
+    provider_mod: object
+    bound: list
+    fresh: list
+    cached: int
+    ceiling: int
+
+
+def count_doc_check(doc_dir: Path,
+                    docs_dir: Path) -> tuple[DocCheckCount | None, str]:
+    """The pre-count of a doc-check re-run, or None and the reason.
+
+    The pre-count reads the top of Doc the same way the child run will:
+    intake, then readability, then the one model-bound test. The cost
+    guard runs here too, so a typed yes is never spent on a run that the
+    child would refuse. provider.misses is the one counting authority, so
+    a file whose answer an earlier run paid for is never counted again.
+    """
+    config_path = Path(docs_dir) / LIVE_CONFIG_FILENAME
+    if not config_path.is_file():
+        return None, (f"{LIVE_CONFIG_FILENAME} is not in the docs folder. "
+                      "The pipeline writes it on a live doc-review run; run "
+                      "the pipeline once with documents approved.")
+    mods = _load_docreview()
+    if mods is None:
+        return None, "the document tools could not be loaded; nothing ran."
+    try:
+        contracts = mods["contracts"].load_contracts()
+        config = mods["classifier_config"].load_classifier_config(config_path)
+    except Exception as exc:
+        return None, (f"the doc-check setup could not be read, so nothing "
+                      f"ran: {type(exc).__name__}: {exc}")
+    try:
+        manifest = mods["intake"].scan(Path(doc_dir),
+                                       contracts.readme_filename(),
+                                       contracts)
+        bound = []
+        for record in manifest.files:
+            status = mods["readability"].rate(Path(record.path))
+            if mods["run_read_path"].needs_the_model(record.name, status,
+                                                     contracts):
+                bound.append(record)
+    except Exception as exc:
+        return None, (f"the pre-count failed, so nothing ran: "
+                      f"{type(exc).__name__}: {exc}")
+    try:
+        mods["run_read_path"].check_cost_guard(len(bound), config)
+    except Exception as exc:
+        return None, f"refusing: {exc}"
+    provider_mod = mods["response_provider"]
+    fresh = provider_mod.LiveModelProvider(
+        config, contracts=contracts, cached_only=True).misses(bound)
+    # The ceiling is files times the config's own worst case per file. One
+    # file can cost several billed sends across repair rounds and transient
+    # retries, and a tighter ceiling would abort a consented run on a
+    # legitimate retry.
+    ceiling = (len(fresh) * config.retry.repair_total_calls
+               * config.retry.transient_total_calls) if fresh else 0
+    return DocCheckCount(config_path=config_path, config=config,
+                         contracts=contracts, provider_mod=provider_mod,
+                         bound=bound, fresh=list(fresh),
+                         cached=len(bound) - len(fresh),
+                         ceiling=ceiling), ""
+
+
+def doc_check_cost_lines(count: DocCheckCount, who: str = "The chat"
+                         ) -> list[str]:
+    """The panel before a paid doc-check re-run. ``who`` starts the text."""
+    return [
+        f"{who} proposes to RE-RUN the document check:",
+        f"  {len(count.fresh)} file(s) need billable model calls; "
+        f"{count.cached} are read from the cache free.",
+        "  A file can cost more than one billed call when the "
+        "answer needs repair.",
+        f"  The run is capped at {count.ceiling} billed call(s).",
+        "Yes, y or yeah all mean yes. Anything else means no, "
+        "including Enter.",
+    ]
+
+
+def doc_check_command(count: DocCheckCount, doc_dir: Path, docs_dir: Path,
+                      metadata_dir: Path) -> list[str]:
+    """The child command of a doc-check re-run.
+
+    --no-ask: the child never prompts; filing and waivers stay in the
+    chat's own gated verbs. --max-model-calls is the child-side
+    enforcement of the consented ceiling; 0 means cached-only, and a
+    surprise miss exits 2 REFUSED.
+    """
+    script = (Path(__file__).resolve().parent.parent / "docreview"
+              / "run_full.py")
+    return [sys.executable, str(script),
+            "--doc-dir", str(doc_dir),
+            "--out", str(docs_dir),
+            "--metadata-dir", str(metadata_dir),
+            "--model-config", str(count.config_path),
+            "--run-id", runlog.new_run_id(),
+            "--no-ask",
+            "--max-model-calls", str(count.ceiling)]
+
+
+def run_doc_check_child(command: list[str]) -> tuple[int | None, str, str]:
+    """Run the child. (returncode, stdout, stderr); None when it timed out.
+
+    SIGINT first on a timeout, then a grace period, then the kill. A paid
+    answer reaches the disk cache the moment it exists, and an interrupted
+    child still flushes and exits its own way.
+    """
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=DOC_CHECK_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.send_signal(signal.SIGINT)
+        except (ValueError, OSError):
+            proc.terminate()
+        try:
+            stdout, stderr = proc.communicate(timeout=DOC_CHECK_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+        return None, stdout or "", stderr or ""
+    return proc.returncode, stdout or "", stderr or ""
+
+
 class SurveyTools:
     """The tool set for one survey folder. Construct once per chat session."""
 
@@ -1780,6 +1951,214 @@ class SurveyTools:
             notes.append(type_line)
         return self._gated_file_change("copy", path, str(target), confirm,
                                        notes=tuple(notes))
+
+    def _readme_home(self) -> Path:
+        """The default folder of write_readme: Work in the _A_GLD folder.
+
+        The same place harmonization-readiness puts its Work folder
+        (run_readiness.find_work_folder): Work in the survey's harmonized
+        _A_GLD folder, or <survey>/Work when there is none. No check reads
+        Work. A chat rooted at the master folder still finds it, because
+        the survey folder holds both.
+        """
+        survey = survey_folder_of(self.root)
+        try:
+            harmonized = sorted(p for p in survey.iterdir()
+                                if p.is_dir() and p.name.endswith("_A_GLD"))
+        except OSError:
+            harmonized = []
+        if self.root.name.endswith("_A_GLD"):
+            harmonized = [self.root]
+        return (harmonized[-1] if harmonized else survey) / "Work"
+
+    def write_readme(self, text: str, mode: str = "add", folder: str = "",
+                     name: str = "", confirm=input, panel=None) -> str:
+        """Write a note file, after a typed yes at the keyboard.
+
+        Three modes. ``create`` writes a new file and never replaces one.
+        ``add`` puts a dated entry at the end of an existing file. ``edit``
+        replaces the text; the panel shows the changed lines, and the old
+        version goes to the end of the history file next to it, for
+        example readme.history.txt. The default place is Work/readme.txt
+        in the survey's _A_GLD folder, where no check reads it. Any other
+        existing folder inside the survey works on request. A folder that
+        a check reads (Data, Doc and their subfolders) gets a flag in the
+        panel and "Are you sure you want to proceed?".
+
+        The guards against loss stay: the survey confinement, the
+        misplaced-archive rule, no overwrite of another file, the history
+        of an edit, the protected provenance ReadMe, a typed yes and a
+        record in the change records, as move_file. ``panel`` draws the
+        panel (ui.confirm_panel when it is None).
+        """
+        mode = str(mode or "add").strip().lower()
+        if mode not in README_MODES:
+            return ("give the mode create, add or edit. Nothing changed.")
+        name = Path(str(name or "").strip()).name or README_NAME
+        folder_text = str(folder or "").strip()
+        if (_plain(name) == _plain(PROTECTED_FILENAME)
+                or _plain(Path(folder_text).name) == _plain(PROTECTED_FILENAME)):
+            return README_PROVENANCE_REFUSAL
+        if not name.lower().endswith(".txt") or name in (".txt", ".."):
+            return ("write_readme writes a .txt note, for example "
+                    "readme.txt. Give a name that ends in .txt. Nothing "
+                    "changed.")
+        body = "\n".join(str(text or "").replace("\r\n", "\n")
+                         .replace("\r", "\n").rstrip().splitlines())
+        if not body.strip():
+            return "give the text of the note. Nothing changed."
+        if len(body) > README_MAX_CHARS:
+            return (f"the note holds at most {README_MAX_CHARS:,} "
+                    f"characters, and this text has {len(body):,}. Write "
+                    "it in parts with mode add. Nothing changed.")
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        survey = survey_folder_of(self.root).resolve()
+        if folder_text:
+            place = self._inside(folder_text)
+            if not place.is_dir():
+                return (f"{folder_text!r} is not a folder in this survey. "
+                        "Nothing changed.")
+            make_folder = False
+        else:
+            place = self._readme_home().resolve()
+            if place != survey and survey not in place.parents:
+                return ("the Work folder is outside the survey, so nothing "
+                        "changed.")
+            make_folder = not place.is_dir()
+            if make_folder and not place.parent.is_dir():
+                return (f"the folder {place.parent.name!r} does not exist, "
+                        "so Work cannot be made. Nothing changed.")
+        target = place / name
+        shown_rel = target.relative_to(survey).as_posix()
+        refusal = self._archive_refusal(shown_rel, place)
+        if refusal:
+            return refusal
+        history = place / (Path(name).stem + README_HISTORY_SUFFIX)
+        old_bytes = b""
+        if mode == "create":
+            if os.path.lexists(target):
+                return (f"refusing: {shown_rel} already exists, and nothing "
+                        "is ever overwritten. Use mode add for a dated "
+                        "entry, or mode edit to change the text.")
+        else:
+            if os.path.islink(target) or not target.is_file():
+                return (f"{shown_rel} does not exist. Use mode create for a "
+                        "new note. Nothing changed.")
+            if target.stat().st_size > README_MAX_BYTES:
+                return (f"refusing: {shown_rel} is larger than "
+                        f"{README_MAX_BYTES:,} bytes, so it is not a note "
+                        "and it can be a dataset. Nothing changed.")
+            old_bytes = target.read_bytes()
+        old_text = old_bytes.decode("utf-8", errors="replace")
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        if mode == "create":
+            new_text = body + "\n"
+            written = body
+        elif mode == "add":
+            lead = "" if not old_text or old_text.endswith("\n") else "\n"
+            written = f"[{stamp}]\n{body}"
+            new_text = old_text + lead + "\n" + written + "\n"
+        else:
+            new_text = body + "\n"
+            written = body
+            if new_text == old_text:
+                return (f"{shown_rel} already holds this text. Nothing "
+                        "changed.")
+
+        def printable(line: str) -> str:
+            return "".join(ch for ch in line if ch.isprintable())
+
+        words = {"create": "create a new file",
+                 "add": "add a dated entry at the end",
+                 "edit": "edit: replace the text"}
+        lines = [f"The chat proposes to WRITE A NOTE ({words[mode]}):",
+                 f"  file: {printable(shown_rel)}"]
+        if make_folder:
+            lines.append(f"  The folder {printable(place.relative_to(survey).as_posix())} "
+                         "does not exist yet. It is made first.")
+        if mode == "edit":
+            lines.append(f"  The old version goes to the end of "
+                         f"{printable(history.relative_to(survey).as_posix())}.")
+            lines.append("The changed lines (- old, + new):")
+            import difflib  # noqa: PLC0415
+
+            diff = [line for line in difflib.unified_diff(
+                old_text.splitlines(), new_text.splitlines(),
+                lineterm="", n=0)
+                if not line.startswith(("---", "+++", "@@"))]
+            for line in diff[:README_DIFF_LINES]:
+                lines.append("    " + printable(line))
+            if len(diff) > README_DIFF_LINES:
+                lines.append(f"    ({len(diff) - README_DIFF_LINES} more "
+                             "changed line(s) not shown)")
+        else:
+            lines.append("The exact text:")
+            lines += ["    | " + printable(line)
+                      for line in written.splitlines()]
+        under = _plain(self._under_survey(shown_rel))
+        flags = []
+        if under.startswith("data/"):
+            flags.append(README_DATA_FLAG)
+        elif under.startswith("doc/"):
+            flags.append(README_DOC_FLAG)
+        lines += flags
+        lines.append("Write notes about decisions, files and steps, never "
+                     "values from the data.")
+        if flags:
+            lines.append("Are you sure you want to proceed?")
+        (panel or ui.confirm_panel)("write note", lines)
+        try:
+            answer = confirm("  Type yes to write this note: ")
+        except EOFError:
+            answer = ""
+        if not ui.is_yes(answer):
+            self._record_decline(f"write note {shown_rel}"[:120], shown_rel)
+            return "the person at the keyboard did not confirm; nothing changed."
+        # Re-checked at act time: the disk can change while the panel waits.
+        if mode == "create" and os.path.lexists(target):
+            return ("refusing: the file appeared in the meantime; nothing "
+                    "changed.")
+        if mode != "create" and (not target.is_file()
+                                 or target.read_bytes() != old_bytes):
+            return ("refusing: the file changed in the meantime; nothing "
+                    "changed.")
+        if make_folder:
+            place.mkdir()
+        if mode == "create":
+            with open(target, "x", encoding="utf-8", newline="\n") as handle:
+                handle.write(new_text)
+        elif mode == "add":
+            with open(target, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(new_text[len(old_text):])
+        else:
+            # The old version is saved first. The new text is written
+            # through a temporary file and one rename, so a crash leaves
+            # the old text or the new text, never half of it.
+            with open(history, "ab") as handle:
+                handle.write(f"[{stamp}] the version before an edit by "
+                             f"write_readme:\n".encode("utf-8"))
+                handle.write(old_bytes)
+                if not old_bytes.endswith(b"\n"):
+                    handle.write(b"\n")
+                handle.write(b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            temporary = target.with_name(f".{target.name}.part")
+            temporary.write_text(new_text, encoding="utf-8", newline="\n")
+            os.replace(temporary, target)
+        history_rel = (history.relative_to(survey).as_posix()
+                       if mode == "edit" else None)
+        log = self._run_log(shown_rel)
+        if log is not None:
+            log.record("readme_written", actor="person via chat",
+                       path=shown_rel, mode=mode, history=history_rel)
+        self._record_receipt(f"write note ({mode})", history_rel or "",
+                             shown_rel)
+        tail = (f" The old version is in {history_rel}." if history_rel
+                else "")
+        return (f"wrote {shown_rel} ({mode}).{tail} Recorded in "
+                f"{CHANGES_FILENAME}.")
 
     def file_hash(self, path: str, algorithm: str = "sha256") -> str:
         """The checksum of one file. Read-only.
@@ -3009,12 +3388,12 @@ class SurveyTools:
         """Re-run the document check, with the model-call spend gated.
 
         The mirror of rerun_check for the document side. The pre-count
-        names the cost BEFORE any question: provider.misses is the one
-        counting authority, so a file whose answer an earlier run paid
-        for is never counted or paid again. A run with no fresh call
-        runs free with no question. A run that needs fresh calls asks
-        for one typed yes and passes the consented ceiling to the
-        child, which enforces it in its own call budget.
+        (count_doc_check) names the cost BEFORE any question:
+        provider.misses is the one counting authority, so a file whose
+        answer an earlier run paid for is never counted or paid again. A
+        run with no fresh call runs free with no question. A run that
+        needs fresh calls asks for one typed yes and passes the consented
+        ceiling to the child, which enforces it in its own call budget.
         """
         if self.metadata_dir is None:
             return _NO_LOG_HOME
@@ -3026,64 +3405,11 @@ class SurveyTools:
             return ("no Doc folder was given, so the doc check cannot run "
                     "on the folder the pipeline used. Open the chat through "
                     "the pipeline, which passes it.")
-        config_path = self.docs_dir / LIVE_CONFIG_FILENAME
-        if not config_path.is_file():
-            return (f"{LIVE_CONFIG_FILENAME} is not in the docs folder. The "
-                    "pipeline writes it on a live doc-review run; run the "
-                    "pipeline once with documents approved.")
-        mods = _load_docreview()
-        if mods is None:
-            return "the document tools could not be loaded; nothing ran."
-        try:
-            contracts = mods["contracts"].load_contracts()
-            config = mods["classifier_config"].load_classifier_config(
-                config_path)
-        except Exception as exc:
-            return (f"the doc-check setup could not be read, so nothing "
-                    f"ran: {type(exc).__name__}: {exc}")
-        # The pre-count reads the top of Doc the same way the child run
-        # will: intake, then readability, then the one model-bound test.
-        try:
-            manifest = mods["intake"].scan(self.doc_dir,
-                                           contracts.readme_filename(),
-                                           contracts)
-            bound = []
-            for record in manifest.files:
-                status = mods["readability"].rate(Path(record.path))
-                if mods["run_read_path"].needs_the_model(record.name, status,
-                                                         contracts):
-                    bound.append(record)
-        except Exception as exc:
-            return (f"the pre-count failed, so nothing ran: "
-                    f"{type(exc).__name__}: {exc}")
-        # The child would refuse the same run, but only after the person
-        # typed yes. The guard runs here too, so a typed yes is never
-        # spent on a run that cannot happen.
-        try:
-            mods["run_read_path"].check_cost_guard(len(bound), config)
-        except Exception as exc:
-            return f"refusing: {exc}"
-        provider_mod = mods["response_provider"]
-        fresh = provider_mod.LiveModelProvider(
-            config, contracts=contracts, cached_only=True).misses(bound)
-        cached = len(bound) - len(fresh)
-        if fresh:
-            # The ceiling is files times the config's own worst case per
-            # file. One file can cost several billed sends across repair
-            # rounds and transient retries, and a tighter ceiling would
-            # abort a consented run on a legitimate retry.
-            ceiling = (len(fresh) * config.retry.repair_total_calls
-                       * config.retry.transient_total_calls)
-            ui.confirm_panel("run doc check", [
-                "The chat proposes to RE-RUN the document check:",
-                f"  {len(fresh)} file(s) need billable model calls; "
-                f"{cached} are read from the cache free.",
-                "  A file can cost more than one billed call when the "
-                "answer needs repair.",
-                f"  The run is capped at {ceiling} billed call(s).",
-                "Yes, y or yeah all mean yes. Anything else means no, "
-                "including Enter.",
-            ])
+        count, refusal = count_doc_check(self.doc_dir, self.docs_dir)
+        if count is None:
+            return refusal
+        if count.fresh:
+            ui.confirm_panel("run doc check", doc_check_cost_lines(count))
             try:
                 answer = confirm("  Type yes to spend the model calls: ")
             except EOFError:
@@ -3097,61 +3423,29 @@ class SurveyTools:
                 self._record_decline(SPEND_QUESTION, "Data/x")
                 return ("the person at the keyboard did not confirm; "
                         "nothing ran and nothing was spent.")
-        else:
-            ceiling = 0
-        script = (Path(__file__).resolve().parent.parent / "docreview"
-                  / "run_full.py")
-        # --no-ask: the child never prompts inside the chat; filing and
-        # waivers stay in the chat's own gated verbs. --max-model-calls
-        # is the child-side enforcement of the consented ceiling; 0 means
-        # cached-only, and a surprise miss exits 2 REFUSED.
-        command = [sys.executable, str(script),
-                   "--doc-dir", str(self.doc_dir),
-                   "--out", str(self.docs_dir),
-                   "--metadata-dir", str(self.metadata_dir),
-                   "--model-config", str(config_path),
-                   "--run-id", runlog.new_run_id(),
-                   "--no-ask",
-                   "--max-model-calls", str(ceiling)]
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
-        try:
-            stdout, stderr = proc.communicate(
-                timeout=DOC_CHECK_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            # SIGINT first, then a grace period, then the kill. A paid
-            # answer reaches the disk cache the moment it exists, and an
-            # interrupted child still flushes and exits its own way.
-            try:
-                proc.send_signal(signal.SIGINT)
-            except (ValueError, OSError):
-                proc.terminate()
-            try:
-                stdout, stderr = proc.communicate(
-                    timeout=DOC_CHECK_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                stdout, stderr = proc.communicate()
+        command = doc_check_command(count, self.doc_dir, self.docs_dir,
+                                    self.metadata_dir)
+        returncode, stdout, stderr = run_doc_check_child(command)
+        if returncode is None:
             return (f"doc-check ran past {DOC_CHECK_TIMEOUT_SECONDS} "
                     "seconds and was stopped. Every answer already paid "
                     "for is in the cache; run the tool again to "
                     "continue.\n"
-                    + _summary_excerpt(((stdout or "") + (stderr or ""))
-                                       .strip()))
-        output = ((stdout or "") + (stderr or "")).strip()
-        if proc.returncode == 2 and "REFUSED" in (stderr or ""):
-            if ceiling == 0:
+                    + _summary_excerpt((stdout + stderr).strip()))
+        output = (stdout + stderr).strip()
+        if returncode == 2 and "REFUSED" in stderr:
+            if count.ceiling == 0:
                 return ("the survey changed since the count; ask me "
                         "again. A document at the top of Doc is no "
                         "longer covered by the answer cache, so a free "
                         "run was not possible.")
             return "doc-check refused the run (exit 2):\n" + _summary_excerpt(output)
-        if proc.returncode != 0:
-            return (f"doc-check failed (exit {proc.returncode}):\n"
+        if returncode != 0:
+            return (f"doc-check failed (exit {returncode}):\n"
                     + _summary_excerpt(output))
-        return _capped(self._doc_check_answer(bound, fresh, cached, ceiling,
-                                              config, contracts,
-                                              provider_mod))
+        return _capped(self._doc_check_answer(
+            count.bound, count.fresh, count.cached, count.ceiling,
+            count.config, count.contracts, count.provider_mod))
 
     def _doc_check_answer(self, bound, fresh, cached, ceiling, config,
                           contracts, provider_mod) -> str:
@@ -4409,6 +4703,49 @@ def tool_schemas() -> list[dict]:
                                                 "path; optional"},
                 },
                 "required": ["path", "destination"],
+            },
+        },
+        {
+            "name": "write_readme",
+            "description": "Write a note file, a readme.txt, that documents "
+                           "decisions, files and steps. mode create writes a "
+                           "new file and never replaces one; mode add puts a "
+                           "dated entry at the end; mode edit replaces the "
+                           "text, the panel shows the changed lines, and the "
+                           "old version is kept at the end of the history "
+                           "file next to it (readme.history.txt). The "
+                           "default place is Work/readme.txt in the survey's "
+                           "_A_GLD folder, where no check reads it. folder "
+                           "names another existing folder of the survey, on "
+                           "request; a folder in Data or Doc gets a flag, "
+                           "because a check reads it. The person at the "
+                           "keyboard must type yes first, and the write is "
+                           "recorded. Write notes about decisions, files and "
+                           "steps, never values from the data. It never "
+                           "writes the provenance ReadMe. Use it when the "
+                           "person asks for a note, or offer it after a "
+                           "decision worth keeping.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string",
+                             "description": "the note: the whole new text "
+                                            "for create and edit, the entry "
+                                            "for add"},
+                    "mode": {"type": "string",
+                             "enum": ["create", "add", "edit"],
+                             "description": "create, add (the default) or "
+                                            "edit"},
+                    "folder": {"type": "string",
+                               "description": "an existing survey folder; "
+                                              "optional, Work in the _A_GLD "
+                                              "folder by default"},
+                    "name": {"type": "string",
+                             "description": "a file name that ends in .txt; "
+                                            "optional, readme.txt by "
+                                            "default"},
+                },
+                "required": ["text"],
             },
         },
         {

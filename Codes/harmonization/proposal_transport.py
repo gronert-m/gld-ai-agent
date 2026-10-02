@@ -335,6 +335,12 @@ class ProposalDraftSession:
         # session (source_labels.problems), or None. It runs after the other
         # checks, as a repairable refusal.
         self._semantic_check = semantic_check
+        # CHANGED (2026-10-02, direct instruction): True when the person's
+        # message is the basis of the proposal (the [s] card conversation).
+        # The message then counts as the evidence of the questionnaire
+        # rule (B3 F4): a proposal with no question is not refused for
+        # that. The binding rule of a cited question does not change.
+        self.person_basis = False
 
     @property
     def revision(self) -> int:
@@ -453,6 +459,7 @@ def _submit_draft(
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
         semantic_check=session._semantic_check,
+        person_basis=bool(getattr(session, "person_basis", False)),
     )
     session._validation = validation
     return session.accepted()
@@ -488,6 +495,7 @@ def _repair_draft(
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
         semantic_check=session._semantic_check,
+        person_basis=bool(getattr(session, "person_basis", False)),
     )
     session._validation = validation
     return session.accepted()
@@ -851,6 +859,7 @@ def _validate_candidate(
     require_questionnaire_evidence: bool = False,
     expected_dependency_revisions: Mapping[str, str] | None = None,
     semantic_check: Callable[[Mapping[str, Any]], list] | None = None,
+    person_basis: bool = False,
 ) -> dict[str, Any]:
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
@@ -908,7 +917,9 @@ def _validate_candidate(
 
     if require_questionnaire_evidence \
             and proposal.get("status") in {"proposed", "partial"}:
-        if not proposal.get("questions"):
+        # CHANGED (2026-10-02, direct instruction): the person's message
+        # counts as the evidence when it is the basis (person_basis).
+        if not proposal.get("questions") and not person_basis:
             pointer = "/questions"
             raise _CandidateValidationError(
                 "The variable task requires verified questionnaire evidence "

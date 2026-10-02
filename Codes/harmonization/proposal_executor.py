@@ -1180,12 +1180,20 @@ WEIGHT_VARIABLES = schema_catalog.WEIGHT_VARIABLES
 # number once. A flag has its kind: impossible or implausible. Owner,
 # 2026-09-30: "yes, lets have pre-defined bands, or maybe just do summary
 # statistics... mean median min max SD".
+#
+# CHANGED (2026-10-02, domain flag): the age cap is the maximum of the age
+# contract (owner: "Dont restrict the age!! Use 200 as the age cap"). An age
+# below 0 or above the cap is a row of kind "outside": a table row with no
+# line of its own, because the type_domain flag line of the card gives its
+# count (owner: "It should just show me the numbers rather than deny the
+# coding proposal").
+_AGE_CAP = checker_layer.contract("age")["$defs"]["value"]["maximum"]
 NUMBER_BANDS: dict[str, dict[str, tuple]] = {
     "age": {
         "bands": (("0-14", 0, True, 15, False), ("15-24", 15, True, 25, False),
-                  ("25-64", 25, True, 65, False), ("65+", 65, True, 120, True)),
-        "flags": (("below 0", None, False, 0, False, "impossible"),
-                  ("above 120", 120, False, None, False, "impossible")),
+                  ("25-64", 25, True, 65, False), ("65+", 65, True, _AGE_CAP, True)),
+        "flags": (("below 0", None, False, 0, False, "outside"),
+                  (f"above {_AGE_CAP:g}", _AGE_CAP, False, None, False, "outside")),
     },
     "whours": {
         "bands": (("0", 0, True, 0, True), ("1-14", 0, False, 15, False),
@@ -1310,7 +1318,9 @@ def result_summary(
     label and its rows, then Missing, then the rows outside the codes.
     ``values``: ``listed`` holds the documented category labels that the
     recode writes. Each of them with its rows, then the missing rows.
-    ``counts``: the distinct count and the missing count only.
+    ``counts``: the distinct count and the missing count only. CHANGED
+    (2026-10-02, short text table): a short text result also holds
+    ``values``, one count for each value (short_text_values).
 
     CHANGED (2026-10-01, B2 new constructions): ``weights`` for weight and
     weight_q (spec S5): the positive, zero, below-0 and missing rows, and
@@ -1388,15 +1398,41 @@ def result_summary(
             ],
             "missing_rows": missing,
         }
-    distinct: set[Any] = set()
+    distinct: dict[Any, int] = {}
     missing = 0
     for value in values:
         if _stata_missing(value):
             missing += 1
         else:
-            distinct.add(_json_scalar(value, variable))
-    return {"form": "counts", "total_rows": total,
-            "distinct_values": len(distinct), "missing_rows": missing}
+            key = _json_scalar(value, variable)
+            distinct[key] = distinct.get(key, 0) + 1
+    summary = {"form": "counts", "total_rows": total,
+               "distinct_values": len(distinct), "missing_rows": missing}
+    # CHANGED (2026-10-02, short text table): a text result with at most
+    # TEXT_TABLE_VALUES distinct values, each at most TEXT_TABLE_CHARS
+    # characters, keeps one count for each value, so the card tabulates it.
+    # Owner, 2026-10-02: "For wave it should tabulate it not do this". A
+    # longer list or a longer value keeps the counts only, because it can
+    # hold free text.
+    if short_text_values(distinct):
+        summary["values"] = [{"value": key, "rows": distinct[key]}
+                             for key in sorted(distinct)]
+    return summary
+
+
+# CHANGED (2026-10-02, short text table): the limits of a text result that
+# the card tabulates (decision E2 gives 12 values for a number).
+TEXT_TABLE_VALUES = 12
+TEXT_TABLE_CHARS = 30
+
+
+def short_text_values(values: Any) -> bool:
+    """True when ``values`` holds 1 to TEXT_TABLE_VALUES texts, each of 1 to
+    TEXT_TABLE_CHARS characters. A number or another type gives False."""
+    held = list(values)
+    return (0 < len(held) <= TEXT_TABLE_VALUES
+            and all(isinstance(item, str) and 0 < len(item) <= TEXT_TABLE_CHARS
+                    for item in held))
 
 
 def _source_kind(column_types: Mapping[str, str] | None, source: Any,

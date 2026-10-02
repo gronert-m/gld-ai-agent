@@ -398,9 +398,15 @@ class TestTheState(unittest.TestCase):
                          doc_check.state_of(folders, man, [], {}, summary(),
                                             answer))
 
-    def test_a_questionnaire_that_needs_a_look_still_stops(self):
-        # The other direction: an image-scan questionnaire is present and
-        # its text cannot be read without OCR. That reason stays.
+    # CHANGED (2026-10-02, the questionnaire flags): this test was
+    # test_a_questionnaire_that_needs_a_look_still_stops, and it asserted
+    # REVIEW with the reason "the questionnaire needs a look". The owner:
+    # "the missing questionnaire is a bit of a problem, we should allow
+    # that to be waived!" The build brief makes an image-scan
+    # questionnaire a flag, because the agents read a scanned page as an
+    # image. The assertion now says PROCEED with no reason, and the test
+    # still asserts that the screen keeps the image-scan line.
+    def test_an_image_scan_questionnaire_is_a_flag_and_never_stops(self):
         man = manifest(subfolder_files={
             intake.QUESTIONNAIRES: [],
             intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
@@ -408,11 +414,51 @@ class TestTheState(unittest.TestCase):
                    readability_status="image_scan")
         answer = doc_check.questionnaire_answer([scan], man,
                                                 {"scan.pdf": "AF"})
+        self.assertEqual("yellow", answer.style)
+        self.assertIn("is an image scan", answer.note)
         state, reasons = doc_check.state_of(
             doc_check.folder_report(self.doc, self.contracts), man, [scan],
             {"scan.pdf": "AF"}, summary(), answer)
+        self.assertEqual("PROCEED", state)
+        self.assertEqual([], reasons)
+        _, text = self.screen([scan], summary(), man)
+        self.assertIn("is an image scan", text)
+
+    def test_a_waived_questionnaire_is_a_flag_and_never_stops(self):
+        # A questionnaire a person waived (WA) is not settled as a filed
+        # questionnaire, so the line says "none settled" in yellow. It
+        # used to give "the questionnaire needs a look"; now it proceeds.
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        scan = row("scan.pdf", type="questionnaire",
+                   readability_status="image_scan",
+                   recommended_action="needs_human", certainty="review")
+        answer = doc_check.questionnaire_answer([scan], man,
+                                                {"scan.pdf": "WA"})
+        self.assertEqual("none settled", answer.text)
+        state, reasons = doc_check.state_of(
+            doc_check.folder_report(self.doc, self.contracts), man, [scan],
+            {"scan.pdf": "WA"}, summary(), answer)
+        self.assertEqual(("PROCEED", []), (state, reasons))
+
+    def test_a_questionnaire_that_needs_a_person_still_stops(self):
+        # The other direction: a questionnaire file that a person must
+        # decide (HR) and nobody waived still stops, as any such file
+        # does. The reason names the file count, not the questionnaire.
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        scan = row("scan.pdf", type="questionnaire",
+                   readability_status="image_scan",
+                   recommended_action="needs_human", certainty="review")
+        answer = doc_check.questionnaire_answer([scan], man,
+                                                {"scan.pdf": "HR"})
+        state, reasons = doc_check.state_of(
+            doc_check.folder_report(self.doc, self.contracts), man, [scan],
+            {"scan.pdf": "HR"}, summary(), answer)
         self.assertEqual("REVIEW", state)
-        self.assertEqual(["the questionnaire needs a look"], reasons)
+        self.assertEqual(["1 file(s) need a person"], reasons)
 
     def test_a_missing_questionnaire_names_what_could_stand_in(self):
         man = manifest(subfolder_files={

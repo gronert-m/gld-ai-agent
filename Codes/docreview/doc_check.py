@@ -1317,17 +1317,20 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
     if any(action == "HR" for action in actions.values()):
         n = sum(1 for a in actions.values() if a == "HR")
         reasons.append(f"{n} file(s) need a person")
-    # No questionnaire is a flag on the screen and never a reason. Some
-    # surveys have no questionnaire, and the agents then decide where to
-    # look: a codebook, a data layout, or the dataset labels. The owner,
-    # 2026-10-01: "we have to let the agent decide where to look not
-    # impose that it should look for the questionnaire". The questionnaire
-    # line of the screen still says NONE. An image-scan questionnaire
-    # still needs a look, because its text cannot be read without OCR.
-    if questionnaire.text.startswith(("NONE", "none")):
-        pass
-    elif questionnaire.style == "yellow":
-        reasons.append("the questionnaire needs a look")
+    # The questionnaire is a flag on the screen and never a reason. No
+    # questionnaire: some surveys have none, and the agents then decide
+    # where to look: a codebook, a data layout, or the dataset labels. The
+    # owner, 2026-10-01: "we have to let the agent decide where to look not
+    # impose that it should look for the questionnaire". An image-scan
+    # questionnaire, or one a person waived, is a flag too: the agents read
+    # a scanned page as an image, from the attached PDF. The owner,
+    # 2026-10-02: "the missing questionnaire is a bit of a problem, we
+    # should allow that to be waived!" The questionnaire line of the screen
+    # keeps its words (NONE, or the image-scan note) and its color. A
+    # questionnaire file that needs a person still counts in "file(s) need
+    # a person" above, as every such file does. ``questionnaire`` stays a
+    # parameter for the callers.
+    del questionnaire
     if folders.unread_subfolders:
         reasons.append(f"{len(folders.unread_subfolders)} Doc subfolder(s) were not read")
     conflicts = getattr(manifest, "location_conflicts", None) or []

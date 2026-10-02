@@ -196,6 +196,13 @@ A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
 remainder.
 
+A value outside the GLD domain never makes a variable unresolved. Propose
+the plain construction even when some values fall outside the range or the
+codes of the contract, for example a copy of the age column when a few
+ages are above the cap. The check counts those values, the card shows the
+count as a flag, and the person decides. Do not set such values to
+missing on your own.
+
 Follow each task's contract knowledge and its complete output schema.
 Express transformations only through that schema; do not write Python or
 Stata. Submit one complete proposal for each variable with

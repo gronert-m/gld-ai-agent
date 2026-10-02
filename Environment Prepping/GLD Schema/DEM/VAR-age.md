@@ -22,6 +22,7 @@ data_type: numeric_integer
 value_codes: null
 allowed_range:
   min: 0
+  max: 200
 
 # --- Derivation graph ---
 derived_from: []
@@ -132,6 +133,7 @@ label var age "Individual age"
 - Populated values must be numeric and must exclude source placeholder codes.
 - Numeric text used as exact age must convert losslessly; an undeclared nonnumeric value is not a valid exact-age source value.
 - Populated values must be whole years and must be nonnegative.
+- Keep age between 0 and 200 inclusive. The official GLD manual rejects ages above 120; the owner set 200 for this pipeline on 2026-10-02: "Dont restrict the age!! Use 200 as the age cap". A value above 200 or below 0 is a review flag with its count, not a fail.
 - A closed age band must use `floor((lower + upper) / 2)`; the final open-ended upper band must use its lower bound.
 - Numeric and text band codes must retain their source type and identity when they are matched to printed bounds.
 - An age-band construction must carry an imputation declaration and evidence that exact age and supported date components were unavailable or unusable.
@@ -167,3 +169,4 @@ label var age "Individual age"
 | 2026-09-24 | 0.3     | Bound exact-age precedence and deterministic closed/open age-band imputation | GLD Team decision |
 | 2026-09-24 | 0.4     | Made every date-component semantic duty explicit and review-required | GLD Team decision |
 | 2026-09-24 | 0.5     | Covered lossless numeric-text exact ages and exact identity for text-coded age bands | GLD Team decision |
+| 2026-10-02 | 0.6     | Set the age cap of this pipeline to 200; the official GLD manual rejects ages above 120 | Owner decision |

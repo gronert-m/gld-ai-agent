@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""Tests for the fresh checks: the reruns after an agent and prep's
+courtesy check.
+
+The owner, 2026-10-02: "if i make changes with the agent in the
+harmnization-readiness, it should automatically re-run the check so that
+the recorded run is updated, or whne harmonization-prep runs, it should do
+a courtesy data and doc check, only if BLOCKED/Review".
+
+Each rule is tested in both directions. A session with a change makes the
+checks run again; a session with no change makes nothing run. A courtesy
+check runs on a record that is not clean and clears a cause that is gone;
+it does not run on a clean record or on a record that was never written,
+and a cause that is still there still stops prep.
+
+No model, no network and no Stata. data-check runs for real. The doc
+check runs for real from an answer cache that the provider's own writer
+fills with invented answers, so no model is called; where a test needs a
+paid count, the child process is faked. The survey ZZZ_2025_LFS, its files
+and its values are invented.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parents[1]
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+DOCREVIEW = CODES / "docreview"
+if str(DOCREVIEW) not in sys.path:
+    sys.path.insert(0, str(DOCREVIEW))
+
+import pandas as pd  # noqa: E402
+
+import fresh_checks  # noqa: E402
+import readiness_rule  # noqa: E402
+import run_harmonization_prep as prep  # noqa: E402
+import run_readiness  # noqa: E402
+import runlog  # noqa: E402
+import survey_tools  # noqa: E402
+from survey_tools import SurveyTools  # noqa: E402
+
+SID = "ZZZ_2025_LFS"
+MASTER = f"{SID}_V01_M"
+README = "Where is this data from - ReadMe.txt"
+FIXTURE_DOC = DOCREVIEW / "fixtures" / "GEO_2024_LFS_V01_M" / "Doc"
+# No child of these tests can reach a network: the proxy is a dead port.
+OFFLINE = {"PYTHONDONTWRITEBYTECODE": "1", "NO_COLOR": "1",
+           "HTTP_PROXY": "http://127.0.0.1:9",
+           "HTTPS_PROXY": "http://127.0.0.1:9"}
+
+
+def answer(name: str, type_code: str = "annual_report",
+           destination: str | None = "Technical",
+           descriptor: str | None = "Main", certainty: str = "sure",
+           status: str = "machine_readable") -> dict:
+    """One invented classifier answer, in the shape the model gives."""
+    return {"current_file_name": name, "readability_status": status,
+            "survey_identifier_determined": True, "survey_identifier": SID,
+            "type_code": type_code, "destination": destination,
+            "descriptor": descriptor, "certainty": certainty,
+            "evidence": [{"decision": "type_code", "location": "page 1",
+                          "finding": "invented answer"}]}
+
+
+class Survey:
+    """One invented survey with a live doc config and an answer cache."""
+
+    def __init__(self, base: Path) -> None:
+        self.survey = base / SID
+        self.master = self.survey / MASTER
+        self.harmonized = self.survey / f"{SID}_V01_A_GLD"
+        self.stata = self.master / "Data" / "Stata"
+        self.stata.mkdir(parents=True)
+        (self.master / "Data" / "Original").mkdir()
+        pd.DataFrame({"hhid": [1, 2, 3], "age": [30, 41, 52]}).to_stata(
+            self.stata / "hh.dta", write_index=False)
+        self.doc = self.master / "Doc"
+        (self.doc / "Questionnaires").mkdir(parents=True)
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Technical" / README).write_text("invented provenance\n")
+        self.meta = (self.harmonized / "Work" / "harmonization-readiness"
+                     / "metadata")
+        self.meta.mkdir(parents=True)
+        self.docs = self.meta.parent / "docreview"
+        self.docs.mkdir()
+        prompt = (DOCREVIEW / "classifier_prompt.txt").resolve()
+        cache = self.docs / "classifier_answers.json"
+        (self.docs / "live_config.yaml").write_text("\n".join([
+            "mode: live", "prompt:", f"  path: {json.dumps(str(prompt))}",
+            "cache:", "  enabled: true",
+            f"  responses_path: {json.dumps(str(cache))}",
+            "model:", "  provider: wb_gateway", '  id: "gpt-5.6-sol"']) + "\n")
+
+    # -- the records ---------------------------------------------------
+    def seed(self, answers: dict[str, dict]) -> None:
+        """Invented answers in the cache, written by the provider."""
+        import classifier_config  # noqa: PLC0415
+        import contracts as contracts_mod  # noqa: PLC0415
+        import intake  # noqa: PLC0415
+        import response_provider  # noqa: PLC0415
+
+        contracts = contracts_mod.load_contracts()
+        config = classifier_config.load_classifier_config(
+            self.docs / "live_config.yaml")
+        provider = response_provider.LiveModelProvider(config,
+                                                       contracts=contracts)
+        for record in intake.scan(self.doc, contracts.readme_filename(),
+                                  contracts).files:
+            if record.name in answers:
+                provider._write_disk_cache(record, answers[record.name])
+
+    def record(self, *, data: dict | None = None,
+               doc: dict | None = None) -> None:
+        """A run entry written by hand, in the shape the checks write."""
+        if data is not None:
+            runlog.RunLog(self.meta, "data", SID).record(
+                "run", check="Data check",
+                **{"stops": {}, "can_begin": True, **data})
+        if doc is not None:
+            runlog.RunLog(self.meta, "doc", SID).record(
+                "run", check="Doc check",
+                **{"why": [], "unfiled": 0, "waived_files": [], **doc})
+
+    def runs(self, which: str) -> int:
+        return sum(1 for entry in runlog.History(self.meta, which).runs())
+
+    def state(self, which: str) -> str | None:
+        return readiness_rule.last_check_state(self.meta, which)
+
+    def tools(self) -> SurveyTools:
+        return SurveyTools(self.survey, metadata_dir=self.meta,
+                           docs_dir=self.docs, doc_dir=self.doc)
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name).resolve()
+        env = mock.patch.dict(os.environ, OFFLINE)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("WB_TEAM_NAME", None)
+        os.environ.pop("MAI_TEAM_NAME", None)
+        panel = mock.patch.object(survey_tools.ui, "confirm_panel",
+                                  side_effect=self.panel)
+        panel.start()
+        self.addCleanup(panel.stop)
+        self.panels: list[list[str]] = []
+
+    def panel(self, action: str, lines: list[str]) -> None:
+        self.panels.append(list(lines))
+
+    def make(self) -> Survey:
+        return Survey(Path(tempfile.mkdtemp(dir=self.tmp)))
+
+    @staticmethod
+    def boom(prompt: str = "") -> str:
+        raise AssertionError(f"a question was asked: {prompt!r}")
+
+    @staticmethod
+    def quiet(function, *args, **kwargs):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return function(*args, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# what a session changed
+# ---------------------------------------------------------------------------
+
+
+class TestTheChangeRecords(Case):
+    """A change of the agent counts; a check run, a no and a pipeline
+    step do not."""
+
+    def test_no_new_record_is_no_change(self):
+        s = self.make()
+        marks = fresh_checks.log_marks(s.meta)
+        self.assertEqual({"data": 0, "doc": 0, "receipt": 0,
+                          "conversion": ""}, marks)
+        self.assertEqual([], fresh_checks.changes_since(s.meta, marks))
+
+    def test_each_gated_change_of_the_agent_counts(self):
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "notes.pdf")
+        (s.master / "Data" / "Archive").mkdir()
+        marks = fresh_checks.log_marks(s.meta)
+        tools = s.tools()
+        yes = lambda prompt: "yes"  # noqa: E731
+        self.quiet(tools.waive, f"{MASTER}/Doc/notes.pdf", "a person looked",
+                   confirm=yes)
+        self.quiet(tools.move_file, f"{MASTER}/Data/Stata/hh.dta",
+                   f"{MASTER}/Data/Archive", confirm=yes)
+        self.quiet(tools.write_readme, "Moved hh.dta.", "create", confirm=yes)
+        items = fresh_checks.changes_since(s.meta, marks)
+        self.assertEqual(sorted(["waived", "moved", "note written"]),
+                         sorted(items))
+        line = fresh_checks.changes_line(items)
+        self.assertTrue(line.startswith("The agent made 3 change(s) ("))
+
+    def test_check_runs_declines_and_pipeline_steps_do_not_count(self):
+        s = self.make()
+        marks = fresh_checks.log_marks(s.meta)
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        data = runlog.RunLog(s.meta, "data", SID)
+        data.record("consent", actor="person", outcome="declined",
+                    answer="no", question="convert into Data/Stata")
+        doc = runlog.RunLog(s.meta, "doc", SID)
+        doc.record("filed", **{"from": "a.pdf", "to": "Doc/Technical/b.pdf"})
+        doc.record("archived", actor="person", file="c.pdf", to="Doc/Archive")
+        doc.record("not_converted", outcome="failed",
+                   actor="person via chat", file="d.doc", why="invented")
+        self.assertEqual([], fresh_checks.changes_since(s.meta, marks))
+
+    def test_a_receipt_or_a_conversion_alone_counts(self):
+        s = self.make()
+        marks = fresh_checks.log_marks(s.meta)
+        (s.meta / "chat_changes.json").write_text(json.dumps(
+            {"changes": [{"action": "copy", "from": "a", "to": "b"}]}))
+        self.assertEqual(["changed"],
+                         fresh_checks.changes_since(s.meta, marks))
+        marks = fresh_checks.log_marks(s.meta)
+        (s.meta / "conversion_history.json").write_text(json.dumps(
+            {"runs": [{"at_utc": "2026-10-02T10:00:00Z",
+                       "converted": []}]}))
+        self.assertEqual(["converted"],
+                         fresh_checks.changes_since(s.meta, marks))
+
+    def test_one_change_is_not_counted_twice(self):
+        s = self.make()
+        (s.master / "Data" / "Archive").mkdir()
+        marks = fresh_checks.log_marks(s.meta)
+        self.quiet(s.tools().move_file, f"{MASTER}/Data/Stata/hh.dta",
+                   f"{MASTER}/Data/Archive", confirm=lambda _: "yes")
+        # The move wrote a log entry and a receipt entry: one change.
+        self.assertEqual(["moved"], fresh_checks.changes_since(s.meta, marks))
+
+
+# ---------------------------------------------------------------------------
+# the doc check again
+# ---------------------------------------------------------------------------
+
+
+class FakePopen:
+    """A stand-in child for the paid path. Writes a doc run entry."""
+
+    calls: list[list[str]] = []
+    meta: Path | None = None
+    returncode_next = 0
+    stderr_next = ""
+
+    def __init__(self, command, **kwargs):
+        FakePopen.calls.append(list(command))
+        self.returncode = FakePopen.returncode_next
+        if FakePopen.meta is not None and self.returncode == 0:
+            runlog.RunLog(FakePopen.meta, "doc", SID).record(
+                "run", check="Doc check", state="PROCEED", why=[],
+                unfiled=0, waived_files=[])
+
+    def communicate(self, timeout=None):
+        return "", FakePopen.stderr_next
+
+
+class TestTheDocCheckAgain(Case):
+    """Free from the cache with no question; a paid run asks first."""
+
+    def setUp(self):
+        super().setUp()
+        FakePopen.calls, FakePopen.meta = [], None
+        FakePopen.returncode_next, FakePopen.stderr_next = 0, ""
+
+    def rerun(self, s: Survey, **options):
+        defaults = {"doc_dir": s.doc, "docs_dir": s.docs,
+                    "metadata_dir": s.meta, "survey_id": SID,
+                    "who": "harmonization-readiness", "confirm": self.boom}
+        return self.quiet(fresh_checks.rerun_doc_check,
+                          **{**defaults, **options})
+
+    def test_a_cached_survey_runs_free_for_real_with_no_question(self):
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / f"{SID}_AR-Main.pdf")
+        s.seed({f"{SID}_AR-Main.pdf": answer(f"{SID}_AR-Main.pdf")})
+        result = self.rerun(s)
+        self.assertTrue(result.ran, result.said)
+        self.assertEqual("PROCEED", result.state)
+        self.assertIn("free from the answer cache", result.said)
+        self.assertEqual(1, s.runs("doc"))
+        self.assertEqual([], self.panels)
+
+    def test_no_live_config_says_so_and_runs_nothing(self):
+        s = self.make()
+        (s.docs / "live_config.yaml").unlink()
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s)
+        self.assertFalse(result.ran)
+        self.assertIn("live_config.yaml is not in the docs folder",
+                      result.said)
+        self.assertIn("The old doc check record stands.", result.said)
+        self.assertEqual([], FakePopen.calls)
+
+    def test_no_doc_folder_says_so(self):
+        s = self.make()
+        result = self.rerun(s, doc_dir=None)
+        self.assertFalse(result.ran)
+        self.assertIn("no Doc folder was found", result.said)
+
+    def put_unclassified(self, s: Survey) -> None:
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "new report.pdf")
+
+    def test_a_paid_run_asks_with_the_cost_text_and_a_yes_runs_it(self):
+        s = self.make()
+        self.put_unclassified(s)
+        FakePopen.meta = s.meta
+        asked = []
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s, confirm=lambda p: asked.append(p) or "yes")
+        self.assertTrue(result.ran)
+        self.assertEqual(["  Type yes to spend the model calls: "], asked)
+        text = "\n".join(self.panels[0])
+        self.assertIn("harmonization-readiness proposes to RE-RUN the "
+                      "document check:", text)
+        self.assertIn("1 file(s) need billable model calls; 0 are read "
+                      "from the cache free.", text)
+        command = FakePopen.calls[0]
+        self.assertIn("--no-ask", command)
+        self.assertNotEqual("0", command[command.index("--max-model-calls")
+                                         + 1])
+
+    def test_the_cost_text_is_the_text_of_run_doc_check(self):
+        s = self.make()
+        self.put_unclassified(s)
+        count, _ = survey_tools.count_doc_check(s.doc, s.docs)
+        chat = survey_tools.doc_check_cost_lines(count)
+        prep_text = survey_tools.doc_check_cost_lines(count,
+                                                      "harmonization-prep")
+        self.assertEqual(chat[1:], prep_text[1:])
+        self.assertEqual("The chat proposes to RE-RUN the document check:",
+                         chat[0])
+
+    def test_a_no_leaves_the_old_record_and_logs_the_decline(self):
+        s = self.make()
+        self.put_unclassified(s)
+        s.record(doc={"state": "REVIEW"})
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s, confirm=lambda p: "no")
+        self.assertFalse(result.ran)
+        self.assertIn("not confirmed. The old doc check record stands.",
+                      result.said)
+        self.assertEqual([], FakePopen.calls)
+        self.assertEqual("REVIEW", s.state("doc"))
+        declines = [e for e in runlog.History(s.meta, "data").entries
+                    if e.get("kind") == "consent"]
+        self.assertEqual([survey_tools.SPEND_QUESTION],
+                         [e["question"] for e in declines])
+
+    def test_no_offer_means_no_question_and_no_run(self):
+        s = self.make()
+        self.put_unclassified(s)
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s, may_ask=False,
+                                why_not_ask="--no-docs was given")
+        self.assertFalse(result.ran)
+        self.assertIn("needs billable model calls for 1 file(s), and "
+                      "--no-docs was given", result.said)
+        self.assertEqual([], self.panels)
+        self.assertEqual([], FakePopen.calls)
+
+    def test_a_stopped_sign_in_runs_nothing(self):
+        s = self.make()
+        self.put_unclassified(s)
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s, confirm=lambda p: "yes",
+                                before_paid=lambda: False)
+        self.assertFalse(result.ran)
+        self.assertIn("the sign-in stopped it", result.said)
+        self.assertEqual([], FakePopen.calls)
+
+    def test_a_failed_child_says_why_and_keeps_the_old_record(self):
+        s = self.make()
+        s.record(doc={"state": "REVIEW"})
+        FakePopen.returncode_next = 3
+        FakePopen.stderr_next = "ERROR: the classifier failed; nothing was filed"
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s)
+        self.assertFalse(result.ran)
+        self.assertIn("The doc check failed (exit 3). It said: ERROR: the "
+                      "classifier failed", result.said)
+        self.assertEqual("REVIEW", s.state("doc"))
+
+    def test_a_surprise_miss_on_a_free_run_keeps_the_old_record(self):
+        s = self.make()
+        FakePopen.returncode_next = 2
+        FakePopen.stderr_next = "REFUSED: call budget: 0 calls allowed"
+        with mock.patch("subprocess.Popen", FakePopen):
+            result = self.rerun(s)
+        self.assertFalse(result.ran)
+        self.assertIn("could not run free", result.said)
+
+
+# ---------------------------------------------------------------------------
+# the courtesy check of harmonization-prep
+# ---------------------------------------------------------------------------
+
+
+class TestTheCourtesyCheck(Case):
+    """It runs on a record that is not clean, and only then."""
+
+    def courtesy(self, s: Survey, **options):
+        return self.quiet(fresh_checks.courtesy_check, s.survey, s.meta,
+                          s.docs, confirm=self.boom, **options)
+
+    def test_clean_records_run_nothing(self):
+        s = self.make()
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        result = self.courtesy(s)
+        self.assertFalse(result.ran)
+        self.assertEqual([], result.lines)
+        self.assertEqual((1, 1), (s.runs("data"), s.runs("doc")))
+
+    def test_a_record_that_was_never_written_runs_nothing(self):
+        for data, doc in (({"state": "REVIEW"}, None),
+                          (None, {"state": "REVIEW"}), (None, None)):
+            with self.subTest(data=data, doc=doc):
+                s = self.make()
+                s.record(data=data, doc=doc)
+                result = self.courtesy(s)
+                self.assertFalse(result.ran)
+                self.assertEqual([], result.lines)
+                self.assertEqual(int(data is not None), s.runs("data"))
+                self.assertEqual(int(doc is not None), s.runs("doc"))
+
+    def test_a_review_whose_cause_is_gone_clears(self):
+        s = self.make()
+        s.record(data={"state": "REVIEW",
+                       "stops": {"duplicate_file_groups": 1}},
+                 doc={"state": "REVIEW", "why": ["1 file(s) need a person"]})
+        result = self.courtesy(s)
+        self.assertTrue(result.ran)
+        self.assertEqual({"data": "OK", "doc": "PROCEED"}, result.after)
+        self.assertEqual(1, len(result.lines))
+        self.assertIn("prep ran the checks again: data-check REVIEW -> OK; "
+                      "the doc check REVIEW -> PROCEED.", result.lines[0])
+        self.assertEqual("ready", readiness_rule.decide_readiness(
+            s.meta, s.survey).verdict)
+
+    def test_a_cause_that_is_still_there_still_stops(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.record(data={"state": "REVIEW"}, doc={"state": "PROCEED"})
+        result = self.courtesy(s)
+        self.assertTrue(result.ran)
+        self.assertEqual("REVIEW", result.after["data"])
+        self.assertIn("data-check still REVIEW", result.lines[0])
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertFalse(decision.ready)
+        self.assertIn("duplicate file group", " ".join(decision.reasons))
+
+    def test_a_doc_check_that_cannot_run_says_so_in_one_line(self):
+        s = self.make()
+        (s.docs / "live_config.yaml").unlink()
+        s.record(data={"state": "OK"},
+                 doc={"state": "BLOCKED", "why": ["readme missing"]})
+        result = self.courtesy(s)
+        self.assertTrue(result.ran)
+        self.assertEqual(2, len(result.lines))
+        self.assertIn("the doc check stays BLOCKED", result.lines[0])
+        self.assertIn("live_config.yaml is not in the docs folder",
+                      result.lines[1])
+        self.assertIn("Prep decides on the old doc check record",
+                      result.lines[1])
+        self.assertEqual("BLOCKED", s.state("doc"))
+
+    def test_a_not_run_doc_state_is_not_clean(self):
+        s = self.make()
+        s.record(data={"state": "OK"}, doc={"state": "NOT RUN"})
+        self.assertTrue(fresh_checks.needs_courtesy(s.meta))
+        s2 = self.make()
+        s2.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        self.assertFalse(fresh_checks.needs_courtesy(s2.meta))
+
+
+class TestThePrepGate(Case):
+    """harmonization-prep runs the courtesy check at its gate."""
+
+    def prep(self, s: Survey, *extra: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "detect_model_backend",
+                                  return_value=None), \
+                mock.patch.object(prep.ui, "ask",
+                                  side_effect=lambda prompt: ""), \
+                contextlib.redirect_stdout(output):
+            code = prep.main([str(s.survey), "--no-profile", "--no-labels",
+                              "--no-chat", "--no-install",
+                              "--no-short-paths", *extra])
+        return code, output.getvalue()
+
+    def test_a_review_whose_cause_is_gone_lets_prep_run(self):
+        s = self.make()
+        s.record(data={"state": "REVIEW",
+                       "stops": {"duplicate_file_groups": 1}},
+                 doc={"state": "PROCEED"})
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("Courtesy check: a recorded state was not clean, so "
+                      "prep ran the checks again: data-check REVIEW -> OK",
+                      screen)
+        self.assertNotIn("not run:", screen)
+        self.assertEqual(2, s.runs("data"))
+
+    def test_a_clean_record_runs_no_check(self):
+        s = self.make()
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertNotIn("Courtesy check", screen)
+        self.assertEqual((1, 1), (s.runs("data"), s.runs("doc")))
+
+    def test_a_missing_record_still_says_run_readiness_first(self):
+        s = self.make()
+        s.record(data={"state": "REVIEW"})
+        code, screen = self.prep(s)
+        self.assertEqual(1, code)
+        self.assertNotIn("Courtesy check", screen)
+        self.assertIn("doc-review's last recorded run was never run", screen)
+        self.assertIn("Run harmonization-readiness", screen)
+        self.assertEqual(1, s.runs("data"))
+
+    def test_a_cause_that_is_still_there_still_stops_prep(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.record(data={"state": "REVIEW"}, doc={"state": "PROCEED"})
+        code, screen = self.prep(s)
+        self.assertEqual(1, code)
+        self.assertIn("Courtesy check", screen)
+        self.assertIn("not run: data-check's last recorded run was REVIEW",
+                      screen)
+
+    def test_force_still_overrides_after_the_courtesy_check(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.record(data={"state": "REVIEW"}, doc={"state": "PROCEED"})
+        code, screen = self.prep(s, "--force")
+        self.assertEqual(0, code, screen)
+        self.assertIn("Courtesy check", screen)
+        self.assertIn("--force given, proceeding anyway", screen)
+
+    def test_a_survey_with_no_questionnaire_clears_prep(self):
+        s = self.make()
+        self.assertEqual([], list((s.doc / "Questionnaires").iterdir()))
+        s.record(data={"state": "REVIEW"}, doc={"state": "REVIEW"})
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("the doc check REVIEW -> PROCEED", screen)
+
+
+# ---------------------------------------------------------------------------
+# harmonization-readiness: the reruns after an agent
+# ---------------------------------------------------------------------------
+
+
+class TestTheReadinessReruns(Case):
+    """run_readiness.main with a scripted agent in place of the model.
+
+    The agent is a function that calls the real gated tools of
+    SurveyTools, so the change records are the real ones. Every other
+    child (data-check, the doc check) runs for real.
+    """
+
+    def run_main(self, s: Survey, agents: list, answers: list[str],
+                 extra: tuple[str, ...] = (),
+                 doc_review=None) -> tuple[int, str]:
+        real_run = subprocess.run
+        agent_calls = []
+
+        def fake_run(command, *args, **kwargs):
+            if any(str(part).endswith("readiness_chat.py")
+                   for part in command):
+                agent = agents.pop(0)
+                agent_calls.append(command)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    agent(s)
+                return subprocess.CompletedProcess(command, 0)
+            if doc_review is not None and any(
+                    str(part).endswith("run_full.py") for part in command):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    doc_review(s)
+                return subprocess.CompletedProcess(command, 0)
+            return real_run(command, *args, **kwargs)
+
+        asked = list(answers)
+        output = io.StringIO()
+        # main() runs once per process in real use; the board is module
+        # state, so each run here starts with an empty board.
+        run_readiness._BOARD.clear()
+        argv = ["harmonization-readiness", str(s.survey), "--no-convert",
+                "--no-install", "--sign-in", "desktop", *extra]
+        with mock.patch.dict(os.environ, {"WB_TEAM_NAME": "invented-team"}), \
+                mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(run_readiness.subprocess, "run", fake_run), \
+                mock.patch.object(run_readiness.ui, "ask",
+                                  side_effect=lambda prompt: asked.pop(0)), \
+                contextlib.redirect_stdout(output):
+            try:
+                run_readiness.main()
+                code = 0
+            except SystemExit as stop:
+                code = int(stop.code or 0)
+        self.agent_calls = agent_calls
+        return code, output.getvalue()
+
+    @staticmethod
+    def move_a_copy(s: Survey) -> None:
+        (s.master / "Data" / "Archive").mkdir(exist_ok=True)
+        s.tools().move_file(f"{MASTER}/Data/Stata/hh copy.dta",
+                            f"{MASTER}/Data/Archive",
+                            confirm=lambda _: "yes")
+
+    @staticmethod
+    def change_nothing(s: Survey) -> None:
+        s.tools().list_files(".")
+
+    def test_a_data_agent_change_reruns_both_checks(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        code, screen = self.run_main(
+            s, [self.move_a_copy, self.change_nothing], ["yes"],
+            ("--no-docs",))
+        self.assertEqual(0, code, screen)
+        self.assertIn("The agent made 1 change(s) (1 moved). data-check and "
+                      "the doc check run again.", screen)
+        self.assertIn("data-check (after the agent)", screen)
+        # data-check ran twice: the first run (REVIEW, the copy) and the
+        # run after the agent (OK).
+        states = [e.get("state") for e in runlog.History(s.meta, "data").runs()]
+        self.assertEqual(["REVIEW", "OK"], states)
+        # The doc check ran again from the cache, free: Doc holds no
+        # unfiled document, so it is PROCEED with no model call.
+        self.assertIn("The doc check ran again (free from the answer "
+                      "cache): PROCEED.", screen)
+        self.assertEqual(["PROCEED"],
+                         [e.get("state")
+                          for e in runlog.History(s.meta, "doc").runs()])
+        self.assertIn("next: harmonization-prep", screen)
+        # The final chat changed nothing.
+        self.assertIn("The chat changed nothing, so no check runs again.",
+                      screen)
+
+    def test_a_data_agent_with_no_change_reruns_nothing(self):
+        s = self.make()
+        code, screen = self.run_main(
+            s, [self.change_nothing, self.change_nothing], ["yes"],
+            ("--no-docs",))
+        self.assertEqual(0, code, screen)
+        self.assertIn("The agent changed nothing, so no check runs again.",
+                      screen)
+        self.assertNotIn("data-check (after the agent)", screen)
+        self.assertNotIn("doc check (after the agent)", screen)
+        self.assertEqual(1, s.runs("data"))
+        self.assertEqual(0, s.runs("doc"))
+
+    def test_a_final_chat_change_reruns_both_and_prints_the_verdict(self):
+        s = self.make()
+        s.record(doc={"state": "PROCEED"})
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        code, screen = self.run_main(
+            s, [self.change_nothing, self.move_a_copy], ["yes"],
+            ("--no-docs",))
+        self.assertEqual(0, code, screen)
+        before, after = screen.split("=== readiness chat ===", 1)
+        self.assertIn("Not ready for harmonization-prep", before)
+        self.assertIn("The chat made 1 change(s) (1 moved).", after)
+        self.assertIn("data-check (after the chat)", after)
+        self.assertIn("The doc check ran again", after)
+        self.assertIn("next: harmonization-prep", after)
+        states = [e.get("state") for e in runlog.History(s.meta, "data").runs()]
+        self.assertEqual(["REVIEW", "OK"], states)
+
+    def test_a_doc_check_agent_change_reruns_data_check(self):
+        # doc-review runs as a child, and its agent runs inside it. The
+        # stand-in child does what the agent and doc-review would record:
+        # the agent moves a file (a change record of the agent), and
+        # doc-review records its state after the agent.
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "new report.pdf")
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+
+        def doc_review(survey: Survey) -> None:
+            self.move_a_copy(survey)
+            survey.record(doc={"state": "PROCEED"})
+
+        # no to the data agent, yes to the billable doc-review.
+        code, screen = self.run_main(s, [self.change_nothing], ["no", "yes"],
+                                     doc_review=doc_review)
+        self.assertEqual(0, code, screen)
+        self.assertIn("The doc-check agent made 1 change(s) (1 moved). "
+                      "doc-review read the documents again after the "
+                      "agent, and data-check runs again.", screen)
+        self.assertIn("data-check (after the doc-check agent)", screen)
+        self.assertEqual(["REVIEW", "OK"],
+                         [e.get("state")
+                          for e in runlog.History(s.meta, "data").runs()])
+        self.assertNotIn("doc check (after the agent)", screen)
+
+    def test_a_doc_review_with_no_agent_change_reruns_nothing(self):
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "new report.pdf")
+
+        def doc_review(survey: Survey) -> None:
+            survey.record(doc={"state": "PROCEED"})
+
+        code, screen = self.run_main(s, [self.change_nothing], ["no", "yes"],
+                                     doc_review=doc_review)
+        self.assertEqual(0, code, screen)
+        self.assertNotIn("The doc-check agent made", screen)
+        self.assertNotIn("data-check (after the doc-check agent)", screen)
+        self.assertEqual(1, s.runs("data"))
+
+    def test_a_declined_doc_review_is_not_asked_again(self):
+        s = self.make()
+        shutil.copyfile(FIXTURE_DOC / "GEO_2024_LFS_annual_report_2024.pdf",
+                        s.doc / "new report.pdf")
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        # yes to the agent, no to the billable doc-review.
+        code, screen = self.run_main(
+            s, [self.move_a_copy, self.change_nothing], ["yes", "no"])
+        self.assertEqual(0, code, screen)
+        self.assertIn("needs billable model calls for 1 file(s), and the "
+                      "billable doc-review was declined this run", screen)
+        # The run showed the agent box and the doc-review box, and no
+        # cost panel of a doc check re-run.
+        self.assertFalse(any("proposes to RE-RUN" in " ".join(panel)
+                             for panel in self.panels))
+        self.assertEqual(0, s.runs("doc"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -704,8 +704,10 @@ is found, the note names the files that may carry the same information, such as
 a codebook or a report that could hold the instrument as an annex. That is a
 list of places to look, decided by type alone. No contract says a codebook
 contains a questionnaire, and this module does not claim it does. An image-scan
-questionnaire still gives the reason "the questionnaire needs a look", because
-its text cannot be read without OCR.
+questionnaire, and a questionnaire that a person waived, are flags too and never
+a reason: the agents read a scanned page as an image, from the attached PDF. The
+questionnaire line keeps its note and its color. A questionnaire file that needs
+a person still counts in "file(s) need a person", as every such file does.
 
 A folder name that does not parse is `REVIEW`, not `BLOCKED`, because the
 contract gives `survey_identifier_unparseable` the action

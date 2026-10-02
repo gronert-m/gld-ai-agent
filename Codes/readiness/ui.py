@@ -599,13 +599,24 @@ def ask(prompt: str) -> str:
     return input(prompt)
 
 
+def reply_panel(text: str):
+    """The renderable of a model reply: the markdown in a dim panel.
+
+    Added (2026-10-02, conversation reply). The readiness chat, the prep
+    chat and the [s] card conversation of harmonization show a reply with
+    this one renderer. Owner, 2026-10-02: "I thought i have already fixed
+    this with the previous chats where the responses are more formatted
+    see readiness and prep chats"."""
+    from rich.markdown import Markdown  # noqa: PLC0415
+    from rich.panel import Panel  # noqa: PLC0415
+
+    return Panel(Markdown(text), border_style="dim")
+
+
 def chat_reply(text: str) -> None:
     """A model reply: markdown-rendered in a panel on a terminal."""
     c = _rich()
     if c:
-        from rich.markdown import Markdown  # noqa: PLC0415
-        from rich.panel import Panel  # noqa: PLC0415
-
-        c.print(Panel(Markdown(text), border_style="dim"))
+        c.print(reply_panel(text))
     else:
         print(f"\n{text}\n")

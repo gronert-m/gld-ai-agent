@@ -1450,6 +1450,14 @@ def run_agent(
                 live.label = f"{section} {variable}"
                 live.step("talk", child_screen.WAITING)
 
+            # CHANGED (2026-10-02, write_readme): the conversation offers
+            # the gated note tool when the survey has its readiness
+            # metadata folder. The live line stops for the panel and the
+            # typed yes, and starts again after the answer.
+            readme = card_conversation.readme_tool(
+                survey, screen, pause=live.close, resume=before_turn)
+            if readme is not None:
+                options["readme"] = readme
             try:
                 return talk(survey, payload, variable=variable, card_attempt=card,
                             section=section, find=found,

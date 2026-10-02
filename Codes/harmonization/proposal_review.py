@@ -56,6 +56,10 @@ except ImportError:  # Direct script/test execution from Codes/harmonization.
 VARIABLE = "lstatus"
 RENDERED_BLOCK = "rendered-block.do"
 RESULT_RECORD = "result.json"
+# CHANGED (2026-10-02, direct instruction): the agent name of the [s] card
+# conversation in task.json, and the NOTES line of its message.
+CONVERSATION_AGENT = "card-conversation"
+SET_BY_YOU = "set by you in the conversation: "
 CHECKER_RECORD = "checker.json"
 LOCAL_FAILURE_RECORD = "local-failure.json"
 APPROVAL_RECORD = "approval.json"
@@ -187,7 +191,10 @@ _SUMMARY_KEYS = {
                 "values", "bands", "flags", "stats"},
 }
 _NUMBER_STATS = ("mean", "median", "min", "max", "sd")
-_FLAG_KINDS = frozenset({"impossible", "implausible"})
+# CHANGED (2026-10-02, domain flag): "outside" is a value outside the GLD
+# domain (for example an age above the cap). Its line is the type_domain
+# flag line of the card.
+_FLAG_KINDS = frozenset({"impossible", "implausible", "outside"})
 _WEIGHT_COUNTS = ("positive_rows", "zero_rows", "below_zero_rows", "missing_rows")
 
 
@@ -456,6 +463,29 @@ def _summary_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _check_text_values(values: Any, distinct: int, rows: int,
+                       problem: Exception) -> None:
+    """Refuse the "values" of a counts summary unless it holds one entry
+    for each distinct value, each a short text (short_text_values) with
+    at least one row, and the rows add up to the rows with a value.
+    Added (2026-10-02, short text table)."""
+    if not isinstance(values, list) or len(values) != distinct \
+            or any(not isinstance(item, Mapping)
+                   or set(item) != {"value", "rows"}
+                   or not _summary_count(item.get("rows"))
+                   or item["rows"] < 1 for item in values):
+        raise problem
+    try:
+        from . import proposal_executor  # noqa: PLC0415
+    except ImportError:  # Direct script/test execution.
+        import proposal_executor  # noqa: PLC0415
+    texts = [item["value"] for item in values]
+    if not proposal_executor.short_text_values(texts) \
+            or len(set(texts)) != len(texts) \
+            or sum(item["rows"] for item in values) != rows:
+        raise problem
+
+
 def _check_variable_summary(summary: Any, variable: str,
                             proposal: Mapping[str, Any]) -> None:
     """Refuse a result summary of another variable than lstatus that does
@@ -472,7 +502,10 @@ def _check_variable_summary(summary: Any, variable: str,
     if not isinstance(summary, Mapping):
         raise problem
     form = summary.get("form")
-    if form not in _SUMMARY_KEYS or set(summary) != _SUMMARY_KEYS[form] \
+    # CHANGED (2026-10-02, short text table): the counts form of a short
+    # text result also holds "values". A summary saved before has none.
+    keys = set(summary) - ({"values"} if form == "counts" else set())
+    if form not in _SUMMARY_KEYS or keys != _SUMMARY_KEYS[form] \
             or (form == "codes") != bool(labels) \
             or not _summary_count(summary.get("total_rows")):
         raise problem
@@ -499,6 +532,9 @@ def _check_variable_summary(summary: Any, variable: str,
         if not _summary_count(distinct) or not _summary_count(missing) \
                 or missing > total or distinct > total - missing:
             raise problem
+        if "values" in summary:
+            _check_text_values(summary["values"], distinct, total - missing,
+                               problem)
         return
     distribution = summary.get("distribution")
     if not isinstance(distribution, list):
@@ -2384,7 +2420,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         categories=categories, other=_count(summary["unexpected_rows"]),
         missing=missing, blank_label=blank_label)
     if summary["unexpected_rows"]:
-        lines.append(_flagged(screen, "fail",
+        lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
                               f"{_rows(summary['unexpected_rows'])}"))
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
@@ -3599,7 +3635,9 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         categories=categories, other=0, missing=summary["missing_rows"],
         blank_label="Blank", between=_fill_number_lines(screen, diagnostics))
     for item in flags:
-        if _count(item.get("rows")):
+        # CHANGED (2026-10-02, domain flag): a row outside the GLD domain
+        # gets no line here. The type_domain flag line gives its count.
+        if _count(item.get("rows")) and item.get("kind") != "outside":
             lines.append(_flagged(
                 screen, "fail" if item.get("kind") == "impossible" else "flag",
                 f"{_terminal_text(item['label'])} ({item['kind']}): "
@@ -3719,6 +3757,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # (spec S6), with the pair table on the card of an upper bound.
     if form == "numbers":
         lines = _numbers_number_lines(screen, proposal, summary, diagnostics)
+        lines += domain_flag_lines(screen, proposal, checker)
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
@@ -3730,7 +3769,15 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # universe. The household fill lines sit before the line.
     head: list[str] = []
     other = 0
-    if form == "counts":
+    if form == "counts" and isinstance(summary.get("values"), list):
+        # CHANGED (2026-10-02, short text table): a short text result
+        # (at most 12 values of at most 30 characters) gets one row for
+        # each value, as a categorical variable does. Owner, 2026-10-02:
+        # "For wave it should tabulate it not do this".
+        categories = [(_terminal_text(item["value"]), item["rows"])
+                      for item in summary["values"]]
+        missing = summary["missing_rows"]
+    elif form == "counts":
         head = [f"{'distinct values':<{_UNIVERSE_WIDTH}}"
                 f"{summary['distinct_values']:>10,}"]
         missing = summary["missing_rows"]
@@ -3753,9 +3800,12 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         blank_label="Blank", between=_fill_number_lines(screen, diagnostics),
         head=head)
     if form == "codes" and summary["unexpected_rows"]:
-        lines.append(_flagged(screen, "fail",
+        lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "
                               f"{_rows(summary['unexpected_rows'])}"))
+    # CHANGED (2026-10-02, domain flag): the codes form has its line above.
+    lines += domain_flag_lines(screen, proposal, checker,
+                               skip=("codes_rows",) if form == "codes" else ())
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
@@ -3766,6 +3816,58 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     return (lines + _pair_lines(screen, variable, checker)
             + (_wage_unit_lines(checker) if variable == "unitwage" else [])
             + _broad_comparison_lines(screen, proposal, checker))
+
+
+# CHANGED (2026-10-02, domain flag): one flag line for each kind of value
+# outside the GLD domain, with its count and no value. Owner, 2026-10-02:
+# "This is over engineered. It should just show me the numbers rather than
+# deny the coding proposal."
+_DOMAIN_WORDS = (("range_rows", "outside the GLD range"),
+                 ("codes_rows", "outside the GLD codes"),
+                 ("whole_rows", "not a whole number"),
+                 ("format_rows", "outside the GLD format"))
+
+
+def _range_words(bounds: Any) -> str:
+    """"(0 to 200)", "(0 or more)" or "(12 or less)"; "" with no bound."""
+    if not isinstance(bounds, Mapping):
+        return ""
+    low, high = bounds.get("min"), bounds.get("max")
+    low_ok, high_ok = _finite(low), _finite(high)
+    if low_ok and high_ok:
+        return f" ({_number_text(low)} to {_number_text(high)})"
+    if low_ok:
+        return f" ({_number_text(low)} or more)"
+    return f" ({_number_text(high)} or less)" if high_ok else ""
+
+
+def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                      checker: Mapping[str, Any] | None, *,
+                      skip: Sequence[str] = ()) -> list[str]:
+    """The flag lines of the values outside the GLD domain, from the
+    metrics of type_domain, for example "outside the GLD range (0 to 200):
+    1 person". A line gives the count and the range, never a value."""
+    metrics = _finding_metrics(checker, "type_domain") or {}
+    lines = []
+    for name, words in _DOMAIN_WORDS:
+        count = _count(metrics.get(name))
+        if count and name not in skip:
+            shown = words + (_range_words(metrics.get("range"))
+                             if name == "range_rows" else "")
+            lines.append(_flagged(screen, "flag",
+                                  f"{shown}: {_people(count, proposal)}"))
+    return lines
+
+
+def unexpected_mark(checker: Mapping[str, Any] | None) -> str:
+    """"flag" when type_domain gives review (the values outside the codes
+    can be stored), else "fail" as before."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report if isinstance(report, Mapping) else {}).get(
+            "findings") or []:
+        if isinstance(finding, Mapping) and finding.get("check") == "type_domain":
+            return "flag" if finding.get("status") == "review" else "fail"
+    return "fail"
 
 
 def _verdict(screen: plan_page.Screen, checker: Mapping[str, Any], *,
@@ -3816,6 +3918,13 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     basis = _terminal_text(task.get("basis")).strip() if by_code else ""
     if basis:
         notes = _note("basis: " + basis) + notes
+    # CHANGED (2026-10-02, direct instruction): the card of a proposal that
+    # the [s] conversation revised names the message of the person, cut to
+    # one line. Owner, 2026-10-02: "it should just do what i told it to do".
+    asked = (_terminal_text(task.get("human_review_feedback")).strip()
+             if task.get("agent") == CONVERSATION_AGENT else "")
+    if asked:
+        notes = [_cut(SET_BY_YOU + asked, LINE_LIMIT - CARD_LABEL - 4)] + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
@@ -4099,12 +4208,22 @@ def revision_context(attempt_root: Path | str) -> dict[str, Any] | None:
     ]
     return {
         "proposal": proposal,
-        "result_summary": result["summary"],
+        "result_summary": model_summary(result["summary"]),
         "diagnostics": result["diagnostics"],
         "checker_status": checker["status"],
         "checker_findings": findings,
         "provided_comparison": comparison,
     }
+
+
+def model_summary(summary: Any) -> Any:
+    """The result summary that a model gets: the counts form without its
+    "values". Added (2026-10-02, short text table): the card shows the
+    values of a short text result to the person, and the model inputs stay
+    as before, with no text value of the result."""
+    if isinstance(summary, Mapping) and summary.get("form") == "counts":
+        return {key: value for key, value in summary.items() if key != "values"}
+    return summary
 
 
 def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
@@ -4156,7 +4275,8 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         "origin": origin,
         "reason": reason,
         "proposal": proposal,
-        "result_summary": result.get("summary") if result is not None else None,
+        "result_summary": (model_summary(result.get("summary"))
+                           if result is not None else None),
         "diagnostics": (result.get("diagnostics") if result is not None
                         else None),
         "checker_status": checker["status"] if checker is not None else None,

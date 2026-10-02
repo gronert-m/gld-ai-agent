@@ -16,8 +16,9 @@ in order. Nothing else belongs in it.
                      data-check re-runs so the fresh .dta files are verified
   3. the data agent  offered once the datasets are settled and BEFORE
                      doc-review spends anything, so a person can work on the
-                     data without buying document classification first. It
-                     closes back into a free re-run of data-check
+                     data without buying document classification first.
+                     When it changed something, data-check runs again, and
+                     the doc check runs again before the closing
   4. doc-review      classifies everything at the top of Doc (billable;
                      after its own question), prints the doc-check screen
                      with its proposed actions, offers the doc-check agent,
@@ -27,7 +28,17 @@ in order. Nothing else belongs in it.
   6. the chat        a conversation over everything this command wrote, with
                      tools that read the survey's own files and a few gated
                      write tools (waive, rename, move) that each wait for a
-                     typed yes
+                     typed yes. When it changed something, data-check and
+                     the doc check run again, and the closing prints the
+                     verdict of the readiness rule on the fresh records
+
+A change is read from the change records of the session (fresh_checks):
+a move, rename, copy, waiver, filing, conversion, archive or note write
+of the agent. The doc check runs again free from the answer cache. When
+it needs fresh paid calls, it asks first with the cost text of the chat's
+run_doc_check, and a no leaves the old record. The doc-check agent runs
+inside doc-review, which reads the documents again after it, so only
+data-check runs again after that agent.
 
 THE LABEL CHECK, THE VARIABLE LABELS, THE DATASET CLASSIFICATION AND THE
 ASSEMBLY ARE A SEPARATE COMMAND, harmonization-prep, run independently and
@@ -106,6 +117,8 @@ from survey_paths import survey_folder_of  # noqa: E402
 from readiness_rule import (  # noqa: E402
     DATA_STOP_WORDS as _DATA_COUNT_ITEMS, decide_readiness, find_doc_dir,
 )
+# The reruns after an agent session that changed something.
+import fresh_checks  # noqa: E402
 OUT_DIRNAME = "harmonization-readiness"
 
 # import name -> pip name, for the self-install preflight. itsai is absent on
@@ -1275,6 +1288,31 @@ def run_step(title: str, cmd: list[str], quiet: bool = False) -> int:
     return result.returncode
 
 
+def rerun_the_doc_check(args: argparse.Namespace, docs_action: str,
+                        docs_approved: bool, doc_dir: Path | None,
+                        docreview_dir: Path, metadata_dir: Path,
+                        survey: Path) -> Any:
+    """The doc check again after an agent change (fresh_checks).
+
+    Free from the answer cache. A paid run asks first with the cost text
+    of the chat's run_doc_check, except when the person said no to
+    doc-review this run, or gave --no-docs, or no model route is set. A
+    run that does not happen leaves the old record.
+    """
+    if args.docs_live is False:
+        may_ask, why = False, "--no-docs was given"
+    elif docs_action == "ask" and not docs_approved:
+        may_ask, why = False, "the billable doc-review was declined this run"
+    elif detect_model_backend() is None:
+        may_ask, why = False, "no model route is set"
+    else:
+        may_ask, why = True, ""
+    return fresh_checks.rerun_doc_check(
+        doc_dir=doc_dir, docs_dir=docreview_dir, metadata_dir=metadata_dir,
+        survey_id=survey.name, who="harmonization-readiness",
+        confirm=ui.ask, may_ask=may_ask, why_not_ask=why)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path, nargs="?", default=None,
@@ -1625,8 +1663,10 @@ def main() -> None:
         Beside the work, which is the same rule every other question in
         this run follows: it opens BEFORE doc-review spends anything, so
         a person can look at the data without buying document
-        classification first. It closes back into a re-run of data-check,
-        so what it settles counts on the board the prep gate reads.
+        classification first. When the agent changed something, data-check
+        runs again here and the doc check runs again before the closing,
+        so what it settles counts on the board the prep gate reads. With
+        no change, nothing runs again.
 
         The document agent is not offered here any more. doc-review asks
         its own agent question in-flow, inside run_full, right where the
@@ -1667,8 +1707,9 @@ def main() -> None:
             "  of its own, and each one is written to the run log.",
             "  Nothing is deleted.",
             "",
-            "Type exit in the agent when you are done. The run then "
-            "re-checks the data and goes on to doc-review.",
+            "Type exit in the agent when you are done. When the agent "
+            "changed something, the run checks the data and the "
+            "documents again. Then it goes on to doc-review.",
             "",
             "This step is BILLABLE.",
         ]
@@ -1678,10 +1719,22 @@ def main() -> None:
             return
         data_consent("open the data check agent", True)
         print()
+        marks = fresh_checks.log_marks(metadata_dir)
         subprocess.run(build_chat_command(with_docs=False))
-
-        # Free and local, so it is done rather than asked about. The
-        # box above said it would happen.
+        # The owner, 2026-10-02: a change made with the agent re-runs the
+        # checks, so the recorded runs are up to date. data-check is free
+        # and local, so it runs here. The doc check runs before the
+        # closing: doc-review below reads the documents again when it
+        # runs, and otherwise the closing runs the doc check from the
+        # answer cache. With no change, nothing runs again.
+        changes = fresh_checks.changes_since(metadata_dir, marks)
+        if not changes:
+            ui.styled("   The agent changed nothing, so no check runs "
+                      "again.", "dim")
+            return
+        ui.styled("   " + fresh_checks.changes_line(changes)
+                  + " data-check and the doc check run again.", "dim")
+        stale["doc"] = True
         started = time.time()
         record_data_check(
             run_step("data-check (after the agent)",
@@ -1689,6 +1742,10 @@ def main() -> None:
                       "--metadata-dir", str(metadata_dir)]),
             _LAST_ELAPSED, started)
 
+    # A record that an agent change made stale. "doc" is True when the
+    # data agent changed something and the doc check has not read the
+    # survey since.
+    stale = {"doc": False}
     offer_data_agent()
 
     # -- who the model steps would touch, settled once ---------------------
@@ -1788,12 +1845,51 @@ def main() -> None:
         doc_cmd = doc_review_command(doc_dir, docreview_dir, metadata_dir,
                                      live_config)
         docs_started = time.time()
+        marks = fresh_checks.log_marks(metadata_dir)
         record_doc_review(run_step("doc-review", doc_cmd))
+        if ran_docs:
+            # doc-review read the whole Doc folder after the data agent.
+            stale["doc"] = False
+        # The doc-check agent runs inside doc-review. doc-review reads the
+        # survey again after the agent and records that state, so the doc
+        # record is fresh. The agent can also move a data file, so
+        # data-check runs again when the agent changed something.
+        changes = fresh_checks.changes_since(metadata_dir, marks)
+        if changes:
+            ui.styled("   " + fresh_checks.changes_line(
+                changes, "The doc-check agent") + " doc-review read the "
+                "documents again after the agent, and data-check runs "
+                "again.", "dim")
+            started = time.time()
+            record_data_check(
+                run_step("data-check (after the doc-check agent)",
+                         [str(CODES / "datacheck" / "data_check.py"),
+                          str(survey), "--metadata-dir", str(metadata_dir)]),
+                _LAST_ELAPSED, started)
 
     # The document agent question moved INTO doc-review: run_full asks
     # "Spawn the doc-check agent?" before the per-action approvals, and
     # again when an action fails. Offering it a second time here would
     # ask about the same screen twice in a row.
+
+    # -- the doc check again, after a data agent change --------------------
+    # The data agent changed something and doc-review did not read the
+    # documents after it. The doc check runs free from the answer cache.
+    # A paid run asks first, unless the person said no to doc-review this
+    # run or gave --no-docs.
+    if stale["doc"]:
+        ui.step("doc check (after the agent)")
+        started = time.time()
+        rerun = rerun_the_doc_check(args, docs_action, docs_approved,
+                                    doc_dir, docreview_dir, metadata_dir,
+                                    survey)
+        print("   " + rerun.said)
+        if rerun.ran:
+            ran_docs, docs_started = True, started
+            board_row("ok" if rerun.state == "PROCEED" else "review",
+                      "doc check again", f"after the agent: {rerun.state}")
+        else:
+            board_row("skip", "doc check again", "the old record stands")
 
 
     # -- end-of-run summary ------------------------------------------------
@@ -1849,7 +1945,28 @@ def main() -> None:
     # No argument: the final chat is over everything the run wrote, and
     # the default (with_docs=True) says exactly that. build_chat_command
     # still withholds --docs on its own when doc-review did not run.
-    raise SystemExit(subprocess.run(build_chat_command()).returncode)
+    marks = fresh_checks.log_marks(metadata_dir)
+    returncode = subprocess.run(build_chat_command()).returncode
+    # A change in the chat makes the recorded runs stale. Both checks run
+    # again, and the closing prints the verdict of the one readiness rule
+    # on the fresh records. With no change, nothing runs again.
+    changes = fresh_checks.changes_since(metadata_dir, marks)
+    if not changes:
+        ui.styled("The chat changed nothing, so no check runs again.", "dim")
+        raise SystemExit(returncode)
+    ui.step("the checks again, after the chat")
+    ui.styled(fresh_checks.changes_line(changes, "The chat")
+              + " data-check and the doc check run again.", "dim")
+    run_step("data-check (after the chat)",
+             [str(CODES / "datacheck" / "data_check.py"), str(survey),
+              "--metadata-dir", str(metadata_dir)])
+    rerun = rerun_the_doc_check(args, docs_action, docs_approved, doc_dir,
+                                docreview_dir, metadata_dir, survey)
+    print("   " + rerun.said)
+    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir)
+    for text, style in closing_lines([], [], survey, readiness):
+        ui.styled(text, style)
+    raise SystemExit(returncode)
 
 
 if __name__ == "__main__":

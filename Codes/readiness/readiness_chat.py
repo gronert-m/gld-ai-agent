@@ -27,6 +27,7 @@ route. See wb_auth.py.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -301,6 +302,12 @@ active waiver so the finding it silenced returns on the next run, and it
 removes every recorded entry for the file; rename_file and move_file
 change real files inside the survey; copy_file copies one file, data files
 included, into an existing survey folder, and the source does not change;
+write_readme writes a note file, Work/readme.txt in the _A_GLD folder by
+default: create a new note, add a dated entry at the end, or edit it, and
+an edit keeps the old version in readme.history.txt next to it. Offer a
+note when a decision, a file or a step is worth keeping for the next
+person. Write notes about decisions, files and steps, never values from
+the data. write_readme never writes the provenance ReadMe.
 create_folder makes a missing GLD
 folder; convert_document turns a .doc, .rtf or .odt into .docx, a
 corrupted .xls into .xlsx, and a .ppt into a PDF, and moves the
@@ -323,12 +330,13 @@ a link that points at either of those give metadata only too, whatever
 mode you ask for and whatever the name says. So a .dta renamed .txt gives
 you the facts and no values. The values in those files never leave this
 computer through inspect_file.
-waive, revoke_waiver, rename_file, move_file, copy_file, create_folder,
-convert_document, split_pdf
+waive, revoke_waiver, rename_file, move_file, copy_file, write_readme,
+create_folder, convert_document, split_pdf
 and merge_pdfs all require the person at the keyboard to type yes, and you never call them
 unless the user explicitly asked for that exact action - propose first, act
-on instruction. Nothing you have can overwrite or delete a file, and the
-provenance ReadMe can never be renamed, moved or copied. rename_file,
+on instruction. Nothing you have can overwrite or delete a file: an edit of
+a note keeps the old version. The
+provenance ReadMe can never be renamed, moved, copied or written. rename_file,
 move_file, copy_file, create_folder, convert_document, split_pdf and
 merge_pdfs refuse to put a
 file or a folder inside an archive folder in Data/Original or Data/Stata,
@@ -350,9 +358,12 @@ first that a waiver on a data file does not let harmonization-prep start, and
 offer move_file to Data/Archive for a file the survey does not need. A waiver
 clears only a document that needs a person, and only for a file directly in
 Doc. Waive a file after it has its final name. A waiver never clears a block.
-No questionnaire is a flag on the doc screen, never a stop. After a change in
+No questionnaire is a flag on the doc screen, never a stop. A scanned
+questionnaire is a flag too, never a stop: the agents read a scanned page
+as an image. After a change in
 Data, call rerun_check. After a change in Doc, or after a waiver, call
-run_doc_check. Then call assess_readiness. Never say that a survey is ready
+run_doc_check. Then call assess_readiness. In harmonization-readiness, both
+checks also run again when the session closes after a change. Never say that a survey is ready
 unless assess_readiness says ready, and give its reasons as it gives them.
 
 You may also read the pipeline's own code and documents, to explain what a
@@ -630,7 +641,7 @@ PLAN_MENU_GROUPS = {name: group for group, names in (
     ("Documents and files", ("list_files", "read_document",
                              "search_document", "inspect_file", "file_hash",
                              "rename_file", "move_file", "copy_file",
-                             "create_folder",
+                             "write_readme", "create_folder",
                              "split_pdf", "merge_pdfs", "convert_document",
                              "promote_doc", "apply_proposed_action",
                              "convert_nesstar_to_dta")),
@@ -1171,6 +1182,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("path", "")),
                         str(args.get("destination", "")),
                         str(args.get("new_name") or ""))
+                if name == "write_readme":
+                    return survey.write_readme(
+                        str(args.get("text") or ""),
+                        str(args.get("mode") or "add"),
+                        str(args.get("folder") or ""),
+                        str(args.get("name") or ""))
                 if name == "read_proposals":
                     return survey.read_proposals()
                 # The pipeline's own code and documents. Read-only: the
@@ -1941,7 +1958,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
 # the gated pack tool.
 GATED_TOOLS = frozenset({
     "waive", "revoke_waiver", "rename_file", "move_file", "copy_file",
-    "create_folder",
+    "write_readme", "create_folder",
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check",
     "convert_nesstar_to_dta",
@@ -2095,11 +2112,16 @@ class ChatRunner:
     ``watch`` is the holder of the optional request observer that the
     turn functions read at each turn. set_observer puts a callback in
     it. A runner without a holder cannot report its requests.
+
+    ``chain`` is the pair (mark, rewind) of the conversation chain:
+    mark() copies the chain, and rewind(copy) puts it back. Added
+    (2026-10-02, stop one message): a card conversation rewinds the chain
+    after a Ctrl-C, so the cut turn is not in it.
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,
                  repair=None, refresh=None, recover=None, control=None,
-                 watch: dict | None = None) -> None:
+                 watch: dict | None = None, chain=None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
@@ -2109,6 +2131,7 @@ class ChatRunner:
         self._recover = recover
         self._control = control
         self._watch = watch
+        self._chain = chain
         self.recovered = 0
         self.refreshed = 0
         self.repaired = 0
@@ -2178,6 +2201,27 @@ class ChatRunner:
         if self._control is None:
             return False
         self._control.pending_notes.append(str(text))
+        return True
+
+    def chain_mark(self):
+        """A copy of the conversation chain, or None when this runner
+        cannot rewind (a custom runner). Added (2026-10-02, stop one
+        message)."""
+        if self._chain is None:
+            return None
+        return self._chain[0]()
+
+    def rewind(self, mark) -> bool:
+        """Put back the chain of ``mark`` (chain_mark) and drop the notes
+        and documents that wait for the next request. False when this
+        runner cannot rewind or ``mark`` is None; nothing changes then.
+        Added (2026-10-02, stop one message)."""
+        if self._chain is None or mark is None:
+            return False
+        self._chain[1](mark)
+        if self._control is not None:
+            self._control.pending_notes.clear()
+            self._control.pending_documents.clear()
         return True
 
     def configure_limits(self, *, max_requests: int | None = None,
@@ -2295,6 +2339,11 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
         )
         history = messages
         repair = lambda: repair_openai(messages)
+        # CHANGED (2026-10-02, stop one message): the chain is the list of
+        # messages.
+        chain = (lambda: copy.deepcopy(messages),
+                 lambda mark: messages.__setitem__(
+                     slice(None), copy.deepcopy(mark)))
     else:
         state = {
             "instructions": system_text,
@@ -2312,6 +2361,22 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
         )
         repair = lambda: repair_responses(state)
 
+        # CHANGED (2026-10-02, stop one message): the chain is the input
+        # that waits, the id of the last response and its open calls. The
+        # input list keeps its identity, because the runner holds it.
+        def mark() -> dict:
+            return {"input": copy.deepcopy(state["input"]),
+                    "previous_id": state.get("previous_id"),
+                    "pending_calls": copy.deepcopy(
+                        state.get("pending_calls") or [])}
+
+        def rewind(saved: dict) -> None:
+            state["input"][:] = copy.deepcopy(saved["input"])
+            state["previous_id"] = saved["previous_id"]
+            state["pending_calls"] = copy.deepcopy(saved["pending_calls"])
+
+        chain = (mark, rewind)
+
         def recover(exc: Exception) -> bool:
             if state["mode"] != "server" or not _lost_server_state(exc):
                 return False
@@ -2321,7 +2386,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
     return ChatRunner(provider, model, history, run_turn, repair,
                       refresh=refresh,
                       recover=recover if transport != "chat" else None,
-                      control=control, watch=watch)
+                      control=control, watch=watch, chain=chain)
 
 
 # ---------------------------------------------------------------------------

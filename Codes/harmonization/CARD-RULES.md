@@ -84,12 +84,19 @@ count. Before the approval, the card says that it is not weighted yet.
   occupation?" and then "Yes".
 - A constant of the survey (year, int_year, minlaborage, ed_mod_age): the
   value itself, because it is a setting of the survey and not an answer.
+- A text result (for example wave, hhid, subnatid1 as a copy): with at most
+  12 distinct values, each of at most 30 characters, NUMBERS gives one row
+  for each value with its count and share, as a categorical variable has
+  (the 12 of decision E2). With more values, or with a longer value, it
+  gives "distinct values" and "with a value" only, because the text can be
+  free text. Owner, 2026-10-02: "For wave it should tabulate it not do
+  this".
 
 ## 4. Bands for numbers
 
 | Variables | Bands | Flags |
 |---|---|---|
-| age | 0-14, 15-24, 25-64, 65+ | below 0 or above 120 |
+| age | 0-14, 15-24, 25-64, 65+ (to the cap of 200) | below 0 or above 200: rows of the table, and one flag line "outside the GLD range (0 to 200)" with the count (owner, 2026-10-02: "Use 200 as the age cap") |
 | hsize | 1, 2, 3, 4, 5, 6, 7-9, 10+ | 0 or below; hsize equals the member count of the household |
 | whours, whours_2 (per week) | 0, 1-14, 15-29, 30-39, 40-48, 49-60, 61-84, 85-111 | 112-167 implausible (16 x 7); 168+ impossible (24 x 7) |
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
@@ -274,6 +281,23 @@ unless the rule names a card.
      the person asks for a change, the agent sends a revised proposal
      through the normal checks. The program then says "Revised <variable>
      proposal received" and shows the new card with its keys.
+   - The question is cyan, so it does not look like the reply (owner,
+     2026-10-02: "i mix that up with the response"). One dim help line
+     comes first. The reply comes under the dim label "agent". The styled
+     screen renders it as the readiness and prep chats do (markdown in a
+     dim panel). The plain screen puts "│ " before each reply line and
+     removes the markers ** and backticks; a bullet stays a bullet.
+   - A message offers the search and read tools only when it asks for a
+     look-up: a word that starts with look, search, find, check,
+     questionnaire, codebook, page or document. A direct instruction gives
+     the revised proposal in one request, and its card shows "set by you in
+     the conversation: <the message>" in NOTES. Owner, 2026-10-02: "it
+     should just do what i told it to do".
+   - A Ctrl-C while the agent works stops that message only: "Stopped. That
+     message was not answered. The gateway may still bill the request that
+     was cut." The conversation keeps its state from before the message,
+     and the question comes again. A second Ctrl-C at the question, or
+     within 2 seconds, stops the run, and the completed work is kept.
    - An empty line ends the conversation, and the key row of the same card
      comes back. A message holds at most 4,000 characters.
    - Each message allows 10 requests, and a message stops after 3 requests

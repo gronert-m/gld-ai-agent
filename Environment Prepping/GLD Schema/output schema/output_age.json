@@ -835,7 +835,7 @@
     "value": {
       "type": "number",
       "minimum": 0,
-      "maximum": 120,
+      "maximum": 200,
       "anyOf": [
         {
           "exclusiveMaximum": 5

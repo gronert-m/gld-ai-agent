@@ -114,6 +114,22 @@ simulation: a direct copy of Year gave numpy int64 values, and the JSON
 Schema validator did not count them as "integer", so a correct `int_year`
 failed every row. A fraction still fails "integer".
 
+CHANGED (2026-10-02, domain flag): `type_domain` fails only a type fault: a
+value of another storage kind than the contract value (text in a number, a
+number in a text, True or False, a non-finite number), because the output
+column cannot store it. A value of the right kind outside the contract is a
+review with its count: outside the range (`range_rows`, with `range` from the
+contract minimum and maximum), outside the codes (`codes_rows`), not a whole
+number (`whole_rows`, so a fraction in an integer variable is a review now)
+or outside the text pattern (`format_rows`). The card shows one flag line for
+each kind, for example "outside the GLD range (0 to 200): 1 person". Owner,
+2026-10-02: "It should just show me the numbers rather than deny the coding
+proposal." The automatic codes of a template block keep their fail: an
+automatic card shows no review line. The range checks that repeat the
+contract range are review lines with their counts too: `interview_month`
+(`int_month` 1 to 12), `education_module_age` (`ed_mod_age` 0 or more) and
+`minimum_labor_age` (`minlaborage` 0 or more).
+
 CHANGED (2026-10-01, B2 new constructions): the row identity check reads a
 row key with the name of the variable from its preserved name. When the
 assembled row key is `hhid` and the code-built `hhid` takes its place, the
@@ -250,7 +266,7 @@ overwrite a source or silently reconcile them.
 
 | Group | Checks and remaining review duties |
 | --- | --- |
-| Age | Ages from zero through 120, fractional ages allowed below five, whole years from age five, independent imputation result and source precedence |
+| Age | Ages from zero through the cap of the age contract (200, owner, 2026-10-02: "Use 200 as the age cap"), fractional ages allowed below five, whole years from age five, independent imputation result and source precedence. A negative age, an age above the cap and a fraction from age five are review lines with their counts, never a fail |
 | Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed. These checks run for `hsize`. For `relationcs` and `relationharm` they wait for build D, because `hhid` does not exist before build B2. The owner, 2026-09-30: "can we move the household checks of relationharm to build D?" Their card shows one review line, "The household checks wait for build D.", and the line does not block the card |
 | Marital status | Review against a supplied age threshold; no invented legal marriage age |
 | Education | Country-specific attainment ages, completion versus attendance and documented participation universe |

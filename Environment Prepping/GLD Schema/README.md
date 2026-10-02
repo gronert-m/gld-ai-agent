@@ -268,7 +268,8 @@ Examples:
 
 - lstatus is limited to 1, 2, or 3;
 - int_month is an integer from 1 through 12;
-- age is between 0 and 120, with fractions allowed only below age five;
+- age is between 0 and 200 (the owner's cap of 2026-10-02; the official
+  manual rejects ages above 120), with fractions allowed only below age five;
 - the base occupation-classification value accepts two through four digits,
   while a separate conditional requires four digits for ISCO-1988 and
   ISCO-2008; and

@@ -186,8 +186,15 @@ class GeoConversationTests(unittest.TestCase):
         self.assertEqual(1, len(talks))
         self.assertEqual(1, talks[0]["requests"])
         self.assertEqual(QUESTION, talks[0]["opening"]["person_message"])
-        # The reply has two spaces of indent.
-        self.assertIn("  " + REPLY, lines)
+        # CHANGED (2026-10-02, the [s] conversation screen). Owner,
+        # 2026-10-02: "in the spawn agent, can you change the color of the
+        # 'Ask the agent a question ...' into someting else because i mix
+        # that up with the response". The reply was one line with two spaces
+        # of indent. It now comes under the label line "agent", and each
+        # reply line starts with the bar "│ " (the plain screen).
+        start = lines.index("  agent")
+        self.assertEqual(["  agent", "  │ " + REPLY], lines[start:start + 2])
+        self.assertNotIn("  " + REPLY, lines)
         # No new attempt: the first attempt stays current and is approved.
         attempts = self.attempts("subnatid1")
         self.assertEqual(1, len(attempts))
@@ -213,8 +220,11 @@ class GeoConversationTests(unittest.TestCase):
         code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
         self.assertEqual(0, code, text)
         self.assertEqual(card_conversation.REPLY_LINES, 40)
-        self.assertIn("  Invented line 40.", lines)
-        self.assertNotIn("  Invented line 41.", lines)
+        # CHANGED (2026-10-02, the [s] conversation screen): each reply line
+        # starts with the bar "│ " (owner: "i mix that up with the
+        # response"). The 40-line cut and its line do not change.
+        self.assertIn("  │ Invented line 40.", lines)
+        self.assertNotIn("  │ Invented line 41.", lines)
         self.assertIn("  (5 more lines not shown)", lines)
         # The other direction: a reply of 40 lines shows every line.
         case = run_tests.SectionRunTests(
@@ -227,7 +237,8 @@ class GeoConversationTests(unittest.TestCase):
                                       for number in range(1, 41))
         code, lines = case.front_door(script, "yes", "s", QUESTION, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertIn("  Invented line 40.", lines)
+        # CHANGED (2026-10-02, the [s] conversation screen): the bar.
+        self.assertIn("  │ Invented line 40.", lines)
         self.assertFalse(any("more lines not shown" in line for line in lines))
 
     # -- 2. a change ------------------------------------------------------

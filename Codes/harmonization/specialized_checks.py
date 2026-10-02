@@ -11,10 +11,10 @@ import hashlib
 import re
 
 try:
-    from .checker_layer import equal, missing, number_stats, numeric
+    from .checker_layer import contract, equal, missing, number_stats, numeric
     from . import schema_catalog
 except ImportError:
-    from checker_layer import equal, missing, number_stats, numeric
+    from checker_layer import contract, equal, missing, number_stats, numeric
     import schema_catalog
 
 
@@ -81,12 +81,22 @@ def _range(run, check, low=None, high=None, *, review=False):
 
 
 def _age(run):
-    _range(run, 'age_nonnegative', 0)
+    # CHANGED (2026-10-02, domain flag): a negative age and a fraction from
+    # age five are review lines with their counts, never a fail. Owner,
+    # 2026-10-02: "It should just show me the numbers rather than deny the
+    # coding proposal." The age cap is the maximum of the contract (owner:
+    # "Dont restrict the age!! Use 200 as the age cap"). type_domain still
+    # fails a value that is not a number.
+    _range(run, 'age_nonnegative', 0, review=True)
     run.count('age_integer', sum(numeric(v) and v >= 5 and v != int(v)
                                  for v in run.values),
-              'Fractional ages are accepted below five; ages five and older must be completed whole years.')
-    run.count('age_plausibility', sum(numeric(v) and v > 120 for v in run.values),
-              'Ages over 120 need source review; no observations are changed.', review=True)
+              'Fractional ages are accepted below five; ages five and older must be completed whole years.',
+              review=True)
+    cap = ((contract('age') or {}).get('$defs', {}).get('value') or {}).get('maximum')
+    if numeric(cap):
+        run.count('age_plausibility', sum(numeric(v) and v > cap for v in run.values),
+                  f'Ages over {cap:g} need source review; no observations are changed.',
+                  review=True)
     construction = run.proposal.get('construction') or {}
     if construction.get('strategy') == 'imputation':
         if 'expected_values' not in run.context:
@@ -169,7 +179,12 @@ def _marital(run):
 
 def _education(run):
     if run.variable == 'ed_mod_age':
-        _range(run, 'education_module_age', 0)
+        # CHANGED (2026-10-02, domain flag): a negative module age is a
+        # review line with its count, never a fail, as for age. Owner,
+        # 2026-10-02: "It should just show me the numbers rather than deny
+        # the coding proposal." type_domain still fails a value that is not
+        # a number.
+        _range(run, 'education_module_age', 0, review=True)
     minimums = run.context.get('attainment_minimum_ages')
     if minimums is not None:
         cols = run.columns('age', check='education_age')
@@ -187,7 +202,11 @@ def _education(run):
 
 def _labor(run):
     if run.variable == 'minlaborage':
-        _range(run, 'minimum_labor_age', 0)
+        # CHANGED (2026-10-02, domain flag): a negative labor age is a review
+        # line with its count, never a fail, as for age. Owner, 2026-10-02:
+        # "It should just show me the numbers rather than deny the coding
+        # proposal." type_domain still fails a value that is not a number.
+        _range(run, 'minimum_labor_age', 0, review=True)
         run.add('minimum_labor_age_evidence', 'review', 'Confirm the labor-module lower age from routing or documentation.')
         return
     if run.variable in ('potential_lf', 'nlfreason'):
@@ -746,7 +765,11 @@ def _geography(run):
 
 def _metadata(run):
     var = run.variable
-    if var == 'int_month': _range(run, 'interview_month', 1, 12)
+    # CHANGED (2026-10-02, domain flag): a month outside 1 to 12 is a review
+    # line with its count, never a fail, as for age. Owner, 2026-10-02: "It
+    # should just show me the numbers rather than deny the coding
+    # proposal." type_domain still fails a value that is not a number.
+    if var == 'int_month': _range(run, 'interview_month', 1, 12, review=True)
     expected = run.context.get('metadata_expected', {})
     # CHANGED (2026-10-01, B3 short fixes, F2): the review line shows only on
     # the version cards (isic_version, isco_version). Its old text about

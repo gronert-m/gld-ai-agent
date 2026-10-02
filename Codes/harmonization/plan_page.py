@@ -412,13 +412,17 @@ class Screen:
         self.emit(theme.box(title) if self.styled
                   else theme.plain_box(title))
 
-    def ask(self, prompt: str) -> str | None:
+    def ask(self, prompt: str, *, color: str = "b") -> str | None:
         """One typed line. None at the end of input.
 
         When the input is not a terminal, nothing echoes the answer and
         its line end. The prompt line then ends here, so the next text
-        starts on a new line."""
-        shown = self.c("b", prompt) if self.styled else prompt
+        starts on a new line.
+
+        CHANGED (2026-10-02, conversation colors): ``color`` paints the
+        styled prompt. It is bold by default; the [s] conversation asks in
+        cyan ("c"), so its question does not look like the reply."""
+        shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
         try:
             raw_answer = self._ask(shown)

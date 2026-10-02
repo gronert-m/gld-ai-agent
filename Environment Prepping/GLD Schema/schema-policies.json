@@ -1103,7 +1103,7 @@
       },
       {
         "id": "valid_age_range",
-        "statement": "Keep age between 0 and 120 inclusive; values above 120 and negative ages are invalid rather than ordinary ages.",
+        "statement": "Keep age between 0 and 200 inclusive. The official GLD manual rejects ages above 120; the owner set 200 for this pipeline on 2026-10-02: \"Dont restrict the age!! Use 200 as the age cap\". A value above 200 or below 0 is a review flag with its count, not a fail.",
         "source_heading": "Official GLD Demography manual"
       }
     ],
@@ -1112,13 +1112,13 @@
     "cautions": [
       "The table's two fixed-value cases do not authorize a constant age.",
       "Date dependency checks alone do not prove calendar semantics; those require semantic review.",
-      "The pinned guidance described all ages as whole years. The official GLD manual is more specific and controls the output domain: fractional years are required for children younger than five, while ages from five through 120 are whole numbers."
+      "The pinned guidance described all ages as whole years. The official GLD manual is more specific and controls the output domain: fractional years are required for children younger than five, while ages from five through 200 are whole numbers."
     ],
     "literal_constraints": {
       "schema": {
         "type": "number",
         "minimum": 0,
-        "maximum": 120,
+        "maximum": 200,
         "anyOf": [
           {
             "exclusiveMaximum": 5
@@ -1130,13 +1130,13 @@
         ]
       },
       "source_heading": "Official GLD Demography manual",
-      "reason": "The manual records completed years and months as decimal years for children up to 60 months, checks integer ages above that boundary, and rejects ages above 120. Exactly 5 years is an integer; fractional values are therefore limited to values below 5."
+      "reason": "The manual records completed years and months as decimal years for children up to 60 months and checks integer ages above that boundary. The manual rejects ages above 120; the owner set the cap of this pipeline to 200 on 2026-10-02. Exactly 5 years is an integer; fractional values are therefore limited to values below 5."
     },
     "metadata_overrides": {
       "data_type": "numeric_continuous",
       "allowed_range": {
         "min": 0,
-        "max": 120
+        "max": 200
       }
     }
   },

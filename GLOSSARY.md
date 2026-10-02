@@ -27,8 +27,9 @@ with the key records, `assembly.do`, the label reports and
 `label-summary.md`, the **prep log**, the Stata logs and scratch in
 `stata_scratch`, the assembled dataset in `assembly/assembled.dta`, and
 the **label do-file** in `labels`. The readiness outputs stay in
-`Work/harmonization-readiness`, and prep only reads them there, for **the
-gate**. Until 2026-09-19 prep wrote into
+`Work/harmonization-readiness`. Prep reads them there, for **the gate**,
+and only its **courtesy check** writes run records there. Until
+2026-09-19 prep wrote into
 `Work/harmonization-readiness/metadata`. Those old files stay where they
 are. When a survey has prep outputs only there, the prep agent, wba and
 the survey board say so and ask for a new prep run.
@@ -547,7 +548,30 @@ the same reasons. A survey is ready when the last data-check run says
 unfiled, and the waivers that the last doc check applied are still
 active. The verdict is ready, needs_human or not_ready, with the reasons
 and the next steps. A missing questionnaire is a flag on the doc screen
-and never stops the rule. The rule writes nothing.
+and never stops the rule. A scanned questionnaire and a waived
+questionnaire are flags too: the doc check gives no reason for them, and
+the agents read a scanned page as an image. The rule writes nothing.
+
+**Fresh checks.** The checks that run again after an agent of
+harmonization-readiness changed something (`fresh_checks.py`). The data
+agent, the doc-check agent and the final readiness chat each count as one
+session. A session changed something when its change records hold a move,
+rename, copy, waiver, filing, conversion, archive or note write of the
+agent. Then data-check runs again, and, after the data agent and the
+final chat, the doc check runs again free from the answer cache (after
+the doc-check agent, doc-review has already read the survey again). A doc check that needs fresh paid calls asks first, with
+the cost text of `run_doc_check`, and a no leaves the old record. With no
+change, nothing runs again. After the final chat, the closing prints the
+verdict of the **readiness rule** on the fresh records.
+
+**Courtesy check.** What harmonization-prep does at **the gate** when the
+last recorded state of a check is not clean (`REVIEW`, `BLOCKED`, `NOT RUN`
+or another word): data-check runs again, the doc check runs again (free
+from the answer cache, or after a typed yes for paid calls), and the
+**readiness rule** then decides on the fresh records. One line says what
+changed. A state that was never recorded runs nothing: prep says to run
+harmonization-readiness first. A doc check that cannot run is said in one
+line, and the rule decides on the old record. `--force` still overrides.
 
 **`copy_file`.** The chat's gated copy. It copies one file, data files
 included, into an existing folder of the survey, after a typed yes. The
@@ -558,6 +582,25 @@ into `Data`, where a second copy can make a check stop, and asks "Are you
 sure you want to proceed?". A name that exists at the destination is
 flagged, and the copy takes the free name `<stem>-copy<suffix>`. Compare
 `move_file`, which moves one file and keeps no copy.
+
+**`write_readme`.** The gated note tool of every agent: the readiness chat,
+the doc-check agent, the prep agent, the harmonization planning agent and
+the `[s]` card conversation. It writes a **note file**, by default
+`Work/readme.txt` in the survey's `_A_GLD` folder, where no check reads it.
+`create` writes a new file and never replaces one, `add` puts a dated entry
+at the end, and `edit` replaces the text and keeps the old version at the
+end of the **note history** next to it. The panel shows the exact text (the
+changed lines for an edit), a folder in `Data` or `Doc` is flagged, and the
+write waits for a typed yes and is recorded like `move_file`. It never
+writes the provenance ReadMe. Notes hold decisions, files and steps, never
+values from the data.
+
+**Note file.** A `.txt` file that an agent writes with `write_readme` to
+document decisions, files and steps. It is not the provenance ReadMe.
+
+**Note history.** The file next to a note file that keeps each old version
+after an edit, for example `readme.history.txt` beside `readme.txt`. Each
+old version starts with the date of the edit.
 
 **Year mismatch.** A document that states its own year, and that year
 is not the survey folder's year. It never blocks the batch; it asks a
@@ -1128,6 +1171,58 @@ local-failure card, the "waits for" cards, a card whose **parent** has no
 approval and the cards that code rules decide keep the note of `s`. The
 code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
 just do A... then that convesatoin agent can also revise the proposal").
+Since 2026-10-02 the question is cyan, and the reply comes under the dim
+label "agent": a markdown panel on the styled screen, as in the readiness
+and prep chats, and the bar "│ " before each line on the plain screen. A
+message offers the search and read tools only when it is a **look-up
+request**. A Ctrl-C while the agent works is a **cut message**. The card
+of a revised proposal shows "set by you in the conversation: " and the
+message in NOTES.
+
+**Look-up request.** A message of a **card conversation** that asks the
+agent to look in the documents. It holds a word that starts with look,
+search, find, check, questionnaire, codebook, page or document, in any
+case. Only such a message offers `search_questionnaire`,
+`read_questionnaire_pages` and `read_questionnaire_file`; the agent
+answers another message from the card facts and the evidence of the
+first message, and a direct instruction ("set wave to quarter") gives the
+revised proposal in one request. The person's message counts as the
+questionnaire evidence of that proposal (`person_basis`). Owner,
+2026-10-02: "it should just do what i told it to do".
+
+**Cut message.** A message of a **card conversation** that a Ctrl-C
+stopped while the agent worked. The conversation goes back to its state
+before that message: the runner rewinds its chain, and the submission
+state of the card comes back. The screen says "Stopped. That message was
+not answered. The gateway may still bill the request that was cut." and
+asks again. Each cut request gets a request-log row with the status
+`interrupted`. A second Ctrl-C at the question, or within 2 seconds, stops
+the run, and the completed work is kept.
+
+**Short text table.** The NUMBERS rows of a text result with at most 12
+distinct values, each of at most 30 characters (for example `wave`): one
+row for each value with its count and share, as a categorical variable
+has. A text result with more values, or with a longer value, keeps the
+counts only ("distinct values", "with a value"), because it can hold free
+text. Owner, 2026-10-02: "For wave it should tabulate it not do this".
+
+**Domain flag.** The NUMBERS line of a card for the values of a result that
+are outside the GLD domain of the contract, with their count and never a
+value, for example "outside the GLD range (0 to 200): 1 person". The check
+`type_domain` gives these values 'review', so the card keeps `[a]`. One line
+for each kind: outside the range, outside the codes, not a whole number,
+outside the text format. Only a **type fault** fails. Owner, 2026-10-02:
+"It should just show me the numbers rather than deny the coding proposal."
+
+**Type fault.** A result value of another storage kind than the contract
+value: text in a number, a number in a text, True or False, or a number
+that is not finite. The output column cannot store it, so `type_domain`
+fails it and the card has no `[a]`.
+
+**Age cap.** The maximum of the age contract, 200 since 2026-10-02 (owner:
+"Dont restrict the age!! Use 200 as the age cap"). The official GLD manual
+rejects ages above 120. The checks and the card bands read the cap from
+the contract. An age above the cap or below 0 is a **domain flag**.
 
 **Parent (of a variable).** A variable whose approved result another
 variable needs: an input of a **fixed template line**, a GLD column that a
@@ -1291,7 +1386,9 @@ its period part.
 **Numbers card.** The NUMBERS block of a number with no value labels (build
 B2). A number with 12 values or fewer shows one count for each value. A
 longer number shows its counts in the bands of the card rules, the flagged
-rows (impossible or implausible), and then the mean, the median, min, max
+rows (impossible, implausible, or outside the GLD domain: the age rows below
+0 and above the **age cap**, whose line is the **domain flag**), and then
+the mean, the median, min, max
 and the sample SD. Min and max are one person's value each; the owner
 approved them as an exception to the data rule. The card of an upper bound
 of a pair (`firmsize_u`, `unempldur_u`) also shows the survey's own lower
@@ -1929,8 +2026,9 @@ log.
 **Metadata folder.** `Work/harmonization-readiness/metadata`, the place
 the readiness records live: the data log and the doc log, the waivers,
 the readiness reports. harmonization-readiness and the chat agent read
-and write it. harmonization-prep only reads it, for **the gate**, and
-keeps its own outputs in the **prep folder**.
+and write it. harmonization-prep reads it, for **the gate**, and keeps its
+own outputs in the **prep folder**. Only its **courtesy check** writes
+there: the run records of data-check and of the doc check.
 
 **Survey board.** One table with one row per survey: the recorded
 check states, the pending document actions, the unresolved labels,
@@ -1942,8 +2040,9 @@ survey with no log entry reads "never run". Built by
 run request rooted at a contributor folder.
 
 **The gate.** `harmonization-prep` refuses to run until the logs say
-the data check and the document check both ended clean. `--force`
-overrides it, on the person's responsibility.
+the data check and the document check both ended clean. When a recorded
+state is not clean, the **courtesy check** runs both checks again first.
+`--force` overrides it, on the person's responsibility.
 
 ## What a label is
 

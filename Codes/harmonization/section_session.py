@@ -2634,6 +2634,14 @@ class SectionFillSession(VariableAgentSession):
         rules after the fill rules."""
         return FILL_PROMPT.read_text(encoding="utf-8")
 
+    def _person_tools(self) -> list[dict[str, Any]]:
+        """The gated tools of a session with a person at the keyboard.
+
+        Added (2026-10-02, write_readme). A fill has no person at the
+        keyboard, so it has none. A card conversation offers write_readme.
+        """
+        return []
+
     def __init__(
         self,
         *,
@@ -2748,6 +2756,11 @@ class SectionFillSession(VariableAgentSession):
             proposal_transport.repair_tool_schema(names),
         ]
         readiness_chat.assert_no_gated_tools(self.tools)
+        # CHANGED (2026-10-02, write_readme): the tools that wait for the
+        # person at the keyboard come after the check, so only a session
+        # with a person (the card conversation) can add one. A fill adds
+        # none, and its tools are as before.
+        self.tools += self._person_tools()
         self.request_logger = ValueFreeRequestLog(
             request_log_path, agent=self.AGENT_NAME, section=self.section,
             variable=self.section, attempt_id=batch_id,

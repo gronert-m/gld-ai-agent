@@ -36,8 +36,9 @@ and steps run one at a time, each question asked beside the work:
    that judged the new `.dta` files.
 3. **the data agent** is offered once the datasets are settled and **before
    doc-review spends anything**, so you can work on the data without buying
-   document classification first. Leaving it re-runs data-check, which is
-   free, so anything you settle counts.
+   document classification first. When the agent changed something,
+   data-check runs again, and the doc check runs again before the closing,
+   so anything you settle counts. With no change, nothing runs again.
 4. **doc-review** asks whether to spend on classifying, prints the doc-check
    screen with its proposed actions, offers the doc-check agent, and then
    asks one typed yes per action before anything moves. Each outcome prints
@@ -45,7 +46,19 @@ and steps run one at a time, each question asked beside the work:
    the survey as it is now.
 5. **the summary** prints the board and the readiness verdict, over data and
    documents only, followed by a line pointing at `harmonization-prep`.
-6. **the chat**, over everything this run wrote.
+6. **the chat**, over everything this run wrote. When the chat changed
+   something, data-check and the doc check run again after it, and the
+   closing prints the verdict of the readiness rule on the fresh records.
+
+A change is read from the change records of the session: a move, rename,
+copy, waiver, filing, conversion, archive or note write of the agent, in the
+data log, the doc log, `chat_changes.json` or `conversion_history.json`. The
+doc check runs again free from the answer cache. When it needs fresh paid
+calls (a new or changed document), it asks first with the cost text of the
+chat's `run_doc_check`, and a no leaves the old record and says so. It does
+not ask when you said no to doc-review in this run or gave `--no-docs`. The
+doc-check agent runs inside doc-review, which reads the documents again
+after it, so only data-check runs again after that agent.
 
 The data agent is not offered when `--no-chat` was given or when there is
 no model backend, since it could not run on a yes. There is no separate
@@ -64,8 +77,9 @@ Every file prep and its agent write goes into ONE folder, the survey's
 the label reports and `label-summary.md`, the prep log, the Stata logs and
 scratch in `stata_scratch`, the assembled dataset in
 `assembly/assembled.dta`, and the accepted label outputs in `labels`. The readiness
-outputs stay in `Work/harmonization-readiness`, and prep only reads them
-there, for the gate. Until 2026-09-19 prep wrote into
+outputs stay in `Work/harmonization-readiness`. Prep reads them there, for
+the gate, and only the courtesy check's data-check and doc check write their
+run records there. Until 2026-09-19 prep wrote into
 `Work/harmonization-readiness/metadata`. Prep never moves or deletes those
 old files, and `--chat-only` says so when a survey has prep outputs only
 there.
@@ -91,7 +105,20 @@ it does not change raw dataset paths or fix unrelated profile errors.
 
 Run it independently, by hand, once `harmonization-readiness` has come out
 clear. It never runs readiness for you and it never chains from it. Instead
-it asks **the readiness rule**, `readiness_rule.decide_readiness`. The
+it asks **the readiness rule**, `readiness_rule.decide_readiness`.
+
+Before the rule decides, prep runs **the courtesy check**
+(`fresh_checks.courtesy_check`). When the last recorded state of a check is
+not clean (`REVIEW`, `BLOCKED`, `NOT RUN` or another word), data-check runs
+again (free) and the doc check runs again (free from the answer cache; a
+paid run asks first, with the cost text of the chat's `run_doc_check`).
+The rule then decides on the fresh records, and one line says what
+changed, for example `Courtesy check: a recorded state was not clean, so
+prep ran the checks again: data-check REVIEW -> OK; the doc check still
+PROCEED.` When a state was never recorded, nothing runs and prep says to
+run `harmonization-readiness` first. When the doc check cannot run, for
+example with no `live_config.yaml` from an earlier live doc run, one line
+says so and the rule decides on the old record. `--force` still overrides. The
 readiness chat's `assess_readiness` and the closing lines of
 `harmonization-readiness` ask the same rule, so the three never disagree.
 The rule reads readiness's own logs (`data_log.jsonl` and `doc_log.jsonl`,
@@ -106,7 +133,9 @@ A waiver counts only where a check applies it. The doc check applies a
 waiver to a file directly in `Doc` that needs a person. data-check reads no
 waiver, so a waiver on a data file does not let prep start: convert the file,
 or move a file the survey does not need to `Data/Archive`. A missing
-questionnaire is a flag on the doc screen and never a stop.
+questionnaire, a scanned questionnaire and a waived questionnaire are flags
+on the doc screen and never a stop. The agents read a scanned page as an
+image.
 
 When the rule says no, prep gives the reasons and the next steps:
 
@@ -593,6 +622,20 @@ confined to the survey folder and size-capped:
   `create_folder`, `convert_document`, `split_pdf`, `merge_pdfs` and
   `convert_nesstar_to_dta` refuse the same places. `create_folder` also
   refuses a master or harmonized folder inside a `Data` or `Doc` folder
+- **note**: `write_readme` writes a note file, by default
+  `Work/readme.txt` in the survey's `_A_GLD` folder, where no check reads
+  it. `create` writes a new file and never replaces one, `add` puts a dated
+  entry at the end, and `edit` replaces the text: the panel shows the
+  changed lines, and the old version goes to the end of
+  `readme.history.txt` next to it. Another existing folder of the survey
+  works on request. A folder in `Data` or `Doc` is flagged ("data-check
+  will report this file", "the doc check will try to file it") with "Are
+  you sure you want to proceed?". The panel shows the exact text, the
+  write waits for a typed yes, and it is recorded like `move_file`. It
+  never writes the provenance ReadMe, and says why. The agents write notes
+  about decisions, files and steps, never values from the data. Every
+  agent has it: the readiness chat, the doc-check agent, the prep agent,
+  the harmonization planning agent and the `[s]` card conversation
 - **explain**: `read_pipeline_file` and `search_pipeline` read the pipeline's
   own code and documents, so the agent can say what a step does and why, with
   the file and the line. They are read-only, free, and in both stages. They
@@ -641,6 +684,7 @@ what will happen and waits for a typed yes at the keyboard.
 | `rename_file` | renames one file in place |
 | `move_file` | moves one file into an existing survey folder |
 | `copy_file` | copies one file, data files included, into an existing survey folder; the source does not change |
+| `write_readme` | writes a note file (`Work/readme.txt` by default): create, add a dated entry, or edit with the old version kept in `readme.history.txt` |
 | `create_folder` | creates one folder the GLD structure names |
 | `split_pdf` | copies a page range out of a PDF into a new file |
 | `merge_pdfs` | joins two or more PDFs into one new file |

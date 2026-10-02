@@ -106,12 +106,17 @@ class TheNumbersFormTests(unittest.TestCase):
         self.assertEqual(len(values), counted)
 
     def test_the_age_bands_and_flags(self):
-        values = [-0.5, 0, 14.5, 15, 24, 25, 64, 65, 120, 120.5, 30, 31, 32]
+        # CHANGED (2026-10-02, domain flag): the cap is 200, so the edge
+        # values are 200 and 200.5 (they were 120 and 120.5), and the flag
+        # rows have the kind "outside". Owner, 2026-10-02: "Dont restrict the
+        # age!! Use 200 as the age cap".
+        values = [-0.5, 0, 14.5, 15, 24, 25, 64, 65, 200, 200.5, 30, 31, 32]
         summary = executor.result_summary("age", values)
         self.assertEqual({"0-14": 2, "15-24": 2, "25-64": 5, "65+": 2},
                          rows_of(summary, "bands"))
-        self.assertEqual({"below 0": 1, "above 120": 1},
-                         {item["label"]: item["rows"] for item in summary["flags"]})
+        self.assertEqual([{"label": "below 0", "kind": "outside", "rows": 1},
+                          {"label": "above 200", "kind": "outside", "rows": 1}],
+                         summary["flags"])
 
     def test_the_wage_flag_below_zero(self):
         values = [float(amount) for amount in range(100, 1300, 100)] + [-5.0, 0.0]

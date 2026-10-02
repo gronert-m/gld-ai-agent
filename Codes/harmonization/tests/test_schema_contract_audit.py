@@ -135,7 +135,11 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assertEqual(age['x-gld']['source']['commit'], sources['source_commit'])
 
     def test_corrected_literal_contracts(self):
-        self.assert_valid_values('age', [0, 4.5, 5, 120], [-0.1, 5.5, 120.1])
+        # CHANGED (2026-10-02, domain flag): the age cap is 200, so 200 is
+        # valid and 201 is not. 120.1 stays invalid as a fraction from age
+        # five. Owner, 2026-10-02: "Dont restrict the age!! Use 200 as the
+        # age cap".
+        self.assert_valid_values('age', [0, 4.5, 5, 120, 200], [-0.1, 5.5, 120.1, 201])
         self.assert_valid_values('countrycode', ['AFG', 'USA', 'XKX'], ['afg', 'AAA', 'KSV', ''])
         self.assert_valid_values('survey', ['LFS', 'LSMS'], ['', None])
         self.assert_valid_values('int_month', [1, 12], [0, 13, 2.5])

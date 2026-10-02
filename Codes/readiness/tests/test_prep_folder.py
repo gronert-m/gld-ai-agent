@@ -190,13 +190,35 @@ class TestTheGateStillReadsTheReadinessLogs(unittest.TestCase):
         self.assertTrue((prep_run.prep_folder(survey)
                          / "dataset-classification.json").is_file())
 
+    # CHANGED (2026-10-02, the courtesy check): the REVIEW is now real, a
+    # second copy of the master dataset in Data/Stata, and the snapshot
+    # leaves out the readiness folder. Before, the REVIEW was a log entry
+    # only, and the whole Work folder had to stay the same. The owner:
+    # "whne harmonization-prep runs, it should do a courtesy data and doc
+    # check, only if BLOCKED/Review". So prep runs data-check again on a
+    # REVIEW record, data-check writes its fresh record in the readiness
+    # folder, and a REVIEW record with no cause on the disk clears
+    # (test_fresh_checks.TestThePrepGate). The stop and "no prep output"
+    # are still asserted: the prep folder gets no file.
     def test_a_review_state_stops_the_run_and_writes_no_prep_output(self):
         survey = prep_run.build_survey(self.root, data_state="REVIEW")
-        before = prep_run.snapshot(prep_run.work_folder(survey))
+        stata = lf.tha_stata_dir(survey)
+        (stata / "second copy.dta").write_bytes(
+            (stata / lf.THA_MASTER_FILE).read_bytes())
+        readiness = prep_run.readiness_folder(survey).name
+
+        def outside_readiness() -> dict[str, str]:
+            return {path: digest for path, digest in prep_run.snapshot(
+                prep_run.work_folder(survey)).items()
+                if not path.startswith(readiness)}
+
+        before = outside_readiness()
         run = prep_run.run_prep(survey, exe="", answers=())
         self.assertEqual(1, run["code"])
+        self.assertIn("Courtesy check", run["screen"])
         self.assertIn("data-check's last recorded run was REVIEW", run["screen"])
-        self.assertEqual(before, prep_run.snapshot(prep_run.work_folder(survey)))
+        self.assertEqual(before, outside_readiness())
+        self.assertEqual({}, prep_run.snapshot(prep_run.prep_folder(survey)))
 
 
 # ---------------------------------------------------------------------------
