@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-02: prep's label fill reads every filed document on demand and proposes variable labels only (hash: not committed yet)
+## 2026-10-02: prep's label fill reads every filed document on demand and proposes variable labels only (hash: 9d3434c)
 
 What changed:
 
