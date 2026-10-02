@@ -300,7 +300,11 @@ class TheKeysCardTests(KeysRunCase):
 
     def test_the_keys_card_and_one_approval_for_both(self):
         self.findings(master(KEY, ROLES))
-        code, lines = self.sur("a", "k", "a", "reviewed", *AFTER)
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that". The
+        # spec: "The "Type reviewed" prompt goes away."
+        code, lines = self.sur("a", "k", "a", *AFTER)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)

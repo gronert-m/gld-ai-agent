@@ -33,6 +33,14 @@ flag that in the beginning of harmonization", and "separate prompt". The new
 goldens were made with write_golden_files() and checked by eye and by diff:
 only the 6 lines of the new block differ (lines 19 to 24 of the plain file
 and 21 to 26 of the styled file).
+
+CHANGED (2026-10-01, B4b item 26): the two goldens changed once more. Owner,
+2026-10-01: "I think request calls limits are problematic, we should limit
+it all to 10." One constant of 10 is now the limit of every model session,
+so the maximum of the run is 9 x (10 + 10) + 2 x 10 = 200. The new goldens
+were made with write_golden_files() and checked by diff: only "at most 79"
+becomes "at most 200" (line 12 of the plain file and line 14 of the styled
+file), and the fold does not change.
 """
 from __future__ import annotations
 
@@ -118,8 +126,12 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("     labor status 3, main job 8,", body)
         self.assertIn("     industry 3 by model and 1 by code,", body)
         self.assertIn("     occupation 3 by model and 1 by code, wage 2 variables", body)
-        self.assertIn("     each agent: one questionnaire read and one fill; at most 79",
-                      body)
+        # CHANGED (2026-10-01, B4b item 26): the maximum was "at most 79". It
+        # now comes from max_requests() (200), because one constant of 10 is
+        # the limit of every session. Owner, 2026-10-01: "I think request
+        # calls limits are problematic, we should limit it all to 10."
+        self.assertIn("     each agent: one questionnaire read and one fill; at most "
+                      f"{session_limits.max_requests()}", body)
         self.assertIn("4 automatic variables, by code after their parent", body)
         self.assertIn("waiting for build D: 4 variables", body)
         self.assertNotIn("build B2", "\n".join(body))
@@ -180,17 +192,23 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("run 9 agents in order", text)
 
     def test_the_counts_and_the_maximum_come_from_the_constants(self):
+        # CHANGED (2026-10-01, B4b item 26): the two maxima were the literals
+        # "at most 88" and "at most 72". One constant of 10 is now the limit
+        # of every session, so the test computes them from max_requests():
+        # one more fill request gives 9 more. Owner, 2026-10-01: "I think
+        # request calls limits are problematic, we should limit it all to 10."
+        before = session_limits.max_requests()
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
             text = self.text()
-        self.assertIn("at most 88", text)
+        self.assertIn(f"at most {before + 9}", text)
         agents = tuple(agent for agent in schema_catalog.AGENTS
                        if agent.code != "WAGE")
         with mock.patch.object(schema_catalog, "AGENTS", agents):
             text = self.text()
         self.assertIn("run 8 agents in order", text)
         self.assertNotIn("wage 2", text)
-        self.assertIn("at most 72", text)
+        self.assertIn(f"at most {session_limits.max_requests(agents)}", text)
 
     def test_the_code_and_automatic_counts_come_from_the_marks(self):
         # Added (2026-10-01, B2 new constructions): the words come from the
@@ -213,7 +231,12 @@ class RunPlanPageTests(unittest.TestCase):
     def test_section_ls_shows_the_fill_row_and_the_labor_age_line(self):
         text = self.text(section="LS", whole_run=False)
         self.assertIn("fill minlaborage and icls_v billable", text)
-        self.assertIn("One session, at most 4 requests.", text)
+        # CHANGED (2026-10-01, B4b item 26): the number comes from
+        # MAX_FILL_REQUESTS (it was the literal 4). Owner, 2026-10-01: "I
+        # think request calls limits are problematic, we should limit it all
+        # to 10."
+        self.assertIn(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
+                      "requests.", text)
         self.assertIn("The labor-age rule runs after age and minlaborage are "
                       "approved.", text)
         self.assertNotIn("The labor-age rule waits", text)

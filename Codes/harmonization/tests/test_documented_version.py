@@ -13,6 +13,7 @@ call and no network call happen. Each rule is tested in both directions.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -25,6 +26,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import code_built  # noqa: E402
+import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import test_classification_run as tc  # noqa: E402
 from test_constructions import pad_proposal  # noqa: E402
@@ -239,8 +241,20 @@ class TheDocumentedRunTests(tc.ClassificationRunCase):
         self.assertIn('every row in scope gets "isic_3" (ISIC Revision 3)', card)
         self.assertIn("basis: the 2 distinct codes fully match isic_3 and isic_3.1: "
                       "the earlier version", card)
-        self.assertIn("metadata value: No checked document names the version.",
-                      " ".join(card.split()))
+        # CHANGED (2026-10-01, B4b item 15): the test asserted the review line
+        # "metadata value: No checked document names the version." on the
+        # card. The card shows no review line now, so the test asserts that
+        # the line is absent and that checker.json holds the metadata_value
+        # finding with that message. Owner, 2026-10-01: "Can we also remove
+        # the checker in the output? we dont need that".
+        self.assertNotIn("metadata value:", " ".join(card.split()))
+        checker = json.loads((self.attempt("isic_version")
+                              / review.CHECKER_RECORD).read_text())
+        self.assertTrue(any(
+            str(finding.get("message")).startswith(
+                "No checked document names the version.")
+            for finding in checker["report"]["findings"]
+            if finding.get("check") == "metadata_value"), checker["report"])
         self.assertNotIn("documented_version", self.task("isic_version"))
         # Division 13 and 14 are section C (mining) in isic_3: group 2.
         self.assertEqual([2, None, 2, None], self.state.approved.column("industrycat10"))

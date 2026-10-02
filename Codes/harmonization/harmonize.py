@@ -18,14 +18,15 @@ survey. The lstatus-only default goes." The plan page shows the run page
   the assembled dataset shown on the page in
   <Work>/harmonization/plan.json. The same yes then runs the 9 agents of the
   agent table in order (survey_run.py). Each agent builds or loads its
-  payload, runs its find (billable, at most 3 requests) and one fill
-  (billable, at most 4 requests), and shows one card per variable. The
+  payload, runs its find (billable, within its request limit) and one fill
+  (billable, within its request limit), and shows one card per variable. The
   labor-status agent reads the questionnaire once, builds its find from the
   extract, and runs lstatus on its route path: one model session with up to
   two schema repairs and one revision when the checker does not pass or the
   proposal is partial. Three consecutive no-progress responses stop any
   session. [a] and [k] move to the next card, end-of-input pauses the review,
-  and [s] starts one small fill. One summary line ends the run.
+  and [s] on a model card opens a conversation with its agent (B4b item 13).
+  One summary line ends the run.
   ``--plan-only`` previews this scope, confirms the dataset on yes, and
   stops before building a payload or starting a model. Without an assembled
   dataset on the page, the command prints NO_DATASET, saves nothing and

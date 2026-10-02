@@ -87,6 +87,8 @@ This variable standardizes time unit of last wages payment, primary job (7-day r
 
 Map the source period to the canonical codes. Use the period attached to the amount question, or the fixed period stated in that question. Keep `unitwage` missing when `wage_no_compen` is missing. If the amount was converted from a raw monetary scale, keep the unit for the amount's time period. Do not change the unit because a later variable annualizes the wage.
 
+With wage_no_compen from earnings bands, unitwage is the fixed value of the period that the band question prints, with that question as evidence.
+
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`). Restrict the variable to the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.
 
 Do not copy or inherit the matching 12-month value.
@@ -132,3 +134,4 @@ label values unitwage lblunitwage
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added construction and validation guidance | GLADA knowledge audit |
+| 2026-10-01 | 0.3 | Earnings bands: unitwage is the fixed value of the period that the band question prints | Owner (Angelo), B4b |

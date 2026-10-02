@@ -4,14 +4,14 @@
 
 11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 11:23:45            proposal: partial
-
+------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q1              raw answer      Q1 "Did you work on your farm fo... 1
 11:23:45            q2              raw answer      Q2 "Was production mainly for sa... 1
-
+------------------------------------------------------------------
 11:23:45 UNIVERSE   always
 11:23:45            flag labor-age rule pending, so approval applies to routing logic only
-
+------------------------------------------------------------------
 11:23:45 LOGIC         questionnaire                                conclusion
 11:23:45            1  Q1 "Did you work on your farm for at..." =   employed (1)
 11:23:45                 Yes  ->  Q2 "Was production mainly for
@@ -32,9 +32,9 @@
            
 11:23:45            q2
 11:23:45              1 = Yes (questionnaire)
-
+------------------------------------------------------------------
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
-
+------------------------------------------------------------------
 11:23:45 NUMBERS    universe: everyone, 5 people asked
 11:23:45            Employed                           2   40.0%
 11:23:45            Unemployed                         1   20.0%
@@ -48,37 +48,29 @@
 11:23:45            -      no route fits       0
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
-
-11:23:45 CHECKER    flag eligible coverage: One route still needs a person to review it.
-11:23:45            1 passed, 1 need review
-
+------------------------------------------------------------------
 11:23:45 NOTES      limit: Other employment and unemployment paths omitted from this example.
 11:23:45            Own-use production: Own-use work alone does not establish this employment path.
 
 --------------------------------------------------------------------
-11:23:45 flag  Review the findings before approving
+11:23:45 ok    Ready for your decision
 
 11:23:45 [a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
 lstatus > a
-Type reviewed to confirm you read the flagged findings: no
-11:23:45 flag  Approval was not saved; the findings were not acknowledged.
-
-11:23:45 [a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
-lstatus > k
-11:23:45 flag  Labor status skipped for now
+11:23:45 ok    Labor-status routing approved; the labor-age rule remains pending
 == decision ==
 {
-  "approval_scope": null,
-  "decision": "skip",
+  "approval_scope": "lstatus_routing_pending_labor_age_rule",
+  "decision": "approve",
   "instructions": null
 }
 == files ==
 acceptance.json
+approval.json
 checker.json
 proposal.json
 rendered-block.do
 result.json
-skip.json
 task.json
 == acceptance.json ==
 {
@@ -95,10 +87,55 @@ task.json
   },
   "variable": "lstatus"
 }
+== approval.json ==
+{
+  "approval_scope": "lstatus_routing_pending_labor_age_rule",
+  "checker": {
+    "ref": "checker.json",
+    "sha256": "<sha-2>"
+  },
+  "checker_report_revision": "<sha-3>",
+  "checker_status": "review",
+  "decided_at_utc": "<time>",
+  "decision": "approve",
+  "identity": {
+    "approval_scope": "routing_only",
+    "input_revision": {
+      "assembled_dataset": {
+        "ref": "assembled.dta",
+        "sha256": "<sha-4>",
+        "size": 4096
+      },
+      "assembly_manifest": {
+        "ref": "assembly-plan.json",
+        "sha256": "<sha-5>"
+      }
+    },
+    "result_revision": "<sha-6>",
+    "shared_payload_sha256": "<sha-7>",
+    "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE"
+  },
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "proposal_revision": "<sha-8>",
+  "rendered_block": {
+    "ref": "rendered-block.do",
+    "sha256": "<sha-9>"
+  },
+  "result": {
+    "ref": "result.json",
+    "sha256": "<sha-10>"
+  },
+  "review_acknowledged": true,
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}
 == checker.json ==
 {
-  "checker_report_revision": "<sha-2>",
-  "proposal_revision": "<sha-3>",
+  "checker_report_revision": "<sha-3>",
+  "proposal_revision": "<sha-8>",
   "report": {
     "approved": false,
     "checker_version": 1,
@@ -132,9 +169,9 @@ task.json
   },
   "result": {
     "ref": "result.json",
-    "sha256": "<sha-4>"
+    "sha256": "<sha-10>"
   },
-  "result_revision": "<sha-5>",
+  "result_revision": "<sha-6>",
   "schema_version": "1.0",
   "status": "review",
   "variable": "lstatus"
@@ -268,12 +305,12 @@ task.json
   "input_revision": {
     "assembled_dataset": {
       "ref": "assembled.dta",
-      "sha256": "<sha-6>",
+      "sha256": "<sha-4>",
       "size": 4096
     },
     "assembly_manifest": {
       "ref": "assembly-plan.json",
-      "sha256": "<sha-7>"
+      "sha256": "<sha-5>"
     }
   },
   "limitations": [
@@ -355,7 +392,7 @@ task.json
     "reference_period": null,
     "row_unit": "person"
   },
-  "shared_payload_sha256": "<sha-8>",
+  "shared_payload_sha256": "<sha-7>",
   "sources": [
     {
       "id": "q1",
@@ -390,12 +427,12 @@ gen byte lstatus = .
     "unmapped_rows": 0,
     "unresolved_route_rows": 0
   },
-  "proposal_revision": "<sha-3>",
+  "proposal_revision": "<sha-8>",
   "rendered_block": {
     "ref": "rendered-block.do",
     "sha256": "<sha-9>"
   },
-  "result_revision": "<sha-5>",
+  "result_revision": "<sha-6>",
   "schema_version": "1.0",
   "summary": {
     "distribution": [
@@ -427,29 +464,6 @@ gen byte lstatus = .
     "total_rows": 5,
     "unexpected_rows": 0
   },
-  "variable": "lstatus"
-}
-== skip.json ==
-{
-  "checker": {
-    "ref": "checker.json",
-    "sha256": "<sha-10>"
-  },
-  "decided_at_utc": "<time>",
-  "decision": "skip",
-  "proposal": {
-    "ref": "proposal.json",
-    "sha256": "<sha-1>"
-  },
-  "rendered_block": {
-    "ref": "rendered-block.do",
-    "sha256": "<sha-9>"
-  },
-  "result": {
-    "ref": "result.json",
-    "sha256": "<sha-4>"
-  },
-  "schema_version": "1.0",
   "variable": "lstatus"
 }
 == task.json ==

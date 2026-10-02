@@ -122,7 +122,7 @@
       "verified_gld_variable_retained": "Retain a verified person-analysis weight with known universe and time basis.",
       "direct_copy": "Copy a delivered weight matching the person universe and period of the harmonized file.",
       "recode_or_standardize": "Normalize source storage or documented scale without changing the identified weight meaning.",
-      "calculation_or_derivation": "Construct or rescale an annual stacked-file weight only when survey-design evidence supports the exact adjustment."
+      "calculation_or_derivation": "Divide a weight for each period by k with the operation divide_by_periods when the weight rule gives \"period\". In other cases, construct or rescale a weight only when survey-design evidence supports the exact adjustment."
     },
     "semantic_requirements": [
       {
@@ -142,8 +142,8 @@
       },
       {
         "id": "time_basis",
-        "statement": "Preserve delivered period weights separately; annual adjustments require source design evidence, not only fitted divisors or benchmark ratios.",
-        "source_heading": "Construction notes"
+        "statement": "Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.",
+        "source_heading": "User decision"
       },
       {
         "id": "diagnostics",
@@ -159,7 +159,7 @@
       "Common mistakes": "- Selecting a weight by variable name alone.\n- Treating household and person weights as interchangeable.\n- Applying an adult-module weight to people outside its universe.\n- Summing a period weight across stacked periods as if it were an annual weight.\n- Dividing by the number of periods only because a benchmark ratio is close to that number."
     },
     "cautions": [
-      "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark."
+      "The table contains imputation and fixed-value examples; current guidance does not authorize manufacturing weights or fitting them to a benchmark. The weight rule compares the sums with the population only to decide between an annual weight and a weight for each period. The operation divide_by_periods divides by k, the number of periods in the file, and not by a ratio to the population."
     ],
     "historical_observations": {
       "gld_variable": "weight",
@@ -176,6 +176,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "divide_by_periods"
+    ]
   }
 }

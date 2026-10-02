@@ -11,7 +11,7 @@
   [36m1[0m  use approved assembly       [2mfree[0m
   [36m2[0m  build trusted payload       [2mfree, one Python profile pass[0m
   [36m3[0m  propose lstatus             [33mbillable[0m
-    [2mOne questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.[0m
+    [2mOne questionnaire read, then one model session: at most 10 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.[0m
   [36m4[0m  calculate/check routing     [2mfree, local Python[0m
   [36m5[0m  show routing for review     [2mfree[0m
   [2mThe labor-age rule waits for reviewed age and minimum labor age.[0m

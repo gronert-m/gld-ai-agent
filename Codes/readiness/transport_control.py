@@ -31,6 +31,11 @@ class RequestControl:
         # Preserve attachments if a later tool in the same reply is interrupted.
         # Their tool outputs may already be in history when the caller resumes.
         self.pending_documents = []
+        # CHANGED (2026-10-01, B4b item 28): text lines for the next model
+        # request. The turn functions send them as one user message after
+        # the tool replies of a reply with calls (the last-request notice
+        # of the harmonization sessions).
+        self.pending_notes = []
 
     def configure(self, *, max_requests: int | None = None, deadline=None,
                   clock=time.monotonic, should_stop=None):

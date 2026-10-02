@@ -386,7 +386,13 @@ def _wage(run):
         exact = run.context.get('valid_exact_wages')
         if exact is not None and len(exact) == run.n:
             run.count('exact_wage_preservation', sum(not missing(a) and not equal(a, b) for a, b in zip(exact, run.values)), 'Valid exact amounts must survive bracket/donor fallback unchanged.')
-        if (run.proposal.get('construction') or {}).get('strategy') == 'imputation':
+        construction = run.proposal.get('construction') or {}
+        # CHANGED (2026-10-01, B4b item 17): band_midpoint has no donor, so
+        # the review of the donors runs only for an imputation with no
+        # operation. Owner, 2026-10-01: "Ok if no exact amount then lets
+        # impute the wage_no_compen using the midpoint, for the top band,
+        # just use the minimum".
+        if construction.get('strategy') == 'imputation' and construction.get('operation') is None:
             run.add('wage_imputation', 'review', 'Review donor eligibility, support, fallback and bracket constraints using measured donor diagnostics.')
     run.add('wage_period', 'review', 'Verify that unitwage describes the amount reference period, not payment frequency, and verify currency/scale.')
 
@@ -518,12 +524,73 @@ def _weight(run):
     periods = _period_sums(run, run.values)
     run.add('weight_summary', 'pass', 'Local weight aggregates.', nonmissing=len(values), sum=sum(values),
             **({'periods': periods} if periods is not None else {}))
-    target = run.context.get('weight_population_total')
-    if numeric(target):
-        tolerance = run.context.get('weight_population_tolerance', 0)
-        run.count('weight_population_total', int(abs(sum(values) - target) > tolerance), 'Weight sum compared with the documented population benchmark.', review=True)
+    # CHANGED (2026-10-01, B4b item 16): the check weight_rule replaces the
+    # check weight_population_total and its context keys.
+    _weight_rule(run)
+
+
+# CHANGED (2026-10-01, B4b item 16): the copies that keep a source weight as
+# it is: a retained column, or a copy with no change of the numbers.
+_WEIGHT_COPIES = ('identity', 'lossless_numeric')
+_WEIGHT_RULE_FACTS = ('population', 'periods', 'period', 'close', 'ratio_whole',
+                      'ratio_periods')
+
+
+def _weight_copy(construction, source):
+    """True when the construction keeps the source weight as it is."""
+    if construction.get('source_id') != source or construction.get('operation') is not None:
+        return False
+    if construction.get('strategy') == 'verified_gld_variable_retained':
+        return True
+    return (construction.get('strategy') == 'direct_copy' and
+            construction.get('conversion', 'identity') in _WEIGHT_COPIES)
+
+
+def _weight_rule(run):
+    """The check weight_rule: the proposal follows the verdict of the weight
+    rule (code_built.weight_rule, in the context key ``weight_rule``).
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "compare the sums
+    with the population of the weight's universe; within 10% is close; an
+    annual source weight gives weight = source and no weight_q; a period
+    weight gives weight_q = source and weight = source / k; any other result
+    shows the ratios, and the agent reasons." The metrics hold names, sums
+    and ratios only."""
+    facts = run.context.get('weight_rule')
+    if not isinstance(facts, Mapping):
+        run.add('weight_rule', 'review', 'No population in benchmarks.json, or no source weight column: the weight rule cannot run.', verdict=None)
+        return
+    verdict = facts.get('verdict')
+    source = facts.get('source')
+    metrics = {'verdict': verdict, 'source': source,
+               **{name: facts.get(name) for name in _WEIGHT_RULE_FACTS}}
+    if verdict not in ('annual', 'period', 'other'):
+        run.add('weight_rule', 'review', 'No population in benchmarks.json, or no source weight column: the weight rule cannot run.', **metrics)
+        return
+    if verdict == 'other':
+        run.add('weight_rule', 'review', 'No sum is within 10% of a population. The agent reasons; the card shows the ratios.', **metrics)
+        return
+    construction = run.proposal.get('construction') or {}
+    period, k = facts.get('period'), facts.get('periods')
+    if verdict == 'annual':
+        if run.variable == 'weight' and _weight_copy(construction, source):
+            run.add('weight_rule', 'pass', 'The construction follows the weight rule.', **metrics)
+        elif run.variable == 'weight':
+            run.add('weight_rule', 'fail', f'{source} is an annual weight: weight is a copy of {source}.', **metrics)
+        else:
+            run.add('weight_rule', 'fail', f'{source} is an annual weight, so weight_q stays missing.', **metrics)
+        return
+    if run.variable == 'weight':
+        if (construction.get('operation') == 'divide_by_periods' and
+                construction.get('source_id') == source and
+                construction.get('period_id') == period):
+            run.add('weight_rule', 'pass', 'The construction follows the weight rule.', **metrics)
+        else:
+            run.add('weight_rule', 'fail', f'{source} is a weight for each {period} period: weight is {source} / {k} (divide_by_periods).', **metrics)
+    elif _weight_copy(construction, source):
+        run.add('weight_rule', 'pass', 'The construction follows the weight rule.', **metrics)
     else:
-        run.add('weight_population_total', 'review', 'Population total, normalization and quarterly pooling require documentation.')
+        run.add('weight_rule', 'fail', f'{source} is a weight for each {period} period: weight_q is a copy of {source}.', **metrics)
 
 
 def _hhid_household(run, keys):

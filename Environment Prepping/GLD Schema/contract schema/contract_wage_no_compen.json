@@ -235,6 +235,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named wage_no_compen or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "band_midpoint",
+        "statement": "When the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -263,6 +268,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "band_midpoint"
+    ]
   }
 }

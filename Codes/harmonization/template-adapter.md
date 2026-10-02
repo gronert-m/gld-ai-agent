@@ -321,7 +321,39 @@ replace T = 1 if (G) & inlist(industrycat_isic, "A")
 replace T = real(substr(occup_isco, 1, 1)) if (G) ///
     & regexm(occup_isco, "^[1-9][0-9][0-9][0-9]$")
 replace T = 10 if (G) & regexm(occup_isco, "^0[0-9][0-9][0-9]$")
+
+* divide_by_periods (build B4b): k counts the distinct nonblank values of
+* the period column PER over all rows; a text of spaces is blank
+tempvar NB TAG
+capture confirm string variable PER
+if _rc == 0 {
+    generate byte NB = strtrim(PER) != ""
+}
+else {
+    generate byte NB = !missing(PER)
+}
+egen byte TAG = tag(PER) if NB
+quietly count if TAG == 1
+if r(N) == 0 {
+    display as error "The period column PER has no value"
+    exit 459
+}
+local gld_k1 = r(N)
+replace T = SRC / `gld_k1' if (G) & KNOWN
+
+* band_midpoint (build B4b): one line for each band, then 0 for a non-paid
+* worker; the value is the midpoint, or the lower bound of the open band
+replace T = 1500.0 if (G) & KNOWN & (TEST_OF_THE_BAND_CODES) == 1
+replace T = 0 if (G) & empstat == 2
 ```
+
+Build B4b (2026-10-01): the Stata lines of `divide_by_periods` and
+`band_midpoint`. The first counts k as Python does (CHECKER K3: the
+`strtrim` test keeps a text of spaces blank) and stops with exit 459 when
+the period column has no value. The second writes each band value as a
+literal and keeps a declared missing code missing through the known test.
+It reads the GLD column `empstat`, because the template block of `empstat`
+comes before the block of `wage_no_compen`.
 
 The derived forms read the GLD column of the detailed variable by name. In
 the template the block of `industrycat_isic` comes before the block of

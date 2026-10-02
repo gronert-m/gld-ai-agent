@@ -56,11 +56,30 @@ and the survey has a questionnaire, a proposed or partial proposal needs at
 least one verified question in `questions`. This holds for a fixed value
 too, for example ed_mod_age: cite the question or the printed filter that
 gives the value.
+ed_mod_age is the minimum age at which the questionnaire asks the school
+attendance question. With no attendance question, use the educational
+attainment question. Cite that question and its printed filter.
+icls_v is "ICLS-13" by default. Use "ICLS-19" only when the questionnaire
+has questions that exclude the people who produce only for their own
+consumption from employment. When the questionnaire only identifies own-use
+producers but still counts them as employed, icls_v stays "ICLS-13". Cite
+the questions that decide it.
 
-Take the meaning of a stored code from its printed response option
-through the binding `code_map`, or from the value label of the column.
+Take the meaning of a stored code from the value label of the column,
+or from its printed response option through a matched binding
+`code_map`. When the column has no value label for a stored code, the
+label must come from a document: put the question, the codebook entry
+or the sheet row that prints the code in `questions` (its document,
+page, options and evidence), cite it with a quote that the runtime finds
+on that page, and map the stored code in the binding `code_map`. For a
+sheet, cite page 1 and write the reference as <document id>:<sheet
+name>. A layout variable of the evidence is such a sheet row: cite its
+document, page 1 and <document id>:<sheet name>, and quote its code
+labels. The runtime checks the quote, and the card shows the label with
+its document and page or sheet.
 
-A stored code that no document explains stays missing. Declare it a missing
+A stored code that no document explains stays missing. The runtime refuses
+a recode that maps such a code. Declare it a missing
 code of the source. Never guess its meaning. When a column clearly matches
 the variable but no document explains its codes, send an unresolved
 proposal. List that column in `sources`, and start the limitation `issue`
@@ -94,6 +113,25 @@ column of the interview date. A column that holds the interview year or
 month is a direct copy. With no interview date the variable stays missing:
 send an unresolved proposal with the limitation.
 
+weight and weight_q: the evidence holds `weight_rule` for each candidate
+weight column. Code compared its sums with the WDI total population and
+the population aged 15 and over. When the verdict is "annual", weight is
+a copy of the column, and weight_q stays missing: send an unresolved
+weight_q with the limitation "The source weight is annual, so weight_q
+stays missing." When the verdict is "period", weight_q is a copy of the
+column, and weight uses the operation `divide_by_periods` with the
+period column of the verdict. With any other verdict, reason from the
+design documents and the ratios, and state the reason in a limitation.
+
+wage_no_compen: keep a valid exact cash amount. When the survey has only
+earnings bands and no exact amount, use the operation `band_midpoint`.
+List each band code with the lower and the upper bound that the
+questionnaire prints; the open top band has the upper bound null. Code
+gives the midpoint of each closed band, the lower bound of the open top
+band, and 0 to a non-paid worker (approved empstat 2). unitwage then
+takes the period of the band question: a fixed value, with that
+question as evidence.
+
 industrycat_isic and occup_isco: two operations pad a code on the left to
 its width. Use `pad_full` when every code, padded on the left to the width
 4, is in the code list of the version. Then only leading zeros were lost.
@@ -123,9 +161,18 @@ from the approved detailed code; your map then serves the comparison. With
 no broad column, send an unresolved proposal.
 
 A question's printed skip rule is questionnaire logic. Write it in the
-question's `universe` and `routing`, also when it names a question that the
-data does not hold. The condition that runs on the data uses columns only. A
-question that is missing from the data never blocks a proposal.
+question's `universe` and `routing`, also when it names a question that
+the data does not hold. Write it as a condition in the question's
+`applies_if` too: the check of the scope compares the scope with it.
+The condition that runs on the data uses columns only.
+The scope holds only the universe that the questionnaire prints: the
+printed filter of the question or of its module, for example an age
+limit or a route from an earlier question. A data condition never goes
+into the scope. A test of the answer itself, or a test that a column is
+blank, is a data condition. Put it into the construction, for example
+leave a code out of the recode so it becomes missing. The people that it
+excludes then show as blank inside the universe, not as "not asked".
+A question that is missing from the data never blocks a proposal.
 
 In the data logic a blank is its own value. A test for a listed value, a
 range or contains is false on a blank. `ne` and `not_in` are true on a

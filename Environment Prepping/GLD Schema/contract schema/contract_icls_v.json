@@ -120,19 +120,14 @@
     "literal_constraint_basis": null,
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
-      "verified_gld_variable_retained": "Retain a provided ICLS token only when it matches the actual labor-status construction.",
-      "fixed_value_or_metadata": "Assign one evidenced ICLS resolution underlying lstatus or lstatus_year."
+      "verified_gld_variable_retained": "Retain a provided ICLS token only when it equals the result of the icls_v rule.",
+      "fixed_value_or_metadata": "Assign \"ICLS-13\", or \"ICLS-19\" when the questionnaire excludes the people who produce only for their own consumption from employment."
     },
     "semantic_requirements": [
       {
-        "id": "evidence_order",
-        "statement": "Use explicit official resolution documentation, then questionnaire wording/routing, retained-question cross-tabulations, and official summary status as supporting evidence.",
-        "source_heading": "Construction notes"
-      },
-      {
-        "id": "own_use",
-        "statement": "Where collected, inspect separation and treatment of own-use-only versus market production; reconcile this with temporary-absence routing and higher-priority evidence.",
-        "source_heading": "Construction notes"
+        "id": "icls_rule",
+        "statement": "icls_v is \"ICLS-13\" by default. It is \"ICLS-19\" when the questionnaire has questions that exclude the people who produce only for their own consumption from employment. When the questionnaire only identifies own-use producers but still counts them as employed, icls_v stays \"ICLS-13\". Cite the questions that decide it.",
+        "source_heading": "User decision"
       },
       {
         "id": "status_presence",

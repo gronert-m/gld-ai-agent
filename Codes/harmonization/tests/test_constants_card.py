@@ -125,9 +125,19 @@ class TheConstantsCardTests(ConstantsCase):
         self.assertIn(KEYS, text)
         self.assertNotIn("spawn agent", card)
         # The checker compares each value with the folder (metadata_value).
-        self.assertIn("harmonization pass, countrycode pass, year pass, "
-                      "survname pass, vermast pass, veralt pass",
-                      " ".join(card.replace("CHECKER", "").split()))
+        # CHANGED (2026-10-01, B4b item 15): the test asserted the member
+        # status line "harmonization pass, countrycode pass, ..." of the
+        # CHECKER block. The card has no CHECKER block and no member status
+        # line now, so the test asserts that and reads the status of each
+        # member from its checker.json. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that".
+        self.assertNotIn("CHECKER", card)
+        self.assertNotIn("harmonization pass", card)
+        for name in code_built.CONSTANTS:
+            with self.subTest(checker=name):
+                checker = json.loads((self.attempt(name)
+                                      / review.CHECKER_RECORD).read_text())
+                self.assertEqual("pass", checker["status"])
         # No constant joins the fill: the find covers the payload tasks, and
         # no fill runs, because the scripted find finds no other column.
         self.assertEqual([], script.sections("section_fill_task"))
@@ -179,8 +189,15 @@ class TheConstantsCardTests(ConstantsCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)
-        self.assertIn("year fail", card)
-        self.assertIn("year: metadata value", card)
+        # CHANGED (2026-10-01, B4b item 15): the test asserted "year fail" (the
+        # member status line) and "year: metadata value" on the card. The
+        # member status line is gone, so the test asserts that it is absent
+        # and that the check line under the verdict starts with "year:
+        # metadata value". Owner, 2026-10-01: "Can we also remove the checker
+        # in the output? we dont need that".
+        self.assertNotIn("year fail", card)
+        self.assertTrue(any(line.startswith("FAIL year: metadata value")
+                            for line in card.splitlines()), card)
         self.assertIn("[k] skip   [c] show the harmonization code", text)
         self.assertNotIn("[a] approve all", text)
         self.assertIn("A fail result cannot be approved.", text)
@@ -219,13 +236,21 @@ class AnAssembledYearTests(ConstantsCase):
     extra_columns = {"year": [2023, 2023, 2023, 2023]}
 
     def test_the_assembled_year_stays_as_year_src(self):
-        code, lines, _script = self.sur("a", "reviewed", *AFTER)
+        # CHANGED (2026-10-01, B4b item 15): the answers were ("a", "reviewed",
+        # ...) and the test asserted "year review" on the card. [a] approves
+        # at once now, and the card has no member status line, so the test
+        # reads the status review from the checker.json of year. Owner,
+        # 2026-10-01: "Can we also remove the checker in the output? we dont
+        # need that"; the spec: "The "Type reviewed" prompt goes away."
+        code, lines, _script = self.sur("a", *AFTER)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         proposal = json.loads((self.attempt("year") / "proposal.json").read_text())
         self.assertEqual([{"source_id": "year", "name": "year_src"}],
                          proposal["preserve_and_compare"]["preserved_names"])
-        self.assertIn("year review", self.card(lines))
+        self.assertNotIn("year review", self.card(lines))
+        self.assertEqual("review", json.loads(
+            (self.attempt("year") / review.CHECKER_RECORD).read_text())["status"])
         self.assertEqual("approved", review.outcome(self.attempt("year")))
         block = (self.attempt("year") / review.RENDERED_BLOCK).read_text()
         self.assertIn("year_src", block)

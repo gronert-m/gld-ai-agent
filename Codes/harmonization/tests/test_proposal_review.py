@@ -274,13 +274,20 @@ class ProposalReviewTests(unittest.TestCase):
                 ):
                     review._read_result(self.root)
 
-    def test_partial_result_shows_its_remainder_and_needs_reviewed(self):
+    def test_partial_result_shows_its_remainder_and_a_approves(self):
         self.assertEqual("partial", self.proposal["status"])
         display = {"unresolved_route_rows": 2, "no_true_route_rows": 1}
         review.persist_checked_attempt(
             self.root, self.checked("review"), execution_display=display
         )
-        screen, lines = self.screen("approve", "no")
+        # CHANGED (2026-10-01, B4b item 15): the test asserted that "a" then
+        # "no" saved no decision, because the "Type reviewed" prompt refused
+        # the answer. It now asserts that "a" approves the partial review
+        # result at once, with the acknowledgement in approval.json, and that
+        # no prompt asks for "reviewed". Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that"; the spec:
+        # "The "Type reviewed" prompt goes away." The partial line stays.
+        screen, lines = self.screen("approve")
         decision = review.review_attempt(self.root, screen=screen)
         rendered = "\n".join(lines)
         # CHANGED (2026-09-29, card keys): the owner's wording of the
@@ -288,8 +295,10 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn("Partial result: 3 people have no labor status, because "
                       "no route supports them", rendered)
         self.assertIn("never approved automatically", rendered)
-        self.assertEqual("none", decision.decision)
-        self.assertFalse((self.root / review.APPROVAL_RECORD).exists())
+        self.assertEqual("approve", decision.decision)
+        approval = json.loads((self.root / review.APPROVAL_RECORD).read_text())
+        self.assertTrue(approval["review_acknowledged"])
+        self.assertFalse(any(line.startswith("Type reviewed") for line in lines))
 
     def test_a_proposed_result_has_no_partial_line(self):
         self.proposal["status"] = "proposed"
@@ -716,10 +725,14 @@ class ProposalReviewTests(unittest.TestCase):
         # Stata block, the paths, the schema constants and the evidence ids
         # stay in the saved files, and the key "code" prints the Stata block.
         self.assertIn("Q1", text)
+        # CHANGED (2026-10-01, B4b item 15): the labels had CHECKER. The card
+        # has no CHECKER block now. Owner, 2026-10-01: "Can we also remove
+        # the checker in the output? we dont need that".
         for block in ("WHAT", "SOURCE", "UNIVERSE", "LOGIC", "MAP",
-                      "NUMBERS", "CHECKER", "NOTES"):
+                      "NUMBERS", "NOTES"):
             self.assertTrue(any(line.startswith(block) for line in lines),
                             block)
+        self.assertFalse(any(line.startswith("CHECKER") for line in lines))
         self.assertIn("proposal: partial", text)
         self.assertIn('Q1 "Did you work on your farm fo...', text)
         # CHANGED (2026-09-29, card keys): LOGIC has two tables of the same
@@ -799,27 +812,37 @@ class ProposalReviewTests(unittest.TestCase):
             self.assertEqual("complete", review.next_resume_action(self.root))
         resume_promote.assert_called_once()
 
-    def test_review_status_requires_the_word_reviewed(self):
+    def test_a_review_card_approves_on_a_with_the_acknowledgement(self):
         review.persist_checked_attempt(self.root, self.checked("review"))
-        screen, lines = self.screen("approve", "yes", "approve", "reviewed")
+        # CHANGED (2026-10-01, B4b item 15): the test asserted that "approve",
+        # "yes" did not save, that "reviewed" saved, that the card printed the
+        # review finding once and that two "lstatus > approve" prompts ran. It
+        # now asserts that "approve" saves at once with the acknowledgement,
+        # that no prompt asks for "reviewed", that the card does not show the
+        # review finding, and that checker.json still holds it with status
+        # review (the checks still run). Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The approved
+        # default: the review lines do not move to NOTES (CHECKER K9).
+        screen, lines = self.screen("approve")
         decision = review.review_attempt(self.root, screen=screen)
         self.assertEqual("approve", decision.decision)
         approval = json.loads((self.root / "approval.json").read_text())
         self.assertTrue(approval["review_acknowledged"])
-        self.assertTrue(any("Approval was not saved" in line for line in lines))
-        # CHANGED (2026-09-29, lstatus MVP): the checker metrics stay in
-        # checker.json. The card prints the finding and its message once.
-        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
-        # little to no value, please just remove". R1: routing_incomplete is
-        # gone, so the synthetic finding uses a kept check name. The test
-        # still asserts that the card prints the finding and its message
-        # once.
-        self.assertTrue(any(
+        self.assertFalse(any("Approval was not saved" in line for line in lines))
+        self.assertFalse(any(line.startswith("Type reviewed") for line in lines))
+        self.assertFalse(any(
             "eligible coverage: One route still needs a person" in line
             for line in lines))
         self.assertFalse(any("Affected rows" in line for line in lines))
+        self.assertTrue(any(line.startswith("ok") and "Ready for your decision"
+                            in line for line in lines))
+        checker = json.loads((self.root / review.CHECKER_RECORD).read_text())
+        self.assertIn({"check": "eligible_coverage", "status": "review",
+                       "message": "One route still needs a person to review it."},
+                      [{key: finding.get(key) for key in ("check", "status", "message")}
+                       for finding in checker["report"]["findings"]])
         # CHANGED (2026-09-29, card keys): the key prompt is "lstatus > ".
-        self.assertEqual(2, sum(line.startswith("lstatus > approve")
+        self.assertEqual(1, sum(line.startswith("lstatus > approve")
                                 for line in lines))
 
     def test_fail_cannot_approve_and_can_request_a_new_agent_attempt(self):

@@ -318,7 +318,11 @@ class TheWholeRunTests(rf.RunCase):
     def test_a_server_error_in_the_ls_read_stops_with_no_full_pdfs(self) -> None:
         rf.approve_age(self)
         script = FaultScript(fault=("questionnaire_read_task", None, ()))
-        ask, lines, _held = self.answers("a", "reviewed")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that". The
+        # spec: "The "Type reviewed" prompt goes away."
+        ask, lines, _held = self.answers("a")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)

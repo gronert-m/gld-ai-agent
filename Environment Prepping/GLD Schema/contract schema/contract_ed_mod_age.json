@@ -125,24 +125,19 @@
     },
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
-      "verified_gld_variable_retained": "Retain a verified education-module threshold grounded in the questionnaire.",
-      "fixed_value_or_metadata": "Assign the nonnegative age threshold explicitly established by questionnaire routing; use 0 for all ages."
+      "verified_gld_variable_retained": "Retain a verified threshold that equals the minimum age of the attendance question, or of the attainment question when the survey has no attendance question.",
+      "fixed_value_or_metadata": "Assign the minimum age of the printed filter of the school attendance question; with no attendance question, of the educational attainment question. Use 0 when the question applies to all ages."
     },
     "semantic_requirements": [
       {
-        "id": "questionnaire_age",
-        "statement": "Use the questionnaire's education-module age restriction, not the youngest observed respondent, school-entry age or labor-module age.",
-        "source_heading": "Construction notes"
+        "id": "attendance_age",
+        "statement": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. With no attendance question, it is the minimum age at which the questionnaire asks the educational attainment question. Do not use the youngest observed respondent, the school-entry age or the labor-module age.",
+        "source_heading": "User decision"
       },
       {
         "id": "survey_constant",
         "statement": "Use one nonnegative integer constant for the survey.",
         "source_heading": "Consistency checks"
-      },
-      {
-        "id": "different_routes",
-        "statement": "Where education questions have different age thresholds, document each route and use a single module threshold only if it describes the common universe.",
-        "source_heading": "Construction notes"
       }
     ],
     "guidance": {

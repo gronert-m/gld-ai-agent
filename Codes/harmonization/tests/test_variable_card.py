@@ -146,12 +146,21 @@ class VariableCardTests(unittest.TestCase):
                                     "Code 99 has no documented name.",
                                     "needed_evidence": "A code list."}]
         lines = self.card(self.attempt(proposal))
+        # CHANGED (2026-10-01, B4b items 15 and 23): the test found the end
+        # rule as the first line that starts with "----", and the labels held
+        # CHECKER. The plain block rule (66 dashes) now comes before every
+        # block but WHAT, so the test finds the end rule as the first line
+        # that starts with the 68 dashes of the plain end rule, and the labels
+        # have no CHECKER. Owner, 2026-10-01: "Can we also remove the checker
+        # in the output? we dont need that" (item 15), and "just line between
+        # WHAT SOURCE, etc... UNIVERSE LOGIC just to separate them?" (item
+        # 23).
         rule = next(index for index, line in enumerate(lines)
-                    if line.startswith("----"))
+                    if line.startswith("-" * 68))
         labels = [line.split()[0] for line in lines[:rule]
                   if line[:1].isupper() and line.split()[0].isupper()]
         self.assertEqual(["GLD", "WHAT", "SOURCE", "LOGIC", "NUMBERS",
-                          "CHECKER", "NOTES"], labels)
+                          "NOTES"], labels)
         text = "\n".join(lines)
         self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - subnatid1", text)
         self.assertIn("Subnational ID - first level (GLD: text)", text)
@@ -293,31 +302,58 @@ class VariableCardTests(unittest.TestCase):
         # Added (2026-09-30, B1 run loop): owner, "can we move the household
         # checks of relationharm to build D?" The card shows one review line
         # and the person can approve it.
+        # CHANGED (2026-10-01, B4b item 15): the test asserted the review line
+        # "household groups: The household checks wait for build D." on the
+        # card and answered ("a", "reviewed"). The B1 ruling put the line on
+        # the card; item 15's approved default removes every review line.
+        # The test now asserts that checker.json holds the finding with status
+        # review and that message, that the card does not show it, and that
+        # [a] alone approves (CHECKER K9). Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that".
         for proposal in (self.relationharm_recode(),
                          copy_proposal("relationcs", "Region", "identity")):
             variable = proposal["variable"]
             with self.subTest(variable=variable):
                 root = self.attempt(proposal, name="r-" + variable)
                 text = "\n".join(self.card(root))
-                self.assertIn("household groups: The household checks wait for "
-                              "build D.", text)
+                self.assertNotIn("household groups", text)
                 self.assertNotIn("household identifiers", text)
-                screen, lines = self.screen("a", "reviewed")
+                checker = json.loads((root / review.CHECKER_RECORD).read_text())
+                found = [(finding.get("status"), finding.get("message"))
+                         for finding in checker["report"]["findings"]
+                         if finding.get("check") == "household_groups"]
+                self.assertEqual([("review", "The household checks wait for "
+                                   "build D.")], found)
+                screen, lines = self.screen("a")
                 decision = review.review_attempt(root, screen=screen)
                 self.assertEqual("approve", decision.decision)
                 self.assertEqual(review.COMPLETE_RESULT, decision.approval_scope)
+                self.assertTrue(json.loads((root / review.APPROVAL_RECORD)
+                                           .read_text())["review_acknowledged"])
 
     def test_the_geo_cards_show_no_geography_review_line(self):
         # Added (2026-09-30, B1 run loop): owner, "Yes, remove that its
         # useless".
+        # CHANGED (2026-10-01, B4b item 15): the test asserted that the card
+        # had a CHECKER block. It now asserts that the card has none, and
+        # that checker.json holds no geography_codes and no
+        # geography_representativeness finding, so the test still proves
+        # that the lines are gone (CHECKER K9). Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that".
         cases = (("u-1", geo.urban_recode()), ("s-1", geo.subnatid1_recode()),
                  ("s-2", copy_proposal()))
         for name, proposal in cases:
             with self.subTest(variable=proposal["variable"], attempt=name):
-                text = "\n".join(self.card(self.attempt(proposal, name=name)))
-                self.assertIn("CHECKER", text)
+                root = self.attempt(proposal, name=name)
+                text = "\n".join(self.card(root))
+                self.assertNotIn("CHECKER", text)
                 self.assertNotIn("geography codes", text)
                 self.assertNotIn("geography representativeness", text)
+                checker = json.loads((root / review.CHECKER_RECORD).read_text())
+                checks = {finding.get("check")
+                          for finding in checker["report"]["findings"]}
+                self.assertFalse(checks & {"geography_codes",
+                                           "geography_representativeness"})
 
     def test_c_prints_the_block_in_color(self):
         root = self.attempt(geo.urban_recode())

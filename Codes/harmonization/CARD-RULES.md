@@ -14,6 +14,16 @@ GEO_2024_LFS the labor module prints "For the Household Members Aged 15
 Years and Above", so the lstatus universe is Age >= 15. Another survey can
 print another age.
 
+The scope rule (build B4b, item 19; owner, decision 5, approved "yes
+aprpove"): the scope holds only the universe that the questionnaire
+prints. A data condition goes into the construction, so the people that it
+excludes show as blank inside the universe. A test of the answer itself,
+or a test that a column is blank, is a data condition. When the scope
+tests a column that no printed filter of the cited questions tests, LOGIC
+shows a flag under the scope line, for example "The scope tests Education,
+which no printed filter of the cited questions tests." The flag is a
+review: it does not block [a].
+
 1. Every category, band and "blank" row counts only the people inside the
    universe. The percentages are shares of the people inside the universe,
    and they add up to 100%.
@@ -83,12 +93,35 @@ count. Before the approval, the card says that it is not weighted yet.
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
 | unempldur_l and unempldur_u (months), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
 | firmsize_l and firmsize_u (workers), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
-| weight, weight_q | positive, zero, blank | below 0; the sum of the weights for the whole file and for each period of a pooled file, next to the WDI total population (SP.POP.TOTL), with the ratio |
+| weight, weight_q | positive, zero, blank | below 0; the sum of the weights for the whole file and for each period of a pooled file, next to the WDI total population (SP.POP.TOTL) and the WDI population aged 15 and over, with the ratio; the rule line of the weight rule |
 | wage_no_compen | no bands: the summary statistics, per pay period in unitwage | below 0; the pay period in unitwage |
 
-The weight rule is from the owner, 2026-09-30: "Yes lets add that
+The sums on the card are from the owner, 2026-09-30: "Yes lets add that
 population" and "Yes agree with the sum for each period". A blank weight
 is not an error by itself: people outside the weight universe stay blank.
+
+The weight rule (build B4b, item 16). Owner, 2026-10-01: "compare the sums
+with the population of the weight's universe; within 10% is close; an
+annual source weight gives weight = source and no weight_q; a period weight
+gives weight_q = source and weight = source / k; any other result shows the
+ratios, and the agent reasons. The benchmark step also fetches the
+population aged 15 and over." The card shows the line "WDI population aged
+15+ <year>" after the total population when benchmarks.json holds it. Each
+ratio uses the population of the rule, or the total population when the
+rule names none. The last line of NUMBERS is the rule line, for example
+"rule: a weight for each quarter period (k = 4). Each period sum is within
+10% of the population aged 15 and over, so weight_q = wgt and weight = wgt
+/ 4." With no population the rule line is absent, and the flag of the
+missing population stays.
+
+The band rows of the wage card (build B4b, item 17). Owner, 2026-10-01: "Ok
+if no exact amount then lets impute the wage_no_compen using the midpoint,
+for the top band, just use the minimum". A wage_no_compen from earnings
+bands (the operation band_midpoint) shows one LOGIC line for the rule, then
+one row for each band: the band code with its label (the dataset label or
+the code label source), the bounds and the value, for example
+`1 "Below 1,000"  0 to 1,000  -> 500`, and `2,000 and over` for the open
+top band.
 
 A pair of bracket variables (a lower and an upper bound) has no
 predefined bands. The survey's own pairs are the bands, in one table.
@@ -156,9 +189,98 @@ pattern sends that variable to the SUR fill batch instead.
   derived `industrycat10` and `occup` cards with the comparison line of a
   broad column; and one LOGIC line for each fixed line of the template
   block.
-- Built on harmonization-2 (build B4a, hash pending): the unresolved card
+- Built on harmonization-2 (build B4a, hash bf9f718): the unresolved card
   of a variable that the fill did not reach ("not looked at" or "not
   finished").
+- Built on harmonization-2 (build B4b, hash pending): items 13 to 28 of
+  SPEC.md part B4b. A card has no CHECKER block, magenta block labels and
+  a thin rule between its blocks. A fail or blocked result gives one check
+  line for each failed check. A recode row shows its code label source.
+  The lstatus card shows the variable label in "codes used" and the whole
+  interpretation and chain. A card can show the scope flag, the weight
+  rule line, the band rows of `wage_no_compen` and the last-request note.
+  [s] on a model card opens a conversation with the agent (section 7, rule
+  8).
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.
+
+## 7. The checks and the display of the card (build B4b)
+
+The owner set these rules on 2026-10-01. Each rule applies to every card,
+unless the rule names a card.
+
+1. No card has a CHECKER block. Owner: "Can we also remove the checker in
+   the output? we dont need that". The checks still run, still decide
+   [a], and stay in checker.json.
+   - A pass or review result reads "Ready for your decision", and [a]
+     approves it at once. The "Type reviewed" prompt is gone. The [a]
+     answer is the acknowledgement of a review result, so approval.json
+     keeps `review_acknowledged` true.
+   - A fail or blocked result reads "Approval is unavailable for this
+     result". Under that line, each failed or blocked check gives one
+     check line with its reason: `<check words>: <message>`, or
+     `<check words> (N findings): <message>` for two or more findings of
+     one check with one message. A group card names the member first:
+     `year: metadata value: <message>`.
+   - A review finding gives no line. The approved default: the review
+     lines do not move to NOTES. The flags inside LOGIC and NUMBERS stay,
+     because they come from the checker metrics.
+2. The block labels (WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS, NOTES)
+   are magenta in the styled screen. Owner: "magenta!". The plain screen
+   does not change.
+3. A thin rule separates each block of a card from the next one. The rows
+   inside a block keep their blank lines and get no rule. Owner: "maybe no
+   need lines between rows, just line between WHAT SOURCE, etc...
+   UNIVERSE LOGIC just to separate them? I think white space is enough to
+   separate the rows". The rule takes the place of the blank line before
+   each block but WHAT, so a card keeps its height.
+4. On the lstatus card, "codes used" names each source column with its
+   variable label in parentheses, for example `wklw (worked last week)`.
+   A column with no variable label shows the name alone. Owner: "maybe
+   here we could put the label in parentheses like wklw (label)".
+5. On the lstatus card, the interpretation column of the data table and
+   the questionnaire chain of each route show their whole text, folded
+   over as many lines as they need, with no cut. Owner: "i think the
+   interpretation column is not complete. its truncated" and "can we just
+   show as many lines".
+6. The label of every recode row. When the dataset has no value label for
+   a stored code, the row shows the label that the agent used and its code
+   label source. Owner: "How did it know that 1 is no education? Maybe we
+   need a map output there showing how those missing labels map to the
+   labels in the questionnaire or codebook". A printed question of a PDF
+   keeps the B1 form, for example `1 "widowed" (D2)`. Another source names
+   the document and the sheet or the page, for example
+   `1 "no education" (DataLayout-Records1, sheet Records1-5)`. MAP starts
+   with one line for each code label source, for example
+   `labels of re_ed: Records1-5 on DataLayout-Records1.xlsx, sheet
+   Records1-5 (7 codes)`. The recode label rule (CHECKERS.md) makes sure
+   that an accepted recode has a checked label for every observed mapped
+   code.
+7. A card whose proposal came from the last allowed request of its session
+   shows "submitted on the last allowed request of the fill" as the first
+   NOTES line. Owner: "i also want a note in the card saying submitted on
+   the last allowe request of the fill".
+8. [s] on a model card opens a conversation with the agent of the
+   variable (the **card conversation**). Owner: "lets just do A... then
+   that convesatoin agent can also revise the proposal".
+   - A model card is the variable card and the unresolved card of a model
+     proposal, or of the reasons no_source, find_failed, fill_failed,
+     fill_stopped, cannot_run and result_changed.
+   - [s] asks: "Ask the agent a question or ask for a change (an empty
+     line ends the talk): ". The agent answers a question in text. When
+     the person asks for a change, the agent sends a revised proposal
+     through the normal checks. The program then says "Revised <variable>
+     proposal received" and shows the new card with its keys.
+   - An empty line ends the conversation, and the key row of the same card
+     comes back. A message holds at most 4,000 characters.
+   - Each message allows 10 requests, and a message stops after 3 requests
+     with no progress. Every request is paid, and the end line counts it.
+     A failed request ends the conversation with one line ("The
+     conversation stopped: ..."), and the card stays.
+   - [s] keeps the note ("What should the agent change? ") on the lstatus
+     card, the local-failure card, every "waits for" card, a card whose
+     parent has no approval, the keys_unclear card, and the cards that code
+     rules decide: `isic_version`, `isco_version`, and `industrycat10` and
+     `occup` when the detailed variable is approved. A card that code
+     built has no [s].

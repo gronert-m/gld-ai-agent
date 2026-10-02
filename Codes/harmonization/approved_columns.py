@@ -83,11 +83,22 @@ def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
     same agent as an approved column (schema_catalog.CODE_INPUTS), not as a
     declared dependency. The version is an input of the derivation too. So
     a resume gives WAITS, not CHANGED, when one of the two approvals is
-    gone, and result.json pins both (decision D4)."""
+    gone, and result.json pins both (decision D4).
+
+    CHANGED (2026-10-01, B4b item 17): a model operation of the variable
+    also gives its approved inputs (schema_catalog.OPERATION_INPUTS), for
+    example empstat for band_midpoint. Owner, 2026-10-01: "Ok if no exact
+    amount then lets impute the wage_no_compen using the midpoint, for the
+    top band, just use the minimum". Then a skipped empstat gives "waits for
+    empstat" (decision D3), and result.json pins its revision (decision D4).
+    The read comes before the return for a variable with no CODE_INPUTS
+    entry."""
     construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
     operation = construction.get("operation") if isinstance(construction, Mapping) else None
     detail = schema_catalog.CODE_INPUTS.get(variable)
     known = schema_catalog.OPERATIONS.get(operation) if isinstance(operation, str) else None
+    if known is not None and not known.code_only and variable in known.variables:
+        return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
     if detail is None or known is None or not known.code_only \
             or variable not in known.variables:
         return []

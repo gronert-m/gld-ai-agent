@@ -20,6 +20,7 @@ rule is tested in both directions.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -31,6 +32,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import card_conversation  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_review as review  # noqa: E402
@@ -54,14 +56,35 @@ def reads(*columns):
     return [[fill_tests.read([column])] for column in columns]
 
 
+def progress_reads(count, columns=("Region", "Urban_Rural", "income", "district_name")):
+    """``count`` requests, each one read of a new set of columns, so each
+    request is progress and the stall rule never stops the fill first.
+
+    Added (2026-10-01, B4b item 26): the scripts that must reach the limit
+    are written from the constant LIMIT, never from a number. Owner,
+    2026-10-01: "I think request calls limits are problematic, we should
+    limit it all to 10." The sets are the single columns, then the pairs,
+    then the larger sets."""
+    sets = [list(group) for size in range(1, len(columns) + 1)
+            for group in itertools.combinations(columns, size)]
+    if count > len(sets):
+        raise AssertionError("progress_reads needs more column sets")
+    return [[fill_tests.read(names)] for names in sets[:count]]
+
+
 class TheTextsTests(unittest.TestCase):
     def test_the_four_texts_come_from_the_constants(self):
-        self.assertEqual("not looked at: the fill reached its 4-request limit",
+        # CHANGED (2026-10-01, B4b item 26): the test asserted the literals
+        # "...its 4-request limit". The limit is now one constant of 10, so
+        # the expected texts are built from LIMIT. Owner, 2026-10-01: "I
+        # think request calls limits are problematic, we should limit it all
+        # to 10."
+        self.assertEqual(f"not looked at: the fill reached its {LIMIT}-request limit",
                          section_session.fill_stop_logic("request_limit", False))
         self.assertEqual("not looked at: the fill stopped after 3 requests with "
                          "no progress",
                          section_session.fill_stop_logic("no_progress", False))
-        self.assertEqual("not finished: the fill reached its 4-request limit",
+        self.assertEqual(f"not finished: the fill reached its {LIMIT}-request limit",
                          section_session.fill_stop_logic("request_limit", True))
         self.assertEqual("not finished: the fill stopped after 3 requests with no "
                          "progress",
@@ -88,9 +111,14 @@ class StoppedFillTests(fill_tests.SectionFillCase):
         return json.loads((self.attempt(variable, batch) / "failure.json")
                           .read_text(encoding="utf-8"))
 
-    def test_four_reads_reach_the_request_limit(self):
-        result, runners = self.fill(reads("Region", "Urban_Rural", "income",
-                                          "hhid", "pid"))
+    def test_reads_reach_the_request_limit(self):
+        # CHANGED (2026-10-01, B4b item 26): renamed from
+        # test_four_reads_reach_the_request_limit. Five column reads reached
+        # the limit of 4. Now LIMIT progress reads and one more reach the
+        # limit of 10; the assertions do not change. Owner, 2026-10-01: "I
+        # think request calls limits are problematic, we should limit it all
+        # to 10."
+        result, runners = self.fill(progress_reads(LIMIT + 1))
         self.assertEqual(LIMIT, runners[0].requests)
         self.assertEqual("request_limit", result.stop)
         self.assertEqual({name: NOT_LOOKED_LIMIT for name in geo.BATCH},
@@ -105,11 +133,17 @@ class StoppedFillTests(fill_tests.SectionFillCase):
                              result.failed[name])
 
     def test_three_stalled_requests_win_over_the_limit(self):
-        same = [fill_tests.read(["Region"])]
-        result, runners = self.fill([same] * 5)
+        # CHANGED (2026-10-01, B4b item 26): five reads of one column made
+        # the fourth request the third stall and the limit of 4. Now LIMIT -
+        # 3 progress reads, then 3 stalled reads, make request LIMIT the
+        # third stall and the limit of 10; the stall still wins. Owner,
+        # 2026-10-01: "I think request calls limits are problematic, we
+        # should limit it all to 10."
+        steps = progress_reads(LIMIT - 3)
+        result, runners = self.fill([*steps, steps[0], steps[0], steps[0], steps[0]])
         self.assertEqual(LIMIT, runners[0].requests)
-        # The fourth request is the third with no progress, and also the
-        # request limit: the stall wins.
+        # Request LIMIT is the third with no progress, and also the request
+        # limit: the stall wins.
         self.assertEqual("no_progress", result.stop)
         self.assertEqual({name: NOT_LOOKED_STALL for name in geo.BATCH},
                          result.stopped)
@@ -117,8 +151,12 @@ class StoppedFillTests(fill_tests.SectionFillCase):
 
     def test_a_submission_that_needs_a_repair_is_not_finished(self):
         bad = geo.urban_recode(urban_target=2)
+        # CHANGED (2026-10-01, B4b item 26): the script of 4 requests is
+        # padded with progress reads to LIMIT; the assertions do not change.
+        # Owner, 2026-10-01: "I think request calls limits are problematic,
+        # we should limit it all to 10."
         result, _runners = self.fill([[geo.call("urban", bad)],
-                                      *reads("Region", "Urban_Rural", "income")])
+                                      *progress_reads(LIMIT - 1)])
         self.assertEqual("request_limit", result.stop)
         self.assertEqual(NOT_FINISHED_LIMIT, result.stopped["urban"])
         self.assertEqual(NOT_LOOKED_LIMIT, result.stopped["subnatid1"])
@@ -130,8 +168,11 @@ class StoppedFillTests(fill_tests.SectionFillCase):
         # at", while the open subnatid1 is.
         closed = [(fill_tests.SUBMIT, {"variable": "urban",
                                        "proposal": "not an object"})]
-        result, _runners = self.fill([closed, *reads("Region", "Urban_Rural",
-                                                     "income")],
+        # CHANGED (2026-10-01, B4b item 26): the script of 4 requests is
+        # padded with progress reads to LIMIT; the assertions do not change.
+        # Owner, 2026-10-01: "I think request calls limits are problematic,
+        # we should limit it all to 10."
+        result, _runners = self.fill([closed, *progress_reads(LIMIT - 1)],
                                      variables=["urban", "subnatid1"])
         self.assertEqual("request_limit", result.stop)
         self.assertNotIn("urban", result.stopped)
@@ -149,8 +190,11 @@ class StoppedFillTests(fill_tests.SectionFillCase):
         self.assertNotIn("looked_at", self.failure("urban"))
 
     def test_a_fill_that_closes_every_variable_at_the_limit_has_no_stop(self):
-        result, runners = self.fill([*reads("Region", "Urban_Rural", "income"),
-                                     self.three_good()])
+        # CHANGED (2026-10-01, B4b item 26): the script of 4 requests is
+        # padded with progress reads to LIMIT; the assertions do not change.
+        # Owner, 2026-10-01: "I think request calls limits are problematic,
+        # we should limit it all to 10."
+        result, runners = self.fill([*progress_reads(LIMIT - 1), self.three_good()])
         self.assertEqual(LIMIT, runners[0].requests)
         self.assertEqual(sorted(geo.BATCH), sorted(result.accepted))
         self.assertIsNone(result.stop)
@@ -162,8 +206,13 @@ class ReadingRunner:
     geo_fixtures.BatchRunner that only reads for each fill."""
 
     def __init__(self, columns=("Region", "Urban_Rural", "age", "weight", "q_work")):
+        # CHANGED (2026-10-01, B4b item 26): one progress read of a new set of
+        # columns for each request up to the limit, and one more. It was one
+        # read for each of the five columns, which reached the limit of 4.
+        # Owner, 2026-10-01: "I think request calls limits are problematic, we
+        # should limit it all to 10."
         self.script = run_tests.Script()
-        self.requests = reads(*columns)
+        self.requests = progress_reads(LIMIT + 1, columns)
         self.fills: list = []
 
     def factory(self, provider, system, tools, dispatch, *, observer=None):
@@ -194,15 +243,18 @@ class StoppedCardTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(runner.fills))
         self.assertEqual(LIMIT, runner.fills[0].requests)
+        # CHANGED (2026-10-01, B4b item 26): the end line and the limit line
+        # read LIMIT (they said "4-request"). Owner, 2026-10-01: "I think
+        # request calls limits are problematic, we should limit it all to 10."
         self.assertIn("flag  GEO proposals received: 0 of 2. The fill reached its "
-                      "4-request limit.", lines)
+                      f"{LIMIT}-request limit.", lines)
         for variable in run_tests.GEO:
             card = "\n".join(card_tests.card_of(lines, variable))
             self.assertIn(NOT_LOOKED_LIMIT, card_tests.logic(
                 card_tests.card_of(lines, variable)))
             self.assertIn("needed: A fill that reaches this variable ([s] on the "
                           "card).", card)
-            self.assertIn("limit: Not looked at: the fill reached its 4-request "
+            self.assertIn(f"limit: Not looked at: the fill reached its {LIMIT}-request "
                           "limit.", card)
             self.assertIn(review.UNRESOLVED_FLAG, card)
             task = self.task(variable)
@@ -231,13 +283,29 @@ class StoppedCardTests(unittest.TestCase):
         self.assertNotIn("not looked at", text)
 
     def test_s_on_the_card_with_a_stopped_fill(self):
+        # CHANGED (2026-10-01, B4b item 13): [s] on the fill_stopped card now
+        # opens a card conversation, not a second fill (REFRESH G6 of the B4b
+        # plan: the card is a model card of the card loop). Owner,
+        # 2026-10-01: "lets just do A... then that convesatoin agent can also
+        # revise the proposal". The test asserted a second fill session and
+        # its stop line "No revised urban proposal: the fill reached its
+        # 10-request limit.". It now asserts that the second session is the
+        # conversation, that its message stops at the conversation limit
+        # with its own line, and, as before, that urban keeps its card
+        # fill_stopped with the same LOGIC. An empty line ends the talk, so
+        # the answers have one more "".
         runner = ReadingRunner()
-        code, lines = self.case.run_section(runner, "k", "s", run_tests.NOTE, "k")
+        code, lines = self.case.run_section(runner, "k", "s", run_tests.NOTE, "", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(runner.fills))
-        self.assertIn("flag  No revised urban proposal: the fill reached its "
-                      "4-request limit.", lines)
+        talk = json.loads(runner.fills[1].texts[0])
+        self.assertEqual("card_conversation_task", talk["message_type"])
+        self.assertEqual(run_tests.NOTE, talk["person_message"])
+        self.assertEqual(card_conversation.MAX_TALK_REQUESTS, runner.fills[1].requests)
+        self.assertIn("flag  The agent used the "
+                      f"{card_conversation.MAX_TALK_REQUESTS} requests of this "
+                      "message.", lines)
         self.assertEqual(("fill_stopped", NOT_LOOKED_LIMIT),
                          (self.task("urban")["origin"], self.task("urban")["logic"]))
 
@@ -311,8 +379,11 @@ class DeriveAfterStopTests(classification_tests.ClassificationRunCase):
         code, text, _asked = self.run_stopped(
             classification_tests.TheIndustryRunTests.ANSWERS)
         self.assertEqual("done", code, text)
+        # CHANGED (2026-10-01, B4b item 26): the line reads LIMIT (it said
+        # "4-request"). Owner, 2026-10-01: "I think request calls limits are
+        # problematic, we should limit it all to 10."
         self.assertIn("IND proposals received: 1 of 2. The fill reached its "
-                      "4-request limit.", text)
+                      f"{LIMIT}-request limit.", text)
         task = self.task("industrycat10")
         self.assertEqual("code_built", task["origin"])
         card = self.card(text, "industrycat10")

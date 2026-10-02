@@ -227,7 +227,13 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.plant()
 
-        answers = iter(["yes", "approve", "reviewed"])
+        # CHANGED (2026-10-01, B4b item 15): the answers were ("yes",
+        # "approve", "reviewed") with 3 prompts. [a] approves a review result
+        # at once now, so the answers are ("yes", "approve") with 2 prompts.
+        # Owner, 2026-10-01: "Can we also remove the checker in the output?
+        # we dont need that". The spec: "The "Type reviewed" prompt goes
+        # away."
+        answers = iter(["yes", "approve"])
         prompts = []
         lines = []
         runners = []
@@ -271,7 +277,7 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         self.assertTrue(runners[0].documents)
         self.assertEqual([], runners[1].documents)
         self.assertEqual([], runners[2].documents)
-        self.assertEqual(3, len(prompts))
+        self.assertEqual(2, len(prompts))
         # CHANGED (2026-09-29, card keys): the revision line says why, and
         # a line longer than the window continues on the next line.
         joined = " ".join(line.strip() for line in lines)

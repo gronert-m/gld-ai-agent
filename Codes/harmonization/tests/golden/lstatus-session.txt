@@ -296,7 +296,7 @@ been executed, checked, or approved.
 == cache key ==
 gld-GEO_2024_LFS-lstatus
 == request limit ==
-8
+10
 == documents ==
 [
   {
@@ -332,7 +332,7 @@ Proposal saved; it has not been executed, checked, or approved.
   "variable": "lstatus"
 }
 == request log ==
-{"agent":"lstatus-specialist","attempt_id":"attempt-1","elapsed_seconds":0.5,"empty_reply":false,"input_tokens":200,"outcomes":["dispatched"],"output_tokens":50,"reasoning_tokens":10,"recorded_at_utc":"<time>","request_no":1,"section":"LAB","status":"completed","tool_calls":["submit_variable_proposal"],"variable":"lstatus"}
+{"agent":"lstatus-specialist","attempt_id":"attempt-1","elapsed_seconds":0.5,"empty_reply":false,"input_tokens":200,"outcomes":["dispatched"],"output_tokens":50,"reasoning_tokens":10,"recorded_at_utc":"<time>","request_no":1,"section":"LAB","status":"completed","tool_calls":["submit_variable_proposal"],"variable":"lstatus","variables":[]}
 == variant: extract ==
 
 == system prompt ==
@@ -631,7 +631,7 @@ been executed, checked, or approved.
 == cache key ==
 gld-GEO_2024_LFS-lstatus
 == request limit ==
-8
+10
 == documents ==
 []
 == first message ==
@@ -662,4 +662,4 @@ Proposal saved; it has not been executed, checked, or approved.
   "variable": "lstatus"
 }
 == request log ==
-{"agent":"lstatus-specialist","attempt_id":"attempt-1","elapsed_seconds":0.5,"empty_reply":false,"input_tokens":200,"outcomes":["dispatched"],"output_tokens":50,"reasoning_tokens":10,"recorded_at_utc":"<time>","request_no":1,"section":"LAB","status":"completed","tool_calls":["submit_variable_proposal"],"variable":"lstatus"}
+{"agent":"lstatus-specialist","attempt_id":"attempt-1","elapsed_seconds":0.5,"empty_reply":false,"input_tokens":200,"outcomes":["dispatched"],"output_tokens":50,"reasoning_tokens":10,"recorded_at_utc":"<time>","request_no":1,"section":"LAB","status":"completed","tool_calls":["submit_variable_proposal"],"variable":"lstatus","variables":[]}

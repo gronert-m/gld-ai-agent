@@ -318,7 +318,11 @@ class LaborStatusAgentTests(rf.RunCase):
         return questionnaire_extract.find_path(
             self.work, "LS", self.ls_payload().revision)
 
-    FULL = ("a", "reviewed", "a", "reviewed", "a", "reviewed")
+    # CHANGED (2026-10-01, B4b item 15): the answers were ("a", "reviewed")
+    # for each of the three cards. [a] approves a review result at once now.
+    # Owner, 2026-10-01: "Can we also remove the checker in the output?
+    # we dont need that". The spec: "The "Type reviewed" prompt goes away."
+    FULL = ("a", "a", "a")
 
     def test_ls_reads_once_fills_once_and_makes_no_find(self):
         script = rf.RunScript()
@@ -361,7 +365,11 @@ class LaborStatusAgentTests(rf.RunCase):
         self.assertNotIn("labor_universe", script.sessions[1]["opening"]["evidence"])
 
     def test_the_ls_find_is_saved_and_loads_again_with_0_requests(self):
-        code, lines, _held = self.run_ls(rf.RunScript(), "a", "reviewed", None)
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, _held = self.run_ls(rf.RunScript(), "a", None)
         self.assertEqual(2, code, "\n".join(lines))
         record = json.loads(self.find_file().read_text())
         self.assertEqual(questionnaire_extract.EXTRACT_FIND_AGENT, record["agent"])
@@ -377,7 +385,7 @@ class LaborStatusAgentTests(rf.RunCase):
         # The rerun makes no request: the find, the fill and the lstatus
         # session are saved.
         script = rf.RunScript()
-        code, lines, _held = self.run_ls(script, "a", "reviewed", "a", "reviewed")
+        code, lines, _held = self.run_ls(script, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual([], script.kinds())
         self.assertIn("0 requests", "\n".join(lines))
@@ -450,7 +458,8 @@ class LaborStatusAgentTests(rf.RunCase):
         # waits for minlaborage". Decision D3: "A skipped or unresolved
         # parent makes its dependents unresolved, with no model call."
         # icls_v keeps its find_failed card. Before, lstatus got the full
-        # PDFs and was approved: "k", "a", "reviewed", "k", and 1 approved.
+        # PDFs and was approved: "k", "a", "reviewed", "k", and 1 approved
+        # (the answers before B4b item 15 removed the "reviewed" prompt).
         script = rf.RunScript()
         script.read_fail = True
         code, lines, held = self.run_ls(script, "k", "k", "k")
@@ -472,7 +481,14 @@ class LaborStatusAgentTests(rf.RunCase):
             task = json.loads((self.work / pointer["task"]["ref"]).read_text())
             self.assertEqual(origin, task["origin"], variable)
 
-    def test_s_on_an_ls_find_failed_card_reads_again_then_fills(self):
+    def test_s_on_an_ls_find_failed_card_reads_again_then_talks(self):
+        # CHANGED (2026-10-01, B4b item 13): the test was
+        # test_s_on_an_ls_find_failed_card_reads_again_then_fills, and it
+        # asserted one fill of minlaborage with the note. [s] now reads the
+        # questionnaire again and then opens a conversation of minlaborage:
+        # 2 reads, no fill, one conversation with the note as
+        # person_message. Owner, 2026-10-01: "lets just do A... then that
+        # convesatoin agent can also revise the proposal".
         script = rf.RunScript()
         script.read_fail = True
         reads = []
@@ -484,17 +500,21 @@ class LaborStatusAgentTests(rf.RunCase):
             return read(opening)
 
         script.read = read_once_bad
-        code, lines, _held = self.run_ls(script, "s", NOTE, "a", "reviewed",
-                                         "a", "reviewed", "k")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, _held = self.run_ls(script, "s", NOTE, "a", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(reads))
-        fills = [item for item in script.sessions
-                 if item["kind"] == "section_fill_task"]
-        self.assertEqual(1, len(fills))
-        self.assertEqual(NOTE, fills[0]["opening"]["human_review_feedback"])
+        self.assertEqual(0, script.kinds().count("section_fill_task"))
+        talks = [item for item in script.sessions
+                 if item["kind"] == "card_conversation_task"]
+        self.assertEqual(1, len(talks))
+        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual(["minlaborage"], [
-            task["variable"] for task in fills[0]["opening"]["tasks"]["variables"]])
+            task["variable"] for task in talks[0]["opening"]["tasks"]["variables"]])
         self.assertIn("minlaborage approved", text)
         # The lstatus session uses the second, valid read: no third read.
         self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
@@ -567,7 +587,11 @@ class FailedLstatusSessionTests(rf.RunCase):
     def test_a_failed_session_gives_a_fill_failed_card_and_the_run_goes_on(self):
         script = rf.RunScript()
         script.lstatus = failed_lstatus
-        code, lines, held = self.run_ls(script, "a", "reviewed", "k", "k")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, held = self.run_ls(script, "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
@@ -580,7 +604,11 @@ class FailedLstatusSessionTests(rf.RunCase):
     def test_a_rerun_shows_the_fill_failed_card_again_with_no_request(self):
         script = rf.RunScript()
         script.lstatus = failed_lstatus
-        code, lines, _held = self.run_ls(script, "a", "reviewed", None)
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, _held = self.run_ls(script, "a", None)
         self.assertEqual(2, code, "\n".join(lines))
         code, lines, held = self.run_ls(None, "k", "k")
         text = "\n".join(lines)
@@ -604,7 +632,11 @@ class FailedLstatusSessionTests(rf.RunCase):
             return real(*args, **kwargs)
 
         with mock.patch.object(section_run, "_unresolved_attempt", side_effect=stop):
-            code, lines, _held = self.run_ls(script, "a", "reviewed")
+            # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+            # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+            # also remove the checker in the output? we dont need that". The
+            # spec: "The "Type reviewed" prompt goes away."
+            code, lines, _held = self.run_ls(script, "a")
         self.assertEqual(130, code, "\n".join(lines))
         self.assertIsNone(self.lstatus_origin())
         code, lines, held = self.run_ls(None, "k", "k")
@@ -632,8 +664,11 @@ class FailedLstatusSessionTests(rf.RunCase):
         # Reason: F2 removes the only review line of the icls_v card of this
         # fixture (metadata_value), so the card asks no "reviewed". The
         # check that no answer is left (held) does not change.
-        code, lines, held = self.run_ls(script, "a", "reviewed", "s", NOTE,
-                                        "a", "reviewed", "a")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, held = self.run_ls(script, "a", "s", NOTE, "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
@@ -651,7 +686,11 @@ class FailedLstatusSessionTests(rf.RunCase):
             raise section_session.SectionSessionError(
                 "The invented session stopped before its attempt.")
 
-        code, lines, _held = self.run_ls(rf.RunScript(), "a", "reviewed",
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because [a]
+        # approves a review result at once. Owner, 2026-10-01: "Can we also
+        # remove the checker in the output? we dont need that". The spec:
+        # "The "Type reviewed" prompt goes away."
+        code, lines, _held = self.run_ls(rf.RunScript(), "a",
                                          route_step=no_attempt)
         text = "\n".join(lines)
         self.assertEqual(1, code, text)

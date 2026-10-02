@@ -333,7 +333,15 @@ class OperationSchemaTests(unittest.TestCase):
         # and occup_isco gets two operations. Owner: "Yes, they should keep
         # to 4 digits, if only the 0 is missing in the beginning, and
         # everything matches then lets keep it to four digits."
-        self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full"),
+        # CHANGED (2026-10-01, B4b items 16 and 17): items 16 and 17 add two
+        # model operations, divide_by_periods and band_midpoint, at the end
+        # of the registry. Owner, 2026-10-01: "a period weight gives weight_q
+        # = source and weight = source / k" and "Ok if no exact amount then
+        # lets impute the wage_no_compen using the midpoint, for the top band,
+        # just use the minimum". The map of the five variables below does not
+        # change, because none of them has a new operation.
+        self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full",
+                          "divide_by_periods", "band_midpoint"),
                          section_session.EXECUTABLE_OPERATIONS)
         self.assertEqual({"int_year": ["date_year"],
                           "occup_isco": ["pad_two_digit", "pad_full"]},

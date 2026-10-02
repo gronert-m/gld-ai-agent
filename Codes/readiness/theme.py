@@ -47,10 +47,14 @@ _RESET = "\x1b[0m"
 _YELLOW = "\x1b[33m"
 _GREEN = "\x1b[32m"
 _RED = "\x1b[31m"
+_MAGENTA = "\x1b[35m"
 
 # The color tags of the mock: one role for each color.
+# CHANGED (2026-10-01, B4b item 22): "m" (magenta) is the block label of a
+# harmonization card (WHAT, SOURCE, UNIVERSE, LOGIC and the others). Owner,
+# 2026-10-01: "magenta!". Only the harmonization cards use it.
 COLORS = {"c": _CYAN, "y": _YELLOW, "g": _GREEN, "r": _RED,
-          "dim": _DIM, "b": _BOLD}
+          "dim": _DIM, "b": _BOLD, "m": _MAGENTA}
 
 # The three glyph sets of the mock. "unicode" is for Windows Terminal
 # and every other platform, "cp437" for the older Windows console,
@@ -134,8 +138,8 @@ def rule(title: str = "") -> str:
 
 def paint(color: str, text: str) -> str:
     """The text in one color of the mock: c (cyan), y (yellow), g
-    (green), r (red), dim, or b (bold). An unknown color leaves the
-    text as it is."""
+    (green), r (red), m (magenta), dim, or b (bold). An unknown color
+    leaves the text as it is."""
     code = COLORS.get(color)
     return f"{code}{text}{_RESET}" if code and text else str(text)
 

@@ -663,6 +663,82 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "imputation"
+            },
+            "operation": {
+              "const": "band_midpoint"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "bands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source_codes": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "lower": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "upper": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "source_codes",
+                  "lower",
+                  "upper"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "bands",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code gives each band code the midpoint of its band, and the lower bound to the open top band (upper null). A non-paid worker (approved empstat 2) gets 0. Use it only when the survey has no exact amount."
         }
       ]
     },

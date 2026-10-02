@@ -29,6 +29,15 @@ occup cards are never approved here, so each automatic card is a "waits
 for" card with the key [k]. card_names() gives the 47 cards in this order:
 the 47 agent variables, less 5 constants, plus the constants card, plus the
 4 automatic cards.
+
+CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a conversation
+with the variable's agent. Owner, 2026-10-01: "lets just do A... then that
+convesatoin agent can also revise the proposal". The scripted runner
+answers the message types "card_conversation_task" and "person_message"
+with RunScript.talk. By default a turn submits the proposal of the card's
+variable (a change). ``record["openings"]`` keeps every turn;
+``record["opening"]``, ``record["kind"]`` and ``record["section"]`` keep the
+first, so kinds() and sections() name each session once.
 """
 from __future__ import annotations
 
@@ -167,6 +176,12 @@ class RunScript:
             "minlaborage": lambda opening: fixed_value("minlaborage", 15),
             "icls_v": lambda opening: fixed_value("icls_v", "ICLS-13"),
         }
+        # CHANGED (2026-10-01, B4b item 13): the turns of a card
+        # conversation. ``talk_with(opening, first)`` gives the calls of one
+        # turn (None: the default change), and ``talk_reply`` is the text of
+        # each reply.
+        self.talk_with = None
+        self.talk_reply = "I changed the proposal as you asked."
 
     def kinds(self) -> list[str]:
         return [item.get("kind") for item in self.sessions]
@@ -211,6 +226,17 @@ class RunScript:
         return [("submit_variable_proposal",
                  {"variable": "lstatus", "proposal": lstatus_proposal(opening)})]
 
+    def talk(self, opening, first):
+        """One turn of a card conversation (B4b item 13). ``first`` is its
+        opening. By default the turn submits the proposal of the card's
+        variable."""
+        if self.talk_with is not None:
+            return self.talk_with(opening, first)
+        variable = first["tasks"]["variables"][0]["variable"]
+        return [("submit_variable_proposal",
+                 {"variable": variable,
+                  "proposal": self.proposals[variable](first)})]
+
     def factory(self, _provider, system, tools, dispatch, *, observer=None):
         return ScriptedRunner(self, dispatch, observer)
 
@@ -225,7 +251,7 @@ class ScriptedRunner:
         self.dispatch = dispatch
         self.observer = observer
         self.record = {"documents": [], "requests": 0, "opening": None,
-                       "replies": []}
+                       "replies": [], "openings": []}
         script.sessions.append(self.record)
         self.should_stop = None
         self.max_requests = None
@@ -243,15 +269,23 @@ class ScriptedRunner:
 
     def run_turn(self, text, *, retry_text=None):
         opening = json.loads(text)
-        self.record["opening"] = opening
+        # CHANGED (2026-10-01, B4b item 13): a conversation has several
+        # turns. The first one names the session.
+        self.record["openings"].append(opening)
+        if self.record["opening"] is None:
+            self.record["opening"] = opening
+            self.record["kind"] = opening["message_type"]
+            self.record["section"] = opening.get("section")
+        first = self.record["opening"]
         kind = opening["message_type"]
-        self.record["kind"] = kind
-        self.record["section"] = opening.get("section")
-        answer = {"section_find_task": self.script.find,
-                  "section_fill_task": self.script.fill,
-                  "questionnaire_read_task": self.script.read,
-                  "harmonization_specialist_task": self.script.lstatus}[kind]
-        calls = answer(opening)
+        if kind in {"card_conversation_task", "person_message"}:
+            calls = self.script.talk(opening, first)
+        else:
+            answer = {"section_find_task": self.script.find,
+                      "section_fill_task": self.script.fill,
+                      "questionnaire_read_task": self.script.read,
+                      "harmonization_specialist_task": self.script.lstatus}[kind]
+            calls = answer(opening)
         self.record["requests"] += 1
         outcomes = []
         for name, arguments in calls:
@@ -265,6 +299,8 @@ class ScriptedRunner:
                        "tool_calls": [name for name, _ in calls],
                        "outcomes": outcomes, "empty_reply": False,
                        "elapsed_seconds": 0.1})
+        if first["message_type"] == "card_conversation_task":
+            return self.script.talk_reply
         return "done"
 
     def usage(self):
@@ -326,8 +362,8 @@ def card_names() -> list[str]:
 def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
                  skip_age=False):
     """The answers of a first run that decides every card: [k] on each
-    no_source card, [a] on the age and GEO cards, [a] and "reviewed" on the
-    cards that need review.
+    no_source card, [a] on the age and GEO cards, and [a] on the cards that
+    need review.
 
     CHANGED (2026-09-30, B1 run loop, stage 3): age is approved, and with a
     skipped lstatus icls_v gets [k], because its card waits for lstatus
@@ -345,7 +381,13 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
     (metadata_value), so the card passes and asks no "Type reviewed". The
     extra "reviewed" went to the key question of the next card, which asked
     again. minlaborage keeps ["a", "reviewed"]: its review line
-    minimum_labor_age_evidence stays."""
+    minimum_labor_age_evidence stays.
+
+    CHANGED (2026-10-01, B4b item 15): minlaborage and lstatus get ["a"],
+    and they got ["a", "reviewed"]. [a] approves a review result at once
+    now. Owner, 2026-10-01: "Can we also remove the checker in the output?
+    we dont need that". The spec: "The "Type reviewed" prompt goes away."
+    An extra "reviewed" would go to the key question of the next card."""
     skip_lstatus = skip_lstatus or skip_age
     answers = []
     for variable in card_names():
@@ -358,11 +400,11 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
         elif variable == "icls_v" and skip_lstatus:
             answers.append("k")
         elif variable == "minlaborage":
-            answers += ["a", "reviewed"]
+            answers.append("a")
         elif variable == "icls_v":
             answers.append("a")
         elif variable == "lstatus":
-            answers += ["k"] if skip_lstatus else ["a", "reviewed"]
+            answers.append("k" if skip_lstatus else "a")
         else:
             answers.append("k")
     return answers

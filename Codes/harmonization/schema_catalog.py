@@ -62,6 +62,17 @@ OPERATIONS = {
                                   ('industrycat10',), True),
     'isco_major_group': Operation('isco_major_group', 'calculation_or_derivation',
                                   ('occup',), True),
+    # CHANGED (2026-10-01, B4b item 16): the weight rule. Owner, 2026-10-01:
+    # "a period weight gives weight_q = source and weight = source / k".
+    # Code counts k, the periods of the period column in the file.
+    'divide_by_periods': Operation('divide_by_periods', 'calculation_or_derivation',
+                                   ('weight',), False),
+    # CHANGED (2026-10-01, B4b item 17): wage_no_compen from earnings bands.
+    # Owner, 2026-10-01: "Ok if no exact amount then lets impute the
+    # wage_no_compen using the midpoint, for the top band, just use the
+    # minimum". A non-paid worker (approved empstat 2) gets 0.
+    'band_midpoint': Operation('band_midpoint', 'imputation',
+                               ('wage_no_compen',), False),
 }
 # The evidence that decides the width of a pad_two_digit code, in the order
 # of the B2 spec (S7, "The pad direction"). undecided: no evidence decides.
@@ -304,6 +315,15 @@ NEEDS = {
 CODE_INPUTS = {
     'industrycat10': 'industrycat_isic',
     'occup': 'occup_isco',
+}
+
+# CHANGED (2026-10-01, B4b item 17): the approved GLD columns that a model
+# operation reads. band_midpoint gives 0 to a non-paid worker, so it reads the
+# approved empstat. The run takes them as approved columns (decision B4b-D7):
+# a skipped empstat gives "waits for empstat", and a new empstat approval
+# makes the wage approval stale.
+OPERATION_INPUTS = {
+    'band_midpoint': ('empstat',),
 }
 
 # CHANGED (2026-10-01, B2 new constructions): the variables of the weight
@@ -746,6 +766,28 @@ def operation_shape(name):
                                        'width': {'type': 'integer', 'minimum': 1,
                                                  'maximum': 32}}), 1),
                      'separator': {'const': '-'}, **common})
+    elif name == 'divide_by_periods':
+        # Added (2026-10-01, B4b item 16): the weight rule.
+        shape = obj({**head, 'source_id': TEXT,
+                     'period_id': {**TEXT, 'description': (
+                         'The period column of the key of prep (for example the '
+                         'quarter).')},
+                     **common},
+                    description=('Code divides the source weight by k, the number of '
+                                 'periods of period_id in the file. Use it for weight '
+                                 'when the source is a weight for each period.'))
+    elif name == 'band_midpoint':
+        # Added (2026-10-01, B4b item 17): wage_no_compen from earnings bands.
+        shape = obj({**head, 'source_id': TEXT,
+                     'bands': arr(obj({'source_codes': arr(SCALAR, 1),
+                                       'lower': {'type': 'number', 'minimum': 0},
+                                       'upper': {'type': ['number', 'null'],
+                                                 'minimum': 0}}), 1),
+                     **common},
+                    description=('Code gives each band code the midpoint of its band, '
+                                 'and the lower bound to the open top band (upper '
+                                 'null). A non-paid worker (approved empstat 2) gets '
+                                 '0. Use it only when the survey has no exact amount.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
                      'detail_variable': {'const': CODE_INPUTS['industrycat10']},
@@ -757,6 +799,57 @@ def operation_shape(name):
     if operation.code_only:
         shape['x-code-only'] = True
     return shape
+
+
+# CHANGED (2026-10-01, B4b item 17): the four problems of a band list of
+# band_midpoint, in the order that validate_proposal and the executor test
+# them. The executor (constructions.row_function) names the source column;
+# validate_proposal gives a repairable refusal with the band locations.
+BAND_PROBLEMS = {
+    'two_bands': 'A band code is in two bands',
+    'reversed': 'A band has its upper bound below its lower bound',
+    'two_open': 'The bands have more than one open top band',
+    'open_not_top': 'The open band is not the top band',
+}
+
+
+def _band_code_key(code):
+    """The key of one band code: a number compares as a number (1 and 1.0
+    are one code), a text compares exactly."""
+    if isinstance(code, bool):
+        return ('b', code)
+    if isinstance(code, (int, float)):
+        return ('n', float(code))
+    return ('s', code) if isinstance(code, str) else ('o', repr(code))
+
+
+def band_problem(bands):
+    """The first problem of a band list as (kind, band indexes), or None.
+
+    Added (2026-10-01, B4b item 17). A band code in two bands, an upper bound
+    below its lower bound, more than one open top band (upper null), and an
+    open band whose lower bound is below the upper bound of another band."""
+    seen = {}
+    for index, band in enumerate(bands):
+        for code in band.get('source_codes') or []:
+            key = _band_code_key(code)
+            if key in seen and seen[key] != index:
+                return 'two_bands', (seen[key], index)
+            seen[key] = index
+    for index, band in enumerate(bands):
+        upper = band.get('upper')
+        if upper is not None and upper < band.get('lower'):
+            return 'reversed', (index,)
+    open_bands = [index for index, band in enumerate(bands) if band.get('upper') is None]
+    if len(open_bands) > 1:
+        return 'two_open', tuple(open_bands)
+    if open_bands:
+        top = open_bands[0]
+        for index, band in enumerate(bands):
+            if index != top and band.get('upper') is not None \
+                    and bands[top].get('lower') < band['upper']:
+                return 'open_not_top', (top, index)
+    return None
 
 
 def policy_operations(variable, policy):
@@ -1380,7 +1473,9 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                                 [operand['question_id']])
             for key,value in node.items():
                 at=path+(key,)
-                if key=='source_id' or key in ('band_source_id','exact_source_id'):
+                # CHANGED (2026-10-01, B4b item 16): the period column of
+                # divide_by_periods must be a declared source too.
+                if key=='source_id' or key in ('band_source_id','exact_source_id','period_id'):
                     if value not in sources:_refuse('Unknown source',[at,('sources',)],[value])
                 elif key.endswith('source_ids'):
                     unknown=[sid for sid in value if sid not in sources]
@@ -1465,7 +1560,19 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     for source_id in substitute['source_ids']):
                 _refuse('A provided substitution needs a provided-classification source',
                         [at,('sources',)])
-    if construction and construction['strategy']=='imputation':
+    # CHANGED (2026-10-01, B4b item 17, CHECKER K1): the interval block runs
+    # only for an imputation with no operation. band_midpoint has the
+    # strategy imputation and no intervals, so the block raised KeyError
+    # 'intervals' and the fill could never accept it.
+    if construction and construction['strategy']=='imputation' \
+            and construction.get('operation')=='band_midpoint':
+        found=band_problem(construction['bands'])
+        if found is not None:
+            kind,indexes=found
+            _refuse(BAND_PROBLEMS[kind],
+                    [('construction','bands',index) for index in indexes])
+    if construction and construction['strategy']=='imputation' \
+            and 'operation' not in construction:
         intervals=construction['intervals']
         at=('construction','intervals')
         codes=[]

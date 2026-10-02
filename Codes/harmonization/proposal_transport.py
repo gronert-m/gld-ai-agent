@@ -12,12 +12,13 @@ import json
 import math
 import re
 from copy import deepcopy
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 try:
-    from . import schema_catalog
+    from . import schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import schema_catalog
+    import source_labels
 
 TOOL_NAME = "submit_variable_proposal"
 REPAIR_TOOL_NAME = "repair_variable_proposal"
@@ -290,6 +291,7 @@ class ProposalDraftSession:
         max_json_depth: int = DEFAULT_MAX_JSON_DEPTH,
         max_patch_operations: int = DEFAULT_MAX_PATCH_OPERATIONS,
         max_patch_bytes: int = DEFAULT_MAX_PATCH_BYTES,
+        semantic_check: Callable[[Mapping[str, Any]], list] | None = None,
     ) -> None:
         _check_trusted_context(
             expected_variable=expected_variable,
@@ -329,6 +331,10 @@ class ProposalDraftSession:
         self._draft: dict[str, Any] | None = None
         self._validation: dict[str, Any] | None = None
         self._revision = 0
+        # CHANGED (2026-10-01, B4b item 14): the recode label rule of the
+        # session (source_labels.problems), or None. It runs after the other
+        # checks, as a repairable refusal.
+        self._semantic_check = semantic_check
 
     @property
     def revision(self) -> int:
@@ -446,6 +452,7 @@ def _submit_draft(
         proposal_schema=session._proposal_schema,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
+        semantic_check=session._semantic_check,
     )
     session._validation = validation
     return session.accepted()
@@ -480,6 +487,7 @@ def _repair_draft(
         proposal_schema=session._proposal_schema,
         require_questionnaire_evidence=session._require_questionnaire_evidence,
         expected_dependency_revisions=session._expected_dependency_revisions,
+        semantic_check=session._semantic_check,
     )
     session._validation = validation
     return session.accepted()
@@ -810,6 +818,7 @@ def _validate_candidate(
     proposal_schema: Mapping[str, Any],
     require_questionnaire_evidence: bool = False,
     expected_dependency_revisions: Mapping[str, str] | None = None,
+    semantic_check: Callable[[Mapping[str, Any]], list] | None = None,
 ) -> dict[str, Any]:
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
     # error with its location, so that one repair can fix them all.
@@ -898,6 +907,23 @@ def _validate_candidate(
                 "for that step and name it in substitutes "
                 f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
                 locations=locations,
+            )
+    # CHANGED (2026-10-01, B4b item 14): the recode label rule. A recode that
+    # maps an observed stored code with no value label and no checked code
+    # label source is refused with a repair, so the agent binds the source
+    # or leaves the code out, and the code stays missing. Owner, 2026-10-01:
+    # "How did it know that 1 is no education? Maybe we need a map output
+    # there showing how those missing labels map to the labels in the
+    # questionnaire or codebook". The message holds codes, ids and pages,
+    # never a label text.
+    if semantic_check is not None \
+            and proposal.get("status") in {"proposed", "partial"}:
+        found = semantic_check(proposal)
+        if found:
+            raise _CandidateValidationError(
+                source_labels.problem_message(found),
+                locations=source_labels.problem_pointers(found),
+                error_count=len(found),
             )
     # CHANGED (2026-09-29, check cleanup): the questionnaire citations are
     # not checked against the manifest. A citation changes no number. The

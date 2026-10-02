@@ -800,14 +800,23 @@ class PlanPage:
             s.line(f"A saved {name} attempt exists. yes resumes it. A model "
                    "request starts only when a variable needs one.")
             return
+        # CHANGED (2026-10-01, B4b item 26): the two limits read their
+        # constants. Owner, 2026-10-01: "I think request calls limits are
+        # problematic, we should limit it all to 10."
+        # CHANGED (2026-10-01, B4b item 13): [s] on a card opens a
+        # conversation with the agent. Owner, 2026-10-01: "lets just do A...
+        # then that convesatoin agent can also revise the proposal".
+        import session_limits  # noqa: PLC0415
+
         s.rule("what this run does")
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, f"find the {name} sources", s.c("y", "billable"))
-        s.dim("One session, at most 3 requests, the PDFs attached once.", 4)
+        s.dim(f"One session, at most {session_limits.MAX_READ_REQUESTS} requests, "
+              "the PDFs attached once.", 4)
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
-        s.dim("One session, at most 4 requests. [s] on a card starts one "
-              "small fill.", 4)
+        s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} requests. "
+              "[s] on a card opens a conversation with the agent.", 4)
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")
@@ -840,13 +849,17 @@ class PlanPage:
                   "No payload or model session starts.")
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
-        self.row(3, "propose lstatus", s.c("y", "billable"))
-        s.dim("One questionnaire read, then one model session: at most 8 "
-              "requests, up to two schema repairs, and one revision when the "
-              "checker fails or the proposal is partial.", 4)
-        if agent:
-            import session_limits  # noqa: PLC0415
+        # CHANGED (2026-10-01, B4b item 26): the limit reads its constant.
+        # Owner, 2026-10-01: "I think request calls limits are problematic, we
+        # should limit it all to 10."
+        import session_limits  # noqa: PLC0415
 
+        self.row(3, "propose lstatus", s.c("y", "billable"))
+        s.dim("One questionnaire read, then one model session: at most "
+              f"{session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT} requests, up to "
+              "two schema repairs, and one revision when the checker fails or "
+              "the proposal is partial.", 4)
+        if agent:
             self.row(4, "fill minlaborage and icls_v", s.c("y", "billable"))
             s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} "
                   "requests.", 4)

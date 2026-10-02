@@ -8,7 +8,7 @@
 11:23:45 1  use approved assembly       free
 11:23:45 2  build trusted payload       free, one Python profile pass
 11:23:45 3  propose lstatus             billable
-11:23:45   One questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
+11:23:45   One questionnaire read, then one model session: at most 10 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
 11:23:45 4  calculate/check routing     free, local Python
 11:23:45 5  show routing for review     free
 11:23:45 The labor-age rule waits for reviewed age and minimum labor age.
@@ -44,15 +44,15 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 
 11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 11:23:45            proposal: partial
-
+------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q_work          raw answer      Q1 "Did you work for pay or prof... 1
 11:23:45            questionnaire  ISIC Questionnaire.pdf
 11:23:45            questionnaire  Labor Form.pdf
-
+------------------------------------------------------------------
 11:23:45 UNIVERSE   always
 11:23:45            flag labor-age rule pending, so approval applies to routing logic only
-
+------------------------------------------------------------------
 11:23:45 LOGIC         questionnaire                                conclusion
 11:23:45            1  Q1 "Did you work for pay or profit last..."  employed (1)
 11:23:45                 = Yes
@@ -68,17 +68,19 @@ Type yes to build the payload, start one billable lstatus session when needed fo
            
 11:23:45            2  always                     The fixture has no            lstatus == 3
 11:23:45                                            unemployment questions, so
-11:23:45                                            this is a deliberately ...
+11:23:45                                            this is a deliberately
+11:23:45                                            limited residual route for
+11:23:45                                            integration testing.
            
 11:23:45               otherwise                  No route fits                 lstatus == .
            
 11:23:45            codes used
-11:23:45            q_work
+11:23:45            q_work (Worked for pay or profit last week)
 11:23:45              1 = Yes
 11:23:45              2 = No
-
+------------------------------------------------------------------
 11:23:45 MAP        Every stored label agrees with the questionnaire.
-
+------------------------------------------------------------------
 11:23:45 NUMBERS    universe: everyone, 4 people asked
 11:23:45            Employed                           2   50.0%
 11:23:45            Unemployed                         0    0.0%
@@ -94,23 +96,14 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 11:23:45            -      no route fits                 0
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
-
-11:23:45 CHECKER    flag evidence: Quotes checked against supplied source text; unmatched extraction text
-11:23:45              requires review, not a semantic failure.
-11:23:45            flag limitations: The proposal declares incomplete coverage or unresolved
-11:23:45              limitations.
-11:23:45            flag labor route coverage: The supplied routes do not independently cover both
-11:23:45              employment and unemployment.
-11:23:45            19 passed, 3 need review
-
+------------------------------------------------------------------
 11:23:45 NOTES      limit: The fixture has no job-search or availability questions.
 11:23:45            Own-use production: Own-use work alone does not establish this employment path.
 
 --------------------------------------------------------------------
-11:23:45 flag  Review the findings before approving
+11:23:45 ok    Ready for your decision
 
 11:23:45 [a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
 lstatus > approve
-Type reviewed to confirm you read the flagged findings: reviewed
 11:23:45 ok    Labor-status routing approved; the labor-age rule remains pending
 11:23:45 Labor-status routing review finished; the labor-age rule remains pending. No other GLD variable ran.

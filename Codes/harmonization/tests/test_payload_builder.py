@@ -1500,13 +1500,23 @@ class PayloadBuilderTests(unittest.TestCase):
              ["submit_variable_proposal"], ["repair_variable_proposal"]],
             [record["tool_calls"] for record in records],
         )
+        # CHANGED (2026-10-01, B4b items 27 and 28): the allowed fields also
+        # hold "variables" (the variables that the request submitted or
+        # repaired) and "last_request_notice". The test now also asserts the
+        # names of each line and that no line has the notice key, so it
+        # asserts more than before. Owner, 2026-10-01: "why dont we specify
+        # which variable was proposed? rather than variable: IND".
         allowed_log_fields = {
             "recorded_at_utc", "agent", "section", "variable", "attempt_id",
             "request_no", "status", "incomplete_reason", "input_tokens",
             "output_tokens", "reasoning_tokens", "tool_calls", "outcomes",
             "empty_reply", "elapsed_seconds", "error_type",
+            "variables", "last_request_notice",
         }
         self.assertTrue(all(set(record) <= allowed_log_fields for record in records))
+        self.assertEqual([[], [], ["lstatus"], ["lstatus"]],
+                         [record["variables"] for record in records])
+        self.assertFalse(any("last_request_notice" in record for record in records))
         self.assertIn(PRIVATE_DRAFT_VALUE, json.dumps(client.store))
         self.assertNotIn(PRIVATE_DRAFT_VALUE, raw_log)
         self.assertNotIn('"q1"', raw_log)

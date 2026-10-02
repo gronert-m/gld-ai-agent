@@ -349,6 +349,65 @@ class TestThePopulation(unittest.TestCase):
         self.assertIsNone(benchmarks.population(None))
 
 
+class TestThePopulationAged15AndOver(unittest.TestCase):
+    """The WDI population aged 15 and over of the weight rule (build B4b).
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "The benchmark step
+    also fetches the population aged 15 and over." It is the sum of the WDI
+    populations aged 15 to 64 and aged 65 and above, in the one WDI request
+    (decision B4b-D12). The populations below are invented."""
+
+    ADULTS = 2_000_000.0
+    OLD = 500_000.0
+
+    def opener(self, values):
+        rows = list(WDI_BODY[1])
+        rows += [{"indicator": {"id": ind}, "date": "2024", "value": value}
+                 for ind, value in values.items()]
+        body = json.dumps([WDI_BODY[0], rows])
+        fake = FakeOpener()
+
+        def answer(url):
+            if "api.worldbank.org" in url:
+                fake.urls.append(url)
+                return body
+            return fake(url)
+
+        answer.urls = fake.urls
+        return answer
+
+    def test_the_two_series_are_in_the_one_wdi_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opener = self.opener({"SP.POP.1564.TO": self.ADULTS,
+                                  "SP.POP.65UP.TO": self.OLD})
+            result, _ = build_cache(Path(tmp), opener=opener)
+            wdi_urls = [url for url in opener.urls if "worldbank" in url]
+            self.assertEqual(1, len(wdi_urls))
+            for ind in ("SP.POP.TOTL", "SP.POP.1564.TO", "SP.POP.65UP.TO"):
+                self.assertIn(ind, wdi_urls[0])
+            cache = benchmarks.read_cache(result["path"])
+            self.assertEqual(self.ADULTS + self.OLD,
+                             benchmarks.population_15_plus(cache))
+            # The rate counts stay over the 4 rates of the rows.
+            self.assertEqual((3, 4), result["counts"]["wdi"])
+            self.assertEqual(3, result["requests"])
+
+    def test_one_missing_series_gives_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = build_cache(Path(tmp), opener=self.opener(
+                {"SP.POP.1564.TO": self.ADULTS}))
+            cache = benchmarks.read_cache(result["path"])
+            self.assertIsNone(benchmarks.population_15_plus(cache))
+        # A cache from before B4b, and no cache, give None too.
+        self.assertIsNone(benchmarks.population_15_plus(mock_cache()))
+        self.assertIsNone(benchmarks.population_15_plus(None))
+        # A value of 0 is no population.
+        zero = mock_cache()
+        zero["sources"]["wdi"]["values"].update(
+            {"SP.POP.1564.TO": 0.0, "SP.POP.65UP.TO": self.OLD})
+        self.assertIsNone(benchmarks.population_15_plus(zero))
+
+
 class TestTheDefaultOpener(unittest.TestCase):
     """The live opener must name itself with a User-Agent header.
 

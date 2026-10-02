@@ -92,12 +92,17 @@ APPROVABLE = {"age", "subnatid1", "urban", "minlaborage", "lstatus", "icls_v",
 
 def card(variable: str, cards) -> list[str]:
     """The answers of one card. A name in ``cards`` gets its own answers.
-    Another approvable card gets [a] and "reviewed" (a "reviewed" that no
-    card asks for is asked again and does no harm), and every other card
-    gets [k]."""
+    Another approvable card gets [a], and every other card gets [k].
+
+    CHANGED (2026-10-01, B4b item 15): an approvable card got [a] and
+    "reviewed". [a] approves a review result at once now, so the answer is
+    [a] alone. Owner, 2026-10-01: "Can we also remove the checker in the
+    output? we dont need that". The spec: "The "Type reviewed" prompt goes
+    away."
+    """
     if variable in cards:
         return list(cards[variable])
-    return ["a", "reviewed"] if variable in APPROVABLE else ["k"]
+    return ["a"] if variable in APPROVABLE else ["k"]
 
 
 def run_answers(**cards) -> list[str]:
@@ -314,7 +319,11 @@ class TheSkippedParentTests(JobRunCase):
         # approved gives the same card again with no model call." Here age
         # has no approval, so lstatus waits for age.
         script = rf.RunScript()
-        ask, lines, held = self.answers("a", "reviewed", "s", NOTE, "k", "k")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that". The
+        # spec: "The "Type reviewed" prompt goes away."
+        ask, lines, held = self.answers("a", "s", NOTE, "k", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)
@@ -327,9 +336,15 @@ class TheSkippedParentTests(JobRunCase):
         task = self.record("lstatus", "task.json")
         self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
 
-    def test_s_on_a_cannot_run_card_makes_one_small_fill(self):
+    def test_s_on_a_cannot_run_card_opens_a_conversation(self):
         # The other direction of the [s] rule: a card whose parents are
         # approved (GEO has none) runs one small fill on [s].
+        # CHANGED (2026-10-01, B4b item 13): the test was
+        # test_s_on_a_cannot_run_card_makes_one_small_fill, and it asserted 2
+        # fills with the note in the second. [s] on the cannot_run card now
+        # opens one conversation with the note as person_message, and no
+        # second fill runs. Owner, 2026-10-01: "lets just do A... then that
+        # convesatoin agent can also revise the proposal".
         case = run_tests.SectionRunTests(
             methodName="test_yes_runs_find_fill_and_two_cards")
         case.setUp()
@@ -338,10 +353,14 @@ class TheSkippedParentTests(JobRunCase):
         script.proposals["subnatid1"] = calculation
         code, lines = case.front_door(script, "yes", "s", NOTE, "k", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        fills = [item for item in script.sessions
-                 if item.get("opening", {}).get("message_type") == "section_fill_task"]
-        self.assertEqual(2, len(fills))
-        self.assertEqual(NOTE, fills[1]["opening"]["human_review_feedback"])
+        kinds = [item.get("opening", {}).get("message_type")
+                 for item in script.sessions]
+        self.assertEqual(1, kinds.count("section_fill_task"))
+        talks = [item for item in script.sessions
+                 if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(1, len(talks))
+        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertEqual("cannot_run", talks[0]["opening"]["card"]["origin"])
 
 
 class TheResumeTests(JobRunCase):
@@ -767,7 +786,11 @@ class ThePendingGateTests(JobRunCase):
 
     def test_a_pending_result_gets_a_free_copy_with_the_rule(self):
         rf.approve_age(self)
-        for answers in (("a", "reviewed"), (None,)):
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that". The
+        # spec: "The "Type reviewed" prompt goes away."
+        for answers in (("a",), (None,)):
             with self.subTest(answers=answers):
                 if answers == (None,):
                     self.setUp()
@@ -784,8 +807,12 @@ class ThePendingGateTests(JobRunCase):
                 # the icls_v card of this fixture (metadata_value), so the
                 # card asks no "reviewed". The check that no answer is left
                 # (held) does not change.
-                ask, lines, held = self.answers("a", "reviewed", "a", "reviewed",
-                                                "a")
+                # CHANGED (2026-10-01, B4b item 15): no "reviewed" answers,
+                # because [a] approves a review result at once. Owner,
+                # 2026-10-01: "Can we also remove the checker in the output?
+                # we dont need that". The spec: "The "Type reviewed" prompt
+                # goes away."
+                ask, lines, held = self.answers("a", "a", "a")
                 code = section_run.run(self.survey, section="LS", say=lines.append,
                                        ask=ask, runner_factory=script.factory)
                 self.assertEqual(0, code, "\n".join(lines))
@@ -802,10 +829,14 @@ class ThePendingGateTests(JobRunCase):
     def test_with_no_approved_age_the_pending_result_stays(self):
         # The other direction: age has no approval, so no copy is made and
         # the routing-only approval stays.
-        self.lstatus_alone("a", "reviewed")
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. Owner, 2026-10-01: "Can we
+        # also remove the checker in the output? we dont need that". The
+        # spec: "The "Type reviewed" prompt goes away."
+        self.lstatus_alone("a")
         first = self.attempt("lstatus")
         script = rf.RunScript()
-        ask, lines, _held = self.answers("a", "reviewed", "k")
+        ask, lines, _held = self.answers("a", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         self.assertEqual(0, code, "\n".join(lines))

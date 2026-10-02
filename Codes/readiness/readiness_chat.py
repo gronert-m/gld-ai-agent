@@ -1646,6 +1646,12 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
         if documents:
             messages.append(document_message(documents, transport="chat"))
             documents.clear()
+        # CHANGED (2026-10-01, B4b item 28): a note that the observer queued
+        # goes to the next request as one user message.
+        if control is not None and control.pending_notes:
+            messages.append({"role": "user",
+                             "content": "\n".join(control.pending_notes)})
+            control.pending_notes.clear()
     return _tool_limit_reply()
 
 
@@ -1885,6 +1891,12 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
         if documents:
             state["input"].append(document_message(documents, transport="responses"))
             documents.clear()
+        # CHANGED (2026-10-01, B4b item 28): a note that the observer queued
+        # goes to the next request as one user message.
+        if control is not None and control.pending_notes:
+            state["input"].append({"role": "user", "content": [
+                {"type": "input_text", "text": "\n".join(control.pending_notes)}]})
+            control.pending_notes.clear()
     return _tool_limit_reply()
 
 
@@ -2124,6 +2136,19 @@ class ChatRunner:
         self._control.pending_documents.extend(queued)
         return len(queued)
 
+    def queue_note(self, text: str) -> bool:
+        """Add one text line to the next model request of this turn.
+
+        Added (2026-10-01, B4b item 28). The turn sends the queued lines as
+        one user message after the tool replies of a reply with calls. A
+        reply with no calls ends the turn, so its notes are never sent.
+        Returns False when the runner has no request control (a custom
+        runner), and the caller then knows that no note goes."""
+        if self._control is None:
+            return False
+        self._control.pending_notes.append(str(text))
+        return True
+
     def configure_limits(self, *, max_requests: int | None = None,
                          deadline=None, clock=None, should_stop=None) -> None:
         if self._control is None:
@@ -2146,6 +2171,10 @@ class ChatRunner:
         """
         if self._repair is not None:
             self.repaired += int(self._repair() or 0)
+        # CHANGED (2026-10-01, B4b item 28): a note of an earlier turn that
+        # ended with no call is never sent.
+        if self._control is not None:
+            self._control.pending_notes.clear()
         self._history.append({"role": "user", "content": text})
         try:
             return self._turn(text)

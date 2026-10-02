@@ -60,7 +60,7 @@ Identify all source weight candidates. For each candidate, establish whether it 
 
 Require universe evidence from the source label, technical report, sampling documentation, or observed file coverage. A weight found only in an adult or labor module does not automatically cover children or people in other modules. Leave records outside the documented weight universe missing and explain the gap.
 
-Preserve delivered monthly and quarterly weights in `weight_m` and `weight_q`. Construct or rescale `weight` for an annual stacked file only when survey design evidence supports an annual adjustment. A benchmark comparison or fitted divisor can validate the time basis and reveal likely stacking. It is diagnostic evidence, not a universal instruction to divide every period weight.
+Compare the sums of the source weight with the population of its universe (the WDI total population, or the population aged 15 and over). Within 10% is close. An annual source weight gives weight = source and no weight_q. A weight for each period gives weight_q = source and weight = source / k with the operation divide_by_periods, where k is the number of periods in the file. With any other result, reason from the design documents and the ratios.
 
 Template implementation:
 
@@ -76,14 +76,14 @@ label var weight "Survey sampling weight"
 - Missingness must match the documented weight universe across all merged modules.
 - Nonpositive values and extreme discontinuities must be reviewed against the source documentation.
 - Benchmark totals must use a population with the same universe and reference year as the weight.
-- For stacked periods, compare full-file and period-specific weighted totals. Use divisor tests only as validation evidence for a documented adjustment.
+- For stacked periods, compare the full-file sum and each period sum with the population of the weight's universe. The construction notes use these sums to decide the time basis.
 
 ## Escalation triggers
 
 - Several plausible weights exist and their units, universes, or time bases cannot be distinguished.
 - Only a household weight is available for an individual-level file and its person-level use is not documented.
 - A candidate weight is absent for part of the harmonized population.
-- Period stacking is indicated but no source evidence supports an annual adjustment.
+- The sums do not decide between an annual weight and a weight for each period, and the design documents do not decide it.
 
 ## Common mistakes
 
@@ -91,7 +91,7 @@ label var weight "Survey sampling weight"
 - Treating household and person weights as interchangeable.
 - Applying an adult-module weight to people outside its universe.
 - Summing a period weight across stacked periods as if it were an annual weight.
-- Dividing by the number of periods only because a benchmark ratio is close to that number.
+- Dividing an annual source weight by the number of periods.
 
 ## Change log
 
@@ -99,3 +99,4 @@ label var weight "Survey sampling weight"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-24 | 0.2     | Added weight unit, universe, time-basis, and diagnostic rules | GLADA knowledge audit |
+| 2026-10-01 | 0.3 | The weight rule: an annual source weight gives weight = source; a weight for each period gives weight_q = source and weight = source / k | Owner (Angelo), B4b |

@@ -891,7 +891,13 @@ class SectionSessionCase(unittest.TestCase):
             proposal_session_factory=lambda **_kwargs: FakeDraft(),
             output_root=self.root / "Work" / "harmonization",
         )
-        with self.assertRaisesRegex(session.SectionSessionError, "eight-request"):
+        # CHANGED (2026-10-01, B4b item 26): the regex was "eight-request". The
+        # text now reads the limit, one constant of 10. Owner, 2026-10-01: "I
+        # think request calls limits are problematic, we should limit it all
+        # to 10."
+        with self.assertRaisesRegex(
+                session.SectionSessionError,
+                f"{session.MAX_MODEL_REQUESTS_PER_ATTEMPT}-request attempt limit"):
             built.run()
 
     def test_absolute_request_cap_stops_distinct_progressing_reads(self):

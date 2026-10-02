@@ -8,7 +8,7 @@ GLD HARMONIZATION - TST_2024_LFS - plan
 1  use approved assembly       free
 2  build trusted payload       free, one Python profile pass
 3  propose lstatus             billable
-  One questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
+  One questionnaire read, then one model session: at most 10 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
 4  calculate/check routing     free, local Python
 5  show routing for review     free
 The labor-age rule waits for reviewed age and minimum labor age.
@@ -30,15 +30,15 @@ GLD HARMONIZATION - TST_2024_LFS - labor status
 
 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
            proposal: partial
-
+------------------------------------------------------------------
 SOURCE     source variable kind            question                            page
            q_work          raw answer      Q1 "Did you work for pay or prof... 1
            questionnaire  ISIC Questionnaire.pdf
            questionnaire  Labor Form.pdf
-
+------------------------------------------------------------------
 UNIVERSE   always
            flag labor-age rule pending, so approval applies to routing logic only
-
+------------------------------------------------------------------
 LOGIC         questionnaire                                conclusion
            1  Q1 "Did you work for pay or profit last..."  employed (1)
                 = Yes
@@ -54,17 +54,19 @@ LOGIC         questionnaire                                conclusion
            
            2  always                     The fixture has no            lstatus == 3
                                            unemployment questions, so
-                                           this is a deliberately ...
+                                           this is a deliberately
+                                           limited residual route for
+                                           integration testing.
            
               otherwise                  No route fits                 lstatus == .
            
            codes used
-           q_work
+           q_work (Worked for pay or profit last week)
              1 = Yes
              2 = No
-
+------------------------------------------------------------------
 MAP        Every stored label agrees with the questionnaire.
-
+------------------------------------------------------------------
 NUMBERS    universe: everyone, 4 people asked
            Employed                           2   50.0%
            Unemployed                         0    0.0%
@@ -80,24 +82,15 @@ NUMBERS    universe: everyone, 4 people asked
            -      no route fits                 0
            flag Partial result: 0 people have no labor status, because no route supports them
            A person must review a partial result. It is never approved automatically.
-
-CHECKER    flag evidence: Quotes checked against supplied source text; unmatched extraction text
-             requires review, not a semantic failure.
-           flag limitations: The proposal declares incomplete coverage or unresolved
-             limitations.
-           flag labor route coverage: The supplied routes do not independently cover both
-             employment and unemployment.
-           19 passed, 3 need review
-
+------------------------------------------------------------------
 NOTES      limit: The fixture has no job-search or availability questions.
            Own-use production: Own-use work alone does not establish this employment path.
 
 --------------------------------------------------------------------
-flag  Review the findings before approving
+ok    Ready for your decision
 
 [a] approve   [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
 lstatus > 
-Type reviewed to confirm you read the flagged findings: 
 ok    Labor-status routing approved; the labor-age rule remains pending
 Labor-status routing review finished; the labor-age rule remains pending. No other GLD variable ran.
 == session 1 ==

@@ -402,8 +402,9 @@ def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
         f"{parent.name:<16}{'approved GLD':<16}"])
     proposal_review._block(screen, "LOGIC", _logic(variable, parent.name))
     proposal_review._block(screen, "NUMBERS", _numbers(screen, parent, result))
-    proposal_review._block(screen, "CHECKER",
-                           proposal_review._checker_lines(screen, checker))
+    # CHANGED (2026-10-01, B4b item 15): no CHECKER block. The verdict prints
+    # the check lines. Owner, 2026-10-01: "Can we also remove the checker in
+    # the output? we dont need that".
     screen.rule("")
     proposal_review._verdict(screen, checker)
     return str(checker.get("status"))
@@ -511,19 +512,10 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                 screen.mark("fail", f"A {status} result cannot be approved.",
                             whole=True)
                 continue
-            acknowledged = False
-            if status == "review":
-                confirmation = screen.ask(
-                    "Type reviewed to confirm you read the flagged findings: ")
-                if confirmation is None:
-                    screen.end_prompt_line()
-                    screen.dim("No review decision was saved.")
-                    return "paused"
-                if confirmation.strip().casefold() != "reviewed":
-                    screen.mark("flag", "Approval was not saved; the findings "
-                                "were not acknowledged.", whole=True)
-                    continue
-                acknowledged = True
+            # CHANGED (2026-10-01, B4b item 15): no "Type reviewed" prompt.
+            # [a] is the acknowledgement of a review result. The spec: "The
+            # "Type reviewed" prompt goes away."
+            acknowledged = status == "review"
             result = _read(folder / RESULT)
             _save(folder, APPROVAL, {
                 "schema_version": "1.0", "decision": "approve",
@@ -572,28 +564,22 @@ def _group_records(roots: Sequence[Path]) -> list[tuple[str, Path, dict, dict, d
     return records
 
 
-def _group_checker_lines(screen: plan_page.Screen,
-                         records: Sequence[tuple[str, Path, dict, dict, dict]]
-                         ) -> list[str]:
-    """The status of each member, then each finding that did not pass, with
-    the name of its member."""
-    glyph = f" {proposal_review._SEP_GLYPH} " if screen.styled else ", "
-    lines = proposal_review._fold(glyph.join(
-        f"{name} {checker['status']}" for name, _root, _p, _r, checker in records))
-    for name, _root, _proposal, _result, checker in records:
-        report = checker.get("report") if isinstance(checker, Mapping) else None
-        for finding in (report or {}).get("findings") or []:
-            if not isinstance(finding, Mapping) or finding.get("status") == "pass":
-                continue
-            kind = "flag" if finding.get("status") == "review" else "fail"
-            words = proposal_review._words(finding.get("check")) or "check"
-            message = proposal_review._terminal_text(finding.get("message")).strip()
-            pieces = proposal_review._fold(
-                f"{name}: {words}" + (f": {message}" if message else ""),
-                proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
-            lines.append(proposal_review._flagged(screen, kind, pieces[0]))
-            lines += ["  " + piece for piece in pieces[1:]]
-    return lines
+def _group_blocking_lines(screen: plan_page.Screen,
+                          records: Sequence[tuple[str, Path, dict, dict, dict]]
+                          ) -> list[str]:
+    """One check line for each failed or blocked check of a member, with
+    the name of the member first: "<member>: <check words>: <message>".
+
+    CHANGED (2026-10-01, B4b item 15): this replaces the CHECKER block of the
+    group card, with its member status line. Owner, 2026-10-01: "Can we also
+    remove the checker in the output? we dont need that". A review or pass
+    finding gives no line (the approved default: the review lines do not
+    move to NOTES)."""
+    return [proposal_review._flagged(
+                screen, "fail", proposal_review._cut(
+                    f"{name}: {text}", proposal_review.LINE_LIMIT - 4))
+            for name, _root, _proposal, _result, checker in records
+            for text in proposal_review.check_line_texts(checker)]
 
 
 def _summary_rows(result: Mapping[str, Any]) -> tuple[int, int, int | None]:
@@ -655,7 +641,6 @@ def render_constants_card(screen: plan_page.Screen,
         numbers = [f"{proposal_review._rows(total)}; each constant has one value and "
                    "no blank row"]
     proposal_review._block(screen, "NUMBERS", numbers)
-    proposal_review._block(screen, "CHECKER", _group_checker_lines(screen, records))
     notes = proposal_review._fold(CONSTANTS_NOTE)
     members = {name for name, *_rest in records}
     absent = [name for name in code_built.CONSTANTS if name not in members]
@@ -665,8 +650,11 @@ def render_constants_card(screen: plan_page.Screen,
             "valid value, or the value has its own card.")
     proposal_review._block(screen, "NOTES", notes)
     screen.rule("")
+    # CHANGED (2026-10-01, B4b item 15): no CHECKER block; the verdict prints
+    # one check line for each failed or blocked check of a member.
     proposal_review._verdict(screen, {"status": worst_status(
-        [checker["status"] for *_rest, checker in records])})
+        [checker["status"] for *_rest, checker in records])},
+        blocking=_group_blocking_lines(screen, records))
 
 
 def _prep_roles(root: Path) -> dict[str, str]:
@@ -740,7 +728,6 @@ def render_keys_card(screen: plan_page.Screen,
         else:
             numbers.append("pid is unique")
     proposal_review._block(screen, "NUMBERS", numbers)
-    proposal_review._block(screen, "CHECKER", _group_checker_lines(screen, records))
     notes = []
     for name, root, *_rest in records:
         basis = proposal_review._terminal_text(
@@ -750,8 +737,11 @@ def render_keys_card(screen: plan_page.Screen,
     if notes:
         proposal_review._block(screen, "NOTES", notes)
     screen.rule("")
+    # CHANGED (2026-10-01, B4b item 15): no CHECKER block; the verdict prints
+    # one check line for each failed or blocked check of a member.
     proposal_review._verdict(screen, {"status": worst_status(
-        [checker["status"] for *_rest, checker in records])})
+        [checker["status"] for *_rest, checker in records])},
+        blocking=_group_blocking_lines(screen, records))
 
 
 def _group_key_row(screen: plan_page.Screen, *, approvable: bool) -> str:
@@ -766,9 +756,14 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
     """Show one group card and save one decision for every member.
 
     Returns "done" after a decision and "paused" at the end of input. [a]
-    is available only when every member is pass or review; with review, the
-    person types "reviewed" once (decision B2-D15). "s" asks again, because
-    no model made these results."""
+    is available only when every member is pass or review. "s" asks again,
+    because no model made these results.
+
+    CHANGED (2026-10-01, B4b item 15): [a] approves at once. The "Type
+    reviewed" prompt of decision B2-D15 is gone; the [a] answer is the
+    acknowledgement of a review member. The spec: "The "Type reviewed"
+    prompt goes away."
+    """
     records = _group_records(roots)
     names = [name for name, *_rest in records]
     keys_card = set(names) <= set(code_built.KEYS)
@@ -807,19 +802,8 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
                 screen.mark("fail", f"A {worst_status(statuses)} result cannot be "
                             "approved.", whole=True)
                 continue
-            acknowledged = False
-            if "review" in statuses:
-                confirmation = screen.ask(
-                    "Type reviewed to confirm you read the flagged findings: ")
-                if confirmation is None:
-                    screen.end_prompt_line()
-                    screen.dim("No review decision was saved.")
-                    return "paused"
-                if confirmation.strip().casefold() != "reviewed":
-                    screen.mark("flag", "Approval was not saved; the findings "
-                                "were not acknowledged.", whole=True)
-                    continue
-                acknowledged = True
+            # CHANGED (2026-10-01, B4b item 15): no "Type reviewed" prompt.
+            acknowledged = "review" in statuses
             for name, root, *_rest in records:
                 proposal_review.save_approval(root, review_acknowledged=acknowledged)
                 screen.mark("done", f"{name} approved", whole=True)

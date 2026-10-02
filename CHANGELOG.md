@@ -17,6 +17,153 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: the cards, the [s] conversation and the rules (build B4b) (hash: pending)
+
+What changed: build B4b changes the cards, the [s] key and three coding
+rules. It came in three stages: stage 1 (the cards, their display, the
+recode label rule and the request log), stage 2 (the rules for the weights,
+the wage bands, ed_mod_age, the scope and icls_v, and one request limit of
+10) and stage 3 (the [s] conversation).
+
+1. **No CHECKER block.** No card shows a CHECKER block. The checks still
+   run, still decide [a], and stay in checker.json. A pass or review result
+   reads "Ready for your decision", and [a] approves it at once: the "Type
+   reviewed" question is gone, and the [a] answer counts as the
+   acknowledgement. A fail or blocked result reads "Approval is unavailable
+   for this result", and under it each failed or blocked check gives one
+   **check line** with its reason. A review finding gives no line. The
+   owner said: "Can we also remove the checker in the output? we dont need
+   that".
+2. **Magenta block labels.** The block labels of every card (WHAT, SOURCE,
+   UNIVERSE, LOGIC, MAP, NUMBERS, NOTES) are magenta in the colored screen,
+   in place of cyan. The plain screen does not change. The owner said:
+   "magenta!".
+3. **A line between the blocks.** A thin **block rule** separates each block
+   of a card from the next one. The rows inside a block keep their blank
+   lines. The owner said: "maybe no need lines between rows, just line
+   between WHAT SOURCE, etc... UNIVERSE LOGIC just to separate them? I
+   think white space is enough to separate the rows".
+4. **The variable label in "codes used".** On the labor-status card, each
+   column in "codes used" shows its variable label in parentheses, for
+   example "wklw (worked last week)". The owner said: "maybe here we could
+   put the label in parentheses like wklw (label)".
+5. **The whole interpretation and the whole questionnaire chain.** On the
+   labor-status card, the interpretation of a route and its questionnaire
+   chain show their whole text, over as many lines as they need. Before,
+   the interpretation stopped after about three lines and the chain after
+   four, with "...". The owner said: "i think the interpretation column is
+   not complete. its truncated" and "can we just show as many lines".
+6. **The label of every recode row (the recode label rule).** When the
+   dataset has no value label for a stored code, the agent must take the
+   label from a **code label source**: the question, codebook entry or
+   sheet row that prints the code, with a quote that the program finds on
+   that page or sheet. The program refuses a recode that maps such a code
+   with no checked source, and asks the agent to repair it, so a code with
+   no cited label stays missing. The card row shows the label and its
+   source, for example `1 "no education" (DataLayout-Records1, sheet
+   Records1-5)`, and MAP names each source with its number of codes. The
+   owner said about the THA 2003 educat7 card: "How did it know that 1 is
+   no education? Maybe we need a map output there showing how those
+   missing labels map to the labels in the questionnaire or codebook". A
+   column whose values are free text is not checked by this rule.
+7. **The request log names the variables.** Each line of the **request
+   log** of a fill or of the labor-status session names the variables that
+   the request submitted or repaired (`variables`). The field `variable`
+   keeps the batch code. The owner said: "why dont we specify which
+   variable was proposed? rather than variable: IND".
+8. **The last-request notice.** On the last request that a fill or the
+   labor-status session is allowed, when a variable still has no proposal,
+   the program adds one line for the model: "This is the last request of
+   this fill. Submit a proposal now for every variable that has none,
+   unresolved with its reason if you must." You do not see this line. The
+   request log line of that request says `"last_request_notice": true`,
+   and the card of a proposal from that request says "submitted on the
+   last allowed request of the fill" in NOTES. The owner said: "i also want
+   a note in the card saying submitted on the last allowe request of the
+   fill".
+9. **The weight rule.** The program compares the sums of a survey weight
+   with two populations from the World Bank: the whole population and the
+   population aged 15 and over. A sum within 10% of a population is close.
+   When the sum of the whole file is close, the weight is yearly: weight
+   is a copy of it, and weight_q stays missing. When the sum of each
+   period (for example each quarter) is close, the weight is for each
+   period: weight_q is a copy of it, and weight is it divided by the
+   number of periods in the file (the new **operation**
+   `divide_by_periods`). With any other result the agent decides, and the
+   card shows the ratios. The new check `weight_rule` holds the proposal
+   to the result, and the card ends on one rule line. The free benchmark
+   fetch now also gets the population aged 15 and over, in the same one
+   request. The rule and the variable pages of weight and weight_q say the
+   same thing. A weight for each month also goes into weight_q, because
+   weight_m is not in use. The owner said: "compare the sums with the
+   population of the weight's universe; within 10% is close".
+10. **Wages from earnings bands.** When a survey has only earnings bands
+    and no exact amount, wage_no_compen is the middle of each band and the
+    lower bound of the open top band, and 0 for a worker who is not paid
+    (empstat 2). Code does it with the new operation `band_midpoint`. The
+    card shows one row for each band. unitwage takes the period that the
+    band question prints. The wage card now waits for an approved empstat.
+    The rule and the variable pages of wage_no_compen and unitwage say the
+    same thing. The owner said: "Ok if no exact amount then lets impute the
+    wage_no_compen using the midpoint, for the top band, just use the
+    minimum".
+11. **ed_mod_age.** ed_mod_age is the minimum age at which the
+    questionnaire asks the school attendance question. With no attendance
+    question, it is the minimum age of the educational attainment
+    question. The rule, the variable page and the fill instructions say
+    the same thing. The owner said: "can the minimum education question be
+    based on what is the minimum age asked for school".
+12. **The scope rule.** The scope of a proposal holds only the universe
+    that the questionnaire prints. A test of the answer itself goes into
+    the construction, so the people that it leaves out show as blank
+    inside the universe. When a scope tests a column that no printed
+    filter tests, the card shows a flag under the scope line. The flag
+    does not stop [a]. The owner approved the rule: "yes aprpove".
+13. **The icls_v rule.** icls_v is "ICLS-13" by default. It is "ICLS-19"
+    only when the questionnaire has questions that leave the people who
+    produce only for their own use out of employment. A questionnaire that
+    only identifies them, and still counts them as employed, stays
+    "ICLS-13". The owner said: "lets use ICLS-13 by default".
+14. **One request limit of 10.** Every model session (the find, the
+    questionnaire read, a fill, the labor-status session and a fill from
+    [s]) can now make up to 10 requests. Before, the limits were 3, 4 and
+    8. The stop after 3 requests with no progress stays. On THA the
+    industry fill used its 4 requests to look things up and sent one
+    proposal in the last one, so industrycat_isic got none. The plan page
+    now says "at most 200 requests in all" (79 before). The owner said: "I
+    think request calls limits are problematic, we should limit it all to
+    10."
+15. **The [s] conversation.** [s] on a model card now opens a **card
+    conversation** with the agent of the variable, in place of one small
+    fill. The program asks "Ask the agent a question or ask for a change
+    (an empty line ends the talk): ". The agent answers a question in
+    text. When you ask for a change, it sends a revised proposal through
+    the normal checks, the program says "Revised <variable> proposal
+    received", and the new card comes back with its keys. An empty line
+    ends the talk, and the keys of the same card come back. Each message
+    can make up to 10 requests and stops after 3 requests with no
+    progress. Every request is paid, and the end line counts it. On the
+    lstatus card, the local-failure card, a "waits for" card, a card whose
+    parent has no approval and the cards that code rules decide, [s] still
+    asks "What should the agent change? ". The plan page of one agent now
+    says "[s] on a card opens a conversation with the agent." The owner
+    said: "lets just do A... then that convesatoin agent can also revise
+    the proposal".
+
+What you will see: cards with no CHECKER block, magenta labels and a thin
+line between the blocks, one [a] to approve a card that needs review, the
+whole labor-status logic, and the source of each label that the dataset
+does not hold. Stage 1 changes no saved payload. Stage 2 changes the rules
+of four agents, so on the next run SUR, EDU, WAGE and LS build new payloads
+and run their fill again once (and SUR, EDU and WAGE their find); the run
+names them before any paid step. The weight card shows the rule line, the
+wage card shows the band rows, a data scope gets a flag, and a session can
+make up to 10 requests. [s] on a model card opens a talk with its agent; a
+question costs paid requests and changes nothing until you ask for a
+change.
+
+---
+
 ## 2026-10-01: stopping, resuming and reading (build B4a) (hash: bf9f718)
 
 What changed: twelve changes make the saved work of a harmonization run

@@ -73,6 +73,8 @@ For self-employed workers and owners of their own businesses, use net revenue af
 
 Set `wage_no_compen` to zero for non-paid employees (`empstat = 2`). For other eligible workers, preserve valid exact amounts after any documented currency or scale conversion. Keep unknown, refused, not-applicable, and nonresponse codes missing.
 
+When the survey has only earnings bands and no exact amount, use the operation band_midpoint: the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker (empstat 2). unitwage then takes the period of the band question.
+
 Record the reference period of the final `wage_no_compen` amount in `unitwage`. The unit must describe that amount, not general pay frequency, and any components combined into the amount must first be aligned to the same currency, scale, and reference period.
 
 Template implementation:
@@ -118,3 +120,4 @@ label var wage_no_compen "Last wage payment primary job 7 day recall"
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-09-28 | 0.1     | Aligned employee, self-employment, non-paid employee, excluded-component, and unit-period rules with the official Labor manual | GLD Team |
+| 2026-10-01 | 0.3 | Earnings bands: the operation band_midpoint gives the midpoint of each closed band, the lower bound of the open top band, and 0 for a non-paid worker | Owner (Angelo), B4b |

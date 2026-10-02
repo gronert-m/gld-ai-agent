@@ -12,6 +12,7 @@ is the active variable survey (geo.BATCH), in place of subnatidsurvey.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -277,11 +278,22 @@ class SectionFillTests(SectionFillCase):
         self.assertEqual(["urban"], list(result.accepted))
         self.assertFalse((self.work / "variables" / "lstatus").exists())
 
-    def test_the_batch_stops_at_four_requests(self):
-        reads = [[read([name])] for name in
-                 ("Region", "Urban_Rural", "income", "hhid", "pid")]
+    def test_the_batch_stops_at_the_request_limit(self):
+        # CHANGED (2026-10-01, B4b item 26): renamed from
+        # test_the_batch_stops_at_four_requests. Five column reads stopped at
+        # 4. One constant of 10 is now the limit of every session, so the
+        # script makes MAX_FILL_REQUESTS reads of new column sets (each one
+        # progress) and one more, and the batch stops at the constant. The
+        # other assertions do not change. Owner, 2026-10-01: "I think request
+        # calls limits are problematic, we should limit it all to 10."
+        columns = ("Region", "Urban_Rural", "income", "district_name")
+        sets = [list(group) for size in range(1, len(columns) + 1)
+                for group in itertools.combinations(columns, size)]
+        limit = section_session.MAX_FILL_REQUESTS
+        reads = [[read(names)] for names in sets[:limit + 1]]
+        self.assertEqual(limit + 1, len(reads))
         result, runners = self.fill(reads)
-        self.assertEqual(4, runners[0].requests)
+        self.assertEqual(limit, runners[0].requests)
         self.assertEqual({}, result.accepted)
         for name in geo.BATCH:
             failure = json.loads((self.attempt(name) / "failure.json").read_text())

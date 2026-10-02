@@ -28,6 +28,14 @@ two match, else the declared version), and derived_proposal derives
 industrycat10 and occup from the approved detailed code with the scope of
 the detailed proposal. broad_map and model_map read the model's map of a
 broad column for the comparison.
+
+CHANGED (2026-10-01, B4b item 16): the weight rule (weight_rule and
+weight_facts). Owner, 2026-10-01: "compare the sums with the population of
+the weight's universe; within 10% is close; an annual source weight gives
+weight = source and no weight_q; a period weight gives weight_q = source and
+weight = source / k; any other result shows the ratios, and the agent
+reasons." Code computes the verdict from the sums and the WDI populations,
+the fill and the checker read it, and the facts hold sums and ratios only.
 """
 from __future__ import annotations
 
@@ -963,3 +971,146 @@ def derived_basis(variable: str, version: str) -> str:
     detail = schema_catalog.CODE_INPUTS[variable]
     return (f"{variable} from the approved {detail} with the GLD map of "
             f"{version}")
+
+
+# ---------------------------------------------------------------------------
+# The weight rule (2026-10-01, B4b item 16)
+# ---------------------------------------------------------------------------
+
+# A sum is close to a population when it differs by at most this share of
+# the population. Owner, 2026-10-01: "within 10% is close".
+WEIGHT_CLOSE = 0.10
+# The two WDI populations of the rule, by name (decision B4b-D5).
+TOTAL_POPULATION = "total"
+POPULATION_15_PLUS = "aged 15 and over"
+# The most period ratios that the facts list, as the card lists the sums
+# (specialized_checks.WEIGHT_PERIOD_LIMIT).
+WEIGHT_PERIOD_LIMIT = 12
+# The verdicts of the rule.
+WEIGHT_VERDICTS = ("annual", "period", "other", "no_population")
+
+
+def _close(value: float, population: float) -> bool:
+    """True when value is within WEIGHT_CLOSE of the population.
+
+    The test uses the difference, not the ratio: in floating point 1100 /
+    1000 - 1 is 0.10000000000000009, so the ratio form fails the 10% edge
+    (CHECKER K4)."""
+    return abs(value - population) <= WEIGHT_CLOSE * population
+
+
+def weight_rule(values: Sequence[Any], period_values: Sequence[Any] | None,
+                populations: Mapping[str, Any], *,
+                period_name: str | None = None) -> dict[str, Any]:
+    """The verdict of the weight rule for one source weight column.
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "compare the sums
+    with the population of the weight's universe; within 10% is close; an
+    annual source weight gives weight = source and no weight_q; a period
+    weight gives weight_q = source and weight = source / k; any other result
+    shows the ratios, and the agent reasons."
+
+    W is the sum of the numeric values. k is the number of distinct
+    nonblank values of the period column in the whole file (1 with no
+    period column). A period value is blank when checker_layer.missing says
+    so (None, NaN or a text of spaces), as specialized_checks._period_sums
+    reads it (CHECKER K3). S_i is the sum of the numeric values of period
+    i. For each population P above 0, "annual" holds when W is close to P,
+    and "period" holds when k >= 2 and every S_i is close to P.
+
+    The verdict is "annual" when only annual holds, "period" when only
+    period holds, "other" when both kinds hold or when nothing holds, and
+    "no_population" with no population. The population of the verdict is
+    the one with the smaller deviation. The result holds sums and ratios
+    only, never a row value. ``period_name`` is the name of the period
+    column."""
+    numbers = [float(value) for value in values if checker_layer.numeric(value)]
+    whole = sum(numbers)
+    sums: dict[Any, float] = {}
+    if period_values is not None:
+        for code, value in zip(period_values, values):
+            if checker_layer.missing(code):
+                continue
+            sums.setdefault(code, 0.0)
+            if checker_layer.numeric(value):
+                sums[code] += float(value)
+    ordered = sorted(sums, key=lambda code: (str(type(code)), code))
+    period_sums = [sums[code] for code in ordered]
+    k = len(period_sums) if period_values is not None and period_sums else 1
+    known = {name: float(value) for name, value in populations.items()
+             if checker_layer.numeric(value) and value > 0}
+    annual = [name for name, population in known.items()
+              if _close(whole, population)]
+    period = [name for name, population in known.items()
+              if k >= 2 and all(_close(total, population) for total in period_sums)]
+    if not known:
+        verdict, chosen = "no_population", None
+    elif annual and not period:
+        verdict = "annual"
+        chosen = min(annual, key=lambda name: abs(whole / known[name] - 1))
+    elif period and not annual:
+        verdict = "period"
+        chosen = min(period, key=lambda name: max(abs(total / known[name] - 1)
+                                                  for total in period_sums))
+    else:
+        verdict, chosen = "other", None
+    return {
+        "verdict": verdict,
+        "population": chosen,
+        "close": WEIGHT_CLOSE,
+        "periods": k,
+        "period": period_name if period_values is not None else None,
+        "ratio_whole": {name: round(whole / population, 4)
+                        for name, population in known.items()},
+        "ratio_periods": ({name: [round(total / population, 4)
+                                  for total in period_sums[:WEIGHT_PERIOD_LIMIT]]
+                           for name, population in known.items()}
+                          if k >= 2 else {}),
+    }
+
+
+def weight_populations(survey: Path) -> dict[str, float | None]:
+    """The two WDI populations of benchmarks.json, by name, or None for each
+    one that the file does not hold. Reading the file never touches the
+    network.
+
+    Added (2026-10-01, B4b item 16)."""
+    found: dict[str, float | None] = {TOTAL_POPULATION: None,
+                                      POPULATION_15_PLUS: None}
+    try:
+        bench = proposal_review._benchmarks_module()
+        cache = bench.read_cache(bench.cache_path(survey))
+    except (ImportError, OSError, ValueError):
+        return found
+    if cache is None:
+        return found
+    found[TOTAL_POPULATION] = bench.population(cache)
+    found[POPULATION_15_PLUS] = bench.population_15_plus(cache)
+    return found
+
+
+def weight_facts(survey: Path, shared: Mapping[str, Any],
+                 before: Mapping[str, Sequence[Any]],
+                 source: Any) -> dict[str, Any] | None:
+    """The weight rule of one assembled column, with its name as
+    ``source``, or None when the source is not a numeric column of
+    ``before``.
+
+    Added (2026-10-01, B4b item 16). The period column is the one period
+    part of the B2 key plan (as section_run._b2_context reads it); an
+    unclear key plan gives no period. The populations come from
+    benchmarks.json (weight_populations)."""
+    if not isinstance(source, str) or source not in before:
+        return None
+    types = lstatus_pilot._column_types(shared)
+    if types.get(source) != "numeric":
+        return None
+    plan = key_plan(findings_masters(survey), before, types)
+    period = None
+    if isinstance(plan, KeyPlan) and len(plan.period_keys) == 1 \
+            and plan.period_keys[0] in before:
+        period = plan.period_keys[0]
+    facts = weight_rule(before[source],
+                        before[period] if period is not None else None,
+                        weight_populations(survey), period_name=period)
+    return {"source": source, **facts}

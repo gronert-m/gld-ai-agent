@@ -1,0 +1,721 @@
+"""The card conversation of [s] (build B4b, item 13).
+
+Added (2026-10-01, B4b item 13). Owner, 2026-10-01: "lets just do A... then
+that convesatoin agent can also revise the proposal". BUILD-PLAN.md section
+8, item 7: the agent answers questions in text; a change goes through the
+normal checks, and the new card comes back with its keys; an empty line
+ends the conversation; each person message allows a fixed number of
+requests, and the conversation stops after 3 requests with no progress.
+
+The tests use the GEO section fixture of test_section_run.py and the
+classification fixture of test_classification_run.py, by module import.
+Every message, reply and value is invented. A scripted runner answers each
+turn, so no model call and no network call happen. Each rule is tested in
+both directions.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import card_conversation  # noqa: E402
+import code_built  # noqa: E402
+import geo_fixtures as geo  # noqa: E402
+import plan_page  # noqa: E402
+import proposal_review  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import section_run  # noqa: E402
+import section_session  # noqa: E402
+import session_limits  # noqa: E402
+import test_classification_run as tc  # noqa: E402
+import test_proposal_review as review_tests  # noqa: E402
+import test_section_run as run_tests  # noqa: E402
+import test_survey_run as survey_tests  # noqa: E402
+import test_weight_card as twc  # noqa: E402
+import test_weight_rule as weight_tests  # noqa: E402
+from transport_control import BudgetExceeded  # noqa: E402
+
+NOTE = run_tests.NOTE
+QUESTION = "Which column gives the region, and how many codes does it have?"
+REPLY = "The column Region gives the region. It has 3 codes, each with a label."
+LIMIT = session_limits.MAX_TALK_REQUESTS
+STALLS = section_session.MAX_CONSECUTIVE_NO_PROGRESS
+ASK = card_conversation.TALK_QUESTION
+TALK = "card_conversation_task"
+# The conversation rules of the prompt, so a factory can tell the session.
+RULES = "This session is a conversation with the person"
+
+
+class GatewayError(Exception):
+    """The stand-in of a gateway error: an error with a status code."""
+
+    def __init__(self, status: int = 500) -> None:
+        super().__init__(f"Error code: {status}")
+        self.status_code = status
+
+
+class LoopRunner(run_tests.ScriptedRunner):
+    """The runner of a conversation that repeats the turn of the script.
+
+    CHECKER K11: the shared scripted runners make one request for each
+    turn. This runner repeats the script while should_stop() is False and
+    its count is below the limit of configure_limits, with one observer
+    record for each request, as the transport does. A turn that the session
+    stopped returns the transport text of a finished session. A request
+    over the limit while should_stop() is False raises BudgetExceeded, as
+    transport_control.RequestControl.begin_request does."""
+
+    def __init__(self, script, dispatch, observer, names):
+        super().__init__(script, dispatch, observer)
+        self.names = names
+        self.limit = None
+
+    def configure_limits(self, *, max_requests, should_stop):
+        self.should_stop = should_stop
+        self.limit = self.record["requests"] + max_requests
+
+    def run_turn(self, text, *, retry_text=None):
+        opening = json.loads(text)
+        self.record["openings"].append(opening)
+        if self.record["opening"] is None:
+            self.record["opening"] = opening
+            self.record["kind"] = opening["message_type"]
+        while not self.should_stop():
+            if self.record["requests"] >= self.limit:
+                raise BudgetExceeded("the model request budget is spent")
+            calls = self.script.loop_calls(self)
+            self.record["requests"] += 1
+            outcomes = []
+            for name, arguments in calls:
+                self.record["replies"].append(
+                    json.loads(str(self.dispatch(name, arguments))))
+                outcomes.append("dispatched")
+            self.observer({"request_no": self.record["requests"],
+                           "status": "completed", "input_tokens": 1000,
+                           "output_tokens": 200,
+                           "tool_calls": [name for name, _ in calls],
+                           "outcomes": outcomes, "empty_reply": False,
+                           "elapsed_seconds": 0.1})
+        return card_conversation.FINISHED
+
+
+class LoopScript(run_tests.Script):
+    """The GEO script whose conversation runs on a LoopRunner.
+
+    ``fresh`` True: each request reads a new set of profile columns (each
+    one progress). False: each request reads the same column (no
+    progress after the first)."""
+
+    def __init__(self, *, fresh: bool):
+        super().__init__()
+        self.fresh = fresh
+        self.sets = None
+
+    def loop_calls(self, runner):
+        if self.sets is None:
+            self.sets = itertools.chain.from_iterable(
+                itertools.combinations(runner.names, size)
+                for size in range(1, len(runner.names) + 1))
+        columns = list(next(self.sets)) if self.fresh else [runner.names[0]]
+        return [("read_column_profiles", {"columns": columns})]
+
+    def factory(self, _provider, system, tools, dispatch, *, observer=None):
+        if RULES not in system:
+            return super().factory(_provider, system, tools, dispatch,
+                                   observer=observer)
+        names = next(tool for tool in tools if tool["name"] == "read_column_profiles")[
+            "input_schema"]["properties"]["columns"]["items"]["enum"]
+        return LoopRunner(self, dispatch, observer, list(names))
+
+
+def no_talk(script):
+    """A factory that refuses to build a conversation runner."""
+    def factory(provider, system, tools, dispatch, *, observer=None):
+        if RULES in system:
+            raise AssertionError("a conversation runner was built")
+        return run_tests.Script.factory(script, provider, system, tools, dispatch,
+                                        observer=observer)
+    return factory
+
+
+class GeoConversationTests(unittest.TestCase):
+    """Tests 1 to 9 of plan section 5.1.6 on the GEO run."""
+
+    def setUp(self):
+        self.case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        self.work = self.case.work
+
+    def run_geo(self, script, *answers):
+        code, lines = self.case.front_door(script, *answers)
+        return code, lines, "\n".join(lines)
+
+    def attempts(self, variable):
+        return sorted((self.work / "variables" / variable / "attempts").iterdir())
+
+    def talks(self, script):
+        return [item for item in script.sessions if item.get("kind") == TALK]
+
+    def log_rows(self):
+        rows = []
+        for path in sorted((self.work / "request-log").glob("*.jsonl")):
+            rows += [json.loads(line) for line in path.read_text().splitlines()]
+        return rows
+
+    # -- 1. a question ----------------------------------------------------
+
+    def test_a_question_gets_a_reply_and_the_card_keeps_its_attempt(self):
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = REPLY
+        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
+        self.assertEqual(0, code, text)
+        talks = self.talks(script)
+        self.assertEqual(1, len(talks))
+        self.assertEqual(1, talks[0]["requests"])
+        self.assertEqual(QUESTION, talks[0]["opening"]["person_message"])
+        # The reply has two spaces of indent.
+        self.assertIn("  " + REPLY, lines)
+        # No new attempt: the first attempt stays current and is approved.
+        attempts = self.attempts("subnatid1")
+        self.assertEqual(1, len(attempts))
+        self.assertEqual(attempts[0], self.case.current("subnatid1"))
+        self.assertTrue((attempts[0] / proposal_review.APPROVAL_RECORD).is_file())
+        self.assertFalse((attempts[0] / proposal_review.RETRY_RECORD).exists())
+        # The card is shown once, and the key row comes back after the talk.
+        self.assertEqual(1, text.count("GLD HARMONIZATION - TST_2024_LFS - subnatid1"))
+        self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
+                         [line for line in lines if line.startswith("subnatid1 > ")])
+        self.assertEqual([ASK + QUESTION, ASK],
+                         [line for line in lines if line.startswith(ASK)])
+        self.assertNotIn("Revised subnatid1 proposal received", text)
+        # The end line counts the request of the conversation.
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
+                      "3 requests", text)
+
+    def test_a_long_reply_shows_its_first_40_lines(self):
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "\n".join(f"Invented line {number}."
+                                      for number in range(1, 46))
+        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertEqual(card_conversation.REPLY_LINES, 40)
+        self.assertIn("  Invented line 40.", lines)
+        self.assertNotIn("  Invented line 41.", lines)
+        self.assertIn("  (5 more lines not shown)", lines)
+        # The other direction: a reply of 40 lines shows every line.
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "\n".join(f"Invented line {number}."
+                                      for number in range(1, 41))
+        code, lines = case.front_door(script, "yes", "s", QUESTION, "", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn("  Invented line 40.", lines)
+        self.assertFalse(any("more lines not shown" in line for line in lines))
+
+    # -- 2. a change ------------------------------------------------------
+
+    def test_a_change_gives_the_new_card_and_a_approves_it(self):
+        script = run_tests.Script()
+        code, lines, text = self.run_geo(script, "yes", "s", NOTE, "a", "a")
+        self.assertEqual(0, code, text)
+        first, revised = self.attempts("subnatid1")
+        self.assertEqual(revised, self.case.current("subnatid1"))
+        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertEqual(2, text.count("GLD HARMONIZATION - TST_2024_LFS - subnatid1"))
+        self.assertTrue((revised / proposal_review.APPROVAL_RECORD).is_file())
+        for name in proposal_review.DECISION_RECORDS:
+            self.assertFalse((first / name).exists(), name)
+        task = json.loads((revised / "task.json").read_text())
+        self.assertEqual("card-conversation", task["agent"])
+        self.assertEqual(first.name, task["conversation_of"])
+        self.assertEqual(NOTE, task["human_review_feedback"])
+        self.assertIn("-GEO-talk-", revised.name)
+        self.assertTrue(revised.name.endswith("-subnatid1"))
+        # The request log: one row of the agent card-conversation, with the
+        # attempt id and the variable that the request submitted (item 27).
+        talk_rows = [row for row in self.log_rows()
+                     if row["agent"] == "card-conversation"]
+        self.assertEqual(1, len(talk_rows))
+        self.assertEqual(revised.name, talk_rows[0]["attempt_id"])
+        self.assertEqual(["subnatid1"], talk_rows[0]["variables"])
+        self.assertNotIn("last_request_notice", talk_rows[0])
+
+    # -- 3. an empty first line -------------------------------------------
+
+    def test_an_empty_first_line_builds_no_runner(self):
+        script = run_tests.Script()
+        script.factory = no_talk(script)
+        code, lines, text = self.run_geo(script, "yes", "s", "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertEqual([], self.talks(script))
+        self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
+                         [line for line in lines if line.startswith("subnatid1 > ")])
+        self.assertIn("subnatid1 approved", text)
+        self.assertIn("2 requests", text)
+
+    # -- 4. the request limit ---------------------------------------------
+
+    def test_each_message_stops_at_its_request_limit(self):
+        script = LoopScript(fresh=True)
+        code, lines, text = self.run_geo(script, "yes", "s", "Read the profiles.",
+                                         "Read more profiles.", "", "a", "a")
+        self.assertEqual(0, code, text)
+        talks = self.talks(script)
+        self.assertEqual(1, len(talks))
+        # REFRESH G5: the counts come from the constant (10 and 20 today).
+        self.assertEqual(2 * LIMIT, talks[0]["requests"])
+        line = f"The agent used the {LIMIT} requests of this message."
+        self.assertEqual(2, sum(line in item for item in lines))
+        self.assertNotIn("with no progress", text)
+        self.assertEqual(2 * LIMIT, len([row for row in self.log_rows()
+                                         if row["agent"] == "card-conversation"]))
+        self.assertIn(f"{2 + 2 * LIMIT} requests", text)
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+
+    # -- 5. no progress ---------------------------------------------------
+
+    def test_a_message_stops_after_three_requests_with_no_progress(self):
+        script = LoopScript(fresh=False)
+        code, lines, text = self.run_geo(script, "yes", "s", "Read the profile.",
+                                         "", "a", "a")
+        self.assertEqual(0, code, text)
+        talks = self.talks(script)
+        # One new read, then STALLS repeats.
+        self.assertEqual(1 + STALLS, talks[0]["requests"])
+        self.assertIn(f"The agent stopped after {STALLS} requests with no progress.",
+                      text)
+        self.assertNotIn("requests of this message", text)
+
+    # -- 6. a failed turn -------------------------------------------------
+
+    def test_a_gateway_error_ends_the_talk_and_the_run_goes_on(self):
+        script = run_tests.Script()
+
+        def fail(opening, first):
+            raise GatewayError(500)
+
+        script.talk_with = fail
+        code, lines, text = self.run_geo(script, "yes", "s", NOTE, "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertIn("The conversation stopped: the gateway gave HTTP 500.", text)
+        self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
+                         [line for line in lines if line.startswith("subnatid1 > ")])
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+        self.assertIn("subnatid1 approved", text)
+        # The other direction: another error names its type only.
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = run_tests.Script()
+
+        def broken(opening, first):
+            raise ValueError("an invented fault")
+
+        script.talk_with = broken
+        code, lines = case.front_door(script, "yes", "s", NOTE, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("The conversation stopped: ValueError.", text)
+        self.assertNotIn("an invented fault", text)
+
+    # -- 7. a long message ------------------------------------------------
+
+    def test_a_message_of_4001_characters_gets_one_line_and_no_request(self):
+        script = run_tests.Script()
+        script.factory = no_talk(script)
+        long = "x" * (card_conversation.MAX_MESSAGE_CHARS + 1)
+        code, lines, text = self.run_geo(script, "yes", "s", long, "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertIn("A message holds at most 4,000 characters.", text)
+        self.assertEqual([], self.talks(script))
+        # The other direction: 4,000 characters is a message.
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        exact = "y" * card_conversation.MAX_MESSAGE_CHARS
+        code, lines = case.front_door(script, "yes", "s", exact, "", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        talks = [item for item in script.sessions if item.get("kind") == TALK]
+        self.assertEqual(exact, talks[0]["opening"]["person_message"])
+
+    # -- 8. a revision that the gate refuses twice -------------------------
+
+    def test_a_refused_submission_and_a_worse_repair_save_nothing(self):
+        script = run_tests.Script()
+
+        def turns(opening, first):
+            if opening["message_type"] == TALK:
+                proposal = geo.subnatid1_recode()
+                proposal["construction"]["strategy"] = "invented_strategy"
+                return [("submit_variable_proposal",
+                         {"variable": "subnatid1", "proposal": proposal})]
+            record = next(item for item in script.sessions
+                          if item.get("kind") == TALK)
+            base = record["replies"][0]["base_revision"]
+            return [("repair_variable_proposal", {
+                "variable": "subnatid1", "base_revision": base,
+                "patch": [{"op": "remove", "path": "/sources"},
+                          {"op": "remove", "path": "/evidence"},
+                          {"op": "replace", "path": "/status",
+                           "value": "invented_status"}]})]
+
+        script.talk_with = turns
+        code, lines, text = self.run_geo(script, "yes", "s", NOTE,
+                                         "Repair it.", "", "a", "a")
+        self.assertEqual(0, code, text)
+        record = self.talks(script)[0]
+        self.assertEqual(["repair_required", "repair_failed"],
+                         [reply["status"] for reply in record["replies"]])
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+        self.assertNotIn("Revised subnatid1 proposal received", text)
+        self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
+                         [line for line in lines if line.startswith("subnatid1 > ")])
+        self.assertIn("subnatid1 approved", text)
+
+    # -- 9. no respondent value -------------------------------------------
+
+    def test_the_opening_holds_the_card_and_no_respondent_value(self):
+        script = run_tests.Script()
+        # The invented column respondent_name holds the planted text values
+        # "Alice" and "Bob". The find shortlists it for subnatid1, so its
+        # profile is in the evidence.
+
+        def find(opening):
+            found = geo.good_find(opening["questionnaires"][0]["document_id"])
+            found["shortlist"]["subnatid1"]["columns"].append("respondent_name")
+            return [("submit_section_find", found)]
+
+        script.find_calls = find
+        script.talk_with = lambda opening, first: []
+        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "", "a", "a")
+        self.assertEqual(0, code, text)
+        opening = self.talks(script)[0]["opening"]
+        self.assertEqual("card-conversation", opening["agent"])
+        self.assertEqual(QUESTION, opening["person_message"])
+        self.assertEqual("subnatid1", opening["card"]["variable"])
+        self.assertIn("respondent_name", [column["variable"] for column
+                                          in opening["evidence"]["columns"]])
+        self.assertEqual(["message_type", "agent", "section", "shared_payload",
+                          "tasks", "runtime", "evidence", "card",
+                          "person_message"], list(opening))
+        self.assertEqual(LIMIT, opening["runtime"]["request_limit"])
+        sent = json.dumps(opening)
+        for value in ("Alice", "Bob"):
+            self.assertNotIn(value, sent)
+            self.assertNotIn(value, text)
+            for path in self.work.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(value.encode(), path.read_bytes(), str(path))
+
+
+def named_answers(answers):
+    """A key answer for each prompt by its first word, as
+    test_classification_run.policy gives them, with no limit on the printed
+    lines (the SUR agent prints more than 200). A prompt with no answer left
+    gets [k]; more than 100 prompts fail the test."""
+    queues = {name: list(items) for name, items in answers.items()}
+    lines: list[str] = []
+    asked: list[str] = []
+
+    def ask(prompt):
+        name = prompt.split(" ")[0]
+        asked.append(name)
+        if len(asked) > 100:
+            raise AssertionError("The run asked too many questions.")
+        queue = queues.get(name)
+        answer = queue.pop(0) if queue else "k"
+        lines.append(prompt + answer)
+        return answer
+
+    return ask, lines, asked
+
+
+class GuardTests(unittest.TestCase):
+    """Test 10 of plan section 5.1.6: the cards that code rules decide keep
+    the note (CHECKER K2), and the broad fallback card opens a
+    conversation."""
+
+    def case(self, name):
+        case = getattr(tc, name.split(".")[0])(methodName=name.split(".")[1])
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        return case
+
+    def test_s_on_the_isco_1968_occup_card_keeps_the_note(self):
+        case = self.case("TheOccupationRunTests.test_isco_1968_gives_the_unresolved_card")
+        case.script.proposals["occup_isco"] = lambda opening: tc.occupation_codes(
+            opening, revision="isco_1968")
+        with mock.patch.object(code_built, "version_rule",
+                               lambda *_args, **_kwargs: code_built.VersionChoice(
+                                   "isco_1968", "isco_1968", "invented basis", None)):
+            code, text, asked = case.run_agent("OCC", {
+                "occup_isco": ["a"], "isco_version": ["a"], "occup": ["s", "k"],
+                "What": [NOTE]})
+        self.assertEqual("done", code, text)
+        self.assertIn("What", asked)
+        self.assertNotIn("Ask", asked)
+        self.assertNotIn(TALK, case.script.kinds())
+        # The derivation ran again: two cards from code, each cannot_run.
+        attempts = sorted((case.work / "variables" / "occup" / "attempts").iterdir())
+        origins = [json.loads((path / "task.json").read_text()).get("origin")
+                   for path in attempts]
+        self.assertEqual(2, origins.count("cannot_run"))
+        self.assertEqual("cannot_run", case.task("occup")["origin"])
+
+    def test_s_on_a_find_failed_card_whose_parent_waits_keeps_the_note(self):
+        # Decision D3 with CHECKER K2: the icls_v card of a failed LS read
+        # is a find_failed card, and its parent lstatus has no approval (it
+        # waits for minlaborage). [s] keeps the note, and the [s] path gives
+        # the "waits for lstatus" card with no request.
+        case = survey_tests.LaborStatusAgentTests(
+            methodName="test_a_failed_read_gives_find_failed_cards_and_no_fill")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = rf.RunScript()
+        script.read_fail = True
+        code, lines, held = case.run_ls(script, "k", "k", "s", NOTE, "k")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], held)
+        self.assertIn("What should the agent change? " + NOTE, lines)
+        self.assertNotIn(ASK, text)
+        self.assertEqual(["questionnaire_read_task"], script.kinds())
+        pointer = json.loads((case.work / "variables" / "icls_v"
+                              / "current.json").read_text())
+        task = json.loads((case.work / pointer["task"]["ref"]).read_text())
+        self.assertEqual(("waits_for", "lstatus"), (task["origin"], task["waits_for"]))
+
+    def test_s_on_a_keys_unclear_card_keeps_the_note(self):
+        # A card whose origin is not in section_run._TALK_FROM keeps the
+        # note: the keys_unclear card of hhid (no unique-id-findings.json in
+        # the fixture) runs one small fill with the note, as before.
+        case = self.case(
+            "TheIndustryRunTests.test_a_skipped_detailed_code_gives_the_broad_fallback")
+        ask, lines, asked = named_answers({"hhid": ["s", "k"], "What": [NOTE]})
+        code = section_run.run_agent(case.survey, "SUR",
+                                     screen=plan_page.Screen(say=lines.append, ask=ask),
+                                     state=case.state,
+                                     runner_factory=case.script.factory)
+        text = "\n".join(lines)
+        self.assertEqual("done", code, text)
+        self.assertEqual(["hhid", "What", "hhid"],
+                         [name for name in asked if name in ("hhid", "What", "Ask")])
+        self.assertNotIn(TALK, case.script.kinds())
+        fills = [item["opening"] for item in case.script.sessions
+                 if item.get("kind") == "section_fill_task"]
+        self.assertEqual([NOTE], [opening.get("human_review_feedback")
+                                  for opening in fills])
+        self.assertEqual(["hhid"], [task["variable"]
+                                    for task in fills[0]["tasks"]["variables"]])
+
+    def test_s_on_the_broad_fallback_card_opens_a_conversation(self):
+        case = self.case(
+            "TheIndustryRunTests.test_a_skipped_detailed_code_gives_the_broad_fallback")
+        code, text, asked = case.run_agent("IND", {
+            "industrycat_isic": ["k"], "industrycat10": ["s", "a"],
+            "Ask": [NOTE]})
+        self.assertEqual("done", code, text)
+        self.assertNotIn("What", asked)
+        self.assertEqual(1, case.script.kinds().count(TALK))
+        self.assertIn("Revised industrycat10 proposal received", text)
+        self.assertIn("industrycat10 approved", text)
+        task = case.task("industrycat10")
+        self.assertEqual("card-conversation", task["agent"])
+        self.assertIsNone(task.get("origin"))
+        self.assertIn("broad fallback: no detailed code", case.card(text, "industrycat10"))
+
+
+class TheWeightConversationTests(unittest.TestCase):
+    """CHECKER K7: a weight conversation gets the weight rule facts of the
+    fill, through the same payload checks (section_session.fill_inputs)."""
+
+    def test_the_weight_conversation_has_the_weight_rule_of_the_fill(self):
+        case = weight_tests.TheCardTests(
+            methodName="test_an_annual_weight_gives_its_rule_line")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        weight_tests.write_benchmarks(case.work, {"SP.POP.TOTL": 5.25})
+        _card, text, script = case.run_sur(
+            lambda opening: twc.weight_retained(),
+            "k", "k", "k", "k", "k", "k", "s", NOTE, "a", "k", "k")
+        self.assertIn("Revised weight proposal received", text)
+        self.assertIn("weight approved", text)
+        fill = next(item for item in script.sessions
+                    if item.get("kind") == "section_fill_task")
+        talk = next(item for item in script.sessions if item.get("kind") == TALK)
+        rule = talk["opening"]["evidence"]["weight_rule"]
+        self.assertEqual(fill["opening"]["evidence"]["weight_rule"], rule)
+        self.assertEqual("annual", rule["weight"]["verdict"])
+        # The other direction: the GEO conversation has no weight rule.
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        script = run_tests.Script()
+        code, lines = case.front_door(script, "yes", "s", NOTE, "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        talk = next(item for item in script.sessions if item.get("kind") == TALK)
+        self.assertNotIn("weight_rule", talk["opening"]["evidence"])
+
+    def test_the_fill_and_the_talk_run_the_same_payload_checks(self):
+        with mock.patch.object(section_session, "fill_inputs",
+                               side_effect=section_session.SectionSessionError(
+                                   "invented payload fault")) as checks:
+            case = run_tests.SectionRunTests(
+                methodName="test_yes_runs_find_fill_and_two_cards")
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            payload = None
+            with self.assertRaisesRegex(section_session.SectionSessionError,
+                                        "invented payload fault"):
+                section_session.run_section_fill(
+                    case.survey, payload, section="GEO", variables=["subnatid1"],
+                    find=geo.good_find())
+            self.assertEqual(1, checks.call_count)
+            screen_lines: list[str] = []
+            answers = iter(["A question."])
+            screen = plan_page.Screen(say=screen_lines.append,
+                                      ask=lambda _prompt: next(answers))
+            self.assertFalse(card_conversation.talk(
+                case.survey, payload, variable="subnatid1",
+                card_attempt=case.survey / "invented-attempt", section="GEO",
+                find=geo.good_find(), column_loader=None,
+                runner_factory=run_tests.refuse, screen=screen, status=None))
+            self.assertEqual(2, checks.call_count)
+            self.assertIn("FAIL  The conversation stopped: SectionSessionError.",
+                          screen_lines)
+
+
+class ReviewCallbackTests(unittest.TestCase):
+    """Test 11 of plan section 5.1.6 and the card facts, on the lstatus
+    review fixture of test_proposal_review.py."""
+
+    def setUp(self):
+        self.case = review_tests.ProposalReviewTests(
+            methodName="test_a_review_card_approves_on_a_with_the_acknowledgement")
+        self.case.setUp()
+        self.addCleanup(self.case.tearDown)
+        self.root = self.case.root
+
+    def test_s_with_a_callback_opens_it_and_saves_no_retry(self):
+        proposal_review.persist_checked_attempt(self.root, self.case.checked("fail"))
+        calls = []
+        outcomes = iter([False, True])
+
+        def converse(root):
+            calls.append(root)
+            return next(outcomes)
+
+        screen, lines = self.case.screen("s", "s")
+        decision = proposal_review.review_attempt(self.root, screen=screen,
+                                                  converse=converse)
+        self.assertEqual("revised", decision.decision)
+        self.assertIsNone(decision.path)
+        self.assertEqual([self.root, self.root], calls)
+        self.assertFalse((self.root / proposal_review.RETRY_RECORD).exists())
+        self.assertFalse(any(line.startswith("What should the agent change?")
+                             for line in lines))
+        # The key row comes back after False: two key prompts.
+        self.assertEqual(2, sum(line.startswith("lstatus > ") for line in lines))
+
+    def test_s_with_no_callback_keeps_the_note_and_the_retry(self):
+        proposal_review.persist_checked_attempt(self.root, self.case.checked("fail"))
+        screen, lines = self.case.screen("s", "Look at the invented route.")
+        decision = proposal_review.review_attempt(self.root, screen=screen)
+        self.assertEqual("retry", decision.decision)
+        self.assertTrue((self.root / proposal_review.RETRY_RECORD).is_file())
+        self.assertIn("What should the agent change? Look at the invented route.",
+                      lines)
+
+    def test_a_card_built_by_code_never_calls_the_callback(self):
+        proposal_review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        task = json.loads((self.root / "task.json").read_text())
+        task["origin"] = proposal_review.CODE_BUILT
+        review_tests.write_json(self.root / "task.json", task)
+
+        def converse(_root):
+            raise AssertionError("the callback ran on a card from code")
+
+        screen, lines = self.case.screen("s", "k")
+        decision = proposal_review.review_attempt(self.root, screen=screen,
+                                                  converse=converse)
+        self.assertEqual("skip", decision.decision)
+        self.assertIn(proposal_review.CODE_BUILT_NO_SPAWN, " ".join(lines))
+
+    def test_the_card_facts_hold_the_findings_and_no_value(self):
+        proposal_review.persist_checked_attempt(self.root, self.case.checked("fail"))
+        facts = proposal_review.conversation_facts(self.root)
+        self.assertEqual("lstatus", facts["variable"])
+        self.assertIsNone(facts["origin"])
+        self.assertIsNone(facts["reason"])
+        self.assertEqual("fail", facts["checker_status"])
+        self.assertEqual([{"check": "eligible_coverage", "status": "fail",
+                           "message": "One route still needs a person to review it.",
+                           "metrics": {"affected_rows": 1}}],
+                         facts["checker_findings"])
+        self.assertEqual(self.case.proposal, facts["proposal"])
+        self.assertIsNotNone(facts["result_summary"])
+        self.assertNotIn("SECRET", json.dumps(facts))
+        # The other direction: a card with no result gives None for the
+        # result and the checker.
+        (self.root / proposal_review.CHECKER_RECORD).unlink()
+        (self.root / proposal_review.RESULT_RECORD).unlink()
+        (self.root / proposal_review.RENDERED_BLOCK).unlink()
+        facts = proposal_review.conversation_facts(self.root)
+        self.assertEqual(self.case.proposal, facts["proposal"])
+        for key in ("result_summary", "diagnostics", "checker_status",
+                    "checker_findings"):
+            self.assertIsNone(facts[key], key)
+
+
+class TheLimitTests(unittest.TestCase):
+    def test_the_conversation_limit_is_the_session_limit(self):
+        # Item 26 and decision B4b-D22: one constant for every session.
+        self.assertEqual(session_limits.MAX_SESSION_REQUESTS,
+                         session_limits.MAX_TALK_REQUESTS)
+        self.assertEqual(session_limits.MAX_TALK_REQUESTS,
+                         card_conversation.CardConversation.REQUEST_LIMIT)
+        self.assertFalse(card_conversation.CardConversation.LAST_REQUEST_NOTICE)
+        self.assertTrue(section_session.SectionFillSession.LAST_REQUEST_NOTICE)
+
+    def test_the_prompt_holds_the_fill_rules_and_the_conversation_rules(self):
+        text = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
+        self.assertIn(RULES, text)
+        self.assertIn("`runtime.request_limit`", text)
+        self.assertNotIn(str(LIMIT), text)
+        self.assertIn("Never write a respondent value", text)
+
+    def test_reply_lines_fold_and_drop_the_finished_text(self):
+        self.assertEqual([], card_conversation.reply_lines(card_conversation.FINISHED))
+        lines = card_conversation.reply_lines("First line.\n\nSecond\x1b[31m line.\n")
+        self.assertEqual(["First line.", "", "Second [31m line."], lines)
+        long = card_conversation.reply_lines("word " * 100)
+        self.assertTrue(all(len(line) <= proposal_review.LINE_LIMIT - 4
+                            for line in long))
+        self.assertGreater(len(long), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

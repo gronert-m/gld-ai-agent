@@ -50,6 +50,43 @@ new sentences and their new line breaks). With every <sha-N> made <sha>, the
 diff of the old and the new files holds only these lines. The lstatus
 fixtures list PDFs only, so no file-tool passage shows.
 
+CHANGED (2026-10-01, B4b items 15, 20, 21, 22 and 23): eight files were made
+again once from build_texts(), after the items were built:
+lstatus-card-pass, -card-review and -card-fail (plain and styled) and
+lstatus-front-door-plain and -say. Item 15, owner: "Can we also remove the
+checker in the output? we dont need that". The CHECKER lines are gone, a
+review result reads "Ready for your decision", a failed check gives one
+check line under the verdict, and the "Type reviewed" prompt is gone, so
+card-review gets the answers ("a",) and approves (approval.json in place of
+skip.json), and the front-door answers lose "reviewed". Item 22, owner:
+"magenta!". In the styled files "\x1b[36m" becomes "\x1b[35m" in the label
+column of each block line. Item 23, owner: "just line between WHAT SOURCE,
+etc... UNIVERSE LOGIC just to separate them? I think white space is enough
+to separate the rows". The blank line before each block but WHAT becomes the
+block rule. Item 20, owner: "maybe here we could put the label in
+parentheses like wklw (label)". q_work becomes "q_work (Worked for pay or
+profit last week)" in the front-door files. Item 21, owner: "maybe we can
+just lengthen that?". The interpretation that ended "this is a deliberately
+..." shows whole. The diff of the old and the new files holds only these
+lines. lstatus-card-failure has no block and did not change.
+
+CHANGED (2026-10-01, B4b item 27): lstatus-session.txt was made again in the
+same run. Owner, 2026-10-01: "why dont we specify which variable was
+proposed? rather than variable: IND". Each request log line of the lstatus
+session now has the field "variables". The scripted runner of this snapshot
+reports its one request before it sends the submit call, so the line has
+"variables":[]. The diff holds only these two log lines.
+
+CHANGED (2026-10-01, B4b item 26): eight files were made again once with
+build_texts(). Owner, 2026-10-01: "I think request calls limits are
+problematic, we should limit it all to 10." One constant of 10 is now the
+limit of every model session. lstatus-reader.txt: the request limit of the
+read, 3, becomes 10 (one line). lstatus-session.txt: the request limit of
+the session, 8, becomes 10 (two lines). lstatus-pilot-fresh and
+lstatus-pilot-plan-only (plain and styled) and lstatus-front-door-plain and
+-say: "at most 8 requests" becomes "at most 10 requests" (one line each).
+The diff of the old and the new files holds only these lines.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes
@@ -383,7 +420,10 @@ def card_texts() -> dict[str, str]:
     texts: dict[str, str] = {}
     runs = {
         "card-pass": ("pass", ("c", "a"), False),
-        "card-review": ("review", ("a", "no", "k"), False),
+        # CHANGED (2026-10-01, B4b item 15): the answers were ("a", "no",
+        # "k"): the "Type reviewed" prompt refused "no" and the card was
+        # skipped. [a] approves a review result at once now.
+        "card-review": ("review", ("a",), False),
         "card-fail": ("fail", ("a", None), False),
         "card-failure": (None, ("a", "s", "", "s", "revise the routing"), True),
     }
@@ -432,7 +472,8 @@ def front_door_texts() -> dict[str, str]:
         fixture.setUp()
         try:
             fixture.plant()
-            answers = iter(["yes", "approve", "reviewed"])
+            # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer.
+            answers = iter(["yes", "approve"])
             lines: list[str] = []
             sessions: list[str] = []
 
@@ -473,7 +514,7 @@ def front_door_texts() -> dict[str, str]:
                 code = harmonize.run(
                     fixture.survey, gld_schema=plan_page.DEFAULT_SCHEMA,
                     ask=ask if form == "say" else fx.answering(
-                        stream, "yes", "approve", "reviewed"),
+                        stream, "yes", "approve"),
                     after_confirmation=harmonize.continue_with_lstatus,
                     **options)
             screen = "\n".join(lines) if form == "say" else stream.getvalue()

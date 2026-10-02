@@ -698,6 +698,13 @@ already allows, so no strategy enum changes:
 | `concatenate_padded` | `calculation_or_derivation` | hhid, pid | code only |
 | `isic_broad_group` | `calculation_or_derivation` | industrycat10 | code only |
 | `isco_major_group` | `calculation_or_derivation` | occup | code only |
+| `divide_by_periods` | `calculation_or_derivation` | weight | model |
+| `band_midpoint` | `imputation` | wage_no_compen | model |
+
+Build B4b (2026-10-01) adds `divide_by_periods` (the weight rule: weight is
+a weight for each period divided by k, the number of periods in the file)
+and `band_midpoint` (wage_no_compen from earnings bands; it reads the
+approved `empstat` through `schema_catalog.OPERATION_INPUTS`).
 
 The contract copies the list into `x-gld.operations`, and the output schema
 adds one shape for each operation to the construction `oneOf`, next to the

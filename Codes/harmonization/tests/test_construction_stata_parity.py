@@ -33,9 +33,11 @@ import template_adapter  # noqa: E402
 from test_constructions import (  # noqa: E402
     date_proposal, days, derived_proposal, join_proposal, millis, pad_proposal)
 from test_geo_stata_parity import assertion_lines  # noqa: E402
+from test_band_midpoint import band_proposal  # noqa: E402
 from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
+from test_weight_rule import period_proposal  # noqa: E402
 
 NAN = float("nan")
 PASSED = "RUN_PARITY_PASSED"
@@ -136,6 +138,24 @@ CASES = [
      {"occup_isco": ["5112", "0110", "9999", "51", "", "X100", "1000", "8350"]},
      {"occup_isco": "string"}, {},
      {"lstatus": [1, 1, 1, 1, 1, 1, 1, 2]}),
+    # CHANGED (2026-10-01, B4b items 16 and 17): two cases of the two new
+    # operations. The spec: "a Python-Stata parity test for each new
+    # operation". Owner, 2026-10-01: "a period weight gives weight_q = source
+    # and weight = source / k" and "Ok if no exact amount then lets impute the
+    # wage_no_compen using the midpoint, for the top band, just use the
+    # minimum". The cases are added; no assertion changes. The period column
+    # has a blank row and a value of spaces (CHECKER K3), so k is 3.
+    ("weight divided by the periods",
+     lambda: with_missing_code(period_proposal(), -99),
+     {"wgt": [1234.5, 987.25, NAN, -99.0, 1000.0 / 3.0, 456.0, 0.1],
+      "quarter": ["Q1", "Q2", "Q3", "", "  ", "Q1", "Q2"]},
+     {"wgt": "numeric", "quarter": "string"}, {}, {}),
+    ("wage from earnings bands",
+     lambda: with_missing_code(band_proposal(), 9),
+     {"wband": [1.0, 2.0, 3.0, NAN, 9.0, 7.0, 2.0, NAN, 1.0]},
+     {"wband": "numeric"}, {},
+     {"lstatus": [1, 1, 1, 1, 1, 1, 2, 1, 1],
+      "empstat": [1, 1, 1, 2, 1, 1, 1, 1, 2]}),
 ] + [
     (f"industrycat10 of {version}",
      (lambda version=version: derived_proposal("industrycat10", version)),

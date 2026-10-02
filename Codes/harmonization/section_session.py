@@ -57,6 +57,7 @@ import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
 import session_limits  # noqa: E402
+import source_labels  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
 
 
@@ -91,9 +92,18 @@ FILL_STOPS = {
 }
 
 
+# CHANGED (2026-10-01, B4b item 28): the one line that the runtime adds for
+# the model to the last allowed request of a session with an open variable.
+# The person does not see it. Owner, 2026-10-01: "yes, i agree. i also want a
+# note in the card saying submitted on the last allowe request of the fill".
+LAST_REQUEST_NOTICE = (
+    "This is the last request of this fill. Submit a proposal now for every "
+    "variable that has none, unresolved with its reason if you must.")
+
+
 def fill_stop_logic(stop: str, looked_at: bool) -> str:
     """The LOGIC text of a variable that a stopped fill left open, for
-    example "not looked at: the fill reached its 4-request limit".
+    example "not looked at: the fill reached its request limit".
 
     Added (2026-10-01, B4a item 5)."""
     return ("not finished: " if looked_at else "not looked at: ") + FILL_STOPS[stop]
@@ -953,6 +963,16 @@ class ColumnProfileStore:
     def names(self) -> tuple[str, ...]:
         return tuple(self._columns)
 
+    def observed_labels(self, name: str) -> "source_labels.ObservedLabels | None":
+        """The effective label of each observed stored code of one column,
+        or None when its categorical row is missing or not enumerated.
+
+        Added (2026-10-01, B4b item 14) for the recode label rule. Labels
+        and codes only, never a data row."""
+        row = self._categories.get(name)
+        return source_labels.observed_labels(row) if isinstance(row, Mapping) \
+            else None
+
     def read(self, names: Sequence[str]) -> dict[str, Any]:
         if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
                 or not names or len(names) > 50
@@ -1273,10 +1293,17 @@ def prompt_for_tools(text: str, tools: Sequence[Mapping[str, Any]]) -> str:
 class ValueFreeRequestLog:
     """Append only request metadata already sanitized by readiness_chat."""
 
+    # CHANGED (2026-10-01, B4b items 27 and 28): "variables" (the variables
+    # that the request submitted or repaired, by name) and
+    # "last_request_notice" (true on the request that carried the notice).
+    # Only the observer of a variable session writes them. Owner,
+    # 2026-10-01: "why dont we specify which variable was proposed? rather
+    # than variable: IND".
     _FIELDS = (
         "request_no", "status", "incomplete_reason", "input_tokens",
         "output_tokens", "reasoning_tokens", "cached_tokens", "tool_calls",
         "outcomes", "empty_reply", "elapsed_seconds", "error_type",
+        "variables", "last_request_notice",
     )
 
     def __init__(self, path: Path | str, *, agent: str, variable: str,
@@ -1468,6 +1495,13 @@ class SessionResult:
 class VariableAgentSession:
     """Run and persist one schema-valid proposal for a payload task."""
 
+    # CHANGED (2026-10-01, B4b item 28): the request limit of the session.
+    # The lines that name the limit read it, so a subclass sets its own.
+    REQUEST_LIMIT = MAX_MODEL_REQUESTS_PER_ATTEMPT
+    # True when the session adds the last-request notice (the module text
+    # LAST_REQUEST_NOTICE) to its last allowed request. Decision B4b-D19.
+    LAST_REQUEST_NOTICE = True
+
     def __init__(
         self,
         *,
@@ -1628,6 +1662,10 @@ class VariableAgentSession:
         # Compatibility for callers that already inspect or patch the library.
         self.questionnaires = questionnaire_tools.library
         self.profiles = ColumnProfileStore(columns, categorical_profiles)
+        # CHANGED (2026-10-01, B4b item 14): the find or extract whose page
+        # texts count for a quote of the recode label rule. A fill sets it
+        # to its find after its slots exist; the rule reads it at call time.
+        self._label_find = self.questionnaire_extract
         self.proposal_path = Path(proposal_path)
         self.acceptance_path = self.proposal_path.with_name(ACCEPTANCE_RECEIPT)
         self.output_root = Path(output_root)
@@ -1651,6 +1689,13 @@ class VariableAgentSession:
         self.accepted_persisted = False
         self._accepted_proposal: dict[str, Any] | None = None
         self._accepted_validation: dict[str, Any] | None = None
+        # CHANGED (2026-10-01, B4b items 27 and 28): the variables that the
+        # current request submitted or repaired, the number of the request
+        # that carries the last-request notice, and (on a fill slot) whether
+        # the current call runs during that request.
+        self._request_variables: list[str] = []
+        self._notice_request: int | None = None
+        self._last_request = False
 
         output = self.task_payload.get("output")
         proposal_schema = output.get("schema") if isinstance(output, Mapping) else None
@@ -1683,6 +1728,8 @@ class VariableAgentSession:
                 and (manifest or questionnaire_tools.file_ids)
             ),
             expected_dependency_revisions=dependency_revisions,
+            # CHANGED (2026-10-01, B4b item 14): the recode label rule.
+            semantic_check=self._label_problems,
         )
 
         repair_schema = getattr(proposal_transport, "repair_tool_schema", None)
@@ -1726,7 +1773,7 @@ class VariableAgentSession:
             )
         try:
             configure_limits(
-                max_requests=MAX_MODEL_REQUESTS_PER_ATTEMPT,
+                max_requests=self.REQUEST_LIMIT,
                 should_stop=self.should_stop,
             )
         except (TypeError, ValueError) as error:
@@ -1735,6 +1782,31 @@ class VariableAgentSession:
             ) from error
         self._queue_questionnaires()
         self._initial_text = self._opening_text()
+
+    def _label_problems(self, proposal: Mapping[str, Any]) -> list:
+        """The faults of the recode label rule in one proposal (B4b item
+        14). The rule reads the observed codes of the recoded column and
+        the texts of each cited page."""
+        construction = proposal.get("construction")
+        column = construction.get("source_id") \
+            if isinstance(construction, Mapping) else None
+        if not isinstance(column, str) or column not in self.profiles.names:
+            return []
+        return source_labels.problems(
+            proposal, {column: self.profiles.observed_labels(column)},
+            self._label_texts)
+
+    def _label_texts(self, document_id: str, page: int) -> list[str]:
+        """The page text of one cited page and the find or extract texts of
+        that page. A page that cannot be read gives []."""
+        import questionnaire_extract  # noqa: PLC0415 - it imports this module
+
+        try:
+            texts = [self.questionnaire_tools.page_text(document_id, page) or ""]
+        except Exception:  # noqa: BLE001 - an unreadable page has no text
+            return []
+        return texts + questionnaire_extract.page_texts(
+            self._label_find, document_id, page)
 
     def _queue_questionnaires(self) -> None:
         """Attach the full PDFs, unless the opening holds an extract."""
@@ -1971,7 +2043,7 @@ class VariableAgentSession:
             self.proposal_persisted
             or self.no_valid_path_remaining
             or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
-            or self.observed_requests >= MAX_MODEL_REQUESTS_PER_ATTEMPT
+            or self.observed_requests >= self.REQUEST_LIMIT
         )
 
     def _observe_request(self, record: Mapping[str, Any]) -> None:
@@ -1995,8 +2067,18 @@ class VariableAgentSession:
             self.consecutive_no_progress += 1
         self._request_made_progress = False
         self._request_stalled = False
+        # CHANGED (2026-10-01, B4b item 27): the line names the variables
+        # that the request submitted or repaired. Owner, 2026-10-01: "why
+        # dont we specify which variable was proposed? rather than variable:
+        # IND". CHANGED (2026-10-01, B4b item 28): the line of the request
+        # that carried the last-request notice says so.
+        entry = {**record, "variables": list(self._request_variables)}
+        if self._notice_request is not None \
+                and self.observed_requests == self._notice_request:
+            entry["last_request_notice"] = True
+        self._request_variables = []
         try:
-            self.request_logger(record)
+            self.request_logger(entry)
         except Exception:
             # The transport deliberately isolates observer failures. Record the
             # local state here so its next request is still stopped and run()
@@ -2004,8 +2086,59 @@ class VariableAgentSession:
             self.request_audit_failed = True
             self.no_valid_path_remaining = True
             raise
+        self._queue_last_request_notice(record)
         if self.accepted_persisted:
             return
+
+    def _open_variables(self) -> list[str]:
+        """The variable of the session when it has no saved proposal and a
+        submission or a repair is left, else []. Added (2026-10-01, B4b
+        item 28)."""
+        if self.proposal_persisted or self.no_valid_path_remaining:
+            return []
+        return [self.variable]
+
+    def _queue_last_request_notice(self, record: Mapping[str, Any]) -> None:
+        """Queue the last-request notice for the next request when that
+        request is the last one that the session is allowed.
+
+        Added (2026-10-01, B4b item 28). Owner, 2026-10-01: "yes, i agree. i
+        also want a note in the card saying submitted on the last allowe
+        request of the fill". The check runs after every call of the reply
+        of request REQUEST_LIMIT - 1, so it reads the state that the last
+        request starts from. A request that failed (B4a's server retry
+        sends it again) gets no notice. The notice goes only when the runner
+        says that it queued it (``queue_note``); a runner with no hook gets
+        none (decision B4b-D19)."""
+        if (not self.LAST_REQUEST_NOTICE
+                or self.observed_requests != self.REQUEST_LIMIT - 1
+                or record.get("status") == "error"
+                or not record.get("tool_calls")
+                or not self._open_variables()
+                or self.should_stop()):
+            return
+        queue = getattr(self.runner, "queue_note", None)
+        if not callable(queue):
+            return
+        try:
+            queued = queue(LAST_REQUEST_NOTICE)
+        except Exception:  # noqa: BLE001 - a runner that refuses gets none
+            queued = False
+        if queued is True:
+            self._notice_request = self.REQUEST_LIMIT
+
+    def _note_request_variable(self, variable: str) -> None:
+        """Count one variable of a submit or repair call for the request log
+        (B4b item 27), once per request."""
+        if variable not in self._request_variables:
+            self._request_variables.append(variable)
+
+    def _during_notice_request(self) -> bool:
+        """True when the current call runs during the request that carries
+        the last-request notice (B4b item 28)."""
+        return self._last_request or (
+            self._notice_request is not None
+            and self.observed_requests == self._notice_request - 1)
 
     def _persist_accepted(
         self,
@@ -2025,7 +2158,7 @@ class VariableAgentSession:
         self._accepted_proposal = accepted
         self._accepted_validation = checked
         self.no_valid_path_remaining = True
-        _atomic_json(self.acceptance_path, {
+        receipt = {
             "schema_version": "1.0",
             "status": "accepted",
             "variable": self.variable,
@@ -2035,7 +2168,15 @@ class VariableAgentSession:
             },
             "validation": checked,
             "accepted_at_utc": datetime.now(timezone.utc).isoformat(),
-        }, root=self.output_root)
+        }
+        # CHANGED (2026-10-01, B4b item 28): a proposal that the session
+        # accepts during the request with the last-request notice says so,
+        # and its card shows it in NOTES. Owner, 2026-10-01: "i also want a
+        # note in the card saying submitted on the last allowe request of
+        # the fill".
+        if self._during_notice_request():
+            receipt["last_request_notice"] = True
+        _atomic_json(self.acceptance_path, receipt, root=self.output_root)
         self.accepted_persisted = True
 
     @staticmethod
@@ -2068,6 +2209,9 @@ class VariableAgentSession:
         if self.questionnaire_tools.handles(name):
             return self._questionnaire_call(name, arguments)
         if name == proposal_transport.TOOL_NAME:
+            # CHANGED (2026-10-01, B4b item 27): the request log names the
+            # variable of this call.
+            self._note_request_variable(self.variable)
             if self.submission_attempted:
                 self._made_no_progress()
                 self._refresh_valid_path()
@@ -2101,6 +2245,9 @@ class VariableAgentSession:
             })
         if name == getattr(proposal_transport, "REPAIR_TOOL_NAME",
                            "repair_variable_proposal"):
+            # CHANGED (2026-10-01, B4b item 27): the request log names the
+            # variable of this call.
+            self._note_request_variable(self.variable)
             if not self._repair_allowed():
                 self._made_no_progress()
                 self._refresh_valid_path()
@@ -2183,9 +2330,11 @@ class VariableAgentSession:
             requests = int(usage.get("requests", 0))
         except (TypeError, ValueError):
             requests = -1
-        if requests > MAX_MODEL_REQUESTS_PER_ATTEMPT:
+        if requests > self.REQUEST_LIMIT:
+            # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
             raise SectionSessionError(
-                "The model runner exceeded the eight-request attempt limit."
+                f"The model runner exceeded the {self.REQUEST_LIMIT}-request "
+                "attempt limit."
             )
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
@@ -2240,6 +2389,7 @@ def trim_evidence(
     find: Mapping[str, Any],
     variables: Sequence[str],
     labor_universe: Mapping[str, Any] | None = None,
+    weight_rule: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The evidence of the fill: the shortlisted columns and questions only.
 
@@ -2262,6 +2412,12 @@ def trim_evidence(
     shortlisted column of the batch. With no such item the evidence has no
     ``layout_variables`` key, so the evidence of a find with no layout part
     keeps its bytes.
+
+    CHANGED (2026-10-01, B4b item 16): ``weight_rule`` holds the facts of
+    the weight rule for each candidate weight column (code_built.weight_facts).
+    Owner, 2026-10-01: "compare the sums with the population of the weight's
+    universe; within 10% is close". With None the evidence has no such key,
+    so the evidence of every other agent does not change.
     """
     columns = shared_payload.get("columns")
     if not isinstance(columns, list):
@@ -2314,6 +2470,8 @@ def trim_evidence(
         evidence["layout_variables"] = layout
     if labor_universe is not None:
         evidence["labor_universe"] = copy.deepcopy(dict(labor_universe))
+    if weight_rule is not None:
+        evidence["weight_rule"] = copy.deepcopy(dict(weight_rule))
     return evidence
 
 
@@ -2432,13 +2590,28 @@ class SectionFillSession(VariableAgentSession):
     never sends a request. The slot runs every task and hash check, and it
     keeps its own draft, repair budget and acceptance files. One submit call
     is one variable, and a reply may hold several calls. The batch stops when
-    every slot is closed, at four requests, or after three requests with no
-    progress.
+    every slot is closed, at the request limit, or after three requests with
+    no progress.
 
     The class does not call the VariableAgentSession ``__init__``. It sets
     the attributes that the inherited evidence, stall and request-log
     methods read.
     """
+
+    # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
+    # name the limit read it.
+    REQUEST_LIMIT = MAX_FILL_REQUESTS
+    # CHANGED (2026-10-01, B4b item 13): the agent name of the session, its
+    # slots and its request log. A card conversation (card_conversation.py)
+    # sets its own name and limit. No behavior of the fill changes.
+    AGENT_NAME = FILL_AGENT_NAME
+
+    def _prompt_text(self) -> str:
+        """The system prompt text, read when the session is built.
+
+        Added (2026-10-01, B4b item 13). A card conversation adds its own
+        rules after the fill rules."""
+        return FILL_PROMPT.read_text(encoding="utf-8")
 
     def __init__(
         self,
@@ -2459,6 +2632,7 @@ class SectionFillSession(VariableAgentSession):
         column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None = None,
         status: Callable[..., None] | None = None,
         labor_universe: Mapping[str, Any] | None = None,
+        weight_rule: Mapping[str, Any] | None = None,
     ) -> None:
         self.status = status
         names = list(dict.fromkeys(str(item) for item in variables))
@@ -2474,7 +2648,7 @@ class SectionFillSession(VariableAgentSession):
         self.variables = names
         self.batch_id = batch_id
         self.output_root = Path(output_root)
-        self.agent_name = FILL_AGENT_NAME
+        self.agent_name = self.AGENT_NAME
         # One slot per variable. Each slot runs the task and hash checks.
         self.slots: dict[str, VariableAgentSession] = {}
         for variable in names:
@@ -2492,9 +2666,13 @@ class SectionFillSession(VariableAgentSession):
                 runner_factory=lambda *_args, **_kwargs: _SlotRunner(),
                 proposal_session_factory=proposal_session_factory,
                 output_root=self.output_root,
-                agent_name=FILL_AGENT_NAME,
+                agent_name=self.AGENT_NAME,
                 status=self._tell,
             )
+        # CHANGED (2026-10-01, B4b item 14): a quote of the recode label rule
+        # also counts when the find text of its page holds it.
+        for slot in self.slots.values():
+            slot._label_find = find
         first = self.slots[names[0]]
         self.shared_payload = first.shared_payload
         self.section = str(self.shared_payload.get("section"))
@@ -2511,8 +2689,9 @@ class SectionFillSession(VariableAgentSession):
             if column_loader is not None else None
         )
         # The trim reads the objects that passed the slot hash checks.
+        # CHANGED (2026-10-01, B4b item 16): and the weight rule facts.
         self.evidence = trim_evidence(self.shared_payload, categorical_profiles,
-                                      find, names, labor_universe)
+                                      find, names, labor_universe, weight_rule)
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -2522,6 +2701,11 @@ class SectionFillSession(VariableAgentSession):
         self.request_audit_failed = False
         self.accepted_persisted = False
         self.proposal_persisted = False
+        # CHANGED (2026-10-01, B4b items 27 and 28): the request log names and
+        # the last-request notice, as in VariableAgentSession.
+        self._request_variables: list[str] = []
+        self._notice_request: int | None = None
+        self._last_request = False
         # CHANGED (2026-10-01, B2 new constructions, stage 3): a batch with
         # industrycat_isic or occup_isco gets the classification tool.
         self._column_loader = column_loader
@@ -2544,7 +2728,7 @@ class SectionFillSession(VariableAgentSession):
         ]
         readiness_chat.assert_no_gated_tools(self.tools)
         self.request_logger = ValueFreeRequestLog(
-            request_log_path, agent=FILL_AGENT_NAME, section=self.section,
+            request_log_path, agent=self.AGENT_NAME, section=self.section,
             variable=self.section, attempt_id=batch_id,
             output_root=self.output_root,
         )
@@ -2552,8 +2736,7 @@ class SectionFillSession(VariableAgentSession):
         survey_id = survey.get("id") if isinstance(survey, Mapping) else None
         build = runner_factory or readiness_chat.build_runner
         self.runner = build(
-            "company", prompt_for_tools(FILL_PROMPT.read_text(encoding="utf-8"),
-                                         self.tools),
+            "company", prompt_for_tools(self._prompt_text(), self.tools),
             self.tools, self.dispatch, observer=self._observe_request,
         )
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
@@ -2565,7 +2748,7 @@ class SectionFillSession(VariableAgentSession):
                 "The model runner does not expose the required request limit."
             )
         try:
-            configure_limits(max_requests=MAX_FILL_REQUESTS,
+            configure_limits(max_requests=self.REQUEST_LIMIT,
                              should_stop=self.should_stop)
         except (TypeError, ValueError) as error:
             raise SectionSessionError(
@@ -2580,6 +2763,16 @@ class SectionFillSession(VariableAgentSession):
 
     def _opening_text(self) -> str:
         """The opening message. The parts that do not change come first."""
+        return "{" + ",".join(
+            json.dumps(key) + ":" + _canonical_json(value)
+            for key, value in self._opening_parts()) + "}"
+
+    def _opening_parts(self) -> list[tuple[str, Any]]:
+        """The parts of the opening message, in their order.
+
+        CHANGED (2026-10-01, B4b item 13): the parts are a list, so a card
+        conversation sends the same parts with its own message type, agent
+        name, card facts and message. The fill opening keeps its bytes."""
         shared = {key: value for key, value in self.shared_payload.items()
                   if key != "columns"}
         schemas = {}
@@ -2603,7 +2796,7 @@ class SectionFillSession(VariableAgentSession):
             })
         parts: list[tuple[str, Any]] = [
             ("message_type", "section_fill_task"),
-            ("agent", FILL_AGENT_NAME),
+            ("agent", self.AGENT_NAME),
             ("section", self.section),
             ("shared_payload", shared),
             ("tasks", {
@@ -2614,7 +2807,7 @@ class SectionFillSession(VariableAgentSession):
             ("runtime", {
                 "executable_strategies": list(EXECUTABLE_STRATEGIES),
                 "executable_operations": executable_operations(self.variables),
-                "request_limit": MAX_FILL_REQUESTS,
+                "request_limit": self.REQUEST_LIMIT,
                 "rules": [
                     "One submit call is one variable. A reply may hold "
                     "several calls.",
@@ -2627,9 +2820,7 @@ class SectionFillSession(VariableAgentSession):
         ]
         if self.review_feedback is not None:
             parts.append(("human_review_feedback", self.review_feedback))
-        return "{" + ",".join(
-            json.dumps(key) + ":" + _canonical_json(value)
-            for key, value in parts) + "}"
+        return parts
 
     def _slot_open(self, slot: VariableAgentSession) -> bool:
         return not (slot.accepted_persisted or slot.proposal_persisted
@@ -2637,13 +2828,17 @@ class SectionFillSession(VariableAgentSession):
 
     def should_stop(self) -> bool:
         """Stop when every slot is closed, at the audit failure, after three
-        stalled requests, or at the four-request limit."""
+        stalled requests, or at the request limit."""
         return (
             not any(self._slot_open(slot) for slot in self.slots.values())
             or self.request_audit_failed
             or self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS
-            or self.observed_requests >= MAX_FILL_REQUESTS
+            or self.observed_requests >= self.REQUEST_LIMIT
         )
+
+    def _open_variables(self) -> list[str]:
+        """The names of the open slots (B4b item 28)."""
+        return [name for name, slot in self.slots.items() if self._slot_open(slot)]
 
     def _refused(self, reason: str) -> str:
         self._made_no_progress()
@@ -2694,6 +2889,13 @@ class SectionFillSession(VariableAgentSession):
             if slot.no_valid_path_remaining:
                 return self._refused(
                     "This variable has no submission or repair left.")
+            # CHANGED (2026-10-01, B4b item 27): the call reached the slot, so
+            # the request log names its variable. A call that the batch
+            # refused above adds no name (decision B4b-D18).
+            self._note_request_variable(variable)
+            # CHANGED (2026-10-01, B4b item 28): the slot records the notice
+            # in its receipt when this call runs during the notice request.
+            slot._last_request = self._during_notice_request()
             slot._request_made_progress = False
             slot._request_stalled = False
             try:
@@ -2776,9 +2978,11 @@ class SectionFillSession(VariableAgentSession):
             requests = int(usage.get("requests", 0))
         except (TypeError, ValueError):
             requests = -1
-        if requests > MAX_FILL_REQUESTS:
+        if requests > self.REQUEST_LIMIT:
+            # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
             raise SectionSessionError(
-                "The model runner exceeded the four-request batch limit."
+                f"The model runner exceeded the {self.REQUEST_LIMIT}-request "
+                "batch limit."
             )
         if (self.request_audit_failed or requests < 1
                 or self.request_logger.records != requests):
@@ -2794,7 +2998,7 @@ class SectionFillSession(VariableAgentSession):
         # its not looked at."
         if self.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS:
             stop: str | None = "no_progress"
-        elif self.observed_requests >= MAX_FILL_REQUESTS:
+        elif self.observed_requests >= self.REQUEST_LIMIT:
             stop = "request_limit"
         else:
             stop = None
@@ -3225,6 +3429,177 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
     _atomic_json(attempt_root / "failure.json", failure, root=harmonization_root)
 
 
+def weight_rule_facts(
+    survey: Path,
+    shared: Mapping[str, Any],
+    find: Mapping[str, Any],
+    variables: Sequence[str],
+    column_loader: Callable[[], Mapping[str, Sequence[Any]]] | None,
+) -> dict[str, Any] | None:
+    """{column: the weight rule facts} for each numeric column of the find
+    shortlist of weight and weight_q, or None when the batch holds neither
+    or has no column loader.
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "compare the sums
+    with the population of the weight's universe; within 10% is close". The
+    facts hold sums and ratios only. code_built imports this module, so the
+    import is inside the function."""
+    wanted = [name for name in variables if name in ("weight", "weight_q")]
+    if not wanted or column_loader is None:
+        return None
+    import code_built  # noqa: PLC0415
+
+    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+    columns: list[str] = []
+    for name in wanted:
+        entry = shortlist.get(name) if isinstance(shortlist, Mapping) else None
+        if not isinstance(entry, Mapping) or entry.get("no_source"):
+            continue
+        for column in entry.get("columns") or []:
+            if isinstance(column, str) and column not in columns:
+                columns.append(column)
+    if not columns:
+        return None
+    before = column_loader()
+    facts = {}
+    for column in columns:
+        found = code_built.weight_facts(survey, shared, before, column)
+        if found is not None:
+            facts[column] = found
+    return facts or None
+
+
+@dataclass(frozen=True)
+class FillInputs:
+    """The checked payload records and the output paths of one fill or of
+    one card conversation.
+
+    Added (2026-10-01, B4b item 13, CHECKER K7). run_section_fill and
+    card_conversation.talk read them through fill_inputs, so the two paths
+    cannot differ."""
+
+    survey: Path
+    revision: str
+    shared: dict[str, Any]
+    tasks: dict[str, Any]
+    categorical: Any
+    questionnaire_paths: dict[str, Path]
+    harmonization_root: Path
+    log_path: Path
+
+
+def fill_inputs(survey_root: Path | str, payload_build: Any, *, section: str,
+                names: Sequence[str]) -> FillInputs:
+    """The payload checks of a fill: the verified records of ``names``, the
+    categorical profile, the questionnaire paths, the output root and the
+    request log path. A changed payload file stops here, before any folder
+    or request.
+
+    Added (2026-10-01, B4b item 13, CHECKER K7): the checks of
+    run_section_fill moved here unchanged, so a card conversation runs the
+    same checks."""
+    survey = Path(survey_root).resolve()
+    expected_revision = str(getattr(payload_build, "revision", ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
+        raise SectionSessionError("The trusted payload revision is invalid")
+    import payload_builder  # noqa: PLC0415
+
+    # The manifest check: a changed payload file stops the batch before any
+    # folder or request.
+    try:
+        shared, tasks = payload_builder.load_verified_payload_records(
+            payload_build, list(names))
+    except payload_builder.PayloadBuildError as error:
+        raise SectionSessionError(str(error)) from None
+    if shared.get("section") != section:
+        raise SectionSessionError(
+            f"The trusted payload belongs to another section than {section}")
+    categorical_path = Path(payload_build.categorical_profiles_path)
+    if categorical_path.absolute() != (
+            Path(payload_build.root) / payload_builder.CATEGORIES_NAME).absolute():
+        raise SectionSessionError(
+            "The categorical profile path is not the payload's own")
+    categorical = _load_json(categorical_path)
+    pointer = shared.get("categorical_profiles")
+    if (not isinstance(categorical, Mapping) or not isinstance(pointer, Mapping)
+            or _payload_artifact_sha256(categorical, "categorical profile cache")
+            != pointer.get("sha256")):
+        # The slots check it again. This check stops the batch before any
+        # attempt folder exists.
+        raise SectionSessionError(
+            "The categorical profile cache does not match the shared payload"
+        )
+    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
+    harmonization_root = _section_output_root(survey, payload_build,
+                                              expected_revision)
+    log_path = harmonization_root / "request-log" / (
+        datetime.now(timezone.utc).date().isoformat() + ".jsonl"
+    )
+    _assert_confined_output(log_path, harmonization_root)
+    return FillInputs(survey=survey, revision=expected_revision, shared=shared,
+                      tasks=tasks, categorical=categorical,
+                      questionnaire_paths=questionnaire_paths,
+                      harmonization_root=harmonization_root, log_path=log_path)
+
+
+def write_fill_task(
+    attempt_root: Path,
+    harmonization_root: Path,
+    payload_build: Any,
+    *,
+    variable: str,
+    section: str,
+    batch: str,
+    started_at: str,
+    agent: str = FILL_AGENT_NAME,
+    fields: Mapping[str, Any] | None = None,
+) -> None:
+    """Write task.json of one fill attempt, then move the variable's
+    current.json to it. A stop between the two writes leaves current.json on
+    the attempt of before.
+
+    Added (2026-10-01, B4b item 13): the writes of run_section_fill moved
+    here unchanged, so a card conversation writes the same task record with
+    its own ``agent`` and ``fields``."""
+    attempt = attempt_root.name
+    revision = str(payload_build.revision)
+    task_record = {
+        "schema_version": "1.0",
+        "attempt_id": attempt,
+        "agent": agent,
+        "variable": variable,
+        "payload_revision": revision,
+        "shared_payload": _artifact_pointer(Path(payload_build.shared_path),
+                                            harmonization_root),
+        "variable_task": _artifact_pointer(
+            Path(payload_build.task_paths[variable]), harmonization_root),
+        "started_at_utc": started_at,
+        "section": section,
+        "section_batch": batch,
+        **dict(fields or {}),
+    }
+    _atomic_json(attempt_root / "task.json", task_record,
+                 root=harmonization_root)
+    _atomic_json(
+        attempt_root.parent.parent / "current.json",
+        {
+            "schema_version": "1.0",
+            "variable": variable,
+            "attempt_id": attempt,
+            "attempt_ref": attempt_root.relative_to(
+                harmonization_root).as_posix(),
+            "payload_revision": revision,
+            "task": {
+                "ref": (attempt_root / "task.json").relative_to(
+                    harmonization_root).as_posix(),
+                "sha256": _sha256(attempt_root / "task.json"),
+            },
+            "started_at_utc": started_at,
+        },
+        root=harmonization_root,
+    )
+
+
 def run_section_fill(
     survey_root: Path | str,
     payload_build: Any,
@@ -3241,6 +3616,10 @@ def run_section_fill(
     labor_universe: Mapping[str, Any] | None = None,
 ) -> SectionFillResult:
     """Run one fill batch of a section from a ``payload_builder.PayloadBuild``.
+
+    CHANGED (2026-10-01, B4b item 16): a batch with weight or weight_q and a
+    column loader gets the weight rule facts of each numeric column of the
+    find shortlist of weight and weight_q (weight_rule_facts).
 
     CHANGED (2026-09-30, B1 run loop): ``labor_universe`` (the printed
     labor universe of the lstatus extract) goes into the evidence of the
@@ -3276,7 +3655,6 @@ def run_section_fill(
                    for name in names)):
         raise SectionSessionError(
             "The find has no shortlist entry for a variable of the batch")
-    survey = Path(survey_root).resolve()
     batch = batch_id or (
         datetime.now(timezone.utc).strftime(f"%Y%m%d-%H%M%S-%f-{section}-")
         + uuid.uuid4().hex[:8]
@@ -3286,43 +3664,16 @@ def run_section_fill(
             or any(not _SAFE_SEGMENT.fullmatch(f"{batch}-{name}")
                    for name in names)):
         raise SectionSessionError("batch_id must be one safe path segment")
-    expected_revision = str(getattr(payload_build, "revision", ""))
-    if not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
-        raise SectionSessionError("The trusted payload revision is invalid")
-    import payload_builder  # noqa: PLC0415
-
-    # The manifest check: a changed payload file stops the batch before any
-    # folder or request.
-    try:
-        shared, tasks = payload_builder.load_verified_payload_records(
-            payload_build, names)
-    except payload_builder.PayloadBuildError as error:
-        raise SectionSessionError(str(error)) from None
-    if shared.get("section") != section:
-        raise SectionSessionError(
-            f"The trusted payload belongs to another section than {section}")
-    categorical_path = Path(payload_build.categorical_profiles_path)
-    if categorical_path.absolute() != (
-            Path(payload_build.root) / payload_builder.CATEGORIES_NAME).absolute():
-        raise SectionSessionError(
-            "The categorical profile path is not the payload's own")
-    categorical = _load_json(categorical_path)
-    pointer = shared.get("categorical_profiles")
-    if (not isinstance(categorical, Mapping) or not isinstance(pointer, Mapping)
-            or _payload_artifact_sha256(categorical, "categorical profile cache")
-            != pointer.get("sha256")):
-        # The slots check it again. This check stops the batch before any
-        # attempt folder exists.
-        raise SectionSessionError(
-            "The categorical profile cache does not match the shared payload"
-        )
-    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
-    harmonization_root = _section_output_root(survey, payload_build,
-                                              expected_revision)
-    log_path = harmonization_root / "request-log" / (
-        datetime.now(timezone.utc).date().isoformat() + ".jsonl"
-    )
-    _assert_confined_output(log_path, harmonization_root)
+    # CHANGED (2026-10-01, B4b item 13, CHECKER K7): the payload checks are
+    # fill_inputs, which card_conversation.talk calls too.
+    inputs = fill_inputs(survey_root, payload_build, section=section, names=names)
+    survey = inputs.survey
+    expected_revision = inputs.revision
+    shared, tasks = inputs.shared, inputs.tasks
+    categorical = inputs.categorical
+    questionnaire_paths = inputs.questionnaire_paths
+    harmonization_root = inputs.harmonization_root
+    log_path = inputs.log_path
     roots: dict[str, Path] = {}
     for name in names:
         attempt_root = (harmonization_root / "variables" / name / "attempts"
@@ -3341,44 +3692,12 @@ def run_section_fill(
             ) from None
     started_at = datetime.now(timezone.utc).isoformat()
     for name, attempt_root in roots.items():
-        attempt = attempt_root.name
-        task_record = {
-            "schema_version": "1.0",
-            "attempt_id": attempt,
-            "agent": FILL_AGENT_NAME,
-            "variable": name,
-            "payload_revision": expected_revision,
-            "shared_payload": _artifact_pointer(Path(payload_build.shared_path),
-                                                harmonization_root),
-            "variable_task": _artifact_pointer(
-                Path(payload_build.task_paths[name]), harmonization_root),
-            "started_at_utc": started_at,
-            "section": section,
-            "section_batch": batch,
-        }
-        if review_feedback is not None:
-            task_record["human_review_feedback"] = review_feedback
-        _atomic_json(attempt_root / "task.json", task_record,
-                     root=harmonization_root)
         # Move the variable's current pointer before a billable request.
-        _atomic_json(
-            attempt_root.parent.parent / "current.json",
-            {
-                "schema_version": "1.0",
-                "variable": name,
-                "attempt_id": attempt,
-                "attempt_ref": attempt_root.relative_to(
-                    harmonization_root).as_posix(),
-                "payload_revision": expected_revision,
-                "task": {
-                    "ref": (attempt_root / "task.json").relative_to(
-                        harmonization_root).as_posix(),
-                    "sha256": _sha256(attempt_root / "task.json"),
-                },
-                "started_at_utc": started_at,
-            },
-            root=harmonization_root,
-        )
+        write_fill_task(
+            attempt_root, harmonization_root, payload_build, variable=name,
+            section=section, batch=batch, started_at=started_at,
+            fields=({"human_review_feedback": review_feedback}
+                    if review_feedback is not None else None))
     session: SectionFillSession | None = None
     try:
         session = SectionFillSession(
@@ -3398,6 +3717,8 @@ def run_section_fill(
             column_loader=column_loader,
             status=status,
             labor_universe=labor_universe,
+            weight_rule=weight_rule_facts(survey, shared, find, names,
+                                          column_loader),
         )
         result = session.run()
     except BaseException as error:

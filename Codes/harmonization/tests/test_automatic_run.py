@@ -92,7 +92,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
         self.educat7()
         # educat7 has two review lines (the education checks); the two
         # automatic cards pass.
-        code, lines = self.edu("k", "a", "reviewed", "a", "a", "k", "k", "k")
+        # CHANGED (2026-10-01, B4b item 15): one "reviewed" answer is gone,
+        # because [a] approves a review result at once. Owner, 2026-10-01:
+        # "Can we also remove the checker in the output? we dont need that".
+        # The spec: "The "Type reviewed" prompt goes away."
+        code, lines = self.edu("k", "a", "a", "a", "k", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["ed_mod_age", "educat7", "educat5", "educat4", "educat_orig",
@@ -127,7 +131,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
 
     def test_a_rerun_shows_no_card_and_a_new_result_opens_the_cards_again(self):
         self.educat7()
-        code, _lines = self.edu("k", "a", "reviewed", "a", "a", "k", "k", "k")
+        # CHANGED (2026-10-01, B4b item 15): one "reviewed" answer is gone,
+        # because [a] approves a review result at once. Owner, 2026-10-01:
+        # "Can we also remove the checker in the output? we dont need that".
+        # The spec: "The "Type reviewed" prompt goes away."
+        code, _lines = self.edu("k", "a", "a", "a", "k", "k", "k")
         self.assertEqual(0, code)
         script = rf.RunScript()
         code, lines = self.edu(script=script)
@@ -139,7 +147,7 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
         # A new educat7 result gives new automatic records, so their cards
         # show again after the new educat7 card.
         self.educat7(shift=1)
-        code, lines = self.edu("a", "reviewed", "k", "k", script=script)
+        code, lines = self.edu("a", "k", "k", script=script)
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["educat7", "educat5", "educat4"], boxes(lines))
         self.assertEqual(2, len(self.folders("educat5")))
@@ -147,7 +155,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
 
     def test_the_summary_line_counts_the_four_automatic_variables(self):
         self.educat7()
-        code, lines = self.edu("k", "a", "reviewed", "a", "k", "k", "k", "k")
+        # CHANGED (2026-10-01, B4b item 15): one "reviewed" answer is gone,
+        # because [a] approves a review result at once. Owner, 2026-10-01:
+        # "Can we also remove the checker in the output? we dont need that".
+        # The spec: "The "Type reviewed" prompt goes away."
+        code, lines = self.edu("k", "a", "a", "k", "k", "k", "k")
         self.assertEqual(0, code, "\n".join(lines))
         state = section_run.RunState()
         section_run.replay_earlier(self.survey, "LS", state=state)

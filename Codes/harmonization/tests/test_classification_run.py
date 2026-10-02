@@ -269,15 +269,22 @@ LSTATUS = [1, 3, 1, 3]
 
 
 def policy(answers):
-    """A key answer for each card prompt "<name> > ", and "reviewed" for
-    the confirmation. A card with no answer left gets [k]."""
+    """A key answer for each card prompt "<name> > ". A card with no answer
+    left gets [k].
+
+    CHANGED (2026-10-01, B4b item 15): the helper answered "reviewed" to the
+    confirmation. The "Type reviewed" prompt is gone, so the helper now fails
+    when it comes back. Owner, 2026-10-01: "Can we also remove the checker in
+    the output? we dont need that". The spec: "The "Type reviewed" prompt goes
+    away."
+    """
     queues = {name: list(items) for name, items in answers.items()}
     lines: list[str] = []
     asked: list[str] = []
 
     def ask(prompt):
         if prompt.startswith("Type reviewed"):
-            answer = "reviewed"
+            raise AssertionError("The Type reviewed prompt is gone (B4b item 15).")
         else:
             name = prompt.split(" ")[0]
             asked.append(name)

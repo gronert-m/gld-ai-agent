@@ -462,6 +462,49 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "divide_by_periods"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "period_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The period column of the key of prep (for example the quarter)."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "period_id",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code divides the source weight by k, the number of periods of period_id in the file. Use it for weight when the source is a weight for each period."
         }
       ]
     },

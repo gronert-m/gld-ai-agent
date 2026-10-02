@@ -246,8 +246,8 @@ field on `remove` is ignored.
 It may change any part of the draft, because the complete draft is validated
 again after the patch. A failed repair ends the
 attempt, unless it left fewer errors and it was the first repair. A failed
-attempt records a plain reason in `failure.json`. Every attempt also has an absolute ceiling of eight billable model
-requests. Three consecutive no-progress responses stop it sooner:
+attempt records a plain reason in `failure.json`. Every attempt also has an absolute ceiling of ten billable model
+requests (build B4b, item 26: one limit of 10 for every model session). Three consecutive no-progress responses stop it sooner:
 refused submissions, failed repair, malformed or cut-off tool calls, and
 transport failures count; a successful profile or questionnaire read and a
 repair-required response reset the count. The session stops immediately when
@@ -255,7 +255,7 @@ no valid submission or repair path remains.
 
 The runner must expose the per-request limit hook; a custom runner without it
 is refused before a model request. The controller also rejects a runner that
-reports more than eight requests after the turn.
+reports more than ten requests after the turn.
 
 Invalid drafts and repair patches remain in memory. The instant a submit or
 repair passes local validation, the session atomically saves the proposal under:
@@ -276,6 +276,18 @@ proposal or its receipt. Attempt directories and their named artifacts are
 create-once. Request logs
 contain only the agent, section, variable, attempt, request status, tool names,
 token counts, timing, and error class.
+
+CHANGED (2026-10-01, B4b items 27 and 28): a request log line of a session
+that submits proposals (a fill, an [s] fill, a card conversation and the
+lstatus session) also has `variables`: the names of the variables that the
+request submitted or repaired, in call order, each once, from the submit
+and repair calls that reached a variable of the session. A request with no
+such call has `[]`.
+The field `variable` keeps the batch code. Owner, 2026-10-01: "why dont we
+specify which variable was proposed? rather than variable: IND". The line
+of the last allowed request that carried the last-request notice has
+`"last_request_notice": true`, and the acceptance receipt of a proposal
+from that request has the same key. Names only, never a value.
 
 If an interruption leaves `proposal.json` without `acceptance.json`, resume
 validates the proposal from its exact saved bytes and recreates the receipt
@@ -345,14 +357,15 @@ the distribution as preliminary and says that approval covers the routing
 proposal only. A later run then copies that saved proposal into a new attempt
 for free and applies and checks the age rule.
 The checker compares every provided classification with the result by code.
-When a provided classification has no code alignment, the CHECKER block says
-that the comparison needs one.
+When a provided classification has no code alignment, `checker.json` records
+that the comparison needs one. Since build B4b, the card has no CHECKER block,
+and it shows a check line only for a check that fails or is blocked.
 
 The person then presses one of these keys and Enter at the `lstatus ▶` prompt:
 
-- `a` (or `approve`) saves an approval when the checker status is `pass` or `review`;
-  a `review` result also requires the person to type `reviewed` after reading
-  the findings;
+- `a` (or `approve`) saves an approval when the checker status is `pass` or `review`.
+  Since build B4b, a `review` result is approved at once, with no `reviewed`
+  prompt, and its findings stay in `checker.json`;
 - `s` (spawn agent, billable) asks "What should the agent change?", saves
   that note and immediately starts a new, separate billable model session in a
   new attempt, then continues the review loop (an empty note returns to the

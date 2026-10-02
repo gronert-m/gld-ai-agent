@@ -745,8 +745,9 @@ therefore saves the detailed top-level scope
 `lstatus_routing_pending_labor_age_rule`; its nested dependency identity says
 `routing_only`, so a downstream variable cannot use it as a complete result. A
 later fully age-gated approval would use the top-level scope
-`complete_lstatus_result` and nested scope `complete`. A result marked `review`
-also requires `reviewed`.
+`complete_lstatus_result` and nested scope `complete`. Since build B4b, [a]
+approves a result marked `review` at once, and its findings stay in
+`checker.json`.
 
 `s` (spawn agent) records the typed note verbatim and starts a new
 billable model attempt. The text may contain arbitrary content, so do not type
@@ -769,7 +770,8 @@ to one labor-status conclusion, for example "A2 = 1, then module B, then B8".
 It always comes from the questionnaire, also for questions that the assembled
 data does not hold. A route writes it in `questionnaire_when`, with question
 ids only. The code checks it but never runs it. The card shows it in the
-"questionnaire" table of LOGIC.
+"questionnaire" table of LOGIC. From build B4b the card shows the whole
+chain, folded over as many lines as it needs, with no cut.
 
 **Data logic.** The condition that runs on the data for one labor-status route,
 in the route's `when`. For each step of the questionnaire logic it uses the
@@ -780,7 +782,8 @@ blank is its own value (the blank reading): a test for a listed answer is false
 on a blank, and a test that the answer differs is true. Only an unresolved
 condition or an unknown column leaves a route undecided. Each provided variable
 is also compared by code with the result, through the proposal's code
-alignment.
+alignment. From build B4b the interpretation column of the data table on the
+card shows the whole explanation of the route, with no cut.
 
 **Route label.** A short name of the result of one labor-status route, for
 example "unemployed, searched". The model writes it in the route's `label`,
@@ -932,8 +935,10 @@ its own current pointer (for example `payloads/current-GEO.json`), so the
 labor-status payload stays. Then the **find session** runs, the evidence is
 trimmed to the **shortlist**, and the **fill session** runs. After that the
 run shows one card per variable in card order. `a` or `k` moves to the next
-variable. `s` asks for a note and starts one small fill session for that
-variable alone. A rerun makes no request for a saved step and starts at the
+variable. `s` on a model card opens a **card conversation** with the agent
+of the variable; on the other cards `s` asks for a note and starts one
+small fill session for that variable alone (changed in build B4b). A rerun
+makes no request for a saved step and starts at the
 first variable with no decision. Before the agent runs, the section run
 replays the **approved columns** of the earlier agents for free and writes
 nothing for them. The last line gives the decisions, the requests and the
@@ -1028,14 +1033,70 @@ a **fill session** did not finish, because the fill stopped at its request
 limit or after 3 requests with no progress. "not looked at" means that the
 agent sent no proposal for the variable. "not finished" means that it sent
 one that did not pass and had repairs left. The LOGIC line names the stop,
-for example "not looked at: the fill reached its 4-request limit", and
+for example "not looked at: the fill reached its 10-request limit", and
 NOTES says "needed: A fill that reaches this variable ([s] on the card)."
 The card origin is `fill_stopped`. The receipt status stays "failed", so a
-rerun does not repeat the fill by itself; `s` on the card runs a new fill.
+rerun does not repeat the fill by itself; `s` on the card opens a **card
+conversation**, in which the agent can send a proposal (build B4b).
 Code still derives `industrycat10` and `occup` after this card when their
 detailed variable and its version are approved. Added in build B4a (owner,
 2026-10-01: "we need to know if the variable is missing because its not
 looked at.").
+
+**Check line.** The one line under the verdict of a card for each failed or
+blocked check, with its reason, for example "weekly hours: Weekly hours must
+be from 0 to below 168". A group card names the member first. A review
+finding gives no check line; it stays in checker.json. The check lines take
+the place of the CHECKER block, which no card has from build B4b (owner,
+2026-10-01: "Can we also remove the checker in the output? we dont need
+that").
+
+**Block rule.** The thin line between two blocks of a card, for example
+between WHAT and SOURCE. It takes the place of the blank line before each
+block but WHAT. The rows inside a block keep their blank lines. Build B4b,
+item 23 (owner, 2026-10-01: "just line between WHAT SOURCE, etc...").
+
+**Code label source.** The question, codebook entry or sheet row that gives
+the label of a stored code with no value label in the dataset. The proposal
+puts it in `questions` and pairs the stored code with one of its options
+through a matched binding `code_map`. Its quote must be on the cited page or
+sheet, or in the find or extract text of that page. The card row shows the
+label with its source, for example
+`1 "no education" (DataLayout-Records1, sheet Records1-5)`. Build B4b, item
+14. It is not the **Label gate** of prep.
+
+**Recode label rule.** The refusal of a recode that maps an observed stored
+code with no value label and no checked **code label source**. The fill
+session refuses the proposal with a repair message, so the agent binds the
+source or leaves the code out, and the code stays missing. A column whose
+profile is withheld is not gated. Build B4b, item 14 (owner, 2026-10-01:
+"How did it know that 1 is no education?").
+
+**Last-request notice.** The one line that the runtime adds for the model to
+the last allowed request of a fill, or of the lstatus session, when a
+variable still has no proposal: "This is the last request of this fill.
+Submit a proposal now for every variable that has none, unresolved with its
+reason if you must." The person does not see it. The **request log** line
+of that request records `"last_request_notice": true`, and the card of a
+proposal from that request shows "submitted on the last allowed request of
+the fill" as its first NOTES line. Build B4b, item 28.
+
+**Card conversation.** The talk with the agent of a variable that `s` opens
+on a model card: the variable card, or the unresolved card of a model
+proposal or of the reasons no_source, find_failed, fill_failed,
+fill_stopped, cannot_run and result_changed. The agent gets the card's
+facts, the proposal, the evidence of the fill and its tools. It answers a
+question in text. When the person asks for a change, it sends a revised
+proposal through the normal checks, and the new card comes back with its
+keys. An empty line ends the talk, and the key row of the card comes back.
+Each message allows 10 requests and stops after 3 requests with no
+progress; every request is paid and counted. The agent gets no
+**last-request notice**. The new attempt names the card attempt in
+`conversation_of`, and no retry.json is written. The lstatus card, the
+local-failure card, the "waits for" cards, a card whose **parent** has no
+approval and the cards that code rules decide keep the note of `s`. The
+code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
+just do A... then that convesatoin agent can also revise the proposal").
 
 **Parent (of a variable).** A variable whose approved result another
 variable needs: an input of a **fixed template line**, a GLD column that a
@@ -1044,7 +1105,8 @@ check reads, or the partner of a version constant. The table is
 `minlaborage`, and every job variable needs `lstatus`. A parent always
 comes earlier in run order. When a parent is skipped or unresolved, the
 variable gets an **unresolved card** from code, with no model call. `s` on
-that card gives the same card again while the parent has no approval.
+that card gives the same card again while the parent has no approval. It
+asks for the note and opens no **card conversation** (build B4b).
 
 **Approved column.** The result column of an approved variable, kept in
 memory for the rest of the run. No row value goes to disk. A later payload
@@ -1077,17 +1139,45 @@ the run applies it to `lstatus` in Python and in the Stata block, and the
 pending gets a free copy that runs with the rule. Before both approvals,
 `lstatus` waits for them, and no paid session runs.
 
+**ICLS rule.** The rule of build B4b for `icls_v` (owner, 2026-10-01: "lets
+use ICLS-13 by default"). icls_v is "ICLS-13" by default. It is "ICLS-19"
+when the questionnaire has questions that exclude the people who produce
+only for their own consumption from employment. When the questionnaire
+only identifies own-use producers but still counts them as employed,
+icls_v stays "ICLS-13". The agent cites the questions that decide it. No
+check holds the value to the rule.
+
 **Operation.** One construction of the closed set of build B2 that code
 runs in Python and in Stata: `date_year`, `date_month`, `pad_two_digit`,
 `concatenate_padded`, `isic_broad_group` and `isco_major_group`. Build B3
-adds `pad_full` (the **full-detail rule**). The model only picks an
-operation and fills its fields; it never writes code. Each operation has a
-strategy that the policy of the variable already allows, and the policy
-lists the operations of the variable (`operations`). The model may pick
-`date_year`, `date_month`, `pad_two_digit` and `pad_full`. The other three
-are built by code only, so the fill does not show them, and a model
-proposal that uses one gets an **unresolved card**. A calculation with an
-expression is no operation, and build D runs it.
+adds `pad_full` (the **full-detail rule**). Build B4b adds
+`divide_by_periods` (weight = source / k, the **weight rule**) and
+`band_midpoint` (wage_no_compen from earnings bands: the midpoint of each
+closed band, the lower bound of the open top band, and 0 for a non-paid
+worker). The model only picks an operation and fills its fields; it never
+writes code. Each operation has a strategy that the policy of the variable
+already allows, and the policy lists the operations of the variable
+(`operations`). The model may pick `date_year`, `date_month`,
+`pad_two_digit`, `pad_full`, `divide_by_periods` and `band_midpoint`. The
+other three are built by code only, so the fill does not show them, and a
+model proposal that uses one gets an **unresolved card**. A model operation
+may read an approved GLD column (`schema_catalog.OPERATION_INPUTS`):
+`band_midpoint` reads the approved `empstat`, so a skipped `empstat` gives
+the card "waits for empstat". A calculation with an expression is no
+operation, and build D runs it.
+
+**Weight rule.** The rule of build B4b for `weight` and `weight_q` (owner,
+2026-10-01: "compare the sums with the population of the weight's
+universe; within 10% is close"). Code compares the sums of a source weight
+column with the WDI total population and the WDI population aged 15 and
+over. A sum is close when it differs by at most 10% of the population. The
+verdict is "annual" when the whole-file sum is close (weight is a copy of
+the source, and weight_q stays missing), "period" when the file has two or
+more periods and each period sum is close (weight_q is a copy, and weight
+is the source divided by k, the number of periods, with the operation
+`divide_by_periods`), "other" when both kinds or no kind hold (the agent
+reasons, and the card shows the ratios), and "no_population" with no
+population. The check `weight_rule` holds the proposal to the verdict.
 
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line
@@ -1229,8 +1319,8 @@ allowed strategies of each variable), the **column index** and the full
 questionnaire PDFs, attached once. It submits the questions of the section
 and a **shortlist** for each variable. It does not classify and does not
 code. Code checks each column name, question id, document and page. The
-session has at most 3 requests and stops after 3 requests with no
-progress. Its result is saved once per section and payload revision in
+session has at most 10 requests (build B4b; it was 3) and stops after 3
+requests with no progress. Its result is saved once per section and payload revision in
 `sections/<SECTION>/find/<revision>.json`, and a rerun reuses it. A
 **gateway error** in a find stops the run (build B4a), in place of the
 unresolved cards of a failed find, so the rerun runs the find again. The
@@ -1289,13 +1379,13 @@ conversation fills the variables of the section batch. The parts of the
 output schemas that are the same for every variable go once, with the
 rule to rebuild each schema. One submit call is one variable, and each
 variable has its own repair budget and its own attempt folder
-(`variables/<variable>/attempts/<id>`). The session has at most 4
-requests and stops after 3 requests with no progress. A variable with no
+(`variables/<variable>/attempts/<id>`). The session has at most 10
+requests (build B4b; it was 4) and stops after 3 requests with no progress. A variable with no
 accepted proposal gets an unresolved card with its last check message.
 Build B4a: when the session stops at its limit or after the 3 requests
 with no progress, each variable that it did not finish gets the card **Not
 looked at**, and the end line of the fill says which limit stopped it, for
-example "GEO proposals received: 0 of 2. The fill reached its 4-request
+example "GEO proposals received: 0 of 2. The fill reached its 10-request
 limit." Build B4a: the file tool of the session searches a listed file or
 reads one **file part** at a time, within the **read budget**.
 
@@ -1360,7 +1450,10 @@ not blank under the blank reading of the data logic, so a declared
 missing code and a stored code outside a code map do not count. A count
 above zero is flagged, because it points to a wrong universe rule or to
 data-entry errors. The rule is section 1 of
-`Codes/harmonization/CARD-RULES.md`.
+`Codes/harmonization/CARD-RULES.md`. Build B4b (the scope rule, item 19):
+a data condition never goes into the scope, and the review check
+`scope_printed` flags a scope that tests an answer column that no printed
+filter of the cited questions tests.
 
 ## The review loop and the simulator
 
@@ -1776,7 +1869,12 @@ One line per request holds the request number, the status, the
 incomplete reason and the input, output and reasoning tokens. It also
 holds the tool names, one outcome per call, whether the reply was
 empty, and the seconds that the request took. The line also names the
-agent, section, variable and attempt id. The attempt's immutable receipts,
+agent, section, variable and attempt id. From build B4b a line of a session
+that submits proposals also has `variables`: the variables that the request
+submitted or repaired, by name, in call order ([] for none). The field
+`variable` keeps the batch code, for example "IND". The line of the request
+that carried the **last-request notice** has `"last_request_notice": true`.
+The find and the questionnaire read keep their lines. The attempt's immutable receipts,
 rather than a special session-end log row, record whether a proposal was
 accepted or the attempt failed.
 

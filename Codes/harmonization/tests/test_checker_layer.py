@@ -1033,8 +1033,18 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(finding(r, 'weight_positive')['status'], 'fail')
         self.assertEqual(finding(r, 'weight_zero')['status'], 'review')
         self.assertEqual(finding(r, 'weight_zero')['metrics']['affected_rows'], 1)
+        # CHANGED (2026-10-01, B4b item 16): the test asserted that the old
+        # context key weight_population_total gives the review finding
+        # weight_population_total. That check and its context keys are gone:
+        # the check weight_rule replaces them. Owner, 2026-10-01: "compare the
+        # sums with the population of the weight's universe; within 10% is
+        # close". A weight result with no weight_rule context now gives the
+        # weight_rule review, and the old finding is absent. test_weight_rule.py
+        # tests each verdict of the rule.
         r = result('weight', [2, 3], ctx={'weight_population_total': 6})
-        self.assertEqual(finding(r, 'weight_population_total')['status'], 'review')
+        self.assertEqual(finding(r, 'weight_rule')['status'], 'review')
+        self.assertFalse(any(f['check'] == 'weight_population_total'
+                             for f in r['findings']))
 
     def test_person_period_uniqueness(self):
         p = proposal(); p['variable'] = 'pid'; p['domain'] = {}

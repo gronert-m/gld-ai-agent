@@ -4,83 +4,75 @@
 [36m║  GLD HARMONIZATION · SYNTHETIC_SCHEMA_EXAMPLE · labor status     ║[0m
 [36m╚══════════════════════════════════════════════════════════════════╝[0m
 
-  [36mWHAT       [0mLabor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
-  [36m           [0mproposal: partial
-
-  [36mSOURCE     [0msource variable kind            question                            page
-  [36m           [0mq1              raw answer      Q1 "Did you work on your farm fo... 1
-  [36m           [0mq2              raw answer      Q2 "Was production mainly for sa... 1
-
-  [36mUNIVERSE   [0malways
-  [36m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
-
-  [36mLOGIC      [0m   questionnaire                                conclusion
-  [36m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
-  [36m           [0m     Yes  →  Q2 "Was production mainly for
-  [36m           [0m     sale?" = Yes
-  [36m           [0m
-  [36m           [0m   otherwise                                    no labor status
-  [36m           [0m
-  [36m           [0m   data                       interpretation                GLD map
-  [36m           [0m1  q1 == 1 & q2 == 1          One synthetic employment      lstatus == 1
-  [36m           [0m                                path requiring work and
-  [36m           [0m                                market orientation.
-  [36m           [0m
-  [36m           [0m   otherwise                  No route fits                 lstatus == .
-  [36m           [0m
-  [36m           [0mcodes used
-  [36m           [0m[36mq1[0m
-  [36m           [0m  1 = Yes (questionnaire)
-  [36m           [0m
-  [36m           [0m[36mq2[0m
-  [36m           [0m  1 = Yes (questionnaire)
-
-  [36mMAP        [0mThe dataset labels could not be read. The full map is in proposal.json.
-
-  [36mNUMBERS    [0muniverse: everyone [2m·[0m 5 people asked
-  [36m           [0mEmployed                           2   40.0%
-  [36m           [0mUnemployed                         1   20.0%
-  [36m           [0mOutside the labor force            1   20.0%
-  [36m           [0mNo status (no route fits)          1   20.0%
-  [36m           [0m---------------------------------------------
-  [36m           [0mnot asked (outside the universe)       0
-  [36m           [0m  of which answered anyway   not counted
-  [36m           [0m
-  [36m           [0mroute  result         people
-  [36m           [0m-      no route fits       0
-  [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
-  [36m           [0mA person must review a partial result. It is never approved automatically.
-
-  [36mCHECKER    [0m[33m⚑[0m eligible coverage: One route still needs a person to review it.
-  [36m           [0m1 passed [2m·[0m 1 need review
-
-  [36mNOTES      [0mlimit: Other employment and unemployment paths omitted from this example.
-  [36m           [0mOwn-use production: Own-use work alone does not establish this employment path.
+  [35mWHAT       [0mLabor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
+  [35m           [0mproposal: partial
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mSOURCE     [0msource variable kind            question                            page
+  [35m           [0mq1              raw answer      Q1 "Did you work on your farm fo... 1
+  [35m           [0mq2              raw answer      Q2 "Was production mainly for sa... 1
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mUNIVERSE   [0malways
+  [35m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mLOGIC      [0m   questionnaire                                conclusion
+  [35m           [0m1  Q1 "Did you work on your farm for at..." =   employed (1)
+  [35m           [0m     Yes  →  Q2 "Was production mainly for
+  [35m           [0m     sale?" = Yes
+  [35m           [0m
+  [35m           [0m   otherwise                                    no labor status
+  [35m           [0m
+  [35m           [0m   data                       interpretation                GLD map
+  [35m           [0m1  q1 == 1 & q2 == 1          One synthetic employment      lstatus == 1
+  [35m           [0m                                path requiring work and
+  [35m           [0m                                market orientation.
+  [35m           [0m
+  [35m           [0m   otherwise                  No route fits                 lstatus == .
+  [35m           [0m
+  [35m           [0mcodes used
+  [35m           [0m[36mq1[0m
+  [35m           [0m  1 = Yes (questionnaire)
+  [35m           [0m
+  [35m           [0m[36mq2[0m
+  [35m           [0m  1 = Yes (questionnaire)
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mMAP        [0mThe dataset labels could not be read. The full map is in proposal.json.
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mNUMBERS    [0muniverse: everyone [2m·[0m 5 people asked
+  [35m           [0mEmployed                           2   40.0%
+  [35m           [0mUnemployed                         1   20.0%
+  [35m           [0mOutside the labor force            1   20.0%
+  [35m           [0mNo status (no route fits)          1   20.0%
+  [35m           [0m---------------------------------------------
+  [35m           [0mnot asked (outside the universe)       0
+  [35m           [0m  of which answered anyway   not counted
+  [35m           [0m
+  [35m           [0mroute  result         people
+  [35m           [0m-      no route fits       0
+  [35m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
+  [35m           [0mA person must review a partial result. It is never approved automatically.
+  [2m──────────────────────────────────────────────────────────────────[0m
+  [35mNOTES      [0mlimit: Other employment and unemployment paths omitted from this example.
+  [35m           [0mOwn-use production: Own-use work alone does not establish this employment path.
 
 [36m────────────────────────────────────────────────────────────────────[0m
-  [33m⚑ Review the findings before approving[0m
+  [32m✓ Ready for your decision[0m
 
   [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
 [1mlstatus ▶ [0ma
-[1mType reviewed to confirm you read the flagged findings: [0mno
-  [33m⚑ Approval was not saved; the findings were not acknowledged.[0m
-
-  [1m[a][0m approve   [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[c][0m show the harmonization code
-[1mlstatus ▶ [0mk
-  [33m⚑ Labor status skipped for now[0m
+  [32m✓ Labor-status routing approved; the labor-age rule remains pending[0m
 == decision ==
 {
-  "approval_scope": null,
-  "decision": "skip",
+  "approval_scope": "lstatus_routing_pending_labor_age_rule",
+  "decision": "approve",
   "instructions": null
 }
 == files ==
 acceptance.json
+approval.json
 checker.json
 proposal.json
 rendered-block.do
 result.json
-skip.json
 task.json
 == acceptance.json ==
 {
@@ -97,10 +89,55 @@ task.json
   },
   "variable": "lstatus"
 }
+== approval.json ==
+{
+  "approval_scope": "lstatus_routing_pending_labor_age_rule",
+  "checker": {
+    "ref": "checker.json",
+    "sha256": "<sha-2>"
+  },
+  "checker_report_revision": "<sha-3>",
+  "checker_status": "review",
+  "decided_at_utc": "<time>",
+  "decision": "approve",
+  "identity": {
+    "approval_scope": "routing_only",
+    "input_revision": {
+      "assembled_dataset": {
+        "ref": "assembled.dta",
+        "sha256": "<sha-4>",
+        "size": 4096
+      },
+      "assembly_manifest": {
+        "ref": "assembly-plan.json",
+        "sha256": "<sha-5>"
+      }
+    },
+    "result_revision": "<sha-6>",
+    "shared_payload_sha256": "<sha-7>",
+    "survey_id": "SYNTHETIC_SCHEMA_EXAMPLE"
+  },
+  "proposal": {
+    "ref": "proposal.json",
+    "sha256": "<sha-1>"
+  },
+  "proposal_revision": "<sha-8>",
+  "rendered_block": {
+    "ref": "rendered-block.do",
+    "sha256": "<sha-9>"
+  },
+  "result": {
+    "ref": "result.json",
+    "sha256": "<sha-10>"
+  },
+  "review_acknowledged": true,
+  "schema_version": "1.0",
+  "variable": "lstatus"
+}
 == checker.json ==
 {
-  "checker_report_revision": "<sha-2>",
-  "proposal_revision": "<sha-3>",
+  "checker_report_revision": "<sha-3>",
+  "proposal_revision": "<sha-8>",
   "report": {
     "approved": false,
     "checker_version": 1,
@@ -134,9 +171,9 @@ task.json
   },
   "result": {
     "ref": "result.json",
-    "sha256": "<sha-4>"
+    "sha256": "<sha-10>"
   },
-  "result_revision": "<sha-5>",
+  "result_revision": "<sha-6>",
   "schema_version": "1.0",
   "status": "review",
   "variable": "lstatus"
@@ -270,12 +307,12 @@ task.json
   "input_revision": {
     "assembled_dataset": {
       "ref": "assembled.dta",
-      "sha256": "<sha-6>",
+      "sha256": "<sha-4>",
       "size": 4096
     },
     "assembly_manifest": {
       "ref": "assembly-plan.json",
-      "sha256": "<sha-7>"
+      "sha256": "<sha-5>"
     }
   },
   "limitations": [
@@ -357,7 +394,7 @@ task.json
     "reference_period": null,
     "row_unit": "person"
   },
-  "shared_payload_sha256": "<sha-8>",
+  "shared_payload_sha256": "<sha-7>",
   "sources": [
     {
       "id": "q1",
@@ -392,12 +429,12 @@ gen byte lstatus = .
     "unmapped_rows": 0,
     "unresolved_route_rows": 0
   },
-  "proposal_revision": "<sha-3>",
+  "proposal_revision": "<sha-8>",
   "rendered_block": {
     "ref": "rendered-block.do",
     "sha256": "<sha-9>"
   },
-  "result_revision": "<sha-5>",
+  "result_revision": "<sha-6>",
   "schema_version": "1.0",
   "summary": {
     "distribution": [
@@ -429,29 +466,6 @@ gen byte lstatus = .
     "total_rows": 5,
     "unexpected_rows": 0
   },
-  "variable": "lstatus"
-}
-== skip.json ==
-{
-  "checker": {
-    "ref": "checker.json",
-    "sha256": "<sha-10>"
-  },
-  "decided_at_utc": "<time>",
-  "decision": "skip",
-  "proposal": {
-    "ref": "proposal.json",
-    "sha256": "<sha-1>"
-  },
-  "rendered_block": {
-    "ref": "rendered-block.do",
-    "sha256": "<sha-9>"
-  },
-  "result": {
-    "ref": "result.json",
-    "sha256": "<sha-4>"
-  },
-  "schema_version": "1.0",
   "variable": "lstatus"
 }
 == task.json ==

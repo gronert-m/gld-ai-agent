@@ -18,6 +18,15 @@ CHANGED (2026-09-30, B1 run loop): the owner removed the two review lines
 useless". The GEO cards of the fixture now pass, so [a] saves at once and
 asks no "reviewed". Every "reviewed" answer of a GEO card is gone from the
 answer lists of this file, and an approval has review_acknowledged false.
+
+CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a conversation
+with the variable's agent (card_conversation.talk). Owner, 2026-10-01:
+"lets just do A... then that convesatoin agent can also revise the
+proposal". The scripted runner answers the message types
+"card_conversation_task" and "person_message" with Script.talk. By default
+a turn submits the proposal of the card's variable (a change), so an "s"
+and a note give a revised card. ``record["openings"]`` keeps every turn;
+``record["opening"]`` and ``record["kind"]`` keep the first.
 """
 from __future__ import annotations
 
@@ -70,6 +79,21 @@ class Script:
             "subnatid1": geo.subnatid1_recode,
             "urban": geo.urban_recode,
         }
+        # CHANGED (2026-10-01, B4b item 13): the turns of a card
+        # conversation. ``talk_with(opening, first)`` gives the calls of one
+        # turn (None: the default change), and ``talk_reply`` is the text of
+        # each reply.
+        self.talk_with = None
+        self.talk_reply = "I changed the proposal as you asked."
+
+    def talk(self, opening, first):
+        """One turn of a card conversation. ``first`` is its opening. By
+        default the turn submits the proposal of the card's variable."""
+        if self.talk_with is not None:
+            return self.talk_with(opening, first)
+        variable = first["tasks"]["variables"][0]["variable"]
+        return [("submit_variable_proposal",
+                 {"variable": variable, "proposal": self.proposals[variable]()})]
 
     def find(self, opening):
         if self.find_calls is not None:
@@ -102,7 +126,7 @@ class ScriptedRunner:
         self.dispatch = dispatch
         self.observer = observer
         self.record = {"documents": [], "requests": 0, "opening": None,
-                       "cache_key": None, "replies": []}
+                       "cache_key": None, "replies": [], "openings": []}
         script.sessions.append(self.record)
 
     def set_prompt_cache_key(self, key):
@@ -117,11 +141,20 @@ class ScriptedRunner:
 
     def run_turn(self, text, *, retry_text=None):
         opening = json.loads(text)
-        self.record["opening"] = opening
-        self.record["kind"] = opening["message_type"]
-        calls = (self.script.find(opening)
-                 if opening["message_type"] == "section_find_task"
-                 else self.script.fill(opening))
+        # CHANGED (2026-10-01, B4b item 13): a conversation has several
+        # turns. The first one names the session.
+        self.record["openings"].append(opening)
+        if self.record["opening"] is None:
+            self.record["opening"] = opening
+            self.record["kind"] = opening["message_type"]
+        first = self.record["opening"]
+        kind = opening["message_type"]
+        if kind == "section_find_task":
+            calls = self.script.find(opening)
+        elif kind in {"card_conversation_task", "person_message"}:
+            calls = self.script.talk(opening, first)
+        else:
+            calls = self.script.fill(opening)
         self.record["requests"] += 1
         outcomes = []
         for name, arguments in calls:
@@ -133,6 +166,8 @@ class ScriptedRunner:
                        "tool_calls": [name for name, _ in calls],
                        "outcomes": outcomes, "empty_reply": False,
                        "elapsed_seconds": 0.1})
+        if first["message_type"] == "card_conversation_task":
+            return self.script.talk_reply
         return "done"
 
     def usage(self):
@@ -206,9 +241,18 @@ class SectionRunTests(unittest.TestCase):
         return lstatus_pilot._current_attempt(self.survey, self.payload(),
                                               variable=variable)
 
+    def payload_attempts(self, variable):
+        """The attempt folders of one variable, oldest first."""
+        return sorted((self.work / "variables" / variable / "attempts").iterdir())
+
     def fills(self, script):
         return [item for item in script.sessions
                 if item.get("kind") == "section_fill_task"]
+
+    def talks(self, script):
+        """The card conversations (B4b item 13)."""
+        return [item for item in script.sessions
+                if item.get("kind") == "card_conversation_task"]
 
     # CHANGED (2026-09-30, B1 run loop): no "reviewed" answer. Owner: "Yes,
     # remove that its useless" (see the module note).
@@ -292,35 +336,63 @@ class SectionRunTests(unittest.TestCase):
 
     # -- [s], no_source and failures ---------------------------------------
 
-    def test_s_runs_one_small_fill_with_the_note(self):
+    # CHANGED (2026-10-01, B4b item 13): the test was
+    # test_s_runs_one_small_fill_with_the_note, and [s] ran a second fill
+    # whose opening held the note as human_review_feedback. Now [s] opens a
+    # conversation: one conversation session and no second fill. Its
+    # opening holds the note as person_message, the card facts and the same
+    # trimmed evidence; the new task.json holds the note, the agent
+    # card-conversation and conversation_of. Owner, 2026-10-01: "lets just do
+    # A... then that convesatoin agent can also revise the proposal". The
+    # assertions of the evidence, the task note, revision_of and the
+    # "Revised" line stay.
+    def test_s_opens_a_conversation_and_a_change_gives_the_new_card(self):
         script = Script()
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        fills = self.fills(script)
-        self.assertEqual(2, len(fills))
-        small = fills[1]["opening"]
-        self.assertEqual(NOTE, small["human_review_feedback"])
+        first = self.payload_attempts("subnatid1")[0]
+        self.assertEqual(1, len(self.fills(script)))
+        talks = self.talks(script)
+        self.assertEqual(1, len(talks))
+        small = talks[0]["opening"]
+        self.assertEqual(NOTE, small["person_message"])
+        self.assertNotIn("human_review_feedback", small)
+        self.assertEqual("subnatid1", small["card"]["variable"])
+        self.assertEqual("pass", small["card"]["checker_status"])
         self.assertEqual(["subnatid1"],
                          [task["variable"] for task in small["tasks"]["variables"]])
         self.assertEqual(["Region"], [column["variable"] for column
                                       in small["evidence"]["columns"]])
         task = json.loads((self.current("subnatid1") / "task.json").read_text())
         self.assertEqual(NOTE, task["human_review_feedback"])
+        self.assertEqual("card-conversation", task["agent"])
+        self.assertEqual(first.name, task["conversation_of"])
         self.assertNotIn("revision_of", task)
+        self.assertFalse((first / proposal_review.RETRY_RECORD).exists())
         self.assertIn("Revised subnatid1 proposal received", "\n".join(lines))
+        self.assertIn("subnatid1 approved", "\n".join(lines))
 
     def test_s_on_a_no_source_card_runs_with_an_empty_slice(self):
+        # CHANGED (2026-10-01, B4b item 13): the empty slice is the evidence
+        # of the conversation of urban, not of a second fill (it read
+        # self.fills(script)[1]). Owner, 2026-10-01: "lets just do A... then
+        # that convesatoin agent can also revise the proposal". The
+        # assertions of the slice stay, and the test also asserts that no
+        # second fill ran and that the card facts name the no_source origin.
         script = Script()
         script.no_source = {"urban"}
         code, lines = self.front_door(script, "yes", "a", "s", NOTE,
                                       "k")
         self.assertEqual(0, code, "\n".join(lines))
-        small = self.fills(script)[1]["opening"]
+        self.assertEqual(1, len(self.fills(script)))
+        small = self.talks(script)[0]["opening"]
         self.assertEqual(["urban"],
                          [task["variable"] for task in small["tasks"]["variables"]])
         self.assertEqual([], small["evidence"]["columns"])
         self.assertTrue(small["evidence"]["columns_shown"].startswith(
             "columns shown: 0 of "))
+        self.assertEqual("no_source", small["card"]["origin"])
+        self.assertEqual(geo.NO_SOURCE_REASON, small["card"]["reason"])
 
     def test_a_no_source_variable_gets_no_model_call(self):
         script = Script()
@@ -381,6 +453,11 @@ class SectionRunTests(unittest.TestCase):
         # Added (2026-09-30, B1 run loop). The first find fails, and [s] on
         # the first card runs the find again. The second find is valid, so
         # one small fill runs for subnatid1 with the note.
+        # CHANGED (2026-10-01, B4b item 13): after the second find the
+        # conversation runs, not a fill: no fill session, one conversation
+        # with the note as person_message (the test asserted one fill with
+        # the note as human_review_feedback). Owner, 2026-10-01: "lets just
+        # do A... then that convesatoin agent can also revise the proposal".
         script = Script()
         finds = []
 
@@ -396,9 +473,11 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(finds))
-        fills = self.fills(script)
-        self.assertEqual(1, len(fills))
-        self.assertEqual(NOTE, fills[0]["opening"]["human_review_feedback"])
+        self.assertEqual([], self.fills(script))
+        talks = self.talks(script)
+        self.assertEqual(1, len(talks))
+        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
         self.assertIn("subnatid1 approved", text)
         task = json.loads((self.current("urban") / "task.json").read_text())
         self.assertEqual("find_failed", task["origin"])
@@ -409,7 +488,12 @@ class SectionRunTests(unittest.TestCase):
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.front_door(script, "yes", "s", NOTE, "k", "k")
+        # CHANGED (2026-10-01, B4b item 13): the answers were ("yes", "s",
+        # NOTE, "k", "k"). The find fails again before the conversation
+        # asks its question, so no note is asked. Owner, 2026-10-01: "lets
+        # just do A... then that convesatoin agent can also revise the
+        # proposal". The assertions do not change.
+        code, lines = self.front_door(script, "yes", "s", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, text.count("The GEO find gave no valid result."
@@ -448,15 +532,17 @@ class SectionRunTests(unittest.TestCase):
     # -- resume rules ------------------------------------------------------
 
     def test_a_saved_retry_resumes_as_one_small_fill(self):
-        def stopping_fill(*args, review_feedback=None, **options):
-            # A Ctrl-C after retry.json and before the new attempt exists.
-            if review_feedback is not None:
-                raise KeyboardInterrupt
-            return section_session.run_section_fill(*args, **options)
-
-        code, lines = self.run_section(Script(), "s", NOTE, fill=stopping_fill)
-        self.assertEqual(130, code, "\n".join(lines))
+        # CHANGED (2026-10-01, B4b item 13): [s] in a section run opens a
+        # conversation and writes no retry.json now. Owner, 2026-10-01:
+        # "lets just do A... then that convesatoin agent can also revise the
+        # proposal". So the retry.json of an earlier build is made with
+        # proposal_review.save_retry directly (it came from an [s] answer
+        # and a Ctrl-C). The rerun still makes one small fill with the note,
+        # because the resume path stays.
+        code, lines = self.run_section(Script(), None)
+        self.assertEqual(2, code, "\n".join(lines))
         first = self.current("subnatid1")
+        proposal_review.save_retry(first, NOTE)
         self.assertTrue((first / proposal_review.RETRY_RECORD).is_file())
         script = Script()
         code, lines = self.run_section(script, "a", "a")
@@ -528,9 +614,17 @@ class SectionRunTests(unittest.TestCase):
         self.assertIn("questionnaire  Labor Form.pdf", text)
 
     def test_the_end_line_sums_every_session(self):
+        # CHANGED (2026-10-01, B4b item 13): the third request is the one
+        # request of the conversation, not of an [s] fill. Owner,
+        # 2026-10-01: "lets just do A... then that convesatoin agent can also
+        # revise the proposal". The end line does not change; the test also
+        # asserts the kinds of the three sessions.
         script = Script(tokens=(3000, 250))
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual(["section_find_task", "section_fill_task",
+                          "card_conversation_task"],
+                         [item.get("kind") for item in script.sessions])
         self.assertEqual(3, sum(item["requests"] for item in script.sessions))
         # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
         # apart. Spec R6: "The counts keep unresolved apart from skipped."

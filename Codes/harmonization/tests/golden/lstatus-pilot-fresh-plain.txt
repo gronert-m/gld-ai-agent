@@ -8,7 +8,7 @@
 11:23:45 1  use approved assembly       free
 11:23:45 2  build trusted payload       free, one Python profile pass
 11:23:45 3  propose lstatus             billable
-11:23:45   One questionnaire read, then one model session: at most 8 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
+11:23:45   One questionnaire read, then one model session: at most 10 requests, up to two schema repairs, and one revision when the checker fails or the proposal is partial.
 11:23:45 4  calculate/check routing     free, local Python
 11:23:45 5  show routing for review     free
 11:23:45 The labor-age rule waits for reviewed age and minimum labor age.

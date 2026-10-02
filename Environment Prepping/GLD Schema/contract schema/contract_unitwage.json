@@ -227,6 +227,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named unitwage or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "band_period",
+        "statement": "With wage_no_compen from earnings bands, unitwage is the fixed value of the period that the band question prints, with that question as evidence.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {

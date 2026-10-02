@@ -20,6 +20,14 @@ template and the value labels of each template block.
 
 No function here returns or prints a data value in a message. Messages
 hold names and fixed text only.
+
+CHANGED (2026-10-01, B4b items 16 and 17): two more operations of the closed
+set. divide_by_periods gives weight = source / k (owner, 2026-10-01: "a
+period weight gives weight_q = source and weight = source / k"). band_midpoint
+gives wage_no_compen from earnings bands (owner, 2026-10-01: "Ok if no exact
+amount then lets impute the wage_no_compen using the midpoint, for the top
+band, just use the minimum"), with 0 for a non-paid worker (approved empstat
+2).
 """
 from __future__ import annotations
 
@@ -354,6 +362,81 @@ def isco_major_group(code: Any, version: str) -> tuple[Any, bool]:
 
 
 # ---------------------------------------------------------------------------
+# divide_by_periods (2026-10-01, B4b item 16)
+# ---------------------------------------------------------------------------
+
+def period_count(values: Sequence[Any]) -> int:
+    """k: the number of distinct nonblank values of a period column over all
+    rows. A text of spaces is blank, as checker_layer.missing reads it
+    (CHECKER K3)."""
+    seen: set[Any] = set()
+    for value in values:
+        if checker_layer.missing(value):
+            continue
+        seen.add(value)
+    return len(seen)
+
+
+def divide_by_periods(value: Any, k: int,
+                      missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """The weight of one row: the source weight divided by k, and True when
+    the value is not a number (it counts).
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "a period weight
+    gives weight_q = source and weight = source / k". A blank and a declared
+    missing code stay missing and do not count."""
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    if not checker_layer.numeric(value):
+        return None, True
+    return value / k, False
+
+
+# ---------------------------------------------------------------------------
+# band_midpoint (2026-10-01, B4b item 17)
+# ---------------------------------------------------------------------------
+
+# The OperationError text of each band problem (schema_catalog.band_problem).
+_BAND_ERRORS = {
+    "two_bands": "A band code of {source} is in two bands",
+    "reversed": "A band of {source} has its upper bound below its lower bound",
+    "two_open": "The bands of {source} have more than one open top band",
+    "open_not_top": "The open band of {source} is not the top band",
+}
+# The empstat code of a non-paid worker. The contract of wage_no_compen:
+# "Assign wage_no_compen = 0 to every non-paid employee with empstat = 2."
+NON_PAID = 2
+
+
+def band_number(band: Mapping[str, Any]) -> float:
+    """The value of one band: the midpoint of a closed band, the lower bound
+    of the open top band (upper null)."""
+    lower, upper = band["lower"], band["upper"]
+    return float(lower) if upper is None else (lower + upper) / 2
+
+
+def band_value(value: Any, bands: Sequence[Mapping[str, Any]], empstat: Any,
+               missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """wage_no_compen of one row from its band code, and True when the code
+    is in no band (it counts).
+
+    Added (2026-10-01, B4b item 17). Owner, 2026-10-01: "Ok if no exact
+    amount then lets impute the wage_no_compen using the midpoint, for the
+    top band, just use the minimum". A non-paid worker (approved empstat 2)
+    gets 0, also with a blank band code. A blank and a declared missing code
+    stay missing. A band code matches with the equality of the recode replay
+    (checker_layer._has)."""
+    if checker_layer.equal(empstat, NON_PAID):
+        return 0.0, False
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    for band in bands:
+        if checker_layer._has(value, band["source_codes"]):
+            return band_number(band), False
+    return None, True
+
+
+# ---------------------------------------------------------------------------
 # one operation over the rows
 # ---------------------------------------------------------------------------
 
@@ -429,6 +512,39 @@ def row_function(
             return concatenate_padded(texts, widths, names, separator), False
 
         return joined
+    if name == "divide_by_periods":
+        # CHANGED (2026-10-01, B4b item 16): the weight rule.
+        source = construction["source_id"]
+        period = construction["period_id"]
+        values = column(source)
+        periods = column(period)
+        if types:
+            numeric = types.get(source) == "numeric"
+        else:
+            numeric = not any(isinstance(value, str) and not checker_layer.missing(value)
+                              for value in values)
+        if not numeric:
+            raise OperationError(f"The weight source {source} is not numeric")
+        k = period_count(periods)
+        if not k:
+            raise OperationError(f"The period column {period} has no value")
+        missing = codes(source)
+        return lambda row: divide_by_periods(values[row], k, missing)
+    if name == "band_midpoint":
+        # CHANGED (2026-10-01, B4b item 17): wage_no_compen from bands.
+        source = construction["source_id"]
+        values = column(source)
+        bands = list(construction["bands"])
+        found = schema_catalog.band_problem(bands)
+        if found is not None:
+            raise OperationError(_BAND_ERRORS[found[0]].format(source=source))
+        inputs = schema_catalog.OPERATION_INPUTS[name]
+        approved = approved_columns or {}
+        if any(item not in approved for item in inputs):
+            raise OperationError("The approved empstat column is unavailable")
+        empstat = approved["empstat"]
+        missing = codes(source)
+        return lambda row: band_value(values[row], bands, empstat[row], missing)
     detail = construction["detail_variable"]
     if detail != schema_catalog.CODE_INPUTS.get(variable):
         raise OperationError(f"The detailed variable of {variable} is not known")
@@ -620,6 +736,64 @@ def _isco_lines(detail: str, target: str, guard: str) -> list[str]:
     ]
 
 
+def _period_lines(compiler: Any, source: str, period: str, target: str,
+                  guard: str) -> list[str]:
+    """The Stata lines of divide_by_periods.
+
+    Added (2026-10-01, B4b item 16). k counts the distinct nonblank values
+    of the period column over all rows. A text of spaces is blank, as in
+    Python (CHECKER K3: without the strtrim test Stata counted it as a
+    period). No period value stops the do-file with exit 459, as Python
+    raises OperationError."""
+    nonblank = _local(compiler, "nb")
+    tag = _local(compiler, "tag")
+    k = _local(compiler, "k")
+    known = compiler.known(source)
+    return [
+        f"tempvar {nonblank} {tag}",
+        f"capture confirm string variable {period}",
+        "if _rc == 0 {",
+        f'    generate byte `{nonblank}\' = strtrim({period}) != ""',
+        "}",
+        "else {",
+        f"    generate byte `{nonblank}\' = !missing({period})",
+        "}",
+        f"egen byte `{tag}\' = tag({period}) if `{nonblank}\'",
+        f"quietly count if `{tag}\' == 1",
+        "if r(N) == 0 {",
+        f'    display as error "The period column {period} has no value"',
+        "    exit 459",
+        "}",
+        f"local {k} = r(N)",
+        f"replace {target} = {source} / `{k}\' if ({guard}) & {known}",
+    ]
+
+
+def _band_lines(compiler: Any, source: str, bands: Sequence[Mapping[str, Any]],
+                target: str, guard: str) -> list[str]:
+    """The Stata lines of band_midpoint.
+
+    Added (2026-10-01, B4b item 17). One replace for each band, with the
+    known test of the source, so a declared missing code stays missing as in
+    Python (CHECKER K3). Then a non-paid worker gets 0. The GLD column
+    empstat exists, because the template block of empstat comes before the
+    block of wage_no_compen."""
+    found = schema_catalog.band_problem(list(bands))
+    if found is not None:
+        raise OperationError(_BAND_ERRORS[found[0]].format(source=source))
+    known = compiler.known(source)
+    lines: list[str] = []
+    for band in bands:
+        codes = list(band["source_codes"])
+        for code in codes:
+            compiler.validate_literal(source, code)
+        test = compiler.test({"source_id": source}, "in", codes)
+        lines.append(f"replace {target} = {repr(band_number(band))} if ({guard}) "
+                     f"& {known} & ({test}) == 1")
+    lines.append(f"replace {target} = 0 if ({guard}) & empstat == {NON_PAID}")
+    return lines
+
+
 def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
                 guard: str) -> list[str]:
     """The Stata lines of one operation, for template_adapter._Compiler.
@@ -643,6 +817,17 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
     if name == "concatenate_padded":
         return _join_lines(compiler, construction["parts"],
                            construction.get("separator", "-"), target, guard)
+    if name == "divide_by_periods":
+        # CHANGED (2026-10-01, B4b item 16).
+        source = construction["source_id"]
+        if compiler.source_kind(source) != "numeric":
+            raise OperationError(f"The weight source {source} is not numeric")
+        return _period_lines(compiler, source, construction["period_id"], target, guard)
+    if name == "band_midpoint":
+        # CHANGED (2026-10-01, B4b item 17).
+        source = construction["source_id"]
+        compiler.source_kind(source)
+        return _band_lines(compiler, source, construction["bands"], target, guard)
     if name == "isic_broad_group":
         version = construction["version"]
         if version not in schema_catalog.ISIC_VERSIONS:

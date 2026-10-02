@@ -4,14 +4,14 @@
 
 11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 11:23:45            proposal: partial
-
+------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q1              raw answer      Q1 "Did you work on your farm fo... 1
 11:23:45            q2              raw answer      Q2 "Was production mainly for sa... 1
-
+------------------------------------------------------------------
 11:23:45 UNIVERSE   always
 11:23:45            flag labor-age rule pending, so approval applies to routing logic only
-
+------------------------------------------------------------------
 11:23:45 LOGIC         questionnaire                                conclusion
 11:23:45            1  Q1 "Did you work on your farm for at..." =   employed (1)
 11:23:45                 Yes  ->  Q2 "Was production mainly for
@@ -32,9 +32,9 @@
            
 11:23:45            q2
 11:23:45              1 = Yes (questionnaire)
-
+------------------------------------------------------------------
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
-
+------------------------------------------------------------------
 11:23:45 NUMBERS    universe: everyone, 5 people asked
 11:23:45            Employed                           2   40.0%
 11:23:45            Unemployed                         1   20.0%
@@ -48,9 +48,7 @@
 11:23:45            -      no route fits       0
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
-
-11:23:45 CHECKER    1 passed
-
+------------------------------------------------------------------
 11:23:45 NOTES      limit: Other employment and unemployment paths omitted from this example.
 11:23:45            Own-use production: Own-use work alone does not establish this employment path.
 

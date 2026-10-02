@@ -377,7 +377,8 @@ class QuestionnaireReadSession:
         "repair_failed": "The allowed extract repairs did not pass the check.",
         "accepted": ("A valid questionnaire extract is already accepted. Do not "
                      "call any tool again; end this turn now."),
-        "limit": "The questionnaire read exceeded its three-request limit.",
+        # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
+        "limit": f"The questionnaire read exceeded its {MAX_READ_REQUESTS}-request limit.",
         "audit": ("The value-free request audit of the questionnaire read is "
                   "incomplete."),
         "no_result": "The questionnaire read gave no valid extract.",
@@ -930,8 +931,8 @@ class SectionFindSession(QuestionnaireReadSession):
 
     It attaches the full questionnaires once and opens with the section
     brief and the column index. Its one submission holds the section
-    questions and the shortlist. The limits are those of the reader: at most
-    three requests, and the stop after three requests with no progress.
+    questions and the shortlist. The limits are those of the reader: the
+    request limit, and the stop after three requests with no progress.
     """
 
     AGENT = FIND_AGENT
@@ -946,7 +947,8 @@ class SectionFindSession(QuestionnaireReadSession):
         "repair_failed": "The allowed find repairs did not pass the check.",
         "accepted": ("A valid find result is already accepted. Do not call any "
                      "tool again; end this turn now."),
-        "limit": "The find exceeded its three-request limit.",
+        # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
+        "limit": f"The find exceeded its {MAX_READ_REQUESTS}-request limit.",
         "audit": "The value-free request audit of the find is incomplete.",
         "no_result": "The find gave no valid result.",
         "unknown_tool": "Unknown find tool",

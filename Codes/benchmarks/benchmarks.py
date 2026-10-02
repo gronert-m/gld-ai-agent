@@ -71,6 +71,12 @@ HARMONIZATION_DIRNAME = "harmonization"
 # "Yes lets add that population". It goes into the one WDI request of the
 # rates, so the fetch makes no new request.
 POPULATION_INDICATOR = "SP.POP.TOTL"
+# CHANGED (2026-10-01, B4b item 16): the population aged 15 and over is the
+# sum of the WDI populations aged 15 to 64 and aged 65 and above. Owner,
+# 2026-10-01: "The benchmark step also fetches the population aged 15 and
+# over." The two series go into the one WDI request of the rates, so the
+# fetch makes no new request (decision B4b-D12).
+POPULATION_15_INDICATORS = ("SP.POP.1564.TO", "SP.POP.65UP.TO")
 
 WDI_URL = ("https://api.worldbank.org/v2/country/{country}/indicator/"
            "{indicators}?source=2&date={year}&format=json&per_page=60")
@@ -418,6 +424,25 @@ def population(cache: dict[str, Any] | None) -> float | None:
     return _edited_number(values.get(POPULATION_INDICATOR))
 
 
+def population_15_plus(cache: dict[str, Any] | None) -> float | None:
+    """The saved WDI population aged 15 and over of the cache, or None.
+
+    Added (2026-10-01, B4b item 16). Owner, 2026-10-01: "The benchmark step
+    also fetches the population aged 15 and over." It is the sum of the two
+    series of POPULATION_15_INDICATORS when both are numbers above 0. A
+    cache from before B4b, or a fetch with a null, gives None."""
+    if not isinstance(cache, dict):
+        return None
+    wdi = (cache.get("sources") or {}).get("wdi")
+    values = wdi.get("values") if isinstance(wdi, dict) else None
+    if not isinstance(values, dict):
+        return None
+    parts = [_edited_number(values.get(name)) for name in POPULATION_15_INDICATORS]
+    if any(part is None or part <= 0 for part in parts):
+        return None
+    return float(sum(parts))
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -515,7 +540,9 @@ def build_cache(survey_root: Path | str, *, country: str,
         number += 1
         # CHANGED (2026-10-01, B2 new constructions): the same request also
         # fetches the total population. The rate counts stay over the rates.
-        requested = [*indicators, POPULATION_INDICATOR]
+        # CHANGED (2026-10-01, B4b item 16): and the two series of the
+        # population aged 15 and over. The live line keeps its words.
+        requested = [*indicators, POPULATION_INDICATOR, *POPULATION_15_INDICATORS]
         heard(number, requests, f"WDI, {len(indicators)} rates and the population")
         try:
             wdi = fetch_wdi(country, year, requested, opener)

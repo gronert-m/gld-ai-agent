@@ -9,6 +9,12 @@ showed "not stated", because an any held a nested group. The comparison line
 of NUMBERS showed "[2m· [0m", because the fold cleaned the escape byte of a
 dim separator. The G1 and G10 records below come from the GEO proposal. The
 other values are invented synthetic cases, not survey data.
+
+CHANGED (2026-10-01, B4b item 24): fix 5 cut a chain at 4 lines. Build B4b
+removes that cut, so a chain shows whole, folded over as many lines as it
+needs. Owner, 2026-10-01: "the logic in the questionnaire is not complete
+because the characters are also truncated... can we just show as many
+lines". The test of the long chain now asserts the whole chain.
 """
 from __future__ import annotations
 
@@ -127,7 +133,14 @@ class ChainTests(unittest.TestCase):
             # answers is one group: "Q1 = Yes or No".
             "(Q1 = Yes or No) -> Q2 = No"], chains(lines))
 
-    def test_a_long_chain_is_cut_at_four_lines(self):
+    def test_a_long_chain_shows_whole(self):
+        # CHANGED (2026-10-01, B4b item 24): the test asserted that the row
+        # had CHAIN_LINE_LIMIT (4) lines and that its last line ended with
+        # " ...". The cut is gone, so the test asserts that the row has more
+        # than 4 lines, that no line ends with "...", and that the joined row
+        # holds the 8 answer labels. The other assertions stay. Owner,
+        # 2026-10-01: "can we just show as many lines". The test asserts more
+        # than before.
         long_options = [{"code": code, "text_en": f"A long printed answer number {code}"}
                         for code in range(1, 9)]
         self.proposal["questions"].append({**Q3, "options": long_options})
@@ -136,8 +149,11 @@ class ChainTests(unittest.TestCase):
             {"input": {"question_id": "Q3"}, "operator": "in",
              "value": list(range(1, 9))}]}, eq("Q1", 2))
         row = lines[1:lines.index("")]
-        self.assertEqual(review.CHAIN_LINE_LIMIT, len(row))
-        self.assertTrue(row[-1].endswith(" ..."), row[-1])
+        self.assertGreater(len(row), 4)
+        self.assertFalse(any(line.endswith("...") for line in row), row)
+        joined = " ".join(" ".join(line[3:48].split()) for line in row)
+        for code in range(1, 9):
+            self.assertIn(f"A long printed answer number {code}", joined)
         self.assertTrue(row[0].endswith("employed (1)"), row[0])
         self.assertFalse(any("employed" in line for line in row[1:]))
         # The card adds 13 columns before a table line: 88 in all.

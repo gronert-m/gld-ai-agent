@@ -154,8 +154,11 @@ class WeightRunCase(KeysRunCase):
         script.proposals["weight"] = lambda opening: weight_retained()
         # The constants card, countrycode, the keys card (2 answers), wave,
         # int_year, int_month, the weight card, weight_q and survey.
+        # CHANGED (2026-10-01, B4b item 15): no "reviewed" answer, because
+        # [a] approves a review result at once. The spec: "The "Type
+        # reviewed" prompt goes away."
         ask, lines, held = self.answers("k", "k", "k", "k", "k", "k",
-                                        "a", "reviewed", "k", "k")
+                                        "a", "k", "k")
         code = section_run.run(self.survey, section="SUR", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         self.assertEqual(0, code, "\n".join(lines))
@@ -166,12 +169,29 @@ class WeightRunCase(KeysRunCase):
         return "\n".join(lines[start:end]), "\n".join(lines)
 
 
+def numbers_block(card: str) -> str:
+    """The NUMBERS block of a card: the text after its label, up to the
+    first line that does not start with a space (the next block label or a
+    rule).
+
+    Added (2026-10-01, B4b item 15): the tests split the card at "CHECKER",
+    and the card has no CHECKER block now. Owner, 2026-10-01: "Can we also
+    remove the checker in the output? we dont need that"."""
+    head, *rest = card.split("NUMBERS", 1)[1].split("\n")
+    kept = [head]
+    for line in rest:
+        if not line.startswith(" "):
+            break
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
 class TheWeightCardTests(WeightRunCase):
     """The weight card in a SUR run of the invented survey."""
 
     def test_the_card_without_a_population_says_so(self):
         card, text = self.run_card()
-        numbers = card.split("NUMBERS")[1].split("CHECKER")[0]
+        numbers = numbers_block(card)
         self.assertRegex(numbers, r"positive +4  100\.0%")
         self.assertRegex(numbers, r"zero +0    0\.0%")
         self.assertRegex(numbers, r"below 0 \(impossible\) +0    0\.0%")
@@ -191,12 +211,20 @@ class TheWeightCardTests(WeightRunCase):
             "sources": {"wdi": {"url": "fixture", "values": {
                 "SP.POP.TOTL": 2.75, "SL.UEM.TOTL.ZS": 11.0}}}}), encoding="utf-8")
         card, _text = self.run_card()
-        numbers = card.split("NUMBERS")[1].split("CHECKER")[0]
+        numbers = numbers_block(card)
         self.assertRegex(numbers, r"sum of weights \(whole file\) +5\.50   ratio 2\.00")
         self.assertRegex(numbers, r"WDI total population 2024 +2\.75\n")
         self.assertRegex(numbers, r"quarter 1 +2\.00   ratio 0\.73")
         self.assertRegex(numbers, r"quarter 2 +3\.50   ratio 1\.27")
         self.assertNotIn(review.POPULATION_MISSING, numbers)
+        # CHANGED (2026-10-01, B4b item 16): one more assertion; the lines of
+        # before stay. Owner, 2026-10-01: "any other result shows the ratios,
+        # and the agent reasons." On the invented sums (whole file 5.50,
+        # quarters 2.00 and 3.50, total population 2.75) no sum is within 10%
+        # of the population, so the verdict is "other" and the card ends on
+        # its rule line.
+        self.assertIn("rule: no sum is within 10% of a population. The agent "
+                      "reasons; see the ratios.", " ".join(numbers.split()))
 
 
 

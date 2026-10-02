@@ -68,12 +68,45 @@ Overall status uses `fail`, then `blocked`, then `review`, then `pass` precedenc
 Every report has `approved: false`. Reports retain counts and column names, not
 respondent records or source values embedded in validation exceptions.
 
+CHANGED (2026-10-01, B4b item 15): the card shows no finding and has no
+CHECKER block. Owner, 2026-10-01: "Can we also remove the checker in the
+output? we dont need that". The overall status still decides [a]: a pass or
+review result can be approved, and a fail or blocked result cannot. Each
+failed or blocked check gives one check line under the verdict of the card,
+with its reason. Review findings stay in checker.json and decide nothing but
+the status. The approved default: the review lines do not move to NOTES.
+
 ## Common checks
 
 The checker validates the proposal with `schema_catalog`, source columns,
 proposal-authored executable dependencies, trusted assembly revisions, row identity, unchanged
 inputs, contract literal domains, mapping execution, variable and question
 applicability, evidence quotes and comparisons with provided variables.
+
+CHANGED (2026-10-01, B4b item 14): the recode label rule runs at acceptance,
+in the fill session, before any check. A meaning recode (strategy
+`recode_or_standardize`, no operation, unmapped `missing_and_flag`) that maps
+an observed stored code with no value label must take the label from a code
+label source: a question, codebook entry or sheet row of `questions` that a
+matched binding `code_map` pairs with the code, with a quote that the runtime
+finds on the cited page or in the find or extract text of that page. Else the
+session refuses the proposal with a repair message, so the agent binds the
+source or leaves the code out and the code stays missing. An accepted
+proposal therefore has a label for every observed mapped code. Owner,
+2026-10-01: "How did it know that 1 is no education?". A column whose profile
+is withheld (for example free text) is not gated.
+
+CHANGED (2026-10-01, B4b item 19): the review check `scope_printed`. The
+scope holds only the universe that the questionnaire prints (owner, decision
+5, approved "yes aprpove"). The check collects the assembled columns that
+the scope tests (`checker_layer.scope_columns`: a `source_id` input gives
+its column, a `question_id` input gives the columns of its matched binding,
+a `gld_variable` input gives none) and the columns that the printed filters
+(`applies_if`) of the proposal's questions test. A scope column that no
+printed filter tests gives one review finding with the metric `columns`.
+The check compares columns, not operators or values. It skips lstatus, a
+proposal with no construction and an `always` scope, and a printed scope
+adds no finding. The card shows the flag under the scope line.
 
 CHANGED (2026-10-01, B2 new constructions, stage 3): `type_domain` checks a
 numpy scalar as its Python value. Late addition L1 of the B1 free
@@ -226,9 +259,9 @@ overwrite a source or silently reconcile them.
 | Employed binary | Contract/underemployment domains and applicable job universe |
 | Intervals | Lower/upper ordering, nonnegative bounds and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run. Build B2 (2026-10-01): on the second card, `paired_interval` has the metric `pairs`: the survey's own lower and upper pairs with their rows, sorted by the lower bound, at most 12 pairs; more pairs give `pair_count` only, because they are exact values (spec S6, decision B2-D25) |
 | Work time | Weekly bounds for `whours`. Build B2 (2026-10-01, decision B2-D18): `weekly_hours` fails below 0 and at 168 or more ("168+ impossible (24 x 7)"), and the new `weekly_hours_implausible` is a review line from 112 to below 168 ("112-167 implausible (16 x 7)"). Before B2 the upper bound 168 passed. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
-| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line. Build B2 (2026-10-01): on the `unitwage` card, `wage_unit_pair` has the metric `wage_by_unit`: the count, mean, median, min, max and sample SD of `wage_no_compen` for each `unitwage` code ("the summary statistics, per pay period in unitwage", CARD-RULES.md section 4) |
+| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line. Build B2 (2026-10-01): on the `unitwage` card, `wage_unit_pair` has the metric `wage_by_unit`: the count, mean, median, min, max and sample SD of `wage_no_compen` for each `unitwage` code ("the summary statistics, per pay period in unitwage", CARD-RULES.md section 4). Build B4b (2026-10-01, item 17): the operation `band_midpoint` gives `wage_no_compen` from earnings bands (the midpoint of each closed band, the lower bound of the open top band, 0 for approved `empstat` 2). The mapping check replays it with the approved `empstat`, which the run gives as an approved column (`schema_catalog.OPERATION_INPUTS`). The donor review `wage_imputation` runs only for an imputation with no operation |
 | ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result. Build B2 (2026-10-01, spec S7): the run gives `industrycat_isic` and `occup_isco` the context `classification_reference` (the declared `target_revision` and its bundled list, `classifications.code_lists`) and `classification_candidate_columns` (the saved find shortlist of the variable, decision B2-D19), so `classification_reference` and `classification_inventory` run in place of "blocked". `classification_matches` has the metrics `unmatched` (the output codes outside the list, with rows, at most 20) and `unmatched_codes` (their count) for the short classification card. A derived `industrycat10` or `occup` replays its operation with the approved detailed column, and `provided_comparison` compares it with the broad column through the model's map (the context `comparison_maps`) |
-| Weights | Finite weights that are not below 0 (`weight_positive` fails a value below 0 or a value that is not a finite number), a review line for each zero weight (`weight_zero`; the weight contract: "Review nonpositive weights"), the weight sum and, when the context `period_keys` names one key with two or more values, the sum of each period (`weight_summary`, at most 12 periods; more give the period count only), and the documented population/normalization benchmark. Build B2 (2026-10-01): spec S5, "below 0 flagged as impossible" and "A blank weight is not an error by itself" |
+| Weights | Finite weights that are not below 0 (`weight_positive` fails a value below 0 or a value that is not a finite number), a review line for each zero weight (`weight_zero`; the weight contract: "Review nonpositive weights"), the weight sum and, when the context `period_keys` names one key with two or more values, the sum of each period (`weight_summary`, at most 12 periods; more give the period count only), and the weight rule (`weight_rule`). Build B2 (2026-10-01): spec S5, "below 0 flagged as impossible" and "A blank weight is not an error by itself". Build B4b (2026-10-01, item 16): `weight_rule` replaces the documented benchmark line `weight_population_total`. It reads the context `weight_rule` (code_built.weight_facts): "annual" passes a copy of the source for weight and fails any weight_q; "period" passes `divide_by_periods` of the source with the period column for weight and a copy for weight_q; "other", "no_population" and no context give a review. The metrics hold the verdict, the source, the population, k, the period column, the 10% limit and the ratios |
 | Identifiers/panel | Missingness and unique documented person/person-period keys. In the run, the key checks of `wave` get `person_keys` (the confirmed unique key of the master dataset in `unique-id-findings.json`, when each key is an assembled column) and `period_keys` (the shared period column of the assembly plan when it is in that key). With no file the check stays blocked. Build B2 (2026-10-01), for `hhid` and `pid` that code builds from the confirmed key: `identifier_blank` fails a blank value (with `household_keys` in the context); `hhid_household` fails when one household (the tuple of `household_keys`) has two `hhid` values or two households share one `hhid`; `pid_unique` fails a repeated `pid` (with `unique_pid` in the context). Spec S2: "pid is unique; hhid is never blank; the members of one household share one hhid" |
 | Geography | A count against a trusted code lookup when the context supplies one; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it. The owner removed the two review lines "geography codes" and "geography representativeness" on 2026-09-30: "Yes, remove that its useless" |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
@@ -299,8 +332,12 @@ result therefore goes to a person, also when every limit passes.
   `classification_candidate_columns`: candidate columns identified independently
   from the full profile. The checker cannot discover omitted candidates from a
   proposal's own candidate list.
-- `weight_population_total`, `weight_population_tolerance`, `geography_codes`,
-  `metadata_expected`: independently sourced benchmarks. Build B2: the run
+- `weight_rule`, `geography_codes`, `metadata_expected`: independently
+  sourced benchmarks. Build B4b (item 16): the run gives weight and weight_q
+  `weight_rule`, the facts of code_built.weight_facts for the source column
+  (the sums, k and the ratios to the WDI total population and the population
+  aged 15 and over). It replaces `weight_population_total` and
+  `weight_population_tolerance`. Build B2: the run
   gives the six survey constants `metadata_expected`, the values of the
   folder names (`code_built.expected_constants`), so `metadata_value`
   compares each value with its folder. Build B3 (F2): with no

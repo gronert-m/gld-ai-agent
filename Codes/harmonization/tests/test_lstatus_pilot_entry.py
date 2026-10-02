@@ -22,6 +22,7 @@ import payload_builder  # noqa: E402
 import plan_fixtures as fixtures  # noqa: E402
 import proposal_review  # noqa: E402
 import plan_choices  # noqa: E402
+import session_limits  # noqa: E402
 
 
 class LstatusPilotEntryTests(unittest.TestCase):
@@ -989,7 +990,14 @@ class LstatusPilotEntryTests(unittest.TestCase):
             self.assertIn("show routing for review", page)
             # CHANGED (2026-09-29, lstatus MVP): the request limits are one
             # line, and the payload policy lines left the page.
-            self.assertIn("at most 8 requests, up to two schema repairs", page)
+            # CHANGED (2026-10-01, B4b item 26): the number comes from
+            # MAX_MODEL_REQUESTS_PER_ATTEMPT (it was the literal 8), because
+            # one constant of 10 is the limit of every session. Owner,
+            # 2026-10-01: "I think request calls limits are problematic, we
+            # should limit it all to 10."
+            self.assertIn(
+                f"at most {session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT} requests, "
+                "up to two schema repairs", page)
             # Added (2026-09-29, data logic): the line names the
             # questionnaire read and when the revision runs.
             self.assertIn("questionnaire read", page)

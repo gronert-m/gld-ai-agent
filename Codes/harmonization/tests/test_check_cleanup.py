@@ -649,7 +649,7 @@ class RenderNoteTests(unittest.TestCase):
 class QuestionUniverseTests(unittest.TestCase):
     """F14: one review line with the count and the question id."""
 
-    def test_the_card_shows_the_line_and_no_paid_revision_runs(self):
+    def test_the_review_finding_stays_in_checker_json_and_no_paid_revision_runs(self):
         p = skip_proposal()
         before = table_columns([('work blank, has a job', (None, 1, None, None, None),
                                  3, set())])
@@ -682,8 +682,22 @@ class QuestionUniverseTests(unittest.TestCase):
         shown, lines = screen()
         review.render_review(shown, cases.root)
         text = ' '.join(' '.join(lines).split())
-        self.assertIn('question universe: 1 stored answer to HASJOB comes from a '
-                      'person whom its skip rule says was not asked.', text)
+        # CHANGED (2026-10-01, B4b item 15): the test asserted the
+        # question-universe review line on the lstatus card. The card shows
+        # no review line now (the approved default: the review lines do not
+        # move to NOTES), so the test asserts that the line is absent and
+        # that checker.json holds question_universe with status review and
+        # the same message. No paid revision runs (unchanged). Owner,
+        # 2026-10-01: "Can we also remove the checker in the output? we dont
+        # need that".
+        self.assertNotIn('question universe:', text)
+        self.assertNotIn('comes from a person whom its skip rule', text)
+        saved = json.loads((cases.root / review.CHECKER_RECORD).read_text())
+        self.assertIn(('review', '1 stored answer to HASJOB comes from a person '
+                       'whom its skip rule says was not asked.'),
+                      [(item.get('status'), item.get('message'))
+                       for item in saved['report']['findings']
+                       if item.get('check') == 'question_universe'])
         self.assertIsNone(review.revision_context(cases.root))
 
 

@@ -13,12 +13,27 @@ from __future__ import annotations
 
 from typing import Iterable
 
+# CHANGED (2026-10-01, B4b item 26): one limit of 10 requests for every
+# model session. Owner, 2026-10-01: "I think request calls limits are
+# problematic, we should limit it all to 10." On THA the industry fill used
+# its 4 requests to look things up and submitted one proposal in the last
+# one, so industrycat_isic got none. The names below stay, so each session
+# and each test keeps its name, and every name is this constant (decision
+# B4b-D21). The stop after 3 requests with no progress stays
+# (section_session.MAX_CONSECUTIVE_NO_PROGRESS).
+MAX_SESSION_REQUESTS = 10
 # One questionnaire read (the lstatus reader) or one section find.
-MAX_READ_REQUESTS = 3
+MAX_READ_REQUESTS = MAX_SESSION_REQUESTS
 # One fill batch of a section.
-MAX_FILL_REQUESTS = 4
+MAX_FILL_REQUESTS = MAX_SESSION_REQUESTS
 # One variable session (the lstatus session), per attempt.
-MAX_MODEL_REQUESTS_PER_ATTEMPT = 8
+MAX_MODEL_REQUESTS_PER_ATTEMPT = MAX_SESSION_REQUESTS
+# CHANGED (2026-10-01, B4b item 13): one message of a card conversation ([s]
+# on a model card). Owner, 2026-10-01: "lets just do A... then that
+# convesatoin agent can also revise the proposal". Each message of the person
+# allows this many requests (decision B4b-D22), and it is the same constant as
+# every other session (item 26).
+MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
@@ -38,9 +53,13 @@ def max_requests(agents: Iterable | None = None) -> int:
 
     An agent with no route makes one find and one fill. The agent with a
     route (labor status) makes one questionnaire read, one fill, and the
-    lstatus session with its one automatic revision. Each [s] on a card adds
-    one fill, and [s] on a card whose labor-status find failed also adds one
-    questionnaire read."""
+    lstatus session with its one automatic revision. The maximum does not
+    count [s]. Each message of a card conversation adds up to
+    MAX_TALK_REQUESTS requests, and [s] on a card whose find failed also
+    adds one find (or one questionnaire read for labor status).
+
+    CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a card
+    conversation in place of one small fill."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 

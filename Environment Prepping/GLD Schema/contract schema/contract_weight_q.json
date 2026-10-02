@@ -121,13 +121,13 @@
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified delivered quarterly weight.",
-      "direct_copy": "Copy a weight established to expand one survey quarter.",
+      "direct_copy": "Copy a source weight that the weight rule gives as a weight for each period.",
       "recode_or_standardize": "Only losslessly normalize storage and placeholders; preserve the delivered quarterly scale."
     },
     "semantic_requirements": [
       {
         "id": "quarterly_basis",
-        "statement": "Establish quarterly expansion, person/household unit and population universe from source documentation or weight behavior.",
+        "statement": "Establish with the weight rule that the source weight is a weight for each period, usually a quarter, and establish its person/household unit and population universe from source documentation or weight behavior.",
         "source_heading": "Construction notes"
       },
       {
@@ -139,6 +139,11 @@
         "id": "wave_consistency",
         "statement": "The wave and missingness must match the quarterly weight basis and documented population universe.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "period_rule",
+        "statement": "weight_q is the source weight only when it is a weight for each period: each period sum is within 10% of the population. An annual source weight leaves weight_q missing.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {

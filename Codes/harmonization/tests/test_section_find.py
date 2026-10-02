@@ -171,7 +171,14 @@ class SectionFindTests(unittest.TestCase):
                          {(line["agent"], line["section"], line["variable"])
                           for line in lines})
 
-    def test_the_find_stops_after_three_requests(self):
+    def test_the_find_stops_at_the_request_limit(self):
+        # CHANGED (2026-10-01, B4b item 26): renamed from
+        # test_the_find_stops_after_three_requests. One constant of 10 is now
+        # the limit of every session. Owner, 2026-10-01: "I think request
+        # calls limits are problematic, we should limit it all to 10." The
+        # two repair cases stay: they stop by the repair rule, not by the
+        # limit. The runner limit is MAX_READ_REQUESTS (it was the literal
+        # 3), and a third case reaches the limit with progress requests.
         build = self.build()
 
         def bad(count):
@@ -185,7 +192,8 @@ class SectionFindTests(unittest.TestCase):
                                     "gave no valid result"):
             self.run_find(build, [submit(bad(2)), submit(bad(2)),
                                   submit(bad(2))])
-        # Fewer errors each time: three requests, and the fourth never starts.
+        # Fewer errors each time: three requests, and the fourth never
+        # starts, because the submission and its two repairs are used.
         runners = []
         with self.assertRaisesRegex(section_session.SectionSessionError,
                                     "gave no valid result"):
@@ -194,9 +202,33 @@ class SectionFindTests(unittest.TestCase):
                                 submit(bad(4)), submit(bad(3)),
                                 submit(bad(2)), submit(geo.good_find())]))
         self.assertEqual(3, runners[0].requests)
-        self.assertEqual(3, runners[0].max_requests)
+        self.assertEqual(qx.MAX_READ_REQUESTS, runners[0].max_requests)
         self.assertFalse(qx.find_path(self.work, "GEO",
                                       build.revision).exists())
+        # The limit: each request searches a listed file for a new text, so
+        # each one is progress, and the find stops at MAX_READ_REQUESTS.
+        import openpyxl
+
+        folder = self.root / "Doc" / "Questionnaires"
+        book = openpyxl.Workbook()
+        book.active["A1"] = "Q12 Is this dwelling in a town?"
+        book.save(folder / "roster.xlsx")
+        data = (folder / "roster.xlsx").read_bytes()
+        shared = geo.geo_shared(self)
+        shared["questionnaires"]["files"] = [{
+            "id": "roster", "ref": "Doc/Questionnaires/roster.xlsx",
+            "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}]
+        limit = qx.MAX_READ_REQUESTS
+        searches = [[(section_session.FILE_TOOL,
+                      {"document_id": "roster", "search": f"Q{index}"})]
+                    for index in range(limit + 1)]
+        runners = []
+        with self.assertRaisesRegex(section_session.SectionSessionError,
+                                    "gave no valid result"):
+            qx.find_or_load(self.root, self.build(shared=shared), section="GEO",
+                            runner_factory=geo.factory(runners, searches))
+        self.assertEqual((limit, limit), (runners[0].requests,
+                                          runners[0].max_requests))
 
     def test_three_requests_with_no_progress_stop_the_find(self):
         build = self.build()

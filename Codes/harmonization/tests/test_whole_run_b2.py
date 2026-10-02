@@ -159,8 +159,14 @@ class WholeRunB2Tests(rf.RunCase):
         asked: list[str] = []
 
         def ask(prompt):
+            # CHANGED (2026-10-01, B4b item 15): the helper answered
+            # "reviewed" to the confirmation. The "Type reviewed" prompt is
+            # gone, so the helper now fails when it comes back. Owner,
+            # 2026-10-01: "Can we also remove the checker in the output?
+            # we dont need that". The spec: "The "Type reviewed" prompt
+            # goes away."
             if prompt.startswith("Type reviewed"):
-                answer = "reviewed"
+                raise AssertionError("The Type reviewed prompt is gone (B4b item 15).")
             else:
                 name = prompt.rstrip().rsplit(" ", 1)[0]
                 answer = "a" if name in APPROVE and name not in asked else "k"
@@ -273,6 +279,14 @@ class WholeRunB2Tests(rf.RunCase):
         self.assertRegex(card, r"WDI total population 2024 +2\.75\n")
         self.assertRegex(card, r"quarter 1 +2\.00   ratio 0\.73")
         self.assertNotIn(review.POPULATION_MISSING, card)
+        # CHANGED (2026-10-01, B4b item 16): one more assertion; the lines of
+        # before stay. Owner, 2026-10-01: "any other result shows the ratios,
+        # and the agent reasons." On the invented sums (whole file 5.50,
+        # quarters 2.00 and 3.50, total population 2.75) no sum is within 10%
+        # of the population, so the verdict is "other" and the card ends on
+        # its rule line.
+        self.assertIn("rule: no sum is within 10% of a population. The agent "
+                      "reasons; see the ratios.", " ".join(card.split()))
 
 
 if __name__ == "__main__":

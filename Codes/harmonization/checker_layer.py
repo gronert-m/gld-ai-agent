@@ -227,6 +227,76 @@ def compare(operator, left, right, literal_null=False):
                  'gt': left > right, 'ge': left >= right}[operator])
 
 
+def scope_columns(condition, bindings):
+    """The assembled columns that a condition tests.
+
+    Added (2026-10-01, B4b item 19). A leaf input ``source_id`` gives its
+    column. A leaf input ``question_id`` gives the ``source_ids`` of each
+    matched binding of that question. A ``gld_variable`` input gives
+    nothing. The walk follows ``all``, ``any`` and ``not``, and the keys
+    ``input``, ``left`` and ``right``."""
+    matched = {}
+    for binding in bindings or []:
+        if isinstance(binding, Mapping) and binding.get('status') == 'matched':
+            matched.setdefault(binding.get('question_id'), []).extend(
+                name for name in binding.get('source_ids') or [] if isinstance(name, str))
+    found = set()
+
+    def visit(node):
+        if isinstance(node, list):
+            for child in node:
+                visit(child)
+            return
+        if not isinstance(node, Mapping):
+            return
+        if isinstance(node.get('source_id'), str):
+            found.add(node['source_id'])
+        if 'question_id' in node:
+            found.update(matched.get(node['question_id'], ()))
+        for key in ('all', 'any', 'not', 'input', 'left', 'right'):
+            if key in node:
+                visit(node[key])
+
+    visit(condition)
+    return found
+
+
+# CHANGED (2026-10-01, B4b item 19): the message of the scope check. The
+# owner (decision 5, approved "yes aprpove"): the scope holds only the
+# universe that the questionnaire prints; a data condition goes into the
+# construction.
+SCOPE_PRINTED_MESSAGE = ('The scope tests a column that no printed filter of the cited '
+                         'questions tests. A data condition belongs in the construction.')
+
+
+def _scope_printed(run, p):
+    """The review finding scope_printed: the scope tests a column that no
+    printed filter (``applies_if``) of the proposal's questions tests.
+
+    Added (2026-10-01, B4b item 19). Owner (decision 5, approved "yes
+    aprpove"): "the scope holds only the universe that the questionnaire
+    prints; a data condition goes into the construction, so the people it
+    excludes show as blank inside the universe." The check compares columns,
+    not operators or values (decision B4b-D10). It skips lstatus (its
+    universe comes from the printed labor universe), a proposal with no
+    construction and an ``always`` scope. It is a review, never a fail, and
+    a printed scope adds no finding."""
+    if run.variable == 'lstatus' or not isinstance(p.get('construction'), Mapping):
+        return
+    scope = run.scope
+    if not isinstance(scope, Mapping) or scope.get('always') is True:
+        return
+    bindings = p.get('bindings') or []
+    printed = set()
+    for question in p.get('questions') or []:
+        if isinstance(question, Mapping):
+            printed |= scope_columns(question.get('applies_if'), bindings)
+    tested = scope_columns(scope, bindings)
+    if tested - printed:
+        run.add('scope_printed', 'review', SCOPE_PRINTED_MESSAGE,
+                columns=sorted(tested - printed))
+
+
 def usable_applies_if(question, bindings):
     """Return the applies_if rule that the data logic can use.
 
@@ -1022,6 +1092,8 @@ def _common(run):
         run.count('trusted_universe', sum(s is False and not missing(v) for s, v in zip(mask, run.values)), 'Values checked against the independently supplied universe.')
     elif states is None:
         run.add('universe', 'blocked', 'Neither a declared nor a trusted universe was supplied.')
+    # CHANGED (2026-10-01, B4b item 19): the scope rule.
+    _scope_printed(run, p)
     for question in p.get('questions', []):
         bindings = [b for b in p.get('bindings', []) if b.get('question_id') == question['id']]
         bad = unknown = 0
