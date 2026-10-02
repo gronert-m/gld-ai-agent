@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: four fixes from the free simulation of build B4b (hash: pending)
+## 2026-10-01: four fixes from the free simulation of build B4b (hash: c8b8a13)
 
 What changed: the free simulation of landing step L4 ran the whole GEO run
 two times on build B4b and found four faults. This change fixes them.
