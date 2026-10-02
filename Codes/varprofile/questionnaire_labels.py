@@ -6,10 +6,19 @@ those exact inputs.  It never edits a profile workbook or a data file; callers
 can use :func:`review_items` and :func:`apply_review_selections` to build the
 small, identity-based change set for a later workbook integration step.
 
-Category mappings are intentionally stricter than variable-label proposals.
-A stored code must exist in the current categorical profile and must map by the
-same printed code or by a documented crosswalk.  Position and option order are
-never evidence.  Free-text values are never enumerated here.
+CHANGED (2026-10-02, label fill build): a proposal holds a variable label
+only. The schema (version 2.0) refuses a category mapping. Category labels
+that a person already reviewed stay, and the exact category labels of the
+NSO's own files reach the workbook through workbook_labels. Owner,
+2026-10-01: "make sure it only does the label for the variable not the
+categories". Labelled codes go to the model for context only, and an
+unlabelled code is sent as a count. Free-text values are never enumerated
+here.
+
+A bulk accept needs more than an exact question id (the bulk rule of
+_prepare_grounded_proposal): a cited file must hold the variable name and the
+label in one row, and on a cited PDF page the quoted wording must follow a
+printed copy of the question id.
 """
 from __future__ import annotations
 
@@ -23,6 +32,7 @@ from pathlib import Path, PurePosixPath
 import re
 import tempfile
 from typing import Any, Iterable, Mapping, Sequence
+import unicodedata
 
 from jsonschema import Draft7Validator
 
@@ -32,7 +42,9 @@ import workbook_labels
 import workbook_metadata
 
 
-SCHEMA_VERSION = "1.0"
+# CHANGED (2026-10-02, label fill build): 2.0 holds variable labels only. A
+# pending 1.0 packet fails as stale, so its review stops.
+SCHEMA_VERSION = "2.0"
 SCHEMA_PATH = (
     Path(__file__).resolve().parent
     / "schemas"
@@ -43,6 +55,24 @@ VISUAL_ONLY_LIMITATION = (
     "Questionnaire wording could not be matched to a machine-readable page; "
     "inspect the cited page before accepting this label."
 )
+# The limitations of the bulk rule (_exact_evidence_problem). Each one says
+# what the cited evidence lacks, so the item goes to item-level review.
+EXACT_ROW_LIMITATION = (
+    "No row of the cited file holds both the variable name and this label; "
+    "check the label before accepting it."
+)
+EXACT_SHEET_LIMITATION = (
+    "Another sheet or table of the cited file lists this variable name "
+    "without this label; check which one applies before accepting it."
+)
+EXACT_PAGE_LIMITATION = (
+    "The quoted wording does not follow a printed copy of the question id "
+    "on the cited page; check the question before accepting this label."
+)
+# The quoted wording must start at most this many characters after the
+# printed question id (a choice of the safety critic, spec 7.2).
+EXACT_ID_WINDOW = 40
+_WORKBOOK_SUFFIXES = frozenset({".xls", ".xlsx", ".xlsm"})
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _DIGIT_CODE = re.compile(r"^[+-]?\d+$")
@@ -444,13 +474,23 @@ def candidate_records(
         *,
         reviewed_labels: Mapping[str, Any] | None = None,
         survey_id: str | None = None,
+        exclude: Iterable[tuple[str, str]] = (),
 ) -> list[dict[str, Any]]:
     """Return only unresolved label work that is safe to send to a model.
 
-    The records contain aggregate profile metadata and typed category codes,
-    never observations.  Unsafe string values and high-cardinality sets are
-    withheld.  Existing labels and exact workbook/review tombstones are not
-    offered again.
+    The records contain aggregate profile metadata and labelled category
+    codes, never observations.  Unsafe string values and high-cardinality
+    sets are withheld.  Existing labels and exact workbook/review tombstones
+    are not offered again.
+
+    CHANGED (2026-10-02, label fill build): a record is kept only when its
+    variable label is open. ``exclude`` names the (dataset, variable) pairs
+    that an exact source labels, such as a DDI codebook; the model does not
+    get them, so an exact fact is never replaced by a model guess.
+    ``observed_categories`` holds the labelled codes only, and
+    ``unlabelled_code_count`` counts the others. The reason: an unlabelled
+    numeric column with 2 values counts as binary, and its values are data
+    values, not codes (spec 6.2, run r5).
     """
     profiles, categories, safe_categories = _profile_context(
         profile_rows, category_rows
@@ -461,7 +501,8 @@ def candidate_records(
         reviewed = _reviewed_context(reviewed_labels, expected_survey)
     else:
         reviewed = (set(), set(), set(), set())
-    accepted_variables, rejected_variables, accepted_values, rejected_values = reviewed
+    accepted_variables, rejected_variables, accepted_values, _ = reviewed
+    excluded = {tuple(item) for item in exclude}
     records = []
     for key in sorted(profiles, key=lambda item: (item[0].casefold(), item[1])):
         profile = profiles[key]
@@ -472,41 +513,32 @@ def candidate_records(
             and not _workbook_rejected(profile)
             and key not in accepted_variables
             and key not in rejected_variables
+            and key not in excluded
         )
-        open_categories = []
-        observed_categories = []
-        if key in safe_categories:
-            for identity, row in sorted(categories[key].items()):
-                has_label = (
-                    bool(str(row.get("value_label") or "").strip())
-                    and not category_labels.is_value_as_label(
-                        row.get("raw_value"), row.get("value_label")
-                    )
-                ) or (*key, identity) in accepted_values
-                rejected = _workbook_rejected(row) \
-                    or (*key, identity) in rejected_values
-                decided = has_label or rejected
-                category = {
-                    "value_kind": row["value_kind"],
-                    "raw_value_text": row["raw_value"],
-                    "code_identity": identity,
-                }
-                observed_categories.append({
-                    **category,
-                    "status": (
-                        "labelled" if has_label
-                        else "rejected" if rejected
-                        else "open"
-                    ),
-                    "current_label": (
-                        str(row.get("value_label") or "").strip() or None
-                    ),
-                })
-                if decided:
-                    continue
-                open_categories.append(category)
-        if not variable_open and not open_categories:
+        if not variable_open:
             continue
+        observed_categories = []
+        unlabelled_codes = 0
+        for identity, row in sorted(categories[key].items()):
+            has_label = (
+                bool(str(row.get("value_label") or "").strip())
+                and not category_labels.is_value_as_label(
+                    row.get("raw_value"), row.get("value_label")
+                )
+            ) or (*key, identity) in accepted_values
+            if not has_label:
+                unlabelled_codes += 1
+                continue
+            if key not in safe_categories:
+                continue
+            observed_categories.append({
+                "value_kind": row["value_kind"],
+                "raw_value_text": row["raw_value"],
+                "code_identity": identity,
+                "current_label": (
+                    str(row.get("value_label") or "").strip() or None
+                ),
+            })
         category_status = (
             "eligible" if key in safe_categories
             else "withheld" if categories[key]
@@ -518,13 +550,11 @@ def candidate_records(
             "current_variable_label": str(profile.get("variable_label") or ""),
             "storage_type": str(profile.get("storage_type") or ""),
             "rule_based_type": str(profile.get("rule_based_type") or ""),
-            "variable_label_open": variable_open,
             "category_status": category_status,
-            "open_categories": open_categories,
-            # Full safe code context lets the specialist distinguish a
-            # questionnaire option that is already labelled from one that is
-            # absent in the data.  Only ``open_categories`` may be proposed.
+            # The labelled codes tie the column to a question. They are
+            # context only: the fill proposes no category label.
             "observed_categories": observed_categories,
+            "unlabelled_code_count": unlabelled_codes,
         })
     return records
 
@@ -567,8 +597,35 @@ def _typed_code(item: Mapping[str, Any]) -> tuple[str, str, str]:
 
 
 def _normalized_evidence_text(value: Any) -> str:
-    """Normalize PDF extraction and cited wording for conservative matching."""
-    return " ".join(re.sub(r"[^\w]+", " ", str(value or "").casefold()).split())
+    """Normalize PDF extraction and cited wording for conservative matching.
+
+    CHANGED (2026-10-02, label fill build): the text gets NFKC and casefold.
+    Then each character whose Unicode category starts with P, S, Z or C
+    becomes a space, and the spaces collapse. Letters, marks and numbers
+    stay. The old rule ([^\\w]+) also removed the combining vowel and tone
+    marks, so the Hindi words for age and income both became one word
+    (spec 7.1, verified by the safety critic's run).
+    """
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    kept = "".join(
+        " " if unicodedata.category(char)[0] in "PSZC" else char
+        for char in text
+    )
+    return " ".join(kept.split())
+
+
+def _fold_name(value: Any) -> str:
+    """The fold of the exact question-id check: lower case, and each run of
+    other characters is one underscore."""
+    return re.sub(r"[^a-z0-9]+", "_", str(value).casefold()).strip("_")
+
+
+def _file_suffixes(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """The suffix of each listed file that is not a PDF, keyed by its id."""
+    return {
+        str(item["id"]): PurePosixPath(str(item["ref"])).suffix.casefold()
+        for item in manifest.get("files") or []
+    }
 
 
 def _page_text(
@@ -590,6 +647,13 @@ def _claim_is_on_page(claim: Any, page_text: str) -> bool:
     return bool(needle and needle in _normalized_evidence_text(page_text))
 
 
+def _question_claim(question: Mapping[str, Any]) -> Any:
+    """The wording that the cited page must print: the original wording of
+    a translation, else the English wording."""
+    translated = question.get("translation_status") == "translated_to_english"
+    return question.get("text_original") if translated else question.get("text_en")
+
+
 def _proposal_grounding_status(
         proposal: Mapping[str, Any],
         questionnaire_page_texts: Mapping[str, Mapping[Any, Any]],
@@ -600,60 +664,181 @@ def _proposal_grounding_status(
     page = question["page"]
     page_text = _page_text(questionnaire_page_texts, document_id, page)
     visual_only = page_text is None
-    translated = question.get("translation_status") == "translated_to_english"
-    question_claim = question.get("text_original") if translated \
-        else question.get("text_en")
+    question_claim = _question_claim(question)
     if not question_claim:
         visual_only = True
     elif page_text is not None and not _claim_is_on_page(question_claim, page_text):
         raise QuestionnaireLabelsError(
             "question wording does not match the cited questionnaire page"
         )
-
-    for option in question.get("options") or []:
-        option_claim = option.get("text_original") if translated \
-            else option.get("text_en")
-        if not option_claim:
-            visual_only = True
-        elif page_text is not None and not _claim_is_on_page(option_claim, page_text):
-            raise QuestionnaireLabelsError(
-                "questionnaire option does not match the cited page"
-            )
-        printed = option.get("printed_code")
-        if (printed is not None and page_text is not None
-                and not _claim_is_on_page(printed, page_text)):
-            raise QuestionnaireLabelsError(
-                "questionnaire option code does not match the cited page"
-            )
-
-    for mapping in proposal.get("category_mappings") or []:
-        crosswalk = mapping.get("mapping_evidence")
-        if not isinstance(crosswalk, Mapping):
-            continue
-        crosswalk_text = _page_text(
-            questionnaire_page_texts,
-            crosswalk["document_id"],
-            crosswalk["page"],
-        )
-        if crosswalk_text is None:
-            visual_only = True
-        elif not _claim_is_on_page(crosswalk.get("quote"), crosswalk_text):
-            raise QuestionnaireLabelsError(
-                "documented crosswalk quote does not match the cited page"
-            )
     return "visual_only" if visual_only else "verified"
 
 
-def _prepare_grounded_proposal(
-        raw: Mapping[str, Any],
+_PLACE_LINE = re.compile(r"^\[([^\]]*)\] ?(.*)$", re.S)
+_SHEET_ROW_PLACE = re.compile(r"^(?P<sheet>.+) row \d+$", re.S)
+_DOCX_CELL_PLACE = re.compile(
+    r"^(?P<table>(?:.*, )?table \d+), row (?P<row>\d+), cell \d+$"
+)
+_COLUMN_PREFIX = re.compile(r"^[A-Z]{1,3}: ")
+
+
+def _file_rows(text: str, suffix: str) -> list[tuple[Any, list[str] | None, str]]:
+    """(sheet, cells, text) for each row of a file's page-1 text.
+
+    The text is the file tool's text: one "[place] text" line per row. A
+    line that does not start with a place continues the row before it,
+    because a cell can hold several lines. The cells of one .docx table row
+    join into one row, and each table counts as one sheet. ``cells`` is
+    None for a line of a text file or a .docx text line.
+    """
+    raw: list[list[str]] = []
+    for line in str(text).split("\n"):
+        found = _PLACE_LINE.match(line)
+        if found:
+            raw.append([found.group(1), found.group(2)])
+        elif raw:
+            raw[-1][1] += "\n" + line
+    rows: list[tuple[Any, list[str] | None, str]] = []
+    if suffix in _WORKBOOK_SUFFIXES:
+        for place, body in raw:
+            found = _SHEET_ROW_PLACE.match(place)
+            sheet = found.group("sheet") if found else place
+            cells = [_COLUMN_PREFIX.sub("", part, count=1)
+                     for part in body.split(" | ")]
+            rows.append((sheet, cells, body))
+    elif suffix == ".csv":
+        rows = [(None, body.split(" | "), body) for _, body in raw]
+    elif suffix == ".docx":
+        tables: dict[tuple[str, str], dict[str, list[str]]] = {}
+        for place, body in raw:
+            found = _DOCX_CELL_PLACE.match(place)
+            if found is None:
+                rows.append((None, None, body))
+                continue
+            key = (found.group("table"), found.group("row"))
+            tables.setdefault(key, {}).setdefault(place, []).append(body)
+        for (table, _), cells in tables.items():
+            joined = [" ".join(lines) for lines in cells.values()]
+            rows.append((table, joined, " | ".join(joined)))
+    else:
+        rows = [(None, None, body) for _, body in raw]
+    return rows
+
+
+def _holds_name(cells: list[str] | None, text: str, name: str) -> bool:
+    """A row holds the name when one cell equals it after the fold. A text
+    line holds it when it is a whole word of the line."""
+    if cells is not None:
+        return any(_fold_name(cell) == name for cell in cells)
+    return re.search(rf"(?:^|_){re.escape(name)}(?:_|$)",
+                     _fold_name(text)) is not None
+
+
+def _file_evidence_problem(text: str, suffix: str, variable: str,
+                           label: str) -> str | None:
+    """The limitation of a file citation that fails the bulk rule, or None.
+
+    The item stays high only when (a) a row holds the variable name and the
+    proposed label, and (b) no row in another sheet or table holds the name
+    without that label. Condition (b) is the safety critic's fix for a
+    codebook whose Household and Person sheets both list q1.
+    """
+    name = _fold_name(variable)
+    wanted = _normalized_evidence_text(label)
+    if not name or not wanted:
+        return EXACT_ROW_LIMITATION
+    holding = [(sheet, cells, body) for sheet, cells, body
+               in _file_rows(text, suffix) if _holds_name(cells, body, name)]
+    matched = {sheet for sheet, _, body in holding
+               if wanted in _normalized_evidence_text(body)}
+    if not matched:
+        return EXACT_ROW_LIMITATION
+    if any(cells is not None and sheet not in matched
+           for sheet, cells, _ in holding):
+        return EXACT_SHEET_LIMITATION
+    return None
+
+
+def _question_id_pattern(question_id: str) -> re.Pattern[str] | None:
+    """A pattern for a printed copy of a question id on a normalized page.
+
+    A space in the normalized id matches one or more spaces. Between a
+    letter and a digit, zero or more spaces match, so the id Q3 matches a
+    printed "Q.3".
+    """
+    normalized = _normalized_evidence_text(question_id)
+    if not normalized:
+        return None
+    parts = []
+    for index, char in enumerate(normalized):
+        if char == " ":
+            parts.append(r"\s+")
+            continue
+        before = normalized[index - 1] if index else ""
+        if before and before != " " and (
+                (before.isalpha() and char.isdigit())
+                or (before.isdigit() and char.isalpha())):
+            parts.append(r"\s*")
+        parts.append(re.escape(char))
+    return re.compile(r"(?<!\w)" + "".join(parts) + r"(?!\w)")
+
+
+def _page_evidence_problem(page_text: str, question_id: Any,
+                           wording: Any) -> str | None:
+    """The limitation of a PDF citation that fails the bulk rule, or None.
+
+    The item stays high only when the quoted wording starts at most
+    EXACT_ID_WINDOW characters after a printed copy of the question id.
+    """
+    pattern = _question_id_pattern(str(question_id or ""))
+    wanted = _normalized_evidence_text(wording)
+    if pattern is None or not wanted:
+        return EXACT_PAGE_LIMITATION
+    page = _normalized_evidence_text(page_text)
+    for found in pattern.finditer(page):
+        start = page.find(wanted, found.end())
+        if 0 <= start and start - found.end() <= EXACT_ID_WINDOW:
+            return None
+    return EXACT_PAGE_LIMITATION
+
+
+def _exact_evidence_problem(
+        proposal: Mapping[str, Any],
         questionnaire_page_texts: Mapping[str, Mapping[Any, Any]],
-) -> dict[str, Any]:
-    proposal = deepcopy(dict(raw))
-    if _proposal_grounding_status(proposal, questionnaire_page_texts) == "verified":
-        return proposal
+        file_suffixes: Mapping[str, str],
+) -> str | None:
+    """The bulk rule for an exact_question_id binding.
+
+    CHANGED (2026-10-02, label fill build): an exact question id alone made
+    an item bulk-exact, and a run wrote sex = "Age in completed years" with
+    no question (runs r1 and r11, spec 7.2). The rule returns the
+    limitation that says what the evidence lacks, or None when it holds.
+    It applies only to the basis exact_question_id on a page with text.
+    """
+    binding = proposal.get("source_binding") or {}
+    if binding.get("basis") != "exact_question_id":
+        return None
+    question = proposal["question"]
+    document_id = question["document_id"]
+    page_text = _page_text(questionnaire_page_texts, document_id, question["page"])
+    if page_text is None:
+        return None
+    if document_id in file_suffixes:
+        candidate = proposal.get("proposed_variable_label") or {}
+        return _file_evidence_problem(
+            page_text, file_suffixes[document_id],
+            proposal["source_variable"], candidate.get("text") or "",
+        )
+    return _page_evidence_problem(
+        page_text, question.get("question_id"), _question_claim(question)
+    )
+
+
+def _cap_certainty(proposal: dict[str, Any], limitation: str) -> None:
+    """Add a limitation and cap every high certainty at medium."""
     limitations = proposal.setdefault("limitations", [])
-    if VISUAL_ONLY_LIMITATION not in limitations:
-        limitations.append(VISUAL_ONLY_LIMITATION)
+    if limitation not in limitations:
+        limitations.append(limitation)
     if proposal.get("certainty") == "high":
         proposal["certainty"] = "medium"
     binding = proposal.get("source_binding") or {}
@@ -662,24 +847,48 @@ def _prepare_grounded_proposal(
     candidate = proposal.get("proposed_variable_label")
     if isinstance(candidate, dict) and candidate.get("certainty") == "high":
         candidate["certainty"] = "medium"
-    for mapping in proposal.get("category_mappings") or []:
-        if mapping.get("certainty") == "high":
-            mapping["certainty"] = "medium"
+
+
+def _prepare_grounded_proposal(
+        raw: Mapping[str, Any],
+        questionnaire_page_texts: Mapping[str, Mapping[Any, Any]],
+        file_suffixes: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    proposal = deepcopy(dict(raw))
+    if _proposal_grounding_status(proposal, questionnaire_page_texts) != "verified":
+        _cap_certainty(proposal, VISUAL_ONLY_LIMITATION)
+        return proposal
+    problem = _exact_evidence_problem(
+        proposal, questionnaire_page_texts, file_suffixes or {}
+    )
+    if problem is not None:
+        _cap_certainty(proposal, problem)
     return proposal
 
 
 def _validate_grounded_proposal(
         proposal: Mapping[str, Any],
         questionnaire_page_texts: Mapping[str, Mapping[Any, Any]],
+        file_suffixes: Mapping[str, str] | None = None,
 ) -> None:
+    def marked(limitation: str) -> bool:
+        return (limitation in (proposal.get("limitations") or [])
+                and proposal.get("certainty") != "high"
+                and (proposal.get("source_binding") or {}).get("certainty") != "high")
+
     status = _proposal_grounding_status(proposal, questionnaire_page_texts)
-    if status == "verified":
+    if status != "verified":
+        if not marked(VISUAL_ONLY_LIMITATION):
+            raise QuestionnaireLabelsError(
+                "visual-only questionnaire evidence was not marked for manual review"
+            )
         return
-    if (VISUAL_ONLY_LIMITATION not in (proposal.get("limitations") or [])
-            or proposal.get("certainty") == "high"
-            or (proposal.get("source_binding") or {}).get("certainty") == "high"):
+    problem = _exact_evidence_problem(
+        proposal, questionnaire_page_texts, file_suffixes or {}
+    )
+    if problem is not None and not marked(problem):
         raise QuestionnaireLabelsError(
-            "visual-only questionnaire evidence was not marked for manual review"
+            "exact question-id evidence was not marked for manual review"
         )
 
 
@@ -698,12 +907,16 @@ def _validate_proposal(
         proposal: Mapping[str, Any],
         *,
         profiles: Mapping[tuple[str, str], Mapping[str, Any]],
-        categories: Mapping[tuple[str, str], Mapping[str, Mapping[str, Any]]],
-        safe_categories: set[tuple[str, str]],
         page_counts: Mapping[str, int],
         reviewed: tuple[set[tuple[str, str]], set[tuple[str, str]],
                         set[tuple[str, str, str]], set[tuple[str, str, str]]],
 ) -> None:
+    """Check one variable-label proposal against the trusted inputs.
+
+    CHANGED (2026-10-02, label fill build): the option bookkeeping and the
+    category checks are gone, because the schema refuses a category
+    mapping. Every proposal holds a variable label.
+    """
     dataset = proposal["source_dataset"]
     variable = proposal["source_variable"]
     key = (dataset, variable)
@@ -719,162 +932,21 @@ def _validate_proposal(
             and question["text_original"] is None:
         raise QuestionnaireLabelsError("translated question evidence lacks original text")
 
-    options: dict[str, Mapping[str, Any]] = {}
-    printed_codes: set[str] = set()
-    for option in question["options"]:
-        option_id = option["option_id"]
-        if option_id in options:
-            raise QuestionnaireLabelsError("question evidence repeats an option id")
-        options[option_id] = option
-        printed = option["printed_code"]
-        if printed is not None:
-            if printed in printed_codes:
-                raise QuestionnaireLabelsError("question evidence repeats a printed code")
-            printed_codes.add(printed)
-
     binding = proposal["source_binding"]
     if binding["basis"] == "exact_question_id":
         question_id = question["question_id"]
-        folded = lambda value: re.sub(  # noqa: E731 - local normalization rule
-            r"[^a-z0-9]+", "_", str(value).casefold()
-        ).strip("_")
-        if question_id is None or folded(question_id) != folded(variable):
+        if question_id is None or _fold_name(question_id) != _fold_name(variable):
             raise QuestionnaireLabelsError("exact question-id binding does not match the source")
 
-    accepted_variables, rejected_variables, accepted_values, rejected_values = reviewed
+    accepted_variables, rejected_variables, _, _ = reviewed
     variable_candidate = proposal["proposed_variable_label"]
-    if variable_candidate is None and not proposal["category_mappings"]:
-        raise QuestionnaireLabelsError(
-            "proposal contains no label candidate; use an unresolved answer"
-        )
     profile_label = profiles[key].get("variable_label")
-    if variable_candidate is not None:
-        if category_labels.is_real_variable_label(variable, profile_label) \
-                or _workbook_rejected(profiles[key]) \
-                or key in accepted_variables or key in rejected_variables:
-            raise QuestionnaireLabelsError("proposal would overwrite a decided variable label")
-        if not category_labels.is_real_variable_label(variable, variable_candidate["text"]):
-            raise QuestionnaireLabelsError("proposal contains a variable-name placeholder")
-
-    mappings = proposal["category_mappings"]
-    unmatched_codes = proposal["unmatched_stored_codes"]
-    if (mappings or unmatched_codes) and key not in safe_categories:
-        raise QuestionnaireLabelsError("proposal attempts to enumerate withheld category values")
-    open_codes = {
-        identity
-        for identity, row in categories.get(key, {}).items()
-        if (
-            not str(row.get("value_label") or "").strip()
-            or category_labels.is_value_as_label(
-                row.get("raw_value"), row.get("value_label")
-            )
-        ) and not _workbook_rejected(row)
-    }
-
-    mapped_codes: set[str] = set()
-    used_options: set[str] = set()
-    for mapping in mappings:
-        kind, raw, identity = _typed_code(mapping["stored_code"])
-        row = categories.get(key, {}).get(identity)
-        if row is None or row.get("value_kind") != kind \
-                or row.get("raw_value") != raw:
-            raise QuestionnaireLabelsError("proposal names an unknown stored code")
-        if identity in mapped_codes:
-            raise QuestionnaireLabelsError("proposal maps a stored code more than once")
-        if (*key, identity) in accepted_values or (*key, identity) in rejected_values \
-                or identity not in open_codes:
-            raise QuestionnaireLabelsError("proposal would overwrite a decided category label")
-        option = options.get(mapping["option_id"])
-        if option is None:
-            raise QuestionnaireLabelsError("proposal names an unknown questionnaire option")
-        if mapping["option_id"] in used_options:
-            raise QuestionnaireLabelsError("proposal maps a questionnaire option more than once")
-        if mapping["mapping_basis"] == "exact_code":
-            if not _same_printed_code(kind, raw, option["printed_code"]):
-                raise QuestionnaireLabelsError("exact-code mapping does not match the printed code")
-            if mapping["mapping_evidence"] is not None:
-                raise QuestionnaireLabelsError(
-                    "exact-code mapping must not claim separate crosswalk evidence"
-                )
-        else:
-            crosswalk = mapping["mapping_evidence"]
-            if not isinstance(crosswalk, Mapping):
-                raise QuestionnaireLabelsError(
-                    "documented crosswalk mapping lacks evidence"
-                )
-            crosswalk_document = crosswalk.get("document_id")
-            crosswalk_page = crosswalk.get("page")
-            if (crosswalk_document not in page_counts
-                    or not isinstance(crosswalk_page, int)
-                    or isinstance(crosswalk_page, bool)
-                    or crosswalk_page < 1
-                    or crosswalk_page > page_counts[crosswalk_document]):
-                raise QuestionnaireLabelsError(
-                    "documented crosswalk names an unknown questionnaire page"
-                )
-        if mapping["proposed_label"].strip() != option["text_en"].strip():
-            raise QuestionnaireLabelsError("category label does not match the questionnaire option")
-        if len(mapping["proposed_label"]) > workbook_labels.CATEGORY_LABEL_MAX:
-            raise QuestionnaireLabelsError("questionnaire category label is too long")
-        if category_labels.is_value_as_label(raw, mapping["proposed_label"]):
-            raise QuestionnaireLabelsError("proposal contains a category-code placeholder")
-        mapped_codes.add(identity)
-        used_options.add(mapping["option_id"])
-
-    listed_unmatched_codes: set[str] = set()
-    for unmatched in unmatched_codes:
-        kind, raw, identity = _typed_code(unmatched["stored_code"])
-        row = categories.get(key, {}).get(identity)
-        if row is None or row.get("value_kind") != kind \
-                or row.get("raw_value") != raw:
-            raise QuestionnaireLabelsError("proposal names an unknown stored code")
-        if identity in listed_unmatched_codes or identity in mapped_codes:
-            raise QuestionnaireLabelsError("proposal repeats a stored code")
-        if (*key, identity) in accepted_values or (*key, identity) in rejected_values \
-                or identity not in open_codes:
-            raise QuestionnaireLabelsError("proposal would overwrite a decided category label")
-        listed_unmatched_codes.add(identity)
-
-    eligible_open_codes = {
-        identity for identity in open_codes
-        if (*key, identity) not in accepted_values
-        and (*key, identity) not in rejected_values
-    }
-    if key in safe_categories \
-            and mapped_codes | listed_unmatched_codes != eligible_open_codes:
-        raise QuestionnaireLabelsError("proposal does not account for every open stored code")
-
-    listed_unmatched_options: set[str] = set()
-    for unmatched in proposal["unmatched_questionnaire_options"]:
-        option_id = unmatched["option_id"]
-        if option_id not in options:
-            raise QuestionnaireLabelsError("proposal names an unknown questionnaire option")
-        if option_id in listed_unmatched_options or option_id in used_options:
-            raise QuestionnaireLabelsError("proposal repeats a questionnaire option")
-        if unmatched["reason"] == "already_labelled":
-            option = options[option_id]
-            found = False
-            for identity, row in categories.get(key, {}).items():
-                has_label = (
-                    bool(str(row.get("value_label") or "").strip())
-                    and not category_labels.is_value_as_label(
-                        row.get("raw_value"), row.get("value_label")
-                    )
-                ) or (*key, identity) in accepted_values
-                if has_label and _same_printed_code(
-                        row["value_kind"], row["raw_value"],
-                        option["printed_code"]):
-                    found = True
-                    break
-            if not found:
-                raise QuestionnaireLabelsError(
-                    "already-labelled option has no matching decided stored code"
-                )
-        listed_unmatched_options.add(option_id)
-    if used_options | listed_unmatched_options != set(options):
-        raise QuestionnaireLabelsError(
-            "proposal does not account for every questionnaire option"
-        )
+    if category_labels.is_real_variable_label(variable, profile_label) \
+            or _workbook_rejected(profiles[key]) \
+            or key in accepted_variables or key in rejected_variables:
+        raise QuestionnaireLabelsError("proposal would overwrite a decided variable label")
+    if not category_labels.is_real_variable_label(variable, variable_candidate["text"]):
+        raise QuestionnaireLabelsError("proposal contains a variable-name placeholder")
 
 
 def validate_artifact(
@@ -895,10 +967,9 @@ def validate_artifact(
     )
     if errors:
         raise QuestionnaireLabelsError("questionnaire-label artifact failed schema validation")
-    profiles, categories, safe_categories = _profile_context(
-        profile_rows, category_rows
-    )
-    _, page_counts = _validated_manifest(questionnaire_manifest)
+    profiles, _, _ = _profile_context(profile_rows, category_rows)
+    manifest, page_counts = _validated_manifest(questionnaire_manifest)
+    file_suffixes = _file_suffixes(manifest)
     reviewed = _reviewed_context(reviewed_labels, document["survey_id"])
     if document["input_revision"] != _input_revision(
         profile_rows, category_rows, questionnaire_manifest, reviewed_labels
@@ -912,12 +983,12 @@ def validate_artifact(
         _validate_proposal(
             proposal,
             profiles=profiles,
-            categories=categories,
-            safe_categories=safe_categories,
             page_counts=page_counts,
             reviewed=reviewed,
         )
-        _validate_grounded_proposal(proposal, questionnaire_page_texts)
+        _validate_grounded_proposal(
+            proposal, questionnaire_page_texts, file_suffixes
+        )
         key = (proposal["source_dataset"], proposal["source_variable"])
         if key in proposal_keys:
             raise QuestionnaireLabelsError("artifact repeats a source proposal")
@@ -941,12 +1012,12 @@ def validate_artifact(
                 _validate_proposal(
                     candidate,
                     profiles=profiles,
-                    categories=categories,
-                    safe_categories=safe_categories,
                     page_counts=page_counts,
                     reviewed=reviewed,
                 )
-                _validate_grounded_proposal(candidate, questionnaire_page_texts)
+                _validate_grounded_proposal(
+                    candidate, questionnaire_page_texts, file_suffixes
+                )
                 kind = "proposal"
             else:
                 _validate_unresolved(candidate, profiles=profiles, reviewed=reviewed)
@@ -967,7 +1038,10 @@ def _validate_unresolved(
     if key not in profiles:
         raise QuestionnaireLabelsError("unresolved answer names an unknown profile source")
     if item["reason"] == "already_decided":
-        accepted_variables, rejected_variables, accepted_values, rejected_values = reviewed
+        # CHANGED (2026-10-02, label fill build): only a decision on the
+        # variable label counts. A category decision no longer does, because
+        # the fill proposes variable labels only.
+        accepted_variables, rejected_variables, _, _ = reviewed
         profile = profiles[key]
         decided = (
             category_labels.is_real_variable_label(
@@ -976,7 +1050,6 @@ def _validate_unresolved(
             or _workbook_rejected(profile)
             or key in accepted_variables
             or key in rejected_variables
-            or any(item[:2] == key for item in accepted_values | rejected_values)
         )
         if not decided:
             raise QuestionnaireLabelsError("already-decided answer has no decision")
@@ -1029,10 +1102,9 @@ def build_artifact(
     if not isinstance(survey_id, str) or not survey_id:
         raise QuestionnaireLabelsError("survey id is missing")
     raw_proposals = [deepcopy(dict(item)) for item in proposals]
-    profiles, categories, safe_categories = _profile_context(
-        profile_rows, category_rows
-    )
-    _, page_counts = _validated_manifest(questionnaire_manifest)
+    profiles, _, _ = _profile_context(profile_rows, category_rows)
+    manifest, page_counts = _validated_manifest(questionnaire_manifest)
+    file_suffixes = _file_suffixes(manifest)
     reviewed = _reviewed_context(reviewed_labels, survey_id)
     schema = _schema()
     proposal_schema = {
@@ -1048,14 +1120,14 @@ def build_artifact(
         _validate_proposal(
             proposal,
             profiles=profiles,
-            categories=categories,
-            safe_categories=safe_categories,
             page_counts=page_counts,
             reviewed=reviewed,
         )
     try:
         grounded = [
-            _prepare_grounded_proposal(item, questionnaire_page_texts)
+            _prepare_grounded_proposal(
+                item, questionnaire_page_texts, file_suffixes
+            )
             for item in raw_proposals
         ]
     except (KeyError, TypeError):
@@ -1232,34 +1304,16 @@ def review_items(document: Mapping[str, Any]) -> list[dict[str, Any]]:
             "question_id": proposal["question"]["question_id"],
         }
         candidate = proposal["proposed_variable_label"]
-        if candidate is not None:
-            items.append({
-                "item_id": _review_id("variable", dataset, variable),
-                "kind": "variable",
-                "source_dataset": dataset,
-                "source_variable": variable,
-                "candidate_text": candidate["text"],
-                "certainty": candidate["certainty"],
-                "limitations": deepcopy(candidate["limitations"]),
-                "evidence": evidence,
-            })
-        for mapping in proposal["category_mappings"]:
-            code = mapping["stored_code"]
-            items.append({
-                "item_id": _review_id(
-                    "category", dataset, variable, code["code_identity"]
-                ),
-                "kind": "category",
-                "source_dataset": dataset,
-                "source_variable": variable,
-                "value_kind": code["value_kind"],
-                "raw_value_text": code["raw_value_text"],
-                "code_identity": code["code_identity"],
-                "candidate_text": mapping["proposed_label"],
-                "certainty": mapping["certainty"],
-                "limitations": deepcopy(mapping["limitations"]),
-                "evidence": evidence,
-            })
+        items.append({
+            "item_id": _review_id("variable", dataset, variable),
+            "kind": "variable",
+            "source_dataset": dataset,
+            "source_variable": variable,
+            "candidate_text": candidate["text"],
+            "certainty": candidate["certainty"],
+            "limitations": deepcopy(candidate["limitations"]),
+            "evidence": evidence,
+        })
     items.sort(key=lambda item: (
         item["source_dataset"].casefold(),
         item["source_variable"],

@@ -436,6 +436,26 @@ def _pdfs_under(survey: Path, *tail: str,
     return found
 
 
+def doc_folder_files(survey: Path | str, folder: str,
+                     extensions) -> list[Path]:
+    """The files of one Doc folder, such as Doc/Technical, copies once.
+
+    The walk is the walk of questionnaire_documents: it covers the
+    survey folder and its master and harmonized folders, it counts a
+    copy once, and it skips an Office owner file ("~$..."). It does not
+    enter Data, Doc/Archive or the top of Doc. ``extensions`` names the
+    suffixes, such as {".pdf", ".xlsx"}.
+
+    Added (2026-10-02, label fill build): prep's label fill lists the
+    codebooks of Doc/Technical. Owner, 2026-10-01: "on prep's label
+    fill, it should do it not only for pdf but also for xls xlsx csv and
+    xml".
+    """
+    return _pdfs_under(Path(survey), "Doc", folder,
+                       extensions=frozenset(str(item).lower()
+                                            for item in extensions))
+
+
 def questionnaire_documents(survey: Path | str) -> tuple[list[Path], bool]:
     """Every questionnaire file under Doc/Questionnaires, and False.
 

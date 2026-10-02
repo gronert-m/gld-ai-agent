@@ -624,11 +624,14 @@ def find_siblings(survey_root: Path, dataset: Path) -> list[Path]:
     can carry labels that the current delivery does not have.
     """
     stem = dataset.stem.lower()
+    # A file of the GLD harmonized folder is a GLD output, not the file the
+    # NSO delivered (label_sources.is_harmonized_output).
     candidates = [
         path for path in label_sources.walk_unarchived(survey_root)
         if path.is_file() and path != dataset
         and path.suffix.lower() in SIBLING_EXTENSIONS
         and path.stem.lower() == stem
+        and not label_sources.is_harmonized_output(survey_root, path)
     ]
     candidates.sort(key=lambda p: (p.suffix.lower() != ".sav",
                                    len(p.parts), str(p)))
@@ -646,6 +649,8 @@ def apply_sps_sources(records: list[VariableRecord],
     skipped = 0
     for candidate in label_sources.walk_unarchived(survey_root):
         if not fnmatch(candidate.name, "*.sps"):
+            continue
+        if label_sources.is_harmonized_output(survey_root, candidate):
             continue
         if all(r.status == STATUS_COMPLETE for r in records):
             break
@@ -683,6 +688,8 @@ def find_ddi_candidates(survey_root: Path) -> list[Path]:
     out: list[Path] = []
     for path in label_sources.walk_unarchived(survey_root):
         if not fnmatch(path.name, "*.xml") or not path.is_file():
+            continue
+        if label_sources.is_harmonized_output(survey_root, path):
             continue
         rel_parts = path.relative_to(survey_root).parts
         if any(part.startswith(".") for part in rel_parts):

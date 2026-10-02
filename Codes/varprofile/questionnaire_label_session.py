@@ -1,11 +1,22 @@
 """Run evidence-bound questionnaire label proposal sessions.
 
 This is the billable model boundary for label completion.  It sends only
-aggregate raw-profile records, attaches the survey's verified questionnaire
-PDFs, and accepts a proposal only after :mod:`questionnaire_labels` validates
-every source, page, typed code, and input revision.  The resulting JSON remains
-a proposal until the separate human review queue writes accepted labels into
-the workbook.
+aggregate raw-profile records and a list of the survey's documents, and it
+accepts a proposal only after :mod:`questionnaire_labels` validates every
+source, page and input revision.  The resulting JSON remains a proposal until
+the separate human review queue writes accepted labels into the workbook.
+
+CHANGED (2026-10-02, label fill build): the fill proposes variable labels
+only. No document is attached in full: the model gets the document list of
+label_fill_sources (Doc/Questionnaires and Doc/Technical), and it fetches
+only the pages and rows that it needs, within a page budget for each batch.
+The session logs where it found each question in
+labels/questionnaire-reads.jsonl, and later batches and later runs start
+from those findings. A failed batch no longer discards the other batches.
+Owner, 2026-10-01: "we have to let the agent decide where to look not
+impose that it should look for the questionnaire" and "I wanted it to log
+information from the questionnaire and read previous conversations if it's
+applicable".
 """
 from __future__ import annotations
 
@@ -29,7 +40,10 @@ for _folder in (HARMONIZATION, READINESS):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import payload_builder  # noqa: E402
+import label_fill_sources  # noqa: E402
+# label_fill_sources builds the manifest with payload_builder. The name
+# stays here, so a caller can reach the same module object.
+import payload_builder  # noqa: E402,F401
 import questionnaire_labels  # noqa: E402
 import readiness_chat  # noqa: E402
 import reviewed_labels  # noqa: E402
@@ -41,6 +55,24 @@ TOOL_NAME = "submit_questionnaire_label_batch"
 ARTIFACT_NAME = "questionnaire-label-proposals.json"
 MAX_VARIABLES_PER_BATCH = 20
 PROMPT = HERE / "prompts" / "questionnaire-label-specialist.md"
+# The pages that read_questionnaire_pages may send in one batch: 4 full
+# reads of 12 pages. The value is a choice, and the paid run checks it.
+MAX_PAGES_PER_BATCH = 48
+PAGE_BUDGET_USED = ("The page budget of this batch is used. Search, or "
+                    "submit unresolved entries.")
+PAGE_BUDGET_LEFT = ("The page budget of this batch has {left} page(s) "
+                    "left. Ask for fewer pages, search, or submit "
+                    "unresolved entries.")
+SCAN_NOT_READ = ("Read the cited page with read_questionnaire_pages before "
+                 "you cite it.")
+# The append-only log of where the fill found each question. Prep keeps
+# the file: it removes only named files from the labels folder.
+READS_LOG_NAME = "questionnaire-reads.jsonl"
+# The batches that may fail in a row before the loop stops. The owner's
+# rule for paid loops: stop after 3 failures with no progress.
+MAX_FAILED_BATCHES_IN_ROW = 3
+BATCH_FAILED_TEXT = "The batch stopped: {error}. Run prep again to retry."
+BATCH_NOT_RUN_TEXT = "The batch did not run. Run prep again to retry."
 
 
 class QuestionnaireLabelSessionError(RuntimeError):
@@ -48,7 +80,7 @@ class QuestionnaireLabelSessionError(RuntimeError):
 
 
 class NoQuestionnaireAvailable(QuestionnaireLabelSessionError):
-    """The survey has no usable questionnaire PDF; callers may use fallback."""
+    """The document list holds no document; callers may use the fallback."""
 
 
 def _canonical_json(value: Any) -> str:
@@ -133,12 +165,6 @@ def _questionnaire_page_texts(
         if isinstance(document_id, str) and isinstance(page, int) \
                 and not isinstance(page, bool):
             references.add((document_id, page))
-        for mapping in proposal.get("category_mappings") or []:
-            evidence = mapping.get("mapping_evidence") or {}
-            document_id, page = evidence.get("document_id"), evidence.get("page")
-            if isinstance(document_id, str) and isinstance(page, int) \
-                    and not isinstance(page, bool):
-                references.add((document_id, page))
     result: dict[str, dict[int, str | None]] = {}
     for document_id, page in sorted(references):
         result.setdefault(document_id, {})[page] = provider.page_text(
@@ -155,6 +181,145 @@ def _partitioned(items: Sequence[dict[str, Any]], size: int) \
         yield [deepcopy(item) for item in items[start:start + size]]
 
 
+def _variable_word(proposal: Mapping[str, Any]) -> str:
+    """"name (question id)", or the name alone when no id is printed."""
+    variable = str(proposal.get("source_variable") or "")
+    question_id = (proposal.get("question") or {}).get("question_id")
+    return f"{variable} ({question_id})" if question_id else variable
+
+
+def _add_findings(findings: dict[tuple[str, int], set[str]],
+                  proposals: Iterable[Mapping[str, Any]]) -> None:
+    """Add the document id, the page and "name (id)" of each citation.
+
+    A finding holds ids, pages, variable names and question ids. It holds
+    no label, no wording and no data value.
+    """
+    for proposal in proposals:
+        question = proposal.get("question") or {}
+        document_id, page = question.get("document_id"), question.get("page")
+        if isinstance(document_id, str) and isinstance(page, int) \
+                and not isinstance(page, bool):
+            findings.setdefault((document_id, page), set()).add(
+                _variable_word(proposal))
+
+
+def _findings_list(findings: Mapping[tuple[str, int], set[str]]) \
+        -> list[dict[str, Any]]:
+    return [
+        {"document_id": document_id, "page": page, "variables": sorted(words)}
+        for (document_id, page), words in sorted(findings.items())
+    ]
+
+
+def _manifest_records(manifest: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [*(manifest.get("documents") or []), *(manifest.get("files") or [])]
+
+
+def read_findings_log(path: Path | str, manifest: Mapping[str, Any]) \
+        -> dict[tuple[str, int], set[str]]:
+    """The findings of earlier runs for the documents that ``manifest`` lists.
+
+    A line counts only when its sha256 matches a listed document; the line
+    then maps to the current id of that document. A changed document has a
+    new sha256, so its old lines drop out. A line that does not parse is
+    skipped.
+    """
+    by_sha: dict[str, tuple[str, int]] = {}
+    for item in _manifest_records(manifest):
+        by_sha.setdefault(str(item["sha256"]),
+                          (str(item["id"]), int(item.get("pages", 1))))
+    findings: dict[tuple[str, int], set[str]] = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return findings
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        target = by_sha.get(record.get("document_sha256"))
+        page = record.get("page")
+        variable = record.get("source_variable")
+        if (target is None or not isinstance(page, int)
+                or isinstance(page, bool) or not 1 <= page <= target[1]
+                or not isinstance(variable, str) or not variable
+                or len(variable) > 128):
+            continue
+        question_id = record.get("question_id")
+        if not isinstance(question_id, str) or len(question_id) > 64:
+            question_id = None
+        findings.setdefault((target[0], page), set()).add(
+            f"{variable} ({question_id})" if question_id else variable)
+    return findings
+
+
+def append_findings_log(path: Path | str, artifact: Mapping[str, Any],
+                        manifest: Mapping[str, Any]) -> int:
+    """Append one line for each published proposal. Returns the lines.
+
+    The line holds the document's sha256 and ref, the page, the question id,
+    the quoted wording, the source variable and the grounding. It holds no
+    proposed label and no data value. A log that cannot be written loses
+    the note and keeps the work, so an OSError returns 0.
+    """
+    by_id = {str(item["id"]): item for item in _manifest_records(manifest)}
+    now = datetime.now(timezone.utc).isoformat()
+    lines = []
+    for proposal in artifact.get("proposals") or []:
+        question = proposal.get("question") or {}
+        document = by_id.get(question.get("document_id"))
+        if document is None:
+            continue
+        visual = questionnaire_labels.VISUAL_ONLY_LIMITATION in (
+            proposal.get("limitations") or [])
+        lines.append(_canonical_json({
+            "logged_at": now,
+            "document_sha256": document["sha256"],
+            "document_ref": document["ref"],
+            "page": question.get("page"),
+            "question_id": question.get("question_id"),
+            "text_en": question.get("text_en"),
+            "text_original": question.get("text_original"),
+            "source_dataset": proposal.get("source_dataset"),
+            "source_variable": proposal.get("source_variable"),
+            "grounding": "visual_only" if visual else "verified",
+        }))
+    if not lines:
+        return 0
+    target = Path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(lines) + "\n")
+    except OSError:
+        return 0
+    return len(lines)
+
+
+def _file_reply(reply: Any) -> Any:
+    """The file tool's reply with the citation text of the label session.
+
+    The file tool says "write the evidence reference as
+    {document_id}:<sheet name>". The validator refuses that form as an
+    unknown document, and two refusals fail the batch (spec 5.9.4).
+    """
+    try:
+        value = json.loads(reply)
+    except (TypeError, ValueError):
+        return reply
+    if isinstance(value, dict) and "citation" in value \
+            and isinstance(value.get("document_id"), str):
+        value["citation"] = (
+            f"Cite this file as document_id {value['document_id']}, page 1."
+        )
+        return _canonical_json(value)
+    return reply
+
+
 @dataclass(frozen=True)
 class QuestionnaireLabelResult:
     artifact_path: Path
@@ -162,6 +327,12 @@ class QuestionnaireLabelResult:
     candidate_count: int
     batch_count: int
     usage: dict[str, int]
+    # Added (2026-10-02, label fill build): the batches that the loop
+    # planned, and one {"number", "error", "variables"} for each batch that
+    # failed or did not run.
+    planned_batches: int = 0
+    failed_batches: tuple[dict[str, Any], ...] = ()
+    findings_logged: int = 0
 
 
 class QuestionnaireLabelBatchSession:
@@ -181,6 +352,8 @@ class QuestionnaireLabelBatchSession:
         output_root: Path | str,
         attempt_id: str,
         runner_factory: Callable[..., Any] | None = None,
+        document_list: Sequence[Mapping[str, Any]] = (),
+        earlier_findings: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         if not isinstance(survey_id, str) or not survey_id:
             raise QuestionnaireLabelSessionError("The survey id is missing")
@@ -209,9 +382,14 @@ class QuestionnaireLabelBatchSession:
         self.expected_keys = set(expected)
         self.submissions = 0
         self.accepted: dict[str, Any] | None = None
+        self.questionnaire_paths = dict(questionnaire_paths)
         self.questionnaires = section_session.QuestionnaireToolProvider(
-            {"questionnaires": self.manifest}, questionnaire_paths
+            {"questionnaires": self.manifest}, self.questionnaire_paths
         )
+        # The pages that read_questionnaire_pages sent in this batch, and
+        # the (document id, page) pairs that the model can see now.
+        self.pages_sent = 0
+        self.fetched: set[tuple[str, int]] = set()
         self.tools = [*self.questionnaires.tool_schemas(), _submit_schema()]
         readiness_chat.assert_no_gated_tools(self.tools)
         self.output_root = Path(output_root)
@@ -231,13 +409,16 @@ class QuestionnaireLabelBatchSession:
             self.dispatch,
             observer=self.request_logger,
         )
-        attachments = self.questionnaires.full_attachments()
-        if attachments:
-            self.runner.queue_documents(attachments)
+        # CHANGED (2026-10-02, label fill build): no document is attached
+        # at open. The model fetches pages with read_questionnaire_pages,
+        # which attaches exactly the pages it asks for.
         self._initial_text = _canonical_json({
             "message_type": "questionnaire_label_batch",
             "survey_id": survey_id,
             "questionnaire_manifest": self.manifest,
+            "document_list": [deepcopy(dict(item)) for item in document_list],
+            "earlier_findings": [deepcopy(dict(item))
+                                 for item in earlier_findings],
             "assigned_sources": self.batch,
             "rules": {
                 "one_answer_per_assigned_source": True,
@@ -246,9 +427,48 @@ class QuestionnaireLabelBatchSession:
             },
         })
 
+    def _read_pages(self, arguments: Mapping[str, Any]):
+        """read_questionnaire_pages within the page budget of the batch."""
+        pages = arguments.get("pages") if isinstance(arguments, Mapping) else None
+        asked = len(pages) if isinstance(pages, (list, tuple)) else 0
+        left = MAX_PAGES_PER_BATCH - self.pages_sent
+        if left <= 0:
+            return _canonical_json({"status": "refused",
+                                    "reason": PAGE_BUDGET_USED})
+        if asked > left:
+            return _canonical_json({"status": "refused",
+                                    "reason": PAGE_BUDGET_LEFT.format(left=left)})
+        result = self.questionnaires.dispatch(
+            "read_questionnaire_pages", arguments)
+        document_id = arguments.get("document_id")
+        self.pages_sent += asked
+        self.fetched.update((document_id, page) for page in pages)
+        return result
+
+    def _unread_scans(self, proposals: Any,
+                      page_texts: Mapping[str, Mapping[int, str | None]]) -> bool:
+        """True when a proposal cites a PDF page with no text layer that
+        this batch did not fetch."""
+        pdf_ids = set(self.questionnaires.document_ids)
+        for proposal in _proposal_candidates(proposals):
+            question = proposal.get("question") or {}
+            document_id, page = question.get("document_id"), question.get("page")
+            if document_id not in pdf_ids:
+                continue
+            text = (page_texts.get(document_id) or {}).get(page)
+            if (text is None or not str(text).strip()) \
+                    and (document_id, page) not in self.fetched:
+                return True
+        return False
+
     def dispatch(self, name: str, arguments: Mapping[str, Any]):
         if self.questionnaires.handles(name):
-            return self.questionnaires.dispatch(name, arguments)
+            if name == "read_questionnaire_pages":
+                return self._read_pages(arguments)
+            reply = self.questionnaires.dispatch(name, arguments)
+            if name == section_session.FILE_TOOL:
+                return _file_reply(reply)
+            return reply
         if name != TOOL_NAME:
             raise QuestionnaireLabelSessionError("Unknown label-specialist tool")
         if self.accepted is not None:
@@ -269,6 +489,11 @@ class QuestionnaireLabelBatchSession:
                 raise questionnaire_labels.QuestionnaireLabelsError(
                     "proposals and unresolved must be arrays"
                 )
+            page_texts = _questionnaire_page_texts(self.questionnaires, proposals)
+            if self._unread_scans(proposals, page_texts):
+                # With no attachment, the model could otherwise cite a scan
+                # that it never saw.
+                raise questionnaire_labels.QuestionnaireLabelsError(SCAN_NOT_READ)
             document = questionnaire_labels.build_artifact(
                 self.survey_id,
                 proposals,
@@ -276,9 +501,7 @@ class QuestionnaireLabelBatchSession:
                 profile_rows=self.profile_rows,
                 category_rows=self.category_rows,
                 questionnaire_manifest=self.manifest,
-                questionnaire_page_texts=_questionnaire_page_texts(
-                    self.questionnaires, proposals
-                ),
+                questionnaire_page_texts=page_texts,
                 reviewed_labels=self.reviewed_document,
             )
             answered = _answered_keys(document)
@@ -323,9 +546,15 @@ class QuestionnaireLabelBatchSession:
                 "The gateway lost the session during a label correction; "
                 "nothing was saved. Start this batch again."
             )
-        attachments = self.questionnaires.full_attachments()
-        if attachments:
-            self.runner.queue_documents(attachments)
+        # CHANGED (2026-10-02, label fill build): a lost connection queues
+        # nothing. A new provider clears the file-read ledger, which would
+        # otherwise refuse a second read of a file part that the lost chain
+        # took with it. The fetched pages are gone from the new chain too.
+        # The page counter stays, because the budget belongs to the batch.
+        self.questionnaires = section_session.QuestionnaireToolProvider(
+            {"questionnaires": self.manifest}, self.questionnaire_paths
+        )
+        self.fetched.clear()
         return self._initial_text
 
     def run(self) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -389,6 +618,8 @@ def validate_current_questionnaire_label_artifact(
     workbook_path: Path | str,
     output_dir: Path | str,
     artifact: Mapping[str, Any],
+    *,
+    include: Iterable[str] = (),
 ) -> None:
     """Fail closed unless ``artifact`` still matches every live input.
 
@@ -396,13 +627,19 @@ def validate_current_questionnaire_label_artifact(
     reviewed-label artifact changes.  Call this immediately before review and
     again immediately before writing a decision so a stale screen can never
     authorize a workbook mutation.
+
+    CHANGED (2026-10-02, label fill build): the manifest is the one of the
+    fill's document list (label_fill_sources), with Doc/Technical.
+    ``include`` names the flagged files that the person included.
     """
     survey = Path(survey_root).resolve()
     output = Path(output_dir)
     profiles, categories = questionnaire_labels.read_workbook_context(
         workbook_path
     )
-    manifest = payload_builder.questionnaire_manifest(survey)
+    manifest = label_fill_sources.fill_sources(
+        survey, [row["variable"] for row in profiles], include=include
+    ).manifest
     questionnaire_paths = section_session.resolve_questionnaire_paths(
         survey, {"questionnaires": manifest}
     )
@@ -439,6 +676,16 @@ def _usage_total(total: dict[str, int], usage: Mapping[str, Any]) -> None:
             total[field] = total.get(field, 0) + number
 
 
+def _failed_answers(batch: Sequence[Mapping[str, Any]], text: str) \
+        -> list[dict[str, Any]]:
+    return [{
+        "source_dataset": record["source_dataset"],
+        "source_variable": record["source_variable"],
+        "reason": "batch_failed",
+        "needed_evidence": text,
+    } for record in batch]
+
+
 def run_questionnaire_label_proposals(
     survey_root: Path | str,
     workbook_path: Path | str,
@@ -446,12 +693,28 @@ def run_questionnaire_label_proposals(
     *,
     runner_factory: Callable[..., Any] | None = None,
     batch_size: int = MAX_VARIABLES_PER_BATCH,
+    sources: "label_fill_sources.FillSources | None" = None,
+    exact_variables: Iterable[tuple[str, str]] = (),
 ) -> QuestionnaireLabelResult:
     """Build and atomically publish the current survey-level proposal artifact.
 
-    The previous artifact is removed before the first model request.  Any
-    failed batch leaves no current artifact that a later unattended run could
-    mistake for fresh results.
+    The previous artifact is removed before the first model request.  A
+    failure before publication leaves no current artifact that a later
+    unattended run could mistake for fresh results.
+
+    CHANGED (2026-10-02, label fill build):
+
+    - ``sources`` is the document list of label_fill_sources. Prep builds it
+      once for each run; without it the session builds it. The session
+      raises NoQuestionnaireAvailable only when the list holds no document.
+    - ``exact_variables`` names the (dataset, variable) pairs that an exact
+      source labels. The model does not get them.
+    - A batch that fails becomes one batch_failed answer for each of its
+      variables, and the other batches are kept. After
+      MAX_FAILED_BATCHES_IN_ROW failed batches in a row, no further batch
+      starts, and its variables get "The batch did not run".
+    - Batch 2 and later get the findings of the earlier batches, and every
+      batch gets the findings of earlier runs from the reads log.
     """
     survey = Path(survey_root).resolve()
     workbook = Path(workbook_path)
@@ -463,14 +726,18 @@ def run_questionnaire_label_proposals(
         raise QuestionnaireLabelSessionError(
             "The previous questionnaire-label artifact could not be removed"
         ) from error
-    manifest = payload_builder.questionnaire_manifest(survey)
-    if not manifest.get("documents"):
-        raise NoQuestionnaireAvailable(
-            "No questionnaire PDF is available for label completion"
-        )
     profile_rows, category_rows = questionnaire_labels.read_workbook_context(
         workbook
     )
+    names = [row["variable"] for row in profile_rows]
+    if sources is None:
+        sources = label_fill_sources.fill_sources(
+            survey, names, with_readability=True)
+    manifest = deepcopy(sources.manifest)
+    if not manifest.get("documents") and not manifest.get("files"):
+        raise NoQuestionnaireAvailable(
+            "No survey document is listed for label completion"
+        )
     reviewed_document = _current_reviewed_document(survey, output, workbook)
     questionnaire_paths = section_session.resolve_questionnaire_paths(
         survey, {"questionnaires": manifest}
@@ -483,32 +750,74 @@ def run_questionnaire_label_proposals(
         category_rows,
         reviewed_labels=reviewed_document,
         survey_id=survey.name,
+        exclude=exact_variables,
     )
+    log_path = output / READS_LOG_NAME
+    findings = read_findings_log(log_path, manifest)
     documents: list[dict[str, Any]] = []
+    failed_answers: list[dict[str, Any]] = []
+    failed_batches: list[dict[str, Any]] = []
     usage_total: dict[str, int] = {}
     attempt_root = output / "questionnaire-label-requests"
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f") \
         + "-" + uuid.uuid4().hex[:8]
-    for number, batch in enumerate(_partitioned(candidates, batch_size), 1):
+    batches = list(_partitioned(candidates, batch_size))
+    failed_in_row = 0
+    for number, batch in enumerate(batches, 1):
+        if failed_in_row >= MAX_FAILED_BATCHES_IN_ROW:
+            failed_answers.extend(_failed_answers(batch, BATCH_NOT_RUN_TEXT))
+            failed_batches.append({"number": number, "error": "not run",
+                                   "variables": len(batch)})
+            continue
         attempt_id = f"{run_id}-b{number:03d}"
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", attempt_id):
             raise QuestionnaireLabelSessionError("The label attempt id is invalid")
-        session = QuestionnaireLabelBatchSession(
-            survey_id=survey.name,
-            manifest=manifest,
-            questionnaire_paths=questionnaire_paths,
-            batch=batch,
+        session = None
+        try:
+            session = QuestionnaireLabelBatchSession(
+                survey_id=survey.name,
+                manifest=manifest,
+                questionnaire_paths=questionnaire_paths,
+                batch=batch,
+                profile_rows=profile_rows,
+                category_rows=category_rows,
+                reviewed_document=reviewed_document,
+                request_log_path=attempt_root / f"{attempt_id}.jsonl",
+                output_root=output,
+                attempt_id=attempt_id,
+                runner_factory=runner_factory,
+                document_list=sources.document_list,
+                earlier_findings=_findings_list(findings),
+            )
+            document, usage = session.run()
+        except Exception as error:  # noqa: BLE001 - the batch fails alone
+            failed_in_row += 1
+            error_type = type(error).__name__
+            failed_answers.extend(_failed_answers(
+                batch, BATCH_FAILED_TEXT.format(error=error_type)))
+            failed_batches.append({"number": number, "error": error_type,
+                                   "variables": len(batch)})
+            if session is not None:
+                try:
+                    _usage_total(usage_total, session.runner.usage())
+                except Exception:  # noqa: BLE001 - a usage read is optional
+                    pass
+            continue
+        failed_in_row = 0
+        documents.append(document)
+        _add_findings(findings, _proposal_candidates(document))
+        _usage_total(usage_total, usage)
+    if failed_answers:
+        documents.append(questionnaire_labels.build_artifact(
+            survey.name,
+            [],
+            unresolved=failed_answers,
             profile_rows=profile_rows,
             category_rows=category_rows,
-            reviewed_document=reviewed_document,
-            request_log_path=attempt_root / f"{attempt_id}.jsonl",
-            output_root=output,
-            attempt_id=attempt_id,
-            runner_factory=runner_factory,
-        )
-        document, usage = session.run()
-        documents.append(document)
-        _usage_total(usage_total, usage)
+            questionnaire_manifest=manifest,
+            questionnaire_page_texts={},
+            reviewed_labels=reviewed_document,
+        ))
 
     if documents:
         page_texts = _questionnaire_page_texts(evidence_provider, [
@@ -550,7 +859,10 @@ def run_questionnaire_label_proposals(
     fresh_profiles, fresh_categories = questionnaire_labels.read_workbook_context(
         workbook
     )
-    fresh_manifest = payload_builder.questionnaire_manifest(survey)
+    fresh_manifest = label_fill_sources.fill_sources(
+        survey, [row["variable"] for row in fresh_profiles],
+        include=sources.included,
+    ).manifest
     fresh_reviewed = _current_reviewed_document(survey, output, workbook)
     if (fresh_profiles != profile_rows or fresh_categories != category_rows
             or fresh_manifest != manifest or fresh_reviewed != reviewed_document):
@@ -568,10 +880,16 @@ def run_questionnaire_label_proposals(
         ),
         reviewed_labels=fresh_reviewed,
     )
+    # The log line is written in the same run as the artifact, before prep
+    # can retire the artifact after its review.
+    logged = append_findings_log(log_path, artifact, manifest)
     return QuestionnaireLabelResult(
         artifact_path=artifact_path,
         artifact=artifact,
         candidate_count=len(candidates),
-        batch_count=len(documents),
+        batch_count=len(documents) - (1 if failed_answers else 0),
         usage=usage_total,
+        planned_batches=len(batches),
+        failed_batches=tuple(failed_batches),
+        findings_logged=logged,
     )

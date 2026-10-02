@@ -1,3 +1,11 @@
+"""The review of questionnaire label proposals.
+
+CHANGED (2026-10-02, label fill build): the fill proposes variable labels
+only. The fixture loses the category mappings of sex, and the counts are
+variable counts. The reason, owner 2026-10-01: "make sure it only does the
+label for the variable not the categories". New tests 34 and 35 prove that
+no category cell changes and that apply_all cannot write the r1 pairs.
+"""
 from __future__ import annotations
 
 import json
@@ -44,17 +52,9 @@ def build_workbook(path: Path) -> Path:
     return path
 
 
-def proposal(dataset: str, variable: str, label: str, *, exact=True,
-             categories=()) -> dict:
-    options = [
-        {
-            "option_id": f"option-{code}",
-            "printed_code": str(code),
-            "text_en": text,
-            "text_original": None,
-        }
-        for code, text in categories
-    ]
+def proposal(dataset: str, variable: str, label: str, *, exact=True) -> dict:
+    # CHANGED (2026-10-02, label fill build): no options and no category
+    # mappings (reason R1).
     return {
         "source_dataset": dataset,
         "source_variable": variable,
@@ -63,7 +63,6 @@ def proposal(dataset: str, variable: str, label: str, *, exact=True,
             "page": 8,
             "question_id": variable if exact else "Q99",
             "text_en": f"What is the respondent's {variable}?",
-            "options": options,
         },
         "source_binding": {
             "basis": "exact_question_id" if exact else "semantic_match_for_review",
@@ -74,37 +73,22 @@ def proposal(dataset: str, variable: str, label: str, *, exact=True,
             "certainty": "high" if exact else "medium",
             "limitations": [],
         },
-        "category_mappings": [
-            {
-                "stored_code": {
-                    "value_kind": "numeric",
-                    "raw_value_text": str(code),
-                    "code_identity": f"numeric:{code}e0",
-                },
-                "option_id": f"option-{code}",
-                "proposed_label": text,
-                "mapping_basis": "exact_code" if exact else "documented_crosswalk",
-                "mapping_evidence": None,
-                "certainty": "high" if exact else "medium",
-                "limitations": [],
-            }
-            for code, text in categories
-        ],
         "certainty": "high" if exact else "medium",
         "limitations": [],
     }
 
 
 def artifact() -> dict:
+    # CHANGED (2026-10-02, label fill build): sex has no category mappings
+    # (reason R1).
     return {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "survey_id": "GEO_2024_LFS",
         "input_revision": {},
         "proposals": [
             proposal("person.dta", "age", "Age in completed years"),
             proposal("person.dta", "region", "Region of residence"),
-            proposal("person.dta", "sex", "Sex of respondent",
-                     categories=((1, "Male"), (2, "Female"), (9, "Unknown"))),
+            proposal("person.dta", "sex", "Sex of respondent"),
             proposal("work.dta", "job", "Description of main job", exact=False),
         ],
         "conflicts": [{"source_dataset": "work.dta",
@@ -134,6 +118,17 @@ def read_workbook(path: Path) -> tuple[dict, dict]:
         book.close()
 
 
+def category_cells(categories: dict) -> dict:
+    """The cells of categorical_values in its original columns. A write may
+    add provenance columns; a cell in an added column must stay blank."""
+    for row in categories.values():
+        for column, value in row.items():
+            if column not in VALUE_COLUMNS:
+                assert value is None, (column, value)
+    return {key: {column: row.get(column) for column in VALUE_COLUMNS}
+            for key, row in categories.items()}
+
+
 class QuestionnaireLabelReviewTests(unittest.TestCase):
 
     def setUp(self) -> None:
@@ -145,36 +140,41 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         self.proposals = review.proposals_from_artifact(self.document)
 
     def test_artifact_conversion_includes_categories_but_not_conflicts(self):
+        # CHANGED (2026-10-02, label fill build): inverted. ``values`` is
+        # empty, also for an old artifact that still holds a category
+        # mapping (reason R1).
         self.assertEqual(
             ("Age in completed years", workbook_labels.REVIEWED),
             self.proposals["variables"][("person.dta", "age")],
         )
-        self.assertEqual(
-            ("Female", workbook_labels.REVIEWED),
-            self.proposals["values"][("person.dta", "sex", "2")],
-        )
-        self.assertEqual(
-            "numeric",
-            self.proposals["value_kinds"][("person.dta", "sex", "2")],
-        )
+        self.assertEqual({}, self.proposals["values"])
+        self.assertEqual({}, self.proposals["value_kinds"])
         self.assertNotIn(("work.dta", "other"), self.proposals["variables"])
+        old = artifact()
+        old["proposals"][2]["category_mappings"] = [{
+            "stored_code": {"value_kind": "numeric", "raw_value_text": "2",
+                            "code_identity": "numeric:2e0"},
+            "proposed_label": "Female", "certainty": "high",
+        }]
+        self.assertEqual({}, review.proposals_from_artifact(old)["values"])
 
     def test_review_items_are_stable_grouped_and_renderer_ready(self):
+        # CHANGED (2026-10-02, label fill build): 4 variable items replace
+        # the 7 items with categories, and the category lookup goes (reason
+        # R1).
         first = review.build_review_items(self.book, self.proposals, self.document)
         second = review.build_review_items(self.book, self.proposals, self.document)
         self.assertEqual(first, second)
-        self.assertEqual(7, len(first))
+        self.assertEqual(4, len(first))
+        self.assertEqual({"variable"}, {item["kind"] for item in first})
         self.assertEqual(
             ["person.dta", "work.dta"],
             [group["dataset"] for group in review.group_review_items(first)],
         )
         age = next(item for item in first if item["source_variable"] == "age")
         job = next(item for item in first if item["source_variable"] == "job")
-        female = next(item for item in first
-                      if item.get("raw_value") == 2)
         self.assertTrue(age["bulk_exact"])
         self.assertFalse(job["bulk_exact"])
-        self.assertEqual("exact_code", female["mapping_basis"])
         row = review.review_table_rows(first)[0]
         self.assertEqual(5, len(row))
         evidence_row = review.review_evidence_rows(first)[0]
@@ -183,29 +183,6 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         issue_rows = review.issue_table_rows(self.document)
         self.assertEqual("conflict", issue_rows[0][2])
         self.assertIn("different answers", issue_rows[0][4])
-
-    def test_structured_crosswalk_evidence_is_readable_and_retained(self):
-        document = artifact()
-        mapping = document["proposals"][2]["category_mappings"][0]
-        mapping["mapping_basis"] = "documented_crosswalk"
-        mapping["mapping_evidence"] = {
-            "document_id": "coding-manual",
-            "page": 17,
-            "quote": "Stored code 1 corresponds to Male.",
-        }
-        proposals = review.proposals_from_artifact(document)
-        item = next(
-            item for item in review.build_review_items(
-                self.book, proposals, document
-            )
-            if item.get("raw_value") == 1
-        )
-        self.assertEqual(mapping["mapping_evidence"], item["mapping_evidence"])
-        row = review.review_evidence_rows([item])[0]
-        self.assertIn(
-            "coding-manual p.17: Stored code 1 corresponds to Male.", row[4]
-        )
-        self.assertIn('option option-1; printed code 1; "Male"', row[4])
 
     def test_bulk_exact_requires_high_confidence_at_every_level(self):
         low_binding = artifact()
@@ -223,12 +200,16 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
             self.assertFalse(age["bulk_exact"])
 
     def test_accept_edit_reject_and_defer_are_applied_after_final_yes(self):
-        # Order: age, region, sex variable, sex=1, sex=2, sex=9, job.
+        # CHANGED (2026-10-02, label fill build): the counts {2,1,2,2}
+        # become variable counts, and the category answers go (reason R1).
+        # New assertion: no category cell changes.
+        # Order: age, region, sex, job.
         answers = iter([
-            "a", "e", "Administrative region", "r", "", "a", "r", "", "yes",
+            "a", "e", "Administrative region", "r", "", "yes",
         ])
         raw = self.root / "person.dta"
         raw.write_bytes(b"source data must never change")
+        _, categories_before = read_workbook(self.book)
         rendered = []
         result = review.review_and_apply(
             self.book,
@@ -242,10 +223,11 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         )
         self.assertEqual("applied", result["status"])
         self.assertEqual(
-            {"accept": 2, "edit": 1, "reject": 2, "defer": 2},
+            {"accept": 1, "edit": 1, "reject": 1, "defer": 1},
             result["counts"],
         )
         variables, categories = read_workbook(self.book)
+        self.assertEqual(category_cells(categories_before), category_cells(categories))
         self.assertEqual("Age in completed years",
                          variables[("person.dta", "age")]["variable_label"])
         self.assertEqual("reviewed",
@@ -258,20 +240,19 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         self.assertEqual("rejected",
                          variables[("person.dta", "sex")]["label_review_status"])
         self.assertIsNone(categories[("person.dta", "sex", 1)]["value_label"])
-        self.assertEqual("Female",
-                         categories[("person.dta", "sex", 2)]["value_label"])
-        self.assertEqual("rejected",
-                         categories[("person.dta", "sex", 9)]["label_review_status"])
+        self.assertIsNone(categories[("person.dta", "sex", 2)]["value_label"])
         self.assertIsNone(variables[("work.dta", "job")]["variable_label"])
         self.assertEqual(b"source data must never change", raw.read_bytes())
         self.assertEqual(5, len(rendered))
 
     def test_invalid_edits_are_explained_and_reprompted(self):
+        # CHANGED (2026-10-02, label fill build): the category cases go
+        # (reason R1). The variable cases stay.
         long_label = "x" * 81
-        # age: name-only, overlong, then valid. sex=1: raw code, then valid.
+        # age: name-only, overlong, then valid. region, sex, job: defer.
         answers = iter([
             "e", "age", long_label, "Age reported in completed years",
-            "", "", "e", "1", "X" * 40_000, "Man", "", "", "", "yes",
+            "", "", "", "yes",
         ])
         messages = []
         result = review.review_and_apply(
@@ -284,7 +265,7 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         )
         self.assertEqual("applied", result["status"])
         self.assertEqual(
-            {"accept": 0, "edit": 2, "reject": 0, "defer": 5},
+            {"accept": 0, "edit": 1, "reject": 0, "defer": 3},
             result["counts"],
         )
         variables, categories = read_workbook(self.book)
@@ -292,25 +273,17 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
             "Age reported in completed years",
             variables[("person.dta", "age")]["variable_label"],
         )
-        self.assertEqual("Man", categories[("person.dta", "sex", 1)]["value_label"])
+        self.assertIsNone(categories[("person.dta", "sex", 1)]["value_label"])
         self.assertTrue(any("at most 80" in text for text in messages))
         self.assertTrue(any("repeat its name" in text for text in messages))
-        self.assertTrue(any("raw code" in text for text in messages))
-        self.assertTrue(any("at most 32000" in text for text in messages))
 
     def test_confirmed_review_writes_revision_bound_receipt_without_rejected_text(self):
+        # CHANGED (2026-10-02, label fill build): the crosswalk part goes
+        # (reason R1), and the counts are variable counts.
         document = artifact()
         rejected_text = "DO NOT RETAIN THIS REJECTED PROPOSAL"
         document["proposals"][0]["proposed_variable_label"]["text"] = rejected_text
-        crosswalk = {
-            "document_id": "coding-manual",
-            "page": 17,
-            "quote": "Stored code 1 corresponds to Male.",
-        }
-        receipt_mapping = document["proposals"][2]["category_mappings"][0]
-        receipt_mapping["mapping_basis"] = "documented_crosswalk"
-        receipt_mapping["mapping_evidence"] = crosswalk
-        answers = iter(["r", "", "", "", "", "", "", "yes"])
+        answers = iter(["r", "", "", "", "yes"])
         receipt_dir = self.root / "labels"
         result = review.review_and_apply(
             self.book,
@@ -343,19 +316,12 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
              "text": "Description of main job"},
             deferred["pending_candidate"],
         )
-        category = next(
-            item for item in saved["decisions"]
-            if item.get("raw_value_text") == "1"
-        )
-        self.assertEqual(crosswalk, category["evidence"]["mapping_evidence"])
-        self.assertEqual(
-            {"option_id": "option-1", "printed_code": "1", "text": "Male"},
-            category["evidence"]["questionnaire_option"],
-        )
+        self.assertEqual({"variable"},
+                         {item["kind"] for item in saved["decisions"]})
         self.assertEqual(64, len(saved["proposal_revision"]["sha256"]))
         self.assertEqual(64, len(saved["workbook_revision"]["sha256"]))
         self.assertEqual(
-            {"accept": 0, "edit": 0, "reject": 1, "defer": 6},
+            {"accept": 0, "edit": 0, "reject": 1, "defer": 3},
             saved["counts"],
         )
         self.assertTrue(receipt_path.name.startswith(review.REVIEW_RECEIPT_PREFIX))
@@ -423,6 +389,10 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         self.assertEqual(before, self.book.read_bytes())
 
     def test_bulk_exact_accepts_exact_items_and_still_reviews_other_items(self):
+        # CHANGED (2026-10-02, label fill build): "accept 6, defer 1"
+        # becomes the variable counts (reason R1). New assertion: no
+        # category cell changes.
+        _, categories_before = read_workbook(self.book)
         answers = iter(["exact", "", "yes"])
         result = review.review_and_apply(
             self.book,
@@ -432,15 +402,20 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
             say=lambda _text: None,
         )
         self.assertEqual(
-            {"accept": 6, "edit": 0, "reject": 0, "defer": 1},
+            {"accept": 3, "edit": 0, "reject": 0, "defer": 1},
             result["counts"],
         )
-        variables, _ = read_workbook(self.book)
+        variables, categories = read_workbook(self.book)
+        self.assertEqual(category_cells(categories_before), category_cells(categories))
         self.assertEqual("Sex of respondent",
                          variables[("person.dta", "sex")]["variable_label"])
         self.assertIsNone(variables[("work.dta", "job")]["variable_label"])
 
     def test_apply_all_is_the_authorization_and_asks_no_questions(self):
+        # CHANGED (2026-10-02, label fill build): 3 accepted variable labels
+        # replace the 6 items, and the category cell sex = 9 stays blank
+        # (reason R1). Before, the assertion said that it became "Unknown".
+        _, categories_before = read_workbook(self.book)
         checks = []
         result = review.review_and_apply(
             self.book,
@@ -452,12 +427,12 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
             validate_current=lambda: checks.append("checked"),
         )
         self.assertEqual("apply_all", result["confirmation_source"])
-        self.assertEqual(6, result["counts"]["accept"])
+        self.assertEqual(3, result["counts"]["accept"])
         self.assertEqual(1, result["counts"]["defer"])
         self.assertEqual(["checked", "checked"], checks)
         variables, categories = read_workbook(self.book)
-        self.assertEqual("Unknown",
-                         categories[("person.dta", "sex", 9)]["value_label"])
+        self.assertIsNone(categories[("person.dta", "sex", 9)]["value_label"])
+        self.assertEqual(category_cells(categories_before), category_cells(categories))
         self.assertIsNone(variables[("work.dta", "job")]["variable_label"])
         accepted = workbook_labels.accepted_labels(self.book)
         self.assertIn(
@@ -512,6 +487,167 @@ class QuestionnaireLabelReviewTests(unittest.TestCase):
         )
         self.assertEqual("deferred", deferred["status"])
         self.assertEqual(before, self.book.read_bytes())
+
+
+class EarlierReviewsAndTheBulkRule(unittest.TestCase):
+    """Spec tests 34 and 35. All files and labels are invented."""
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name)
+        codes = Path(__file__).resolve().parents[2]
+        for folder in (Path(__file__).resolve().parent,
+                       codes / "harmonization", codes / "readiness"):
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
+
+    @staticmethod
+    def sheet_cells(book: Path, sheet: str) -> list[tuple]:
+        """The rows of one sheet in its original columns."""
+        workbook = openpyxl.load_workbook(book, read_only=True)
+        try:
+            return [tuple(row) for row in workbook[sheet].iter_rows(values_only=True)]
+        finally:
+            workbook.close()
+
+    def test_34_a_full_accept_keeps_every_category_cell(self) -> None:
+        import label_overlay
+        import reviewed_labels
+        from test_reviewed_labels import write_book
+
+        survey = self.root / "GEO_2024_LFS"
+        book = (survey / "Work" / "harmonization-prep" / "varprofile"
+                / "output" / "geo_2024_lfs_raw_harmonizer_workbook.xlsx")
+        write_book(book, [
+            ["person.dta", "sex", None, "byte", "missing", "", ""],
+        ], [
+            ["person.dta", "sex", 1, "Male", "numeric", "reviewed", "", 5, ""],
+            ["person.dta", "sex", 2, None, "numeric", "missing", "", 4, ""],
+        ])
+        width = len(self.sheet_cells(book, workbook_labels.VALUES_SHEET)[0])
+        before = self.sheet_cells(book, workbook_labels.VALUES_SHEET)
+        document = artifact()
+        document["proposals"] = [
+            proposal("person.dta", "sex", "Sex of respondent")]
+        document["conflicts"] = []
+        result = review.review_and_apply(
+            book, artifact=document,
+            ask=lambda _prompt: self.fail("apply_all asked a question"),
+            render_table=lambda *_args: None, say=lambda _text: None,
+            apply_all=True)
+        self.assertEqual(1, result["counts"]["accept"])
+        # (C) every categorical_values cell stays as it was. A write may add
+        # provenance columns; their cells stay blank.
+        after = self.sheet_cells(book, workbook_labels.VALUES_SHEET)
+        self.assertEqual(before, [row[:width] for row in after])
+        self.assertTrue(all(cell is None for row in after[1:]
+                            for cell in row[width:]))
+        # (W) the category label of the earlier review stays in
+        # reviewed-labels.json, and the overlay uses it.
+        published = reviewed_labels.build_artifact(survey)
+        entry = next(item for item in published["variables"]
+                     if item["source_variable"] == "sex")
+        self.assertEqual("Sex of respondent", entry["variable_label"]["text"])
+        self.assertEqual(
+            [("1", "Male", "human_reviewed")],
+            [(item["raw_value_text"], item["text"], item["provenance"])
+             for item in entry["value_labels"]])
+        columns = [{"variable": "sex", "variable_label": "",
+                    "storage_type": "byte"}]
+        categories = [{
+            "variable": "sex", "kind": "numeric", "distinct_nonmissing": 2,
+            "status": "enumerated", "withheld_reason": None,
+            "values": [{"raw_value": "1", "value_label": "", "n_obs": 5},
+                       {"raw_value": "2", "value_label": "", "n_obs": 4}],
+        }]
+        _, coded = label_overlay.apply_reviewed_labels(
+            columns, categories, published,
+            {"sex": [{"dataset": "person.dta", "variable": "sex"}]})
+        self.assertEqual("Male", coded[0]["values"][0]["value_label"])
+
+    def test_35_apply_all_cannot_write_the_r1_pairs(self) -> None:
+        import hashlib
+        import questionnaire_labels as ql
+        import section_session
+
+        survey = self.root / "ZZZ_2025_LFS"
+        technical = survey / "Doc" / "Technical"
+        technical.mkdir(parents=True)
+        dictionary = openpyxl.Workbook()
+        sheet = dictionary.active
+        sheet.title = "Dict"
+        sheet.append(["Variable", "Label"])
+        sheet.append(["age", "Age in completed years"])
+        sheet.append(["sex", "Sex of household member"])
+        sheet.append(["inc", "Monthly income from main job"])
+        path = technical / "dict.xlsx"
+        dictionary.save(path)
+        data = path.read_bytes()
+        manifest = {"source": "questionnaire_folder", "documents": [],
+                    "files": [{"id": "technical-dict-xlsx",
+                               "ref": "Doc/Technical/dict.xlsx",
+                               "sha256": hashlib.sha256(data).hexdigest(),
+                               "size": len(data)}]}
+        provider = section_session.QuestionnaireToolProvider(
+            {"questionnaires": manifest},
+            section_session.resolve_questionnaire_paths(
+                survey, {"questionnaires": manifest}))
+        texts = {"technical-dict-xlsx": {1: provider.page_text(
+            "technical-dict-xlsx", 1)}}
+
+        def exact(variable, quote, label):
+            return {
+                "source_dataset": "person.dta", "source_variable": variable,
+                "question": {"document_id": "technical-dict-xlsx", "page": 1,
+                             "question_id": variable, "text_en": quote,
+                             "text_original": None,
+                             "translation_status": "source_english"},
+                "source_binding": {"basis": "exact_question_id",
+                                   "evidence": "dictionary row",
+                                   "certainty": "high"},
+                "proposed_variable_label": {"text": label, "certainty": "high",
+                                            "limitations": []},
+                "certainty": "high", "limitations": [],
+            }
+
+        profiles = [{"source_dataset": "person.dta", "variable": name,
+                     "variable_label": "", "storage_type": "byte",
+                     "rule_based_type": "continuous"}
+                    for name in ("age", "sex", "inc")]
+        document = ql.build_artifact(
+            "ZZZ_2025_LFS", [
+                exact("sex", "Sex of household member", "Age in completed years"),
+                exact("inc", "Sex of household member", "Sex of household member"),
+                exact("age", "Age in completed years", "Age in completed years"),
+            ], profile_rows=profiles, category_rows=[],
+            questionnaire_manifest=manifest, questionnaire_page_texts=texts)
+        book = openpyxl.Workbook()
+        profile = book.active
+        profile.title = workbook_labels.PROFILE_SHEET
+        profile.append(PROFILE_COLUMNS)
+        for name in ("age", "sex", "inc"):
+            profile.append(["person.dta", name, None, "byte", "continuous"])
+        values = book.create_sheet(workbook_labels.VALUES_SHEET)
+        values.append(VALUE_COLUMNS)
+        target = self.root / "zzz_harmonizer_workbook.xlsx"
+        book.save(target)
+        book.close()
+        asked = []
+        result = review.review_and_apply(
+            target, artifact=document, ask=lambda prompt: asked.append(prompt) or "",
+            render_table=lambda *_args: None, say=lambda _text: None,
+            apply_all=True)
+        # (C) no question, and neither wrong pair reaches the workbook.
+        self.assertEqual([], asked)
+        self.assertEqual({"accept": 1, "edit": 0, "reject": 0, "defer": 2},
+                         result["counts"])
+        variables, _ = read_workbook(target)
+        self.assertIsNone(variables[("person.dta", "sex")]["variable_label"])
+        self.assertIsNone(variables[("person.dta", "inc")]["variable_label"])
+        # (W) the correct dictionary row is written.
+        self.assertEqual("Age in completed years",
+                         variables[("person.dta", "age")]["variable_label"])
 
 
 if __name__ == "__main__":

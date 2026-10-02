@@ -1,4 +1,4 @@
-"""Human review for questionnaire-derived variable and category labels.
+"""Human review for questionnaire-derived variable labels.
 
 Questionnaire label discovery and workbook editing are deliberately separate.
 The discovery artifact explains which printed question supports each label;
@@ -57,9 +57,12 @@ def proposals_from_artifact(document: Mapping[str, Any]) -> dict[str, dict]:
 
     Conflicts are intentionally absent: the artifact's ``proposals`` array is
     the consolidated, nonconflicting set, while disagreements remain in its
-    separate ``conflicts`` array for investigation.  Category identities keep
-    their declared numeric/string type so ``workbook_labels.plan`` can match
-    them to the current workbook without relying on display order.
+    separate ``conflicts`` array for investigation.
+
+    CHANGED (2026-10-02, label fill build): the artifact holds variable
+    labels only, so ``values`` is always empty. A category mapping in an
+    artifact is not read. Owner, 2026-10-01: "make sure it only does the
+    label for the variable not the categories".
     """
     if not isinstance(document, Mapping):
         raise QuestionnaireLabelReviewError("questionnaire label artifact is malformed")
@@ -68,8 +71,6 @@ def proposals_from_artifact(document: Mapping[str, Any]) -> dict[str, dict]:
         raise QuestionnaireLabelReviewError("questionnaire label artifact has no proposals")
 
     variables: dict[tuple[str, str], tuple[str, str]] = {}
-    values: dict[tuple[str, str, str], tuple[str, str]] = {}
-    value_kinds: dict[tuple[str, str, str], str] = {}
     for proposal in source_proposals:
         if not isinstance(proposal, Mapping):
             raise QuestionnaireLabelReviewError("questionnaire label proposal is malformed")
@@ -90,31 +91,10 @@ def proposals_from_artifact(document: Mapping[str, Any]) -> dict[str, dict]:
             if key in variables and variables[key] != value:
                 raise QuestionnaireLabelReviewError(f"questionnaire labels disagree for {key}")
             variables[key] = value
-
-        mappings = proposal.get("category_mappings")
-        if not isinstance(mappings, list):
-            raise QuestionnaireLabelReviewError("category label proposals are malformed")
-        for mapping in mappings:
-            if not isinstance(mapping, Mapping) or not isinstance(
-                    mapping.get("stored_code"), Mapping):
-                raise QuestionnaireLabelReviewError("category label proposal is malformed")
-            code = mapping["stored_code"]
-            raw = code.get("raw_value_text")
-            kind = code.get("value_kind")
-            label = mapping.get("proposed_label")
-            if kind not in {"numeric", "string"} or not isinstance(raw, str) \
-                    or not isinstance(label, str) or not label.strip():
-                raise QuestionnaireLabelReviewError("category label proposal is malformed")
-            key = (dataset, variable, raw)
-            value = (label.strip(), _candidate_mark(mapping.get("certainty")))
-            if key in values and values[key] != value:
-                raise QuestionnaireLabelReviewError(f"questionnaire labels disagree for {key}")
-            values[key] = value
-            value_kinds[key] = kind
     return {
         "variables": variables,
-        "values": values,
-        "value_kinds": value_kinds,
+        "values": {},
+        "value_kinds": {},
         "collided_datasets": [],
         "exact_sources": {"variables": {}, "values": {}},
     }

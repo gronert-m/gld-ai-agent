@@ -17,6 +17,70 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: prep's label fill reads every filed document on demand and proposes variable labels only (hash: not committed yet)
+
+What changed:
+
+1. **Variable labels only.** Prep's label fill now proposes variable labels
+   only. Category labels that a person already reviewed stay, and exact
+   category labels from a .do, .sps, .sav or DDI file still reach the
+   workbook.
+2. **No full attachment.** The fill no longer attaches every questionnaire
+   PDF to every batch. It gets a list of the files in Doc/Questionnaires and
+   Doc/Technical (PDF, .xls, .xlsx, .xlsm, .csv, .txt and .docx), and it
+   fetches the pages and rows that it needs, within 48 PDF pages for each
+   batch. It also runs when a survey has no questionnaire, from its
+   codebooks.
+3. **A log of the finds.** The fill keeps a log of where it found each
+   question (`labels/questionnaire-reads.jsonl`). Later batches and later
+   runs start from that log.
+4. **Data exports need a yes.** A table that looks like a data export with
+   respondent rows is not read. Prep names it with counts only and asks one
+   question: "These files look like data exports with respondent rows:
+   <names>. Include them? (y/n)". A no, or no person at the keyboard,
+   leaves the file out, and no path sends it, the older document proposer
+   included.
+5. **A stricter bulk accept.** A bulk accept needs the variable name and the
+   label in one row of the file, or the question id just before the quoted
+   wording on the page. The quote check keeps vowel and tone marks.
+6. **Batches and exact facts.** A failed batch no longer discards the other
+   batches. The model no longer gets a variable that an exact source
+   already labels, and files in the GLD harmonization folder are no longer
+   exact sources.
+
+Why: the owner asked for it on 2026-10-01: "on prep's label fill, it should
+do it not only for pdf but also for xls xlsx csv and xml", "make sure it only
+does the label for the variable not the categories", and "it shouldnt be
+part of the payload, it should just have access to it". On 2026-10-02 he
+removed the name-column rule for tables, turned the data-export check into
+one question, and kept the older proposer ("Yes, just keep B then").
+
+What you will see differently: the profile question now reads "Run the
+variable and categories profile and the labels? This builds the profile
+workbook, checks the labels and asks the model to propose missing variable
+labels from the survey's questionnaires and codebooks, which is billable.
+For each variable that needs a label, the model gets the name, the current
+label and up to 40 distinct observed values from the data. When the survey
+has questionnaires or codebooks, the model gets a list of them and reads
+only the pages and rows that it asks for. No document is attached in full.
+(y/n)". The label gate asks "The variable and categories profile is
+necessary. A yes builds the profile workbook, checks the labels and asks the
+model to propose missing variable labels from the survey's questionnaires
+and codebooks, which is billable. For each variable that needs a label, the
+model gets the name, the current label and up to 40 distinct observed values
+from the data. When the survey has questionnaires or codebooks, the model
+gets a list of them and reads only the pages and rows that it asks for. No
+document is attached in full. Confirm (y/n)". Before the label proposals,
+prep can print a line for a file that the reader cut, a PDF that does not
+open, or a file that looks like a data export, and it can ask the question
+of item 4. The board line of the label proposals no longer counts category
+labels, and it names the batches that failed. A survey with only category
+gaps asks no billable question. A survey with only codebooks passes the
+readiness gate, because the one readiness rule (fe0a243) makes "no
+questionnaire" a flag.
+
+---
+
 ## 2026-10-01: choose the gateway sign-in at every launch, App or Desktop (hash: b41d385)
 
 What changed: the **bank gateway** has a second sign-in, and each run asks

@@ -76,6 +76,40 @@ def is_prep_output(root: Path | str, path: Path | str) -> bool:
                for i in range(1, len(names)))
 
 
+# The GLD harmonized folder of a survey, such as GEO_2024_LFS_V01_M_V01_A_GLD.
+# Its Programs and Data folders hold the GLD harmonization outputs.
+_HARMONIZED_FOLDER = re.compile(r"_V\d+_A_GLD", re.IGNORECASE)
+
+
+def is_harmonized_output(root: Path | str, path: Path | str) -> bool:
+    """True when ``path`` lies in a GLD harmonized folder, outside its Doc.
+
+    A folder below ``root`` counts when its name matches _V<n>_A_GLD in any
+    capitals. The part after it must not be Doc, because the GLD layout
+    copies the survey's own documents into <harmonized>/Doc, and a DDI
+    there is still the NSO's file. A path outside ``root`` is never a
+    harmonized output.
+
+    The reason: the GLD do-file labels the harmonized variables. Some of
+    them share a name with a raw variable, such as age or weight, so the
+    harmonized label would become an "exact" label of the raw variable.
+    The label-fill spec (2026-10-01) found this for MUS 2023, GEO 2020 and
+    IND 2025 by a run.
+    """
+    root = Path(root)
+    try:
+        rel = Path(path).relative_to(root)
+    except ValueError:
+        return False
+    parts = rel.parts
+    for index, part in enumerate(parts):
+        if _HARMONIZED_FOLDER.search(part):
+            following = parts[index + 1] if index + 1 < len(parts) else ""
+            if following.casefold() != "doc":
+                return True
+    return False
+
+
 def is_archived(root: Path | str, path: Path | str) -> bool:
     """True when ``path`` lies inside a Data/Archive or Doc/Archive folder.
 
@@ -699,9 +733,12 @@ def harvest_folder(root: Path, limit: int = 400) -> tuple[Harvest, list[str]]:
         # source: a second run must not treat run one's proposal as a fact.
         # The same holds for a model's proposals and for every output of
         # harmonization-prep, the do-file of accepted labels included.
+        # A file of the GLD harmonized folder is a GLD output, not an NSO
+        # source (is_harmonized_output).
         if path.name in OWN_OUTPUT_NAMES \
                 or "variable_completeness" in rel_parts \
-                or is_prep_output(root, path):
+                or is_prep_output(root, path) \
+                or is_harmonized_output(root, path):
             continue
         try:
             if path.stat().st_size > MAX_SOURCE_BYTES:

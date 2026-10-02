@@ -1116,3 +1116,74 @@ class TestConflictsAndCollisions(unittest.TestCase):
             '2 "Unemployed"', "prep.do", harvest)
         self.assertEqual({1: "Employed", 2: "Unemployed"},
                          harvest.value_label_sets["empstat"])
+
+
+class TestGLDOutputsAreNotExactSources(unittest.TestCase):
+    """Spec test 36 (added 2026-10-02, label fill build). The GLD do-file
+    labels the harmonized variables, and some share a name with a raw
+    variable. Its label must not become an "exact" label of the raw
+    variable. A DDI that the GLD layout copies into <harmonized>/Doc is
+    still the NSO's file. All files are invented."""
+
+    DDI = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+           '<codeBook xmlns="ddi:codebook:2_5"><fileDscr ID="F1"><fileTxt>'
+           '<fileName>person.dta</fileName></fileTxt></fileDscr>'
+           '<var name="hhid"><labl>Household identifier</labl></var>'
+           '</codeBook>')
+
+    def setUp(self) -> None:
+        import pandas as pd
+
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.survey = Path(holder.name) / "ZZZ_2025_LFS"
+        self.master = self.survey / "ZZZ_2025_LFS_V01_M"
+        self.harmonized = self.survey / "ZZZ_2025_LFS_V01_M_V01_A_GLD"
+        stata = self.master / "Data" / "Stata"
+        stata.mkdir(parents=True)
+        self.dataset = stata / "person.dta"
+        pd.DataFrame({"age": [20, 30, 40], "hhid": [1, 2, 3]}).to_stata(
+            self.dataset, write_index=False)
+
+    def record(self, name: str) -> dict:
+        summary = completeness.check(self.survey, self.dataset)
+        return next(v for v in summary["variables"] if v["variable"] == name)
+
+    def write_dofile(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "ZZZ.do").write_text('label var age "Harmonized age"\n',
+                                       encoding="utf-8")
+
+    def test_a_gld_do_file_gives_no_exact_label(self) -> None:
+        self.write_dofile(self.harmonized / "Programs")
+        record = self.record("age")
+        self.assertIsNone(record["proposed_variable_label"])
+        self.assertTrue(record["needs_variable_label"])
+
+    def test_the_same_do_file_in_the_master_gives_one(self) -> None:
+        self.write_dofile(self.master / "Programs")
+        record = self.record("age")
+        self.assertEqual("Harmonized age", record["proposed_variable_label"])
+        self.assertEqual("exact", record["resolution_kind"])
+
+    def test_a_ddi_in_the_harmonized_doc_folder_still_counts(self) -> None:
+        folder = self.harmonized / "Doc" / "Technical"
+        folder.mkdir(parents=True)
+        (folder / "codebook.xml").write_text(self.DDI, encoding="utf-8")
+        record = self.record("hhid")
+        self.assertEqual("Household identifier", record["proposed_variable_label"])
+        # The same DDI under the harmonized Data folder is a GLD output.
+        (folder / "codebook.xml").unlink()
+        data = self.harmonized / "Data" / "Harmonized"
+        data.mkdir(parents=True)
+        (data / "codebook.xml").write_text(self.DDI, encoding="utf-8")
+        self.assertIsNone(self.record("hhid")["proposed_variable_label"])
+
+    def test_the_path_rule(self) -> None:
+        rule = label_sources.is_harmonized_output
+        self.assertTrue(rule(self.survey, self.harmonized / "Programs" / "x.do"))
+        self.assertTrue(rule(self.survey, self.harmonized / "Data" / "x.dta"))
+        self.assertTrue(rule(self.survey, self.survey / "abc_v02_a_gld" / "x.do"))
+        self.assertFalse(rule(self.survey, self.harmonized / "Doc" / "x.xml"))
+        self.assertFalse(rule(self.survey, self.master / "Programs" / "x.do"))
+        self.assertFalse(rule(self.survey, Path("/elsewhere/X_V01_A_GLD/x.do")))

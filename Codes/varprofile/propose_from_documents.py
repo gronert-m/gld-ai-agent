@@ -52,7 +52,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -250,9 +250,19 @@ def extract_document_text(path: Path) -> tuple[str, str]:
     return "", f"no text extractor for {suffix}"
 
 
-def gather_documents(survey_root: Path,
-                     candidates: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(used, skipped) documents, extracted and capped, best-ranked first."""
+def gather_documents(survey_root: Path, candidates: list[dict], *,
+                     exclude_sha256: Iterable[str] = ()
+                     ) -> tuple[list[dict], list[dict]]:
+    """(used, skipped) documents, extracted and capped, best-ranked first.
+
+    CHANGED (2026-10-02, label fill build): ``exclude_sha256`` names the
+    files that the person left out of the label fill, by the sha256 of their
+    bytes, so a copy of such a file under another name or root is left out
+    too. Such a file is skipped before it is read. Owner, 2026-10-02: "A
+    file the person left out is never sent by any path (the session or the
+    legacy proposer)."
+    """
+    left_out = {str(digest) for digest in exclude_sha256}
     used: list[dict] = []
     skipped: list[dict] = []
     total = 0
@@ -283,6 +293,10 @@ def gather_documents(survey_root: Path,
         if not path.is_file():
             skipped.append({"file": entry["file"], "note": "missing"})
             continue
+        if left_out and _file_sha256(path) in left_out:
+            skipped.append({"file": entry["file"],
+                            "note": "left out: it looks like a data export"})
+            continue
         text, note = extract_document_text(path)
         # pypdf decodes a font's ToUnicode map with errors="surrogatepass",
         # so a broken map leaves a lone surrogate in the text. UTF-8 cannot
@@ -296,6 +310,18 @@ def gather_documents(survey_root: Path,
         used.append({"file": entry["file"], "chars": len(text),
                      "note": note, "text": text})
     return used, skipped
+
+
+def _file_sha256(path: Path) -> str:
+    """The sha256 of a file's bytes, or "" when it does not read."""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for piece in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(piece)
+        return digest.hexdigest()
+    except OSError:
+        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +544,7 @@ def build_adapter(provider: str = "wb_gateway"):
 
 
 def propose(survey_root: Path, summary: dict, out_dir: Path,
-            adapter: Any) -> dict:
+            adapter: Any, *, exclude_sha256: Iterable[str] = ()) -> dict:
     """Run the whole proposal step for one dataset's completeness summary.
 
     The adapter is any object with ``classify(packet) -> result`` where the
@@ -544,7 +570,8 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
         return result
 
     documents, skipped = gather_documents(
-        survey_root, summary.get("candidate_documents", []))
+        survey_root, summary.get("candidate_documents", []),
+        exclude_sha256=exclude_sha256)
     result["documents_used"] = [
         {key: doc[key] for key in ("file", "chars", "note")}
         for doc in documents]
@@ -848,13 +875,17 @@ def check_outputs_writable(out_dir: Path) -> None:
 
 
 def run(survey_root: Path, completeness_json: Path, out_dir: Path,
-        adapter: Any) -> dict:
-    """The whole step for one dataset: propose, then write every output."""
+        adapter: Any, *, exclude_sha256: Iterable[str] = ()) -> dict:
+    """The whole step for one dataset: propose, then write every output.
+
+    ``exclude_sha256`` names the files that the person left out of the label
+    fill (gather_documents)."""
     survey_root = Path(survey_root).resolve()
     summary = json.loads(Path(completeness_json).read_text(encoding="utf-8"))
     if unresolved_records(summary):
         check_outputs_writable(out_dir)
-    result = propose(survey_root, summary, out_dir, adapter)
+    result = propose(survey_root, summary, out_dir, adapter,
+                     exclude_sha256=exclude_sha256)
     if result["status"] == "nothing_to_propose":
         # Nothing to write, and nothing from an earlier run may stay. The
         # folder is not created for the sake of removing files from it.

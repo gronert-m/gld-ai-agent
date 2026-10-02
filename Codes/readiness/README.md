@@ -138,10 +138,12 @@ Prep asks one question first:
 ```
 Run the variable and categories profile and the labels? This builds the
 profile workbook, checks the labels and asks the model to propose missing
-variable and category labels from the survey questionnaires, which is
+variable labels from the survey's questionnaires and codebooks, which is
 billable. For each variable that needs a label, the model gets the name, the
-current label and up to 40 distinct observed values from the data. When
-questionnaires are available, their full PDFs are attached. (y/n)
+current label and up to 40 distinct observed values from the data. When the
+survey has questionnaires or codebooks, the model gets a list of them and
+reads only the pages and rows that it asks for. No document is attached in
+full. (y/n)
 ```
 
 The observed values are data values. The owner keeps them in the label
@@ -186,19 +188,34 @@ after its removal on 2026-09-18.
    `--labels-live` is the older spelling of `--profile`, and `--no-labels`
    skips the proposals while the profile and the label check still run. The
    result table separates proposals, no eligible gaps, unresolved answers,
-   conflicts and failures. When questionnaire PDFs exist, each bounded batch
-   receives the full verified PDFs plus questionnaire search and exact-page
-   tools. It can propose a variable label and category labels tied to the same
-   printed codes or to an explicit documented crosswalk. A local validator
-   checks the cited question, every option text and printed code, and every
-   documented-crosswalk quote against the exact extracted text of the cited PDF
-   page. It rejects mismatches, guessed option order, unknown pages, unsafe text
-   values, stale inputs and overwrites. Evidence that can be checked only
-   visually, including translated evidence whose original wording cannot be
-   checked, is downgraded and requires item review. Category labels are limited
-   to 32,000 characters. With no usable questionnaire PDF, the older bounded
-   document-excerpt path remains the fallback and proposes variable labels
-   only.
+   conflicts and failures. The fill proposes variable labels only. It lists
+   the PDFs, sheets, `.csv`, `.txt` and `.docx` files of Doc/Questionnaires
+   and Doc/Technical, and each bounded batch gets that list, the findings of
+   earlier batches and earlier runs, and search, page and file tools. No
+   document is attached in full; a page read attaches exactly the pages
+   asked for, within 48 pages for each batch. A survey with codebooks and no
+   questionnaire gets a fill too. Code first takes every label that an exact
+   source gives, such as a DDI codebook, and the model does not get those
+   variables. A local validator checks the cited wording against the exact
+   text of the cited page or file. It rejects mismatches, unknown pages,
+   stale inputs and overwrites. Evidence that can be checked only visually is
+   downgraded and requires item review, and the batch must have read a scanned
+   page before it cites it. An exact question-id binding stays high only when
+   the cited row holds the variable name and the label, or when the quoted
+   wording follows a printed copy of the question id on the cited page. A
+   failed batch is reported on the board, and its variables stay open; the
+   other batches are kept.
+
+   Before the proposals box, prep prints a line for each file that the reader
+   cut and each Technical PDF that does not open. A table that looks like a
+   data export with respondent rows is named with counts only, and prep asks
+   once: "These files look like data exports with respondent rows: <names>.
+   Include them? (y/n)". A yes lists them. A no, or no person at the
+   keyboard, leaves them out, and prep says which; no path sends them. When
+   the document list fails, for example on a broken questionnaire PDF, prep
+   writes "skip" with the reason and runs no proposer. With no listed file,
+   the older bounded document-excerpt path remains the fallback and proposes
+   variable labels only.
 4. **labels into the variable profile** lists the proposals and the exact
    recoveries, numbered per dataset. Questionnaire proposals appear in a
    compact proposal table followed by a matching evidence table with the exact
@@ -244,10 +261,12 @@ after its removal on 2026-09-18.
      hh.dta: 180 of 200 variables have no label
    The variable and categories profile is necessary. A yes builds the
    profile workbook, checks the labels and asks the model to propose missing
-   variable and category labels from the survey questionnaires, which is
+   variable labels from the survey's questionnaires and codebooks, which is
    billable. For each variable that needs a label, the model gets the name,
    the current label and up to 40 distinct observed values from the data.
-   When questionnaires are available, their full PDFs are attached. Confirm (y/n)
+   When the survey has questionnaires or codebooks, the model gets a list of
+   them and reads only the pages and rows that it asks for. No document is
+   attached in full. Confirm (y/n)
    ```
 
    On yes prep runs the profile, the labels and then the classification.
@@ -408,7 +427,8 @@ The survey's `Work/harmonization-prep/` contains:
 | `document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
 | `apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
 | `label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
-| `labels/questionnaire-label-proposals.json` | Pending, revision-bound variable and category label proposals, their exact questionnaire question/page evidence, unresolved answers and conflicts; none are approved by this file, and prep retires it after confirmed decisions change the workbook or a new profile replaces its bound workbook |
+| `labels/questionnaire-label-proposals.json` | Pending, revision-bound variable label proposals, their exact question/page or file evidence, unresolved answers and conflicts; none are approved by this file, and prep retires it after confirmed decisions change the workbook or a new profile replaces its bound workbook |
+| `labels/questionnaire-reads.jsonl` | Append-only log of where the label fill found each question: the document's sha256 and ref, the page, the question id, the quoted wording and the source variable, with no proposed label and no data value; later batches and later runs start from it |
 | `labels/questionnaire-label-review-*.json` | Immutable receipts for confirmed questionnaire reviews: proposal and workbook revisions, approved decisions, explicitly unapproved deferred candidates, and sanitized unresolved/conflict facts |
 | `labels/variable_labels.do` | The approved variable labels, one `label variable` line each; rewritten after the workbook review or by `apply_label_proposals`, and removed when there are zero approved variable labels |
 | `labels/reviewed-labels.json` | Accepted variable and category labels plus text-free rejection tombstones from the workbook, keyed to their exact source dataset, variable and typed code with provenance; harmonization overlays them through the approved assembly lineage |

@@ -160,42 +160,75 @@ the label-loss recovery that motivates the whole check.
 
 ## What the label proposals send
 
-When questionnaire PDFs are available, `questionnaire_label_session.py` runs
-the current label path. It is billable, and harmonization-prep runs it only
+`questionnaire_label_session.py` runs the current label path. It proposes
+variable labels only. It is billable, and harmonization-prep runs it only
 after the yes to the profile question or at the label gate, or with
 `--profile` or `--labels-live`. Each batch covers at most 20 source variables.
 For each one the model receives the exact dataset and variable identity,
-current label, storage and profile type, and only the open typed category
-codes that are safe to enumerate. Every verified questionnaire PDF is attached
-in full. The model can search their text and retrieve exact pages; there is no
-prebuilt semantic question index.
+current label, storage and profile type, the labelled category codes for
+context, and a count of the unlabelled codes. An unlabelled code is never
+sent, because a column with two unlabelled numbers can hold data values.
 
-The model must bind a source variable to one cited question and account for
-every supplied stored code and every printed response option. It may map a
-category only by the same printed code or an explicit documented crosswalk;
-option order is not evidence. Each assigned source receives either a proposal
-or an explicit unresolved answer. The local validator reads the exact extracted
-text of every cited PDF page and requires the cited question, option text,
-printed option code and documented-crosswalk quote to occur there. It also
-checks typed codes, existing labels and review decisions before it writes
-`labels/questionnaire-label-proposals.json`. A page without extractable text,
-including translated evidence whose original wording cannot be checked there,
-is marked visual-only: high certainty is downgraded to medium and the candidate
-requires item-by-item review. Category label text is limited to 32,000
-characters so neither the workbook nor the later Stata boundary silently
-truncates it.
+The model gets no document in full. `label_fill_sources.py` lists the
+documents of Doc/Questionnaires and Doc/Technical: PDFs, sheets (`.xls`,
+`.xlsx`, `.xlsm`), `.csv`, `.txt` and `.docx` files. The list gives each
+file's folder, kind, size, pages or sheets with row counts, and readability.
+The model decides where to look. It searches, reads a sheet or a part of a
+file, or reads PDF pages; a page read attaches exactly the pages it asks for.
+Each batch may read at most 48 PDF pages (`MAX_PAGES_PER_BATCH`), and whole-file
+reads keep the read budget of the file tool. A survey with codebooks and no
+questionnaire gets a fill too. Code first takes every label that an exact
+source gives (a DDI codebook, a `.do`, `.sps`, `.dct` or the sibling `.sav`),
+and the model does not get those variables. A file of the GLD harmonized
+folder (`*_V<n>_A_GLD`, outside its Doc folder) is not an exact source.
 
-The proposal file is tied to the exact workbook, questionnaire and
+The list has a data guard. Code reads each table and text file with the
+reader of the file tool and counts, for each sheet, the dataset's variable
+names in a row, the names in one column, the rows of one width and the rows
+that are mostly numbers. A file that looks like a data export with
+respondent rows (rules R1 to R7 of the label fill spec) is flagged. Prep
+names it with counts only and asks one question: "These files look like
+data exports with respondent rows: <names>. Include them? (y/n)". A yes
+lists the files. A no, or no person at the keyboard, leaves them out, and no
+path sends them, the legacy proposer included. A file that does not read
+stays listed with the reader's reason.
+
+The model must bind a source variable to one cited question or codebook
+row. Each assigned source receives either a proposal or an explicit
+unresolved answer. The local validator reads the exact text of every cited
+PDF page or file and requires the quoted wording to occur there. The match
+keeps vowel and tone marks (NFKC, casefold, and punctuation, symbols, spaces
+and control characters removed). It also checks existing labels and review
+decisions before it writes `labels/questionnaire-label-proposals.json`. A
+page without extractable text is marked visual-only: high certainty is
+downgraded to medium, and the batch must have read that page before it
+cites it. An exact question-id binding stays high only when the cited file
+holds the variable name and the label in one row (and no other sheet lists
+the name without that label), or when the quoted wording starts at most 40
+characters after a printed copy of the question id on the cited PDF page.
+Otherwise the item drops to medium with a limitation, and
+`--apply-proposed-labels` defers it.
+
+Every published proposal adds one line to the append-only
+`labels/questionnaire-reads.jsonl`: the document's sha256 and ref, the page,
+the question id, the quoted wording and the source variable, with no
+proposed label. Later batches of a run get the pages and files where earlier
+batches found their questions, and later runs get the lines of the log whose
+sha256 matches a listed document. A failed batch becomes one `batch_failed`
+answer for each of its variables, and the other batches are kept. After 3
+failed batches in a row, no further batch starts.
+
+The proposal file is tied to the exact workbook, document list and
 reviewed-label revisions and is still only a proposal. It remains while review
 is pending and is retired after confirmed decisions change the workbook,
 because its old input revision is then stale.
 
-`propose_from_documents.py` remains the fallback when the survey has no usable
-questionnaire PDF. That older path proposes variable labels from bounded text
+`propose_from_documents.py` remains the fallback when the document list names
+no file. That older path proposes variable labels from bounded text
 excerpts. Each call covers at most 25 variables and sends the name, status,
 current label and up to 40 distinct observed values (`VALUE_SAMPLE`), plus at
 most 80,000 characters from ranked survey documents. It does not propose
-category labels.
+category labels, and it skips every file that the person left out.
 
 The observed codes are aggregate profile values, not microdata rows. Numeric
 categories must be finite integers. Digit-like strings may be offered.
@@ -274,10 +307,12 @@ workbook and reviewed-label JSON. For an unattended prep run,
 `--profile --apply-proposed-labels` explicitly authorizes paid label
 proposals and the workbook write. That unattended route accepts only
 `bulk_exact` items: locally verified, high-certainty, exact-question bindings
-and, for categories, exact printed-code matches with no conflict or limitation.
-Semantic matches and visual-only evidence, including translated evidence whose
+that pass the bulk rule above, with no conflict or limitation. Semantic
+matches and visual-only evidence, including translated evidence whose
 original wording cannot be checked, remain deferred for item review. The spend
-flag alone does not authorize the write.
+flag alone does not authorize the write. The questionnaire review writes no
+category label; category labels that a person reviewed earlier and the exact
+category labels of the NSO's own files stay.
 
 Every confirmed review publishes an immutable, content-addressed
 `labels/questionnaire-label-review-*.json` receipt. It fingerprints the proposal

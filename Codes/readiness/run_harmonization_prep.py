@@ -35,11 +35,13 @@ The steps, in order:
      <stub>_harmonizer_workbook.xlsx. Raw data are never overwritten.
   4. The label check counts the variables and the categories that carry a
      label and the ones that do not. It reads the datasets itself.
-  5. A billable model session proposes missing variable and category labels
-     from the survey's questionnaire PDFs. The yes of step 2 covers it. For
-     each unresolved source column, the model gets aggregate profile evidence
-     and the full questionnaires. A category proposal must bind an observed
-     typed code to the same printed code or a documented crosswalk.
+  5. A billable model session proposes missing variable labels from the
+     survey's own documents. The yes of step 2 covers it. The model gets a
+     list of the files in Doc/Questionnaires and Doc/Technical and fetches
+     only the pages and rows that it needs. A table that looks like a data
+     export with respondent rows is listed only when you include it, after
+     one question. Code first takes every label that an exact source gives,
+     such as a DDI codebook, and the model does not get those variables.
   6. A review queue shows the source variable, proposed label, question and
      page. A person can accept, edit, reject or defer each item. Accepted and
      edited labels go into blank workbook cells only and are published in
@@ -195,13 +197,15 @@ def print_board() -> None:
 
 # What a yes to the profile starts, said by the question and by the gate.
 PROFILE_WORK = ("builds the profile workbook, checks the labels and asks "
-                "the model to propose missing variable and category labels "
-                "from the survey questionnaires, which is billable.")
+                "the model to propose missing variable labels from the "
+                "survey's questionnaires and codebooks, which is billable.")
 # What the label proposals send, stated in the shared consent text.
 PROPOSALS_SEND = ("For each variable that needs a label, the model gets "
                   "the name, the current label and up to 40 distinct "
-                  "observed values from the data. When questionnaires are "
-                  "available, their full PDFs are attached.")
+                  "observed values from the data. When the survey has "
+                  "questionnaires or codebooks, the model gets a list of "
+                  "them and reads only the pages and rows that it asks for. "
+                  "No document is attached in full.")
 # The one question before the profile. One yes covers the profile, the
 # label check and the label proposals; the proposals ask nothing more.
 PROFILE_QUESTION = ("Run the variable and categories profile and the "
@@ -514,14 +518,120 @@ def _questionnaire_label_modules():
             _varprofile_import("questionnaire_label_review"))
 
 
-def _questionnaire_pdfs_available(survey: Path) -> bool:
-    """Whether prep can use the questionnaire session rather than fallback."""
-    try:
-        import progress  # noqa: PLC0415
+def _label_sources(survey: Path, book: Path, include=()):
+    """The document list of the label fill: (FillSources, None), or (None,
+    the reason) when the list failed.
 
-        return bool(progress.questionnaire_pdfs(survey))
-    except Exception:  # noqa: BLE001 - the session remains unavailable
-        return False
+    CHANGED (2026-10-02, label fill build): this replaces the PDF check
+    _questionnaire_pdfs_available. The fill reads the files of
+    Doc/Questionnaires and Doc/Technical (label_fill_sources), so a survey
+    with only codebooks gets a fill. The old check turned every error into
+    "no document", and the legacy proposer then sent a whole data .csv
+    (spec 5.6, run broken_pdf_fallback). Now an error is a failure with its
+    reason. ``include`` names the flagged files that the person included.
+    """
+    try:
+        labels = _varprofile_import("questionnaire_labels")
+        fill = _varprofile_import("label_fill_sources")
+        if labels is None or fill is None:
+            raise RuntimeError("the label fill modules cannot load")
+        profiles, _ = labels.read_workbook_context(book)
+        return fill.fill_sources(
+            survey, [row["variable"] for row in profiles],
+            with_readability=True, include=include), None
+    except Exception as exc:  # noqa: BLE001 - prep names the reason
+        return None, f"{type(exc).__name__}: {durable_text(exc)}"
+
+
+# The question about the files that look like data exports (owner,
+# 2026-10-02). A no, or no person at the keyboard, leaves them out.
+EXPORTS_QUESTION = ("These files look like data exports with respondent "
+                    "rows: {names}. Include them? (y/n)")
+# What prep says about a left-out file of Doc/Questionnaires: the
+# harmonization manifest lists every file there.
+STILL_READABLE = ("Harmonization agents can still read it. If it holds "
+                  "respondent rows, move it out of Doc.")
+
+
+def _doc_ref(ref: str) -> str:
+    """A survey ref from its Doc folder on, such as Doc/Technical/x.csv."""
+    parts = Path(ref).parts
+    for index, part in enumerate(parts):
+        if part.casefold() == "doc":
+            return "/".join(parts[index:])
+    return ref
+
+
+def label_source_lines(sources) -> list[str]:
+    """The lines about the files that the reader cut and the Technical PDFs
+    that do not open. Counts, names and reasons only."""
+    lines = [f"The label fill reads only part of {_doc_ref(note.ref)}. "
+             f"{note.detail}" for note in sources.partial]
+    lines += [f"The label fill did not read {_doc_ref(note.ref)}. "
+              f"{note.detail}" for note in sources.not_listed]
+    return lines
+
+
+def left_out_lines(notes) -> list[str]:
+    """The lines about the flagged files that the person left out."""
+    lines = []
+    for note in notes:
+        line = (f"The label fill did not read {_doc_ref(note.ref)}. "
+                f"{note.detail}, so it can hold respondent rows.")
+        if note.folder == "Questionnaires":
+            line += " " + STILL_READABLE
+        lines.append(line)
+    return lines
+
+
+def _ask_about_exports(survey: Path, prep_dir: Path, book: Path, sources,
+                       say, view=None):
+    """Ask once about the flagged files. Returns the sources to use.
+
+    A yes lists the flagged files for the session. A no, or no person at
+    the keyboard, leaves them out, and prep names them. --profile does not
+    answer this question, because a yes can send respondent rows.
+    """
+    flagged = sources.flagged
+    for note in flagged:
+        say(f"   {_doc_ref(note.ref)} looks like a data export: "
+            f"{note.detail}.",
+            f"{_doc_ref(note.ref)} looks like a data export: {note.detail}.")
+    question = EXPORTS_QUESTION.format(
+        names=", ".join(Path(note.ref).name for note in flagged))
+    if view is not None:
+        view.question(question)
+        approved, how = view.yes_no()
+    else:
+        answer = read_yes_no(question)
+        approved = answer is True
+        how = (NO_KEYBOARD if answer is None
+               else "confirmed" if answer else "not confirmed")
+    _record_answer(_prep_log(prep_dir, survey), question, approved, how)
+    if approved:
+        included, failure = _label_sources(
+            survey, book, include=[note.ref for note in flagged])
+        if included is not None:
+            return included
+        say(f"   The included files could not be listed: {failure}",
+            f"The included files could not be listed: {failure}")
+    for line in left_out_lines(sources.left_out):
+        say("   " + line, line)
+    return sources
+
+
+def _exact_label_keys(label_sources) -> tuple:
+    """The (dataset, variable) pairs that an exact source labels, from the
+    current completeness reports. The model does not get them (spec 5.7).
+    A report that does not load gives no pair."""
+    workbook_labels = _varprofile_import("workbook_labels")
+    try:
+        exact = workbook_labels.load_exact_proposals(
+            [Path(target) / "variable_completeness.json"
+             for _, target in label_sources])
+    except Exception:  # noqa: BLE001 - the model then gets the variable
+        return ()
+    return tuple(sorted(exact["variables"]))
 
 
 def _questionnaire_label_workbook(profile: dict | None, override,
@@ -547,36 +657,47 @@ def _questionnaire_label_workbook(profile: dict | None, override,
 
 
 def _run_questionnaire_label_proposals(survey: Path, prep_dir: Path,
-                                       book: Path, *, runner_factory=None
+                                       book: Path, *, runner_factory=None,
+                                       sources=None, exact_variables=()
                                        ) -> dict:
-    """Run the shared proposal session and normalize its result for prep."""
+    """Run the shared proposal session and normalize its result for prep.
+
+    ``sources`` is the document list of _label_sources, and
+    ``exact_variables`` the pairs that an exact source labels."""
     session, _ = _questionnaire_label_modules()
     if session is None:
         return {"status": "unavailable"}
     result = session.run_questionnaire_label_proposals(
         survey, book, Path(prep_dir) / LABELS_FOLDER,
-        runner_factory=runner_factory)
+        runner_factory=runner_factory, sources=sources,
+        exact_variables=exact_variables)
     return {
         "status": "proposals_written",
         "artifact": result.artifact,
         "path": result.artifact_path,
         "candidate_count": result.candidate_count,
         "batch_count": result.batch_count,
+        "planned_batches": getattr(result, "planned_batches", 0),
+        "failed_batches": getattr(result, "failed_batches", ()),
         "usage": result.usage,
     }
 
 
 def _review_questionnaire_label_proposals(
         survey: Path, prep_dir: Path, book: Path, artifact: dict, *,
-        apply_all: bool = False) -> dict:
-    """Run the shared review queue; accepted text alone reaches cells."""
+        apply_all: bool = False, include=()) -> dict:
+    """Run the shared review queue; accepted text alone reaches cells.
+
+    ``include`` names the flagged files that the person included, so the
+    freshness check rebuilds the same document list."""
     session, review = _questionnaire_label_modules()
     if session is None or review is None:
         raise RuntimeError("the questionnaire-label review modules cannot load")
 
     def validate_current() -> None:
         session.validate_current_questionnaire_label_artifact(
-            survey, book, Path(prep_dir) / LABELS_FOLDER, artifact)
+            survey, book, Path(prep_dir) / LABELS_FOLDER, artifact,
+            include=tuple(include))
 
     result = review.review_and_apply(
         book, artifact=artifact, ask=ui.ask,
@@ -592,6 +713,27 @@ def _review_questionnaire_label_proposals(
                 "audit receipt"
             )
     return result
+
+
+def failed_batches_text(outcome: dict) -> str:
+    """"; 1 of 4 batches failed (GatewayError). Its 20 variables stay
+    open", or "" when no batch failed. Counts and error types only."""
+    failed = [item for item in outcome.get("failed_batches") or ()
+              if isinstance(item, dict)]
+    if not failed:
+        return ""
+    planned = outcome.get("planned_batches") or len(failed)
+    stopped = [item for item in failed if item.get("error") != "not run"]
+    not_run = len(failed) - len(stopped)
+    types = ", ".join(sorted({str(item.get("error")) for item in stopped}))
+    text = f"; {len(stopped)} of {planned} batches failed"
+    if types:
+        text += f" ({types})"
+    if not_run:
+        text += f", and {not_run} did not run"
+    stay = sum(int(item.get("variables") or 0) for item in failed)
+    owner = "Its" if len(failed) == 1 else "Their"
+    return text + f". {owner} {stay} variables stay open"
 
 
 def _questionnaire_unresolved_text(item: dict) -> str:
@@ -2133,12 +2275,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="answer yes to the question before the profile: "
                              "build the variable and categories profile, "
                              "check the labels and propose missing variable "
-                             "and category labels "
+                             "labels "
                              "(billable). For each variable that needs a "
                              "label, the model gets the name, the current "
                              "label and up to 40 distinct observed values "
-                             "from the data; full questionnaire PDFs are "
-                             "attached when available. Passing this flag IS the "
+                             "from the data; it reads only the pages and "
+                             "rows of the survey's documents that it asks "
+                             "for. Passing this flag IS the "
                              "consent")
     parser.add_argument("--no-profile", dest="profile_live",
                         action="store_false",
@@ -2461,9 +2604,12 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                               if varproposals is not None else
                               sum(bool(record.get("needs_variable_label"))
                                   for record in summary.get("variables", [])))
+            # CHANGED (2026-10-02, label fill build): the fill proposes
+            # variable labels only, so only a variable gap counts. A
+            # dataset with category gaps only no longer asks a billable yes
+            # for 0 variables.
             questionnaire_gap_variables += sum(
-                bool(record.get("needs_variable_label")
-                     or record.get("needs_value_labels"))
+                bool(record.get("needs_variable_label"))
                 for record in summary.get("variables", [])
                 if isinstance(record, dict))
             counts = summary["counts"]
@@ -2490,17 +2636,30 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
     # -- label proposals from the survey's own documents (billable) ---------
     questionnaire_book = _questionnaire_label_workbook(
         profile, getattr(args, "workbook", None), prep_dir, output_roots)
-    questionnaire_mode = bool(
+    fill_ready = bool(
         questionnaire_book is not None
         and questionnaire_session is not None
         and questionnaire_review is not None
-        and _questionnaire_pdfs_available(survey)
         and totals["failed"] == 0
+    )
+    # CHANGED (2026-10-02, label fill build): the fill runs when its
+    # document list names one file of Doc/Questionnaires or Doc/Technical,
+    # or a flagged file that waits for the person's answer. It no longer
+    # needs a PDF. A list that fails stops the label proposals with its
+    # reason, and the legacy proposer does not run.
+    sources, sources_failure = None, None
+    if fill_ready and label_gaps and args.labels_live is not False:
+        sources, sources_failure = _label_sources(survey, questionnaire_book)
+    questionnaire_mode = bool(
+        fill_ready and sources is not None
+        and (sources.listed or sources.flagged)
     )
     if varcomplete is None:
         labels_reason = "no label check ran"
     elif not datasets:
         labels_reason = "there is no .dta to check"
+    elif sources_failure is not None:
+        labels_reason = f"the document list failed: {sources_failure}"
     elif varproposals is None and not questionnaire_mode and label_gaps:
         labels_reason = "no label proposal module could be imported"
     elif totals["failed"] >= len(datasets):
@@ -2527,8 +2686,42 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
         fill_variables = labels_action == "run"
 
     questionnaire_outcome = None
+    # The files that the person left out of the fill. No path sends them,
+    # the legacy proposer included (owner decision, 2026-10-02).
+    left_out_sha256: tuple[str, ...] = ()
+    if (fill_variables and questionnaire_mode and questionnaire_gap_variables
+            and sources is not None):
+        # Prep prints these lines before the proposals box, and the prep
+        # log keeps them. They hold counts, names and reasons only.
+        notes: list[str] = []
+
+        def note(by_hand: str, pilot: str) -> None:
+            notes.append(pilot)
+            say(by_hand, pilot)
+
+        for line in label_source_lines(sources):
+            note("   " + line, line)
+        if sources.flagged:
+            sources = _ask_about_exports(survey, prep_dir, questionnaire_book,
+                                         sources, note, view)
+            left_out_sha256 = tuple(item.sha256 for item in sources.left_out)
+            # With every file left out, the fill has no document to read,
+            # and the legacy proposer runs as before (owner, "Yes, just
+            # keep B then"), without the left-out files.
+            questionnaire_mode = sources.listed
+        if notes:
+            notes_log = _prep_log(prep_dir, survey)
+            if notes_log is not None:
+                notes_log.record("label_fill_notes", lines=notes)
     if not label_gaps:
         board_row("skip", "label proposals", labels_reason or "every variable is resolved")
+    elif sources_failure is not None:
+        say(f"   The label fill did not run. The document list failed: "
+            f"{sources_failure}",
+            f"The label fill did not run. The document list failed: "
+            f"{sources_failure}")
+        board_row("skip", "label proposals",
+                  f"the document list failed: {sources_failure}")
     elif varproposals is None and not questionnaire_mode:
         if view is None:
             print("   label proposals skipped: no proposal module could be imported")
@@ -2539,6 +2732,10 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                   "label proposals", labels_skip_reason)
     elif view is not None and not variable_gaps and not questionnaire_mode:
         # Every variable has a label, so the step has nothing to send.
+        board_row("skip", "label proposals", "every variable has a label")
+    elif questionnaire_mode and not questionnaire_gap_variables:
+        # Only categories are open. The fill proposes variable labels
+        # only, so it starts no session.
         board_row("skip", "label proposals", "every variable has a label")
     elif questionnaire_mode:
         if view is None:
@@ -2579,7 +2776,8 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                 return
             try:
                 questionnaire_outcome = _run_questionnaire_label_proposals(
-                    survey, prep_dir, questionnaire_book)
+                    survey, prep_dir, questionnaire_book, sources=sources,
+                    exact_variables=_exact_label_keys(current_label_sources))
             except Exception as exc:  # noqa: BLE001 - a failed call saves nothing
                 say(f"   questionnaire label proposals FAILED: "
                     f"{type(exc).__name__}: {error_text(exc)}",
@@ -2596,14 +2794,17 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                 variable_count = sum(
                     item.get("proposed_variable_label") is not None
                     for item in proposals)
-                category_count = sum(
-                    len(item.get("category_mappings") or []) for item in proposals)
-                mark = ("review" if variable_count or category_count or conflicts
+                mark = ("review" if variable_count or conflicts
                         or unresolved_questions else "skip")
-                finding = (f"{variable_count} variable and {category_count} category "
-                           f"label proposal(s); {len(conflicts)} conflict(s); "
-                           f"{len(unresolved_questions)} unresolved source(s); "
-                           "questionnaire evidence retained")
+                # CHANGED (2026-10-02, label fill build): no category count,
+                # and the line names the batches that failed.
+                finding = (f"{variable_count} variable label proposal(s); "
+                           f"{len(conflicts)} conflict(s); "
+                           f"{len(unresolved_questions)} unresolved"
+                           + failed_batches_text(questionnaire_outcome))
+                if left_out_sha256:
+                    finding += (f"; {len(left_out_sha256)} data export(s) "
+                                "left out")
                 board_row(mark, "label proposals", finding,
                           format_elapsed(time.perf_counter() - proposals_started))
                 for unresolved in unresolved_questions:
@@ -2660,8 +2861,13 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                     # A failed current model call must not leave an earlier
                     # report available for unattended label application.
                     varproposals.remove_stale_outputs(target)
+                    # A file that the person left out is never sent. With
+                    # no such file, the call is the call of before.
+                    left_out = ({"exclude_sha256": left_out_sha256}
+                                if left_out_sha256 else {})
                     outcome = varproposals.run(
-                        survey, target / "variable_completeness.json", target, adapter)
+                        survey, target / "variable_completeness.json", target,
+                        adapter, **left_out)
                 except Exception as exc:
                     label_view.failed_proposal(dataset, f"{type(exc).__name__}: {error_text(exc)}")
                     failed += 1
@@ -2700,7 +2906,8 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
             reviewed = _review_questionnaire_label_proposals(
                 survey, prep_dir, questionnaire_book,
                 questionnaire_outcome["artifact"],
-                apply_all=apply_proposals)
+                apply_all=apply_proposals,
+                include=sources.included if sources is not None else ())
         except Exception as exc:  # noqa: BLE001 - proposed text remains separate
             say(f"   questionnaire labels were not applied: "
                 f"{type(exc).__name__}: {error_text(exc)}",

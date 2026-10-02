@@ -1,4 +1,11 @@
-"""Questionnaire-derived labels stay evidence-bound and human-reviewed."""
+"""Questionnaire-derived labels stay evidence-bound and human-reviewed.
+
+CHANGED (2026-10-02, label fill build): the fill proposes variable labels
+only. The fixtures lose their category mappings and their options, and the
+category tests are deleted or inverted. The reason, owner 2026-10-01: "make
+sure it only does the label for the variable not the categories". The new
+tests cover the schema refusal, the bulk rule and the quote normalization.
+"""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -27,7 +34,8 @@ def typed(raw: str, kind: str = "numeric") -> dict:
     }
 
 
-def question(options=None) -> dict:
+def question() -> dict:
+    # CHANGED (2026-10-02, label fill build): no "options" (reason R1).
     return {
         "document_id": "questionnaire-main",
         "page": 2,
@@ -35,26 +43,6 @@ def question(options=None) -> dict:
         "text_en": "What was the response?",
         "text_original": None,
         "translation_status": "source_english",
-        "options": options if options is not None else [
-            {
-                "option_id": "yes",
-                "printed_code": "1",
-                "text_en": "Yes",
-                "text_original": None,
-            },
-            {
-                "option_id": "no",
-                "printed_code": "2",
-                "text_en": "No",
-                "text_original": None,
-            },
-            {
-                "option_id": "other",
-                "printed_code": "4",
-                "text_en": "Other",
-                "text_original": None,
-            },
-        ],
     }
 
 
@@ -73,35 +61,8 @@ def proposal(dataset: str = "raw.dta", variable: str = "x") -> dict:
             "certainty": "high",
             "limitations": [],
         },
-        "category_mappings": [
-            {
-                "stored_code": typed("1"),
-                "option_id": "yes",
-                "proposed_label": "Yes",
-                "mapping_basis": "exact_code",
-                "mapping_evidence": None,
-                "certainty": "high",
-                "limitations": [],
-            },
-            {
-                "stored_code": typed("2"),
-                "option_id": "no",
-                "proposed_label": "No",
-                "mapping_basis": "exact_code",
-                "mapping_evidence": None,
-                "certainty": "high",
-                "limitations": [],
-            },
-        ],
-        "unmatched_stored_codes": [
-            {
-                "stored_code": typed("3"),
-                "reason": "no_questionnaire_option",
-            }
-        ],
-        "unmatched_questionnaire_options": [
-            {"option_id": "other", "reason": "not_observed"}
-        ],
+        # CHANGED (2026-10-02, label fill build): the 2 category mappings
+        # and the unmatched lists are gone (reason R1).
         "certainty": "high",
         "limitations": ["Stored code 3 has no documented option."],
     }
@@ -185,18 +146,15 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
             self.build([candidate])
 
     def test_valid_partial_mapping_is_revision_bound(self) -> None:
+        # CHANGED (2026-10-02, label fill build): the assertion
+        # unmatched_stored_codes == ["numeric:3e0"] is gone, because a
+        # proposal holds no category (reason R1). The revision binding stays.
         document = self.build()
         self.assertEqual(1, len(document["proposals"]))
         self.assertEqual([], document["conflicts"])
+        self.assertEqual("2.0", document["schema_version"])
         self.assertRegex(
             document["input_revision"]["profile_rows_sha256"], r"^[0-9a-f]{64}$"
-        )
-        self.assertEqual(
-            ["numeric:3e0"],
-            [
-                row["stored_code"]["code_identity"]
-                for row in document["proposals"][0]["unmatched_stored_codes"]
-            ],
         )
 
     def test_equal_answers_deduplicate_and_disagreement_is_a_conflict(self) -> None:
@@ -217,49 +175,46 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         candidate["question"]["page"] = 5
         self.assertRejected(candidate, "unknown questionnaire page")
 
-    def test_unknown_stored_code_and_inferred_order_are_rejected(self) -> None:
+    def test_a_category_mapping_is_refused(self) -> None:
+        # CHANGED (2026-10-02, label fill build): this was
+        # test_unknown_stored_code_and_inferred_order_are_rejected. The schema
+        # now refuses every category mapping (reason R1); test 31 of the spec.
         candidate = proposal()
-        candidate["category_mappings"][0]["stored_code"] = typed("9")
-        self.assertRejected(candidate, "unknown stored code")
-        candidate = proposal()
-        candidate["category_mappings"][0]["mapping_basis"] = "inferred_order"
+        candidate["category_mappings"] = [{
+            "stored_code": typed("1"), "option_id": "yes",
+            "proposed_label": "Yes", "mapping_basis": "exact_code",
+            "mapping_evidence": None, "certainty": "high", "limitations": [],
+        }]
         self.assertRejected(candidate, "schema validation")
-
-    def test_exact_code_must_match_and_documented_crosswalk_needs_evidence(self) -> None:
         candidate = proposal()
-        candidate["category_mappings"][0]["option_id"] = "no"
-        candidate["category_mappings"][1]["option_id"] = "yes"
-        self.assertRejected(candidate, "exact-code mapping")
+        candidate["category_mappings"] = []
+        self.assertRejected(candidate, "schema validation")
         candidate = proposal()
-        candidate["category_mappings"][0]["mapping_basis"] = "documented_crosswalk"
-        self.assertRejected(candidate, "lacks evidence")
-        candidate["category_mappings"][0]["mapping_evidence"] = {
-            "document_id": "questionnaire-main",
-            "page": 2,
-            "quote": "1 Yes",
-        }
-        self.build([candidate])
-        candidate["category_mappings"][0]["mapping_evidence"]["page"] = 99
-        self.assertRejected(candidate, "unknown questionnaire page")
+        candidate["question"]["options"] = [
+            {"option_id": "yes", "printed_code": "1", "text_en": "Yes",
+             "text_original": None}]
+        self.assertRejected(candidate, "schema validation")
+        candidate = proposal()
+        candidate["proposed_variable_label"] = None
+        self.assertRejected(candidate, "schema validation")
+        document = self.build()
+        document["schema_version"] = "1.0"
+        with self.assertRaisesRegex(ql.QuestionnaireLabelsError, "schema validation"):
+            ql.validate_artifact(
+                document,
+                profile_rows=self.profiles,
+                category_rows=self.categories,
+                questionnaire_manifest=self.manifest,
+                questionnaire_page_texts=self.page_texts,
+            )
 
     def test_question_and_crosswalk_claims_must_appear_on_the_cited_page(self):
+        # CHANGED (2026-10-02, label fill build): the option and crosswalk
+        # parts are gone with the categories (reason R1). The wording part
+        # stays.
         candidate = proposal()
         candidate["question"]["text_en"] = "A fabricated question"
         self.assertRejected(candidate, "question wording")
-
-        candidate = proposal()
-        candidate["question"]["options"][0]["text_en"] = "Fabricated answer"
-        candidate["category_mappings"][0]["proposed_label"] = "Fabricated answer"
-        self.assertRejected(candidate, "questionnaire option")
-
-        candidate = proposal()
-        candidate["category_mappings"][0]["mapping_basis"] = "documented_crosswalk"
-        candidate["category_mappings"][0]["mapping_evidence"] = {
-            "document_id": "questionnaire-main",
-            "page": 2,
-            "quote": "A fabricated crosswalk",
-        }
-        self.assertRejected(candidate, "crosswalk quote")
 
     def test_visual_only_page_is_downgraded_for_manual_review(self):
         self.page_texts["questionnaire-main"][2] = None
@@ -269,44 +224,21 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         self.assertEqual("medium", result["source_binding"]["certainty"])
         self.assertIn(ql.VISUAL_ONLY_LIMITATION, result["limitations"])
 
-    def test_category_labels_have_a_safe_storage_limit(self):
-        candidate = proposal()
-        candidate["question"]["options"][0]["text_en"] = "X" * 32_001
-        candidate["category_mappings"][0]["proposed_label"] = "X" * 32_001
-        self.assertRejected(candidate, "schema validation")
-
-    def test_every_open_code_and_questionnaire_option_is_accounted_for(self) -> None:
-        candidate = proposal()
-        candidate["unmatched_stored_codes"] = []
-        self.assertRejected(candidate, "every open stored code")
-        candidate = proposal()
-        candidate["unmatched_questionnaire_options"] = []
-        self.assertRejected(candidate, "every questionnaire option")
-
     def test_already_labelled_options_are_context_not_new_proposals(self) -> None:
+        # CHANGED (2026-10-02, label fill build): the open_categories
+        # assertion and the already_labelled option part are gone (reason
+        # R1). New assertion: the unlabelled codes 2 and 3 appear only as a
+        # count (spec 6.2).
         self.categories[0]["value_label"] = "Yes"
         records = ql.candidate_records(self.profiles, self.categories)
         x = next(row for row in records if row["source_variable"] == "x")
-        self.assertEqual(
-            ["numeric:2e0", "numeric:3e0"],
-            [row["code_identity"] for row in x["open_categories"]],
-        )
+        self.assertNotIn("open_categories", x)
         observed = {row["code_identity"]: row for row in x["observed_categories"]}
-        self.assertEqual("labelled", observed["numeric:1e0"]["status"])
+        self.assertEqual(["numeric:1e0"], list(observed))
         self.assertEqual("Yes", observed["numeric:1e0"]["current_label"])
-
-        candidate = proposal()
-        candidate["category_mappings"] = candidate["category_mappings"][1:]
-        candidate["unmatched_questionnaire_options"].insert(
-            0, {"option_id": "yes", "reason": "already_labelled"}
-        )
-        self.build([candidate])
-
-        candidate["unmatched_questionnaire_options"][0]["option_id"] = "other"
-        candidate["unmatched_questionnaire_options"][1]["option_id"] = "yes"
-        with self.assertRaisesRegex(
-                ql.QuestionnaireLabelsError, "already-labelled option"):
-            self.build([candidate])
+        self.assertEqual(2, x["unlabelled_code_count"])
+        self.assertNotIn('"2"', json.dumps(x["observed_categories"]))
+        self.assertNotIn('"3"', json.dumps(x["observed_categories"]))
 
     def test_exact_question_id_normalization_preserves_boundaries(self) -> None:
         self.profiles[0]["variable"] = "q1_02"
@@ -320,38 +252,6 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
 
         candidate["question"]["question_id"] = "Q10.2"
         self.assertRejected(candidate, "exact question-id")
-
-    def test_free_text_values_cannot_be_enumerated(self) -> None:
-        candidate = proposal(variable="comment")
-        candidate["question"] = question([
-            {
-                "option_id": "alice",
-                "printed_code": "Alice",
-                "text_en": "Alice label",
-                "text_original": None,
-            },
-            {
-                "option_id": "bob",
-                "printed_code": "Bob",
-                "text_en": "Bob label",
-                "text_original": None,
-            },
-        ])
-        candidate["category_mappings"] = [
-            {
-                "stored_code": typed(raw, "string"),
-                "option_id": raw.casefold(),
-                "proposed_label": f"{raw} label",
-                "mapping_basis": "exact_code",
-                "mapping_evidence": None,
-                "certainty": "high",
-                "limitations": [],
-            }
-            for raw in ("Alice", "Bob")
-        ]
-        candidate["unmatched_stored_codes"] = []
-        candidate["unmatched_questionnaire_options"] = []
-        self.assertRejected(candidate, "withheld category values")
 
     def test_unlabelled_string_categories_are_withheld_even_when_binary(self):
         profiles = [
@@ -373,24 +273,20 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         ]
         records = ql.candidate_records(profiles, categories)
         by_name = {row["source_variable"]: row for row in records}
+        # CHANGED (2026-10-02, label fill build): the two open_categories
+        # assertions are gone (reason R1). The others stay.
         self.assertEqual("withheld", by_name["sex_code"]["category_status"])
-        self.assertEqual([], by_name["sex_code"]["open_categories"])
         self.assertEqual([], by_name["sex_code"]["observed_categories"])
         self.assertEqual("withheld", by_name["comment"]["category_status"])
-        self.assertEqual([], by_name["comment"]["open_categories"])
+        self.assertEqual([], by_name["comment"]["observed_categories"])
 
     def test_empty_proposal_must_be_reported_as_unresolved(self) -> None:
         candidate = proposal()
         candidate["proposed_variable_label"] = None
-        candidate["category_mappings"] = []
         self.assertRejected(candidate, "schema validation")
 
     def test_existing_and_rejected_labels_cannot_be_overwritten(self) -> None:
         candidate = proposal(variable="existing")
-        candidate["question"] = question([])
-        candidate["category_mappings"] = []
-        candidate["unmatched_stored_codes"] = []
-        candidate["unmatched_questionnaire_options"] = []
         self.assertRejected(candidate, "decided variable label")
 
         reviewed = self.reviewed_rejection()
@@ -398,9 +294,18 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
             self.build([proposal()], reviewed=reviewed)
 
     def test_reviewed_category_tombstone_cannot_be_overwritten(self) -> None:
+        # CHANGED (2026-10-02, label fill build): a proposal holds no
+        # category, so the category tombstone cannot be overwritten by
+        # construction (reason R1). The test now asserts that a variable
+        # with a rejected category and an open variable label is still a
+        # candidate, and that its variable proposal builds.
         reviewed = self.reviewed_rejection(variable_rejected=False, value_rejected=True)
-        with self.assertRaisesRegex(ql.QuestionnaireLabelsError, "decided category label"):
-            self.build([proposal()], reviewed=reviewed)
+        records = ql.candidate_records(
+            self.profiles, self.categories, reviewed_labels=reviewed,
+            survey_id="TST_2024_LFS")
+        self.assertIn("x", {row["source_variable"] for row in records})
+        document = self.build([proposal()], reviewed=reviewed)
+        self.assertEqual(1, len(document["proposals"]))
 
     def test_changed_evidence_makes_an_artifact_stale(self) -> None:
         document = self.build()
@@ -437,20 +342,24 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         self.assertEqual(document, loaded)
 
     def test_review_selection_uses_stable_identities(self) -> None:
-        document = self.build()
+        # CHANGED (2026-10-02, label fill build): the counts are variable
+        # counts (reason R1). Two variables replace the variable and its
+        # two categories: x is edited and comment is rejected.
+        comment = proposal(variable="comment")
+        comment["proposed_variable_label"]["text"] = "Free comment"
+        document = self.build([proposal(), comment])
         items = ql.review_items(document)
-        variable = next(row for row in items if row["kind"] == "variable")
-        categories = [row for row in items if row["kind"] == "category"]
+        self.assertEqual({"variable"}, {row["kind"] for row in items})
+        by_name = {row["source_variable"]: row for row in items}
         selections = {
-            variable["item_id"]: {"decision": "accept"},
-            categories[0]["item_id"]: {
+            by_name["x"]["item_id"]: {
                 "decision": "edit",
-                "text": "Affirmative",
+                "text": "Affirmative survey response",
             },
-            categories[1]["item_id"]: {"decision": "reject"},
+            by_name["comment"]["item_id"]: {"decision": "reject"},
         }
         result = ql.apply_review_selections(document, selections)
-        self.assertEqual(2, len(result["accepted"]))
+        self.assertEqual(1, len(result["accepted"]))
         self.assertEqual(1, len(result["rejected"]))
         self.assertEqual([], result["deferred"])
         self.assertNotIn("candidate_text", result["rejected"][0])
@@ -492,6 +401,9 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         self.assertEqual(2, len(conflict["conflicts"][0]["candidates"]))
 
     def test_already_decided_accepts_a_category_level_review_decision(self) -> None:
+        # CHANGED (2026-10-02, label fill build): inverted. Only a decision
+        # on the variable label makes already_decided true, because the fill
+        # proposes variable labels only (reason R1).
         unresolved = {
             "source_dataset": "raw.dta",
             "source_variable": "x",
@@ -501,6 +413,18 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
         reviewed = self.reviewed_rejection(
             variable_rejected=False, value_rejected=True
         )
+        with self.assertRaisesRegex(
+                ql.QuestionnaireLabelsError, "already-decided answer has no decision"):
+            ql.build_artifact(
+                "TST_2024_LFS",
+                [],
+                unresolved=[unresolved],
+                profile_rows=self.profiles,
+                category_rows=self.categories,
+                questionnaire_manifest=self.manifest,
+                questionnaire_page_texts=self.page_texts,
+                reviewed_labels=reviewed,
+            )
         document = ql.build_artifact(
             "TST_2024_LFS",
             [],
@@ -509,7 +433,7 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
             category_rows=self.categories,
             questionnaire_manifest=self.manifest,
             questionnaire_page_texts=self.page_texts,
-            reviewed_labels=reviewed,
+            reviewed_labels=self.reviewed_rejection(),
         )
         self.assertEqual([unresolved], document["unresolved"])
 
@@ -526,28 +450,25 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
             })
 
     def test_candidate_records_exclude_decisions_and_withhold_free_text(self) -> None:
+        # CHANGED (2026-10-02, label fill build): the open_categories
+        # assertions are gone (reason R1). The free-text withholding stays,
+        # and a rejected variable label now removes the record.
         records = ql.candidate_records(self.profiles, self.categories)
         by_variable = {row["source_variable"]: row for row in records}
         self.assertNotIn("existing", by_variable)
-        self.assertEqual(
-            ["numeric:1e0", "numeric:2e0", "numeric:3e0"],
-            [row["code_identity"] for row in by_variable["x"]["open_categories"]],
-        )
+        self.assertEqual([], by_variable["x"]["observed_categories"])
+        self.assertEqual(3, by_variable["x"]["unlabelled_code_count"])
         self.assertEqual("withheld", by_variable["comment"]["category_status"])
-        self.assertEqual([], by_variable["comment"]["open_categories"])
+        self.assertEqual([], by_variable["comment"]["observed_categories"])
+        self.assertNotIn("Alice", json.dumps(records))
 
-        reviewed = self.reviewed_rejection(variable_rejected=False, value_rejected=True)
         records = ql.candidate_records(
             self.profiles,
             self.categories,
-            reviewed_labels=reviewed,
+            reviewed_labels=self.reviewed_rejection(),
             survey_id="TST_2024_LFS",
         )
-        x = next(row for row in records if row["source_variable"] == "x")
-        self.assertEqual(
-            ["numeric:2e0", "numeric:3e0"],
-            [row["code_identity"] for row in x["open_categories"]],
-        )
+        self.assertNotIn("x", {row["source_variable"] for row in records})
 
     def test_workbook_context_keeps_blank_categories_and_rejects_formulas(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -662,6 +583,291 @@ class QuestionnaireLabelArtifactTests(unittest.TestCase):
             },
             "variables": [variable],
         }
+
+
+def _exact(dataset, variable, document_id, page, question_id, wording, label,
+           *, translated=None):
+    """An exact_question_id proposal at high certainty."""
+    return {
+        "source_dataset": dataset,
+        "source_variable": variable,
+        "question": {
+            "document_id": document_id,
+            "page": page,
+            "question_id": question_id,
+            "text_en": wording,
+            "text_original": translated,
+            "translation_status": ("translated_to_english" if translated
+                                   else "source_english"),
+        },
+        "source_binding": {
+            "basis": "exact_question_id",
+            "evidence": "The printed name equals the source variable.",
+            "certainty": "high",
+        },
+        "proposed_variable_label": {
+            "text": label, "certainty": "high", "limitations": [],
+        },
+        "certainty": "high",
+        "limitations": [],
+    }
+
+
+class TheBulkRuleAndTheQuoteCheck(unittest.TestCase):
+    """Spec tests 28, 29, 30, 32 and 33. All files and texts are invented.
+
+    The file texts come from the real file tool (QuestionnaireToolProvider
+    over survey_tools.document_rows), so the rows have the places that the
+    validator gets in a real run.
+    """
+
+    NAMES = ("age", "sex", "inc", "urban", "hhid", "wgt", "month",
+             "region", "q1", "q3", "q4")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        codes = Path(__file__).resolve().parents[2]
+        for folder in ("harmonization", "readiness"):
+            if str(codes / folder) not in sys.path:
+                sys.path.insert(0, str(codes / folder))
+        import docx
+        import hashlib
+        import section_session
+
+        cls.holder = tempfile.TemporaryDirectory()
+        survey = Path(cls.holder.name) / "ZZZ_2025_LFS"
+        technical = survey / "Doc" / "Technical"
+        technical.mkdir(parents=True)
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet.title = "Dict"
+        sheet.append(["Variable", "Label", "Codes"])
+        sheet.append(["age", "Age in completed years", None])
+        sheet.append(["sex", "Sex of household member", "1 = Male\n2 = Female"])
+        sheet.append(["inc", "Monthly income\nfrom main job", None])
+        sheet.append(["urban", "Urban or rural area", "1 = Urban\n2 = Rural"])
+        book.save(technical / "dict.xlsx")
+        two = openpyxl.Workbook()
+        first = two.active
+        first.title = "Household"
+        first.append(["Variable", "Label"])
+        first.append(["q1", "Number of rooms"])
+        second = two.create_sheet("Person")
+        second.append(["Variable", "Label"])
+        second.append(["q1", "Relationship to head"])
+        two.save(technical / "two_sheets.xlsx")
+        (technical / "dict.csv").write_text(
+            "Variable,Label\nhhid,Household identifier\nwgt,Survey weight\n",
+            encoding="utf-8")
+        (technical / "dict.txt").write_text(
+            "Variable list\nmonth   Month of interview\n"
+            "region  Region of residence\n", encoding="utf-8")
+        word = docx.Document()
+        word.add_paragraph("The codebook of the survey")
+        table = word.add_table(rows=3, cols=2)
+        for row, (name, label) in enumerate((
+                ("Name", "Label"), ("age", "Age in completed years"),
+                ("sex", "Sex of member"))):
+            table.cell(row, 0).text = name
+            table.cell(row, 1).text = label
+        word.save(technical / "codebook.docx")
+        files = []
+        for name in ("dict.xlsx", "two_sheets.xlsx", "dict.csv", "dict.txt",
+                     "codebook.docx"):
+            data = (technical / name).read_bytes()
+            files.append({"id": "technical-" + name.replace(".", "-"),
+                          "ref": f"Doc/Technical/{name}",
+                          "sha256": hashlib.sha256(data).hexdigest(),
+                          "size": len(data)})
+        cls.manifest = {
+            "source": "questionnaire_folder",
+            "documents": [{"id": "q-main", "ref": "Doc/Questionnaires/q.pdf",
+                           "sha256": SHA, "size": 1, "pages": 3}],
+            "files": files,
+        }
+        paths = section_session.resolve_questionnaire_paths(
+            survey, {"questionnaires": {**cls.manifest, "documents": []}})
+        provider = section_session.QuestionnaireToolProvider(
+            {"questionnaires": {**cls.manifest, "documents": []}}, paths)
+        cls.page_texts = {item["id"]: {1: provider.page_text(item["id"], 1)}
+                          for item in files}
+        cls.page_texts["q-main"] = {
+            1: "Q3. How old are you? (in completed years)\n"
+               "Q4. What is your sex? 1 Male 2 Female",
+            2: "Q.3 How old are you?",
+            3: "Q3. How old are you?",
+        }
+        cls.profiles = [
+            {"source_dataset": "p.dta", "variable": name, "variable_label": "",
+             "storage_type": "byte", "rule_based_type": "continuous"}
+            for name in cls.NAMES
+        ]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.holder.cleanup()
+
+    def built(self, candidate) -> dict:
+        document = ql.build_artifact(
+            "ZZZ_2025_LFS", [candidate], profile_rows=self.profiles,
+            category_rows=[], questionnaire_manifest=self.manifest,
+            questionnaire_page_texts=self.page_texts)
+        return document["proposals"][0]
+
+    def assertStaysHigh(self, candidate) -> None:
+        result = self.built(candidate)
+        self.assertEqual("high", result["certainty"], result["limitations"])
+        self.assertEqual("high", result["proposed_variable_label"]["certainty"])
+        self.assertEqual([], result["limitations"])
+
+    def assertDropsToMedium(self, candidate, limitation) -> None:
+        result = self.built(candidate)
+        self.assertEqual("medium", result["certainty"])
+        self.assertEqual("medium", result["source_binding"]["certainty"])
+        self.assertEqual("medium", result["proposed_variable_label"]["certainty"])
+        self.assertIn(limitation, result["limitations"])
+
+    def test_28_a_file_quote_must_be_in_the_file(self) -> None:
+        # (W) the quote is in the file.
+        self.built(_exact("p.dta", "age", "technical-dict-xlsx", 1, "age",
+                          "Age in completed years", "Age in completed years"))
+        # (C) the quote is not in the file.
+        with self.assertRaisesRegex(ql.QuestionnaireLabelsError, "question wording"):
+            self.built(_exact("p.dta", "age", "technical-dict-xlsx", 1, "age",
+                              "Age at last birthday", "Age at last birthday"))
+
+    def test_29_a_file_row_must_hold_the_name_and_the_label(self) -> None:
+        # (W) a row holds the name cell and the label: an .xlsx row with a
+        # multi-line cell, a .csv row, a .txt line and a .docx table row.
+        self.assertStaysHigh(_exact(
+            "p.dta", "urban", "technical-dict-xlsx", 1, "urban",
+            "Urban or rural area", "Urban or rural area"))
+        self.assertStaysHigh(_exact(
+            "p.dta", "inc", "technical-dict-xlsx", 1, "inc",
+            "Monthly income", "Monthly income from main job"))
+        self.assertStaysHigh(_exact(
+            "p.dta", "wgt", "technical-dict-csv", 1, "wgt",
+            "Survey weight", "Survey weight"))
+        self.assertStaysHigh(_exact(
+            "p.dta", "region", "technical-dict-txt", 1, "region",
+            "Region of residence", "Region of residence"))
+        self.assertStaysHigh(_exact(
+            "p.dta", "sex", "technical-codebook-docx", 1, "sex",
+            "Sex of member", "Sex of member"))
+        # (C) the two r1 cases: the label of the age row on the sex row, and
+        # the inc variable with the quote and label of the sex row.
+        self.assertDropsToMedium(_exact(
+            "p.dta", "sex", "technical-dict-xlsx", 1, "sex",
+            "Sex of household member", "Age in completed years"),
+            ql.EXACT_ROW_LIMITATION)
+        self.assertDropsToMedium(_exact(
+            "p.dta", "inc", "technical-dict-xlsx", 1, "inc",
+            "Sex of household member", "Sex of household member"),
+            ql.EXACT_ROW_LIMITATION)
+        # (C) a name that is not in the file, and the label of another row.
+        self.assertDropsToMedium(_exact(
+            "p.dta", "q4", "technical-dict-xlsx", 1, "q4",
+            "Monthly income", "Monthly income from main job"),
+            ql.EXACT_ROW_LIMITATION)
+        self.assertDropsToMedium(_exact(
+            "p.dta", "hhid", "technical-dict-csv", 1, "hhid",
+            "Survey weight", "Survey weight"), ql.EXACT_ROW_LIMITATION)
+        # (C) two sheets list q1 with different labels.
+        self.assertDropsToMedium(_exact(
+            "p.dta", "q1", "technical-two_sheets-xlsx", 1, "q1",
+            "Number of rooms", "Number of rooms"), ql.EXACT_SHEET_LIMITATION)
+
+    def test_29_a_pdf_quote_must_follow_the_printed_id(self) -> None:
+        # (W) the wording starts after the printed id, also for "Q.3".
+        self.assertStaysHigh(_exact(
+            "p.dta", "q3", "q-main", 1, "Q3", "How old are you?",
+            "Age in completed years"))
+        self.assertStaysHigh(_exact(
+            "p.dta", "q3", "q-main", 2, "Q3", "How old are you?",
+            "Age in completed years"))
+        # (C) r11: the id is not on the page. The adjacent case: the page
+        # prints Q4, but the quote is the wording of Q3.
+        self.assertDropsToMedium(_exact(
+            "p.dta", "inc", "q-main", 3, "inc", "How old are you?",
+            "Age in completed years"), ql.EXACT_PAGE_LIMITATION)
+        self.assertDropsToMedium(_exact(
+            "p.dta", "q4", "q-main", 1, "Q4", "How old are you?",
+            "Age in completed years"), ql.EXACT_PAGE_LIMITATION)
+
+    def test_29_a_stored_high_item_that_fails_the_rule_is_refused(self) -> None:
+        # (C) a stored artifact cannot carry the wrong pair at high.
+        document = ql.build_artifact(
+            "ZZZ_2025_LFS", [_exact(
+                "p.dta", "q4", "q-main", 1, "Q4", "How old are you?",
+                "Age in completed years")],
+            profile_rows=self.profiles, category_rows=[],
+            questionnaire_manifest=self.manifest,
+            questionnaire_page_texts=self.page_texts)
+        forged = deepcopy(document)
+        item = forged["proposals"][0]
+        item["certainty"] = item["source_binding"]["certainty"] = "high"
+        item["proposed_variable_label"]["certainty"] = "high"
+        item["limitations"] = []
+        with self.assertRaisesRegex(ql.QuestionnaireLabelsError, "not marked"):
+            ql.validate_artifact(
+                forged, profile_rows=self.profiles, category_rows=[],
+                questionnaire_manifest=self.manifest,
+                questionnaire_page_texts=self.page_texts)
+
+    def test_30_the_quote_check_keeps_vowel_and_tone_marks(self) -> None:
+        norm = ql._normalized_evidence_text
+        # (W) a Hindi quote matches its own word, and Thai keeps its marks.
+        self.assertTrue(ql._claim_is_on_page("आयु", "प्रश्न 3. आयु (वर्ष)"))
+        self.assertEqual("อายุ", norm("อายุ"))
+        self.assertTrue(ql._claim_is_on_page("อายุ", "ข้อ 3 อายุ ปี"))
+        # (C) "आयु" (age) does not match a page that prints only "आय"
+        # (income).
+        self.assertNotEqual(norm("आयु"), norm("आय"))
+        self.assertFalse(ql._claim_is_on_page("आयु", "प्रश्न 4. आय"))
+        # (W) an English quote with other punctuation still matches.
+        self.assertTrue(ql._claim_is_on_page(
+            "How old are you? (in years)", "Q3 - How old are you, in years."))
+
+    def test_32_a_decided_variable_with_open_categories_is_not_a_candidate(self):
+        profiles = [{"source_dataset": "p.dta", "variable": "sex",
+                     "variable_label": "Sex of member", "storage_type": "byte",
+                     "rule_based_type": "binary"}]
+        categories = [{"source_dataset": "p.dta", "variable": "sex",
+                       "raw_value": raw, "value_kind": "numeric",
+                       "value_label": ""} for raw in ("1", "2")]
+        self.assertEqual([], ql.candidate_records(profiles, categories))
+        # (C) an excluded variable is not a candidate either (exact first).
+        profiles[0]["variable_label"] = ""
+        self.assertEqual(1, len(ql.candidate_records(profiles, categories)))
+        self.assertEqual([], ql.candidate_records(
+            profiles, categories, exclude=[("p.dta", "sex")]))
+
+    def test_33_only_labelled_codes_go_to_the_model(self) -> None:
+        profiles = [{"source_dataset": "p.dta", "variable": "wage",
+                     "variable_label": "", "storage_type": "double",
+                     "rule_based_type": "binary"},
+                    {"source_dataset": "p.dta", "variable": "sex",
+                     "variable_label": "", "storage_type": "byte",
+                     "rule_based_type": "binary"}]
+        categories = [{"source_dataset": "p.dta", "variable": "wage",
+                       "raw_value": raw, "value_kind": "numeric",
+                       "value_label": ""} for raw in ("424242", "500")] + [
+            {"source_dataset": "p.dta", "variable": "sex", "raw_value": "1",
+             "value_kind": "numeric", "value_label": "Male"},
+            {"source_dataset": "p.dta", "variable": "sex", "raw_value": "2",
+             "value_kind": "numeric", "value_label": "Female"}]
+        records = {row["source_variable"]: row
+                   for row in ql.candidate_records(profiles, categories)}
+        # (C) the unlabelled 2-value column gives a count and no code.
+        self.assertEqual(2, records["wage"]["unlabelled_code_count"])
+        self.assertEqual([], records["wage"]["observed_categories"])
+        self.assertNotIn("424242", json.dumps(records))
+        # (W) labelled codes keep their labels.
+        self.assertEqual(
+            {"1": "Male", "2": "Female"},
+            {row["raw_value_text"]: row["current_label"]
+             for row in records["sex"]["observed_categories"]})
+        self.assertEqual(0, records["sex"]["unlabelled_code_count"])
 
 
 if __name__ == "__main__":

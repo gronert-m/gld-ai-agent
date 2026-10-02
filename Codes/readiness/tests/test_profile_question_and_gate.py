@@ -917,6 +917,24 @@ def changelog_entry() -> str:
     return folded(found[0])
 
 
+def consent_entry() -> str:
+    """The newest CHANGELOG entry that quotes the profile question.
+
+    Added (2026-10-02, label fill build). The label fill build changed the
+    consent text (spec section 13), and the entry of stage A is history
+    that must not change. The quote test now reads the newest entry that
+    quotes the question, so a question that drifts from its newest quote
+    still fails the test."""
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    entries = [part.split("\n---", 1)[0]
+               for part in text.split("\n## ")[1:]]
+    for entry in entries:
+        if "Run the variable and categories profile and the labels?" \
+                in folded(entry):
+            return folded(entry)
+    raise AssertionError("no CHANGELOG entry quotes the profile question")
+
+
 def security_rows() -> list[str]:
     text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     return [line for line in text.splitlines() if line.startswith("| ")]
@@ -1027,7 +1045,13 @@ class TestTheLabelProposalsSendObservedValues(unittest.TestCase):
         that drifted from the screen would promise a different consent."""
         readme = folded((REPO_ROOT / "Codes/readiness/README.md")
                         .read_text(encoding="utf-8"))
-        for text in (readme, changelog_entry()):
+        # CHANGED (2026-10-02, label fill build): the CHANGELOG side reads
+        # consent_entry(), the newest entry that quotes the question, and
+        # not the stage-A entry. The label fill build changed the consent
+        # text (spec 13: the full PDFs are no longer attached; owner,
+        # 2026-10-01: "it shouldnt be part of the payload"), and a history
+        # entry must not be rewritten. The two assertions are the same.
+        for text in (readme, consent_entry()):
             self.assertIn(prep.PROFILE_QUESTION, text)
             self.assertIn(prep.GATE_QUESTION, text)
 
