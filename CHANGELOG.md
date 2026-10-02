@@ -17,6 +17,79 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: choose the gateway sign-in at every launch, App or Desktop (hash: pending)
+
+What changed: the **bank gateway** has a second sign-in, and each run asks
+which one to use.
+
+1. **Two sign-ins.** The **Desktop sign-in** is the bank's desktop
+   sign-in, as before. The new **App sign-in** uses an application
+   credential: three values (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+   `AZURE_CLIENT_SECRET`) from your environment or from your own
+   **credentials file**, and the scope `WB_AUTH_SCOPE`. It needs the `azure-identity`
+   package. Both sign-ins go to the same gateway address, with the same
+   address check, the same headers and no redirects. The model stays
+   `gpt-5.6-sol`.
+2. **The sign-in question.** harmonization-readiness, harmonization-prep
+   and harmonization ask once, before any model step: "This run will use
+   model tokens. Choose the sign-in to the gateway: [a] App or [d]
+   Desktop." The warning comes first: "App works only on the World Bank
+   network. It does not work outside the World Bank network, even on the
+   VPN." Enter takes your saved default. The answer holds for every
+   program the run starts (the chats, doc-review, the agents), so nothing
+   asks twice.
+3. **No question when it is not needed.** `--sign-in app` or `--sign-in
+   desktop` answers with no prompt. A run with no person at the keyboard
+   (a scheduled or mailbox run) takes `WB_AUTH_METHOD` from your settings,
+   Desktop when it is not set, and says so in one line. A run that cannot
+   make a model call does not ask: `--configure`, `--help`, a run with no
+   team name, readiness with `--no-docs --no-chat`, prep with
+   `--profiles-only` or with every billable step off, a prep run that the
+   readiness gate stops, and `harmonization --plan-only` (it asks only when
+   your answer opens the planning agent).
+4. **A missing App value stops the run early.** When App is chosen and a
+   value is missing, the run stops before any paid step and names the
+   value, for example "AZURE_CLIENT_SECRET is missing". It never shows the
+   value.
+5. **The secret stays yours.** The secret is never shown, logged, put in a
+   request log or a receipt, or saved in `config.json`. The settings code
+   refuses it. An error of `azure-identity` is shown by its class name
+   only.
+6. **--configure asks three more questions**: the sign-in default
+   (`WB_AUTH_METHOD`), the `.env` file (`WB_CREDENTIALS_FILE`) and the scope
+   (`WB_AUTH_SCOPE`). It never asks for the secret. `MAI_TEAM_NAME`, the
+   name in the bank's sample code, now counts as the team name when
+   `WB_TEAM_NAME` is not set.
+7. **The credentials file has a fixed place.** Copy the sample
+   `simple_credentials.env` to `~/.gld-readiness/credentials.env` (on
+   Windows `C:\Users\<you>\.gld-readiness\credentials.env`), next to
+   `config.json`. App reads it there with no setting.
+   `WB_CREDENTIALS_FILE` still names another file. A file that is not
+   there is named by its exact path. When the file is inside a git folder
+   or a OneDrive folder, App prints one warning line and the run goes on.
+   The repository's `.gitignore` now ignores `*.env` and
+   `credentials.env`, and a test fails when a tracked file is named
+   `*.env`.
+
+Why: the owner said: "we have to create an option to change that because I
+have another API gateway that I can use and that unlocks me way more
+tokens", and "it should ask everytime we launch the harmonization-readiness
+or prep or harmonization... Warn that if app, it requires World Bank network
+and it will not work outside the World Bank network, even when connected to
+the VPN". His go-ahead: "Yes, keep 5.6 sol, then build this overnight as
+well". Later he added: "the env file has to be referenced correctly, so
+maybe it should go inside the GitHub folder". The file stays outside the
+repository, because the laptop copy sits in OneDrive and one `git add -A`
+would publish the secret. The fixed place makes the reference automatic
+instead.
+
+What you will see: two lines and a prompt at the start of each run that
+can use the model, "Type a or d. Enter keeps Desktop:". Answer `a` on the
+World Bank network to use App. `Codes/readiness/SETUP.md` (step 5c) shows
+how to set up App.
+
+---
+
 ## 2026-10-01: the column index in the labor-status opening (hash: pending)
 
 What changed: the first message of the labor-status session sends the

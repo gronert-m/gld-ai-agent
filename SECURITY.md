@@ -27,7 +27,14 @@ None runs unattended. None is a service. They exit when the terminal closes.
 by default at `azapimdev.worldbank.org`. No third-party AI endpoint is
 contacted, and no configuration can add one. There is no personal-key
 route: the Anthropic provider was removed on 2026-09-18, and no code reads
-a personal API key. Two checks run before any client is built:
+a personal API key. Since 2026-10-01 the gateway has two sign-ins, and both
+go to the same gateway through the same checks: **Desktop**, the bank's own
+user sign-in (`itsai` `DesktopToken`), and **App**, an application
+credential (client credentials) through `azure-identity`. Each launch of
+harmonization-readiness, harmonization-prep and harmonization asks which
+one to use before any model step. App works only on the World Bank
+network, not outside it and not on the VPN. Two checks run before any
+client is built:
 
 - **The team name.** Without `WB_TEAM_NAME` every entry point stops, says
   one sentence that points to `Codes/readiness/SETUP.md`, and makes no
@@ -39,7 +46,8 @@ a personal API key. Two checks run before any client is built:
   The client gets the address and the bank token explicitly, so
   `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the environment change
   nothing, and an empty token stops the run instead of letting a personal
-  key stand in.
+  key stand in. The client refuses every redirect. All of this holds for
+  both sign-ins.
 
 **What is sent.**
 
@@ -165,13 +173,35 @@ provider again.
 
 No API key is stored anywhere by this tooling.
 
-- The gateway token is minted at run time by the Bank's own `itsai`
-  `DesktopToken`, which performs the normal user sign-in.
+- With the Desktop sign-in, the gateway token is minted at run time by the
+  Bank's own `itsai` `DesktopToken`, which performs the normal user sign-in.
+- With the App sign-in, the gateway token is minted at run time by
+  `azure-identity` `ClientSecretCredential` for the scope `WB_AUTH_SCOPE`.
+  The application credential (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+  `AZURE_CLIENT_SECRET`) stays in the person's own `.env` file, or in the
+  person's environment. The file is `~/.gld-readiness/credentials.env`
+  (next to `config.json`, outside the repository) unless
+  `WB_CREDENTIALS_FILE` names another file. The tools
+  read it at run time and hand it to `ClientSecretCredential` only. It is
+  never written to `config.json` (the settings code refuses the secret),
+  never shown, never logged, and never placed in a request log, a receipt
+  or a file the tools create. A missing value is named by its variable
+  only. An `azure-identity` error is named by its class only and is not
+  chained, so its text (which can name the tenant, the client or the
+  scope) does not reach the screen or a traceback. A test checks this with
+  a sentinel secret.
 - The token lives in memory for the life of the process, is handed to the
   HTTP client, and is never written to disk, never logged, and never placed
   in a file the tools create.
 - Configuration files hold only non-secret values: team name, Stata path,
-  model name.
+  model name, sign-in method, the path of the `.env` file, and the scope.
+- The `.env` file is the person's own file. The tools do not create it and
+  do not protect it. Its file permissions are the person's control. When
+  the file is inside a git folder or a OneDrive folder, an App run prints
+  one warning line ("It can be committed or synced") and goes on. The
+  repository's `.gitignore` ignores `*.env` and `credentials.env`, and
+  `Codes/readiness/tests/test_pipeline_source.py` fails when a tracked file
+  is named `*.env`.
 
 **One caveat worth flagging.** `wba`'s command runner launches child processes
 that inherit the parent environment. If a machine has other secrets in
@@ -370,6 +400,8 @@ continue for any new capability.
 |---|---|---|
 | One model route | Every model call goes to the Bank gateway; no personal-key route exists, and a test fails if one returns | What IT permits to transit the gateway |
 | Team-name stop | Every entry point stops before a client is built when `WB_TEAM_NAME` is missing | A wrong team name, which the gateway rejects |
+| Sign-in question | Each launch asks App or Desktop before any model step; an App answer with a missing value stops the launch before any paid step and names the value | A person who picks the wrong sign-in; the gateway then refuses the token |
+| Application credential kept out of the tools' files | The App secret never reaches `config.json`, the screen, a log, an exception text or a saved file | The person's own `.env` file at rest, and a `wba` command that reads the environment when the secret is kept there |
 | Gateway address guard | A changed `MAIFACTORY_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_KEY` cannot send a request outside `worldbank.org` | DNS or proxy settings of the machine |
 | Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `preview_rows`, `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `variable_profile`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, the label proposals of harmonization-prep, and the reports |
 | Path confinement | Readiness and wba file tools, plus harmonization payload and attempt writers | Shell commands |

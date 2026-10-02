@@ -72,6 +72,13 @@ the conversion still run, because they call no model. Every model step is
 skipped, the agent and the chat are not opened, and the run says once to
 set WB_TEAM_NAME. There is no other model route, and no personal API key is
 ever read.
+
+Before any model step, the run asks once which sign-in to use: App
+(client credentials, World Bank network only, not on the VPN) or Desktop
+(gateway_sign_in.py). --sign-in app or --sign-in desktop answers with no
+prompt. A run with no person at the keyboard takes WB_AUTH_METHOD from the
+settings. The answer reaches every child process. A run that cannot make a
+model call (no team name, or --no-docs with --no-chat) does not ask.
 """
 from __future__ import annotations
 
@@ -91,7 +98,8 @@ CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402 - needs HERE on the path first
 import ui  # noqa: E402
-from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
+import gateway_sign_in  # noqa: E402
+from wb_auth import NO_TEAM_SENTENCE, team_name  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
 # The one readiness rule. The closing lines ask it, and so do the chat and
 # the harmonization-prep gate.
@@ -497,11 +505,22 @@ def detect_model_backend() -> str | None:
 
     The gateway is the only model route. There is no fallback: a machine
     without the team name gets None, and every model step says so and
-    makes no call.
+    makes no call. MAI_TEAM_NAME counts as the team name too
+    (wb_auth.team_name).
     """
-    if gld_settings.get("WB_TEAM_NAME"):
+    if team_name():
         return "wb_gateway"
     return None
+
+
+def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
+    """Whether this launch can make a model call, so it asks the sign-in
+    question. No backend means no model step. --no-docs with --no-chat
+    leaves no model step either: doc-review, the data agent and the chat
+    are all off."""
+    if backend is None:
+        return False
+    return not (args.docs_live is False and args.no_chat)
 
 
 # Said at the foot of every confirmation box. No prompt used to state what
@@ -1263,7 +1282,7 @@ def main() -> None:
                              "(holding the *_M and *_A_GLD pair)")
     parser.add_argument("--configure", action="store_true",
                         help="run the one-time setup interview (team name, "
-                             "Stata path, model) and exit")
+                             "Stata path, model, gateway sign-in) and exit")
     # Both actions are ON by default and each asks before it acts, so the
     # everyday command is just the survey folder. Passing the flag by hand
     # still means what it always meant: it is your consent, given up front.
@@ -1287,6 +1306,7 @@ def main() -> None:
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
+    gateway_sign_in.add_flag(parser)
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -1356,6 +1376,15 @@ def main() -> None:
         ui.styled("No model backend, so doc-review, the agent and the chat "
                   "will be skipped.", "yellow")
         ui.styled(NO_TEAM_SENTENCE, "dim")
+    # The sign-in question, once per launch and before any model step. The
+    # answer reaches doc-review, the data agent and the chat through the
+    # environment, so none of them asks again. An App answer with a missing
+    # value stops here, before any paid step.
+    if asks_sign_in(args, detect_model_backend()):
+        _, stop = gateway_sign_in.settle(args.sign_in, ask=ui.ask)
+        if stop:
+            ui.styled(stop, "yellow")
+            sys.exit(1)
 
     # -- step 1: data-check (no model, runs everywhere) --------------------
     # The report this run accepted as fresh. The summary and the verdict read

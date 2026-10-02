@@ -38,3 +38,17 @@ def _keep_out_of_the_real_home():
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def _no_sign_in_from_another_test():
+    """A launch puts its sign-in answer in GLD_GATEWAY_SIGN_IN for its
+    children (gateway_sign_in.py). A launch inside one test must not
+    answer for the next test, so each test starts and ends without it."""
+    held = os.environ.pop("GLD_GATEWAY_SIGN_IN", None)
+    try:
+        yield
+    finally:
+        os.environ.pop("GLD_GATEWAY_SIGN_IN", None)
+        if held is not None:
+            os.environ["GLD_GATEWAY_SIGN_IN"] = held

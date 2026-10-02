@@ -93,15 +93,27 @@ check the files later without converting anything, run that script with
 python Codes\readiness\run_readiness.py --configure
 ```
 
-It asks three questions - your team name, where Stata lives (it searches
-`C:\Program Files` for you), and the gateway model - and writes them to
-`C:\Users\<you>\.gld-readiness\config.json`. That file is read on every
-run, so there is no `setx` and no new-window rule to remember. Each user has
-their own file. Environment variables still override it when set.
+It asks six questions and writes the answers to
+`C:\Users\<you>\.gld-readiness\config.json`:
 
-Then it asks a fourth question, about the short command. Say yes to it.
+1. your team name;
+2. where Stata lives (it searches `C:\Program Files` for you);
+3. the gateway model;
+4. the gateway sign-in, `app` or `desktop` (`WB_AUTH_METHOD`). This is the
+   default answer of the sign-in question that every run asks (step 5c);
+5. App only: the `.env` file that holds your application credential
+   (`WB_CREDENTIALS_FILE`). Press Enter to keep the default file,
+   `C:\Users\<you>\.gld-readiness\credentials.env`;
+6. App only: the token scope of the gateway (`WB_AUTH_SCOPE`).
 
-### The fourth question: typing the short command from anywhere
+It never asks for the secret itself, and it never saves the secret. That
+file is read on every run, so there is no `setx` and no new-window rule to
+remember. Each user has their own file. Environment variables still
+override it when set.
+
+Then it asks one last question, about the short command. Say yes to it.
+
+### The last question: typing the short command from anywhere
 
 Windows only finds a command in the folders on its PATH, and this repo is
 not one of them, so out of the box you have to type the folder in front:
@@ -160,6 +172,110 @@ WB_TEAM_NAME is not set, so no model call was made; set it as Codes/readiness/SE
 ```
 
 No personal API key is read, and no key can stand in for the team name.
+
+## Step 5c - The gateway sign-in: App or Desktop
+
+Every launch of `harmonization-readiness`, `harmonization-prep` and
+`harmonization` that can make a model call asks this, once, before any
+model step:
+
+```
+App works only on the World Bank network. It does not work outside the World Bank network, even on the VPN.
+This run will use model tokens. Choose the sign-in to the gateway: [a] App or [d] Desktop.
+Type a or d. Enter keeps Desktop:
+```
+
+- **Desktop** (`d`) is the bank's desktop sign-in through `itsai`. It is
+  the sign-in the pipeline always used, and nothing about it changed.
+- **App** (`a`) signs in with an application credential (client
+  credentials) through `azure-identity`. It can unlock a larger token
+  allowance. **It works only on the World Bank network. It does not work
+  outside the World Bank network, even on the VPN.**
+
+Enter takes `WB_AUTH_METHOD` from your settings (Desktop when it is not
+set). The answer holds for the whole run and for every program the run
+starts (the readiness chat, doc-review, the prep agent, the planning
+agent), so nothing asks twice.
+
+- `--sign-in app` or `--sign-in desktop` answers the question with no
+  prompt, for example in a script.
+- A run with no person at the keyboard (a scheduled run, a mailbox run, or
+  input from a pipe) does not wait. It takes `WB_AUTH_METHOD` from the
+  settings, Desktop when it is not set, and prints one line that says which
+  sign-in it used and why.
+- A run that cannot make a model call does not ask: `--configure`,
+  `--help`, a run with no team name, `harmonization-readiness --no-docs
+  --no-chat`, `harmonization-prep --profiles-only`, a prep run that the
+  readiness gate stops, a prep run with every billable step off,
+  `harmonization --plan-only` (it asks only if your answer opens the
+  planning agent), and a survey folder that does not exist.
+
+### Setting up App
+
+1. Install the package once. It is needed for App only:
+
+   ```
+   pip install azure-identity
+   ```
+
+2. Copy the platform team's sample file `simple_credentials.env` to
+   `C:\Users\<you>\.gld-readiness\credentials.env` (on a Mac,
+   `~/.gld-readiness/credentials.env`). Use that exact name. This is the
+   default place, the folder of `config.json`, so App finds the file with
+   no setting. The file holds the three values:
+
+   ```
+   AZURE_TENANT_ID=<the tenant id>
+   AZURE_CLIENT_ID=<the client id>
+   AZURE_CLIENT_SECRET=<the client secret>
+   ```
+
+   The file takes one `NAME=value` per line. A value may be in quotes.
+   Lines that start with `#` are comments. The pipeline reads only these
+   three names from the file. A value set in the environment wins over the
+   file. Keep this file to yourself: it holds a secret.
+
+   Keep the file outside the repository folder and outside OneDrive. A
+   `git add -A` can publish a file in the repository folder, and OneDrive
+   copies its folders to the cloud. The repository's `.gitignore` ignores
+   `*.env` and `credentials.env`, and a test fails when a tracked file is
+   named `*.env`. When the file is inside a git folder or a OneDrive
+   folder, an App run prints one warning line and goes on:
+
+   ```
+   The credentials file is inside a OneDrive folder. It can be committed or synced. Move it to C:\Users\<you>\.gld-readiness\credentials.env.
+   ```
+
+   To keep the file in another place, set `WB_CREDENTIALS_FILE` to its
+   path. That setting overrides the default place.
+
+3. Run `--configure` and answer `app`, press Enter for the default file,
+   and give the scope. Or edit `config.json` by hand:
+
+   ```json
+   {
+     "WB_TEAM_NAME": "your-actual-team-name",
+     "WB_AUTH_METHOD": "app",
+     "WB_AUTH_SCOPE": "<the DEV scope from the platform team's sample>"
+   }
+   ```
+
+   The sample code names one scope per gateway environment (DEV, QA,
+   PROD). Use the scope of the gateway that `MAIFACTORY_BASE_URL` points
+   at; the default address is the DEV gateway. The team name is
+   `WB_TEAM_NAME`; `MAI_TEAM_NAME`, the name in the sample code, is accepted
+   too.
+
+The secret never goes in `config.json`: the settings code refuses it. When
+App is chosen and a value is missing, the run stops before any paid step
+and names what is missing. A credentials file that is not there is named
+by the exact path the run looked for. For example:
+
+```
+The App sign-in cannot start: AZURE_CLIENT_SECRET is missing; WB_AUTH_SCOPE is not set. No model call was made. ...
+```
+
+It names the variable, never its value.
 
 ## Step 6 - Point at Stata by environment variable (alternative)
 
@@ -242,6 +358,7 @@ a side effect ask you first, so the plain command above does the whole run.
 | `--no-convert` | never offer the conversion |
 | `--no-docs` | never call a model, and never move a document |
 | `--no-chat` | run the checks and stop |
+| `--sign-in app` or `--sign-in desktop` | answer the sign-in question of step 5c with no prompt |
 
 Two steps cost something, so both are gated:
 
@@ -329,15 +446,19 @@ Every entry below is an error someone actually hit.
 | `conversion skipped: Stata was not found` | The window cannot see `STATA_EXE` | Step 6; remember the new-window rule |
 | `404 ... deployment not found` | The gateway does not serve that model name | Sign-in worked; set `$env:MAIFACTORY_MODEL` to a name the gateway serves |
 | `401` during the chat | The bank token expired | Exit and rerun; it signs in again |
+| `The App sign-in cannot start: ... is missing` | App was chosen and a value is not set | Step 5c: put the value in your `.env` file or run `--configure`; or answer `d` for Desktop |
+| `the azure-identity package is not installed (pip install azure-identity)` | App was chosen on a machine without the package | `pip install azure-identity` |
+| `the App sign-in failed (ClientAuthenticationError)` or another class name | The bank refused the application credential, or the machine is not on the World Bank network | App works only on the World Bank network, not on the VPN. Check the three `AZURE_` values and `WB_AUTH_SCOPE`, or answer `d` for Desktop |
 | `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled by the doc-review step once you answer `yes` to the billable-calls question, or pass `--docs-live` |
 
 ## Environment variables, complete list
 
-Every variable below can also live in `~\.gld-readiness\config.json`
-(written by `--configure`); a set environment variable always wins. None of
-them is a secret. The pipeline reads no API key: the bank token is minted at
-runtime by `itsai`, and `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the
-environment change nothing.
+Every variable in the first table can also live in
+`~\.gld-readiness\config.json` (written by `--configure`); a set
+environment variable always wins. None of them is a secret. The pipeline
+reads no personal API key: the bank token is minted at runtime by `itsai`
+(Desktop) or by `azure-identity` (App), and `OPENAI_BASE_URL` and
+`OPENAI_API_KEY` in the environment change nothing.
 
 | Variable | Required | What it does |
 |---|---|---|
@@ -345,6 +466,24 @@ environment change nothing.
 | `STATA_EXE` | for the conversion step | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |
 | `MAIFACTORY_BASE_URL` | no | Gateway address; default is the DEV gateway. It must be `https` on `worldbank.org` or on a host that ends in `.worldbank.org`; any other address stops the run before a client is built |
+| `MAI_TEAM_NAME` | no | Another name for `WB_TEAM_NAME`, the name in the bank's sample code. `WB_TEAM_NAME` wins when both are set |
+| `WB_AUTH_METHOD` | no | `app` or `desktop` (default): the default answer of the sign-in question, and the answer of a run with no person at the keyboard |
 | `WB_AUTH_ENV` | no | DesktopToken environment; default `DEV_DESKTOP` |
+| `WB_AUTH_SCOPE` | for App | The token scope of the gateway environment, from the platform team's sample |
+| `WB_CREDENTIALS_FILE` | no | Your own `.env` file with the three `AZURE_` values, when it is not in the default place `~\.gld-readiness\credentials.env` |
 | `MAIFACTORY_API` | no | `responses` (default) or `chat` |
 | `MAIFACTORY_STATE` | no | `server` (default) or `client` conversation state |
+
+These three hold the App credential. They come from the environment or
+from the credentials file (`~\.gld-readiness\credentials.env`, or the
+file that `WB_CREDENTIALS_FILE` names), and never from `config.json`:
+
+| Variable | What it is |
+|---|---|
+| `AZURE_TENANT_ID` | The tenant of the application credential |
+| `AZURE_CLIENT_ID` | The client of the application credential |
+| `AZURE_CLIENT_SECRET` | The secret. It is never shown, logged or saved by the tools |
+
+A run sets `GLD_GATEWAY_SIGN_IN` to its answer, so the programs it starts
+use the same sign-in and do not ask again. Do not set it by hand: use
+`--sign-in` or `WB_AUTH_METHOD`.

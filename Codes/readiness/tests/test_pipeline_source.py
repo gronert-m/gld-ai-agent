@@ -19,6 +19,7 @@ import hashlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -577,6 +578,81 @@ class TestTheRealRepositoryHoldsNoSecret(unittest.TestCase):
                     refused.append((rel, str(why)))
         self.assertGreater(count, 300)
         self.assertEqual(refused, [])
+
+
+# ---------------------------------------------------------------------------
+# no tracked .env file
+# ---------------------------------------------------------------------------
+#
+# A .env file holds a secret, for example the App sign-in credential of the
+# gateway. The owner, 2026-10-01: "the env file has to be referenced
+# correctly". The brief's Addition, item 3: ".gitignore at the repository
+# root ignores *.env and credentials.env, and the repository's secret scan
+# test (test_pipeline_source) fails when a tracked file is named *.env."
+
+
+def tracked_env_files(root: Path) -> list[str]:
+    """The tracked files of the git working tree at ``root`` whose name
+    ends in .env (any case). git ls-files lists the index, so a file that
+    is staged and not yet committed counts too."""
+    done = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
+                          capture_output=True, timeout=120)
+    if done.returncode != 0:
+        raise AssertionError("git ls-files failed: "
+                             + done.stderr.decode("utf-8", "replace"))
+    names = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+    return sorted(name for name in names
+                  if name.rsplit("/", 1)[-1].lower().endswith(".env"))
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args],
+                          capture_output=True, text=True, timeout=120)
+
+
+class TestNoTrackedEnvFile(unittest.TestCase):
+    def setUp(self) -> None:
+        if shutil.which("git") is None:
+            self.fail("git is not on PATH, so the .env check cannot run")
+        if not (REAL_ROOT / ".git").exists():
+            self.skipTest("the repository is not a git working tree here")
+
+    def test_no_tracked_file_is_named_env(self) -> None:
+        self.assertEqual([], tracked_env_files(REAL_ROOT))
+
+    def test_the_check_finds_a_tracked_env_file(self) -> None:
+        # The other direction: a staged .env file, even one that
+        # .gitignore ignores and git add -f forces in, is found.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertEqual(0, _git(repo, "init", "-q").returncode)
+            files = {"tool.py": "x = 1\n", "env.py": "y = 2\n",
+                     "notes.envelope": "z\n", ".gitignore": "*.env\n",
+                     "Codes/readiness/probe.env": "NAME=value\n",
+                     "Codes/PROD.ENV": "NAME=value\n"}
+            for rel, text in files.items():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text(text)
+            self.assertEqual(0, _git(repo, "add", "tool.py", "env.py",
+                                     "notes.envelope", ".gitignore"
+                                     ).returncode)
+            self.assertEqual([], tracked_env_files(repo))
+            self.assertEqual(0, _git(repo, "add", "-f",
+                                     "Codes/readiness/probe.env",
+                                     "Codes/PROD.ENV").returncode)
+            self.assertEqual(["Codes/PROD.ENV", "Codes/readiness/probe.env"],
+                             tracked_env_files(repo))
+
+    def test_the_root_gitignore_ignores_env_files(self) -> None:
+        for rel in ("credentials.env", "Codes/readiness/credentials.env",
+                    "Codes/readiness/x.env", ".env"):
+            self.assertEqual(0, _git(REAL_ROOT, "check-ignore", "-q",
+                                     "--no-index", rel).returncode, rel)
+        # The other direction: the code and the documents are not ignored.
+        for rel in ("Codes/readiness/wb_auth.py", "Codes/readiness/SETUP.md",
+                    "Codes/readiness/env.py"):
+            self.assertEqual(1, _git(REAL_ROOT, "check-ignore", "-q",
+                                     "--no-index", rel).returncode, rel)
 
 
 # ---------------------------------------------------------------------------

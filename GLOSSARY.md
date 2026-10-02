@@ -2181,6 +2181,38 @@ documented width". It shows at most 20 of those codes.
 only place a model question goes. It needs `WB_TEAM_NAME`; without it no
 model call is made. Its address must be `https` on `worldbank.org` or on a
 host that ends in `.worldbank.org`. No personal API key is read anywhere.
+A run signs in to it in one of two ways: the **Desktop sign-in** or the
+**App sign-in**. Both go to the same gateway through the same checks.
+
+**Desktop sign-in.** The bank's own user sign-in, `DesktopToken` of the
+internal `itsai` package. It was the only sign-in before 2026-10-01, and it
+is the default.
+
+**App sign-in.** A sign-in with an application credential (client
+credentials) through the `azure-identity` package. The credential is three
+values, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`, in
+the person's own **credentials file** or environment. The
+token is for the scope `WB_AUTH_SCOPE`. App works only on the World Bank
+network. It does not work outside the World Bank network, even on the VPN.
+The secret is never shown, logged or saved by the tools, and never goes in
+`config.json`.
+
+**Credentials file.** The person's own `.env` file with the three `AZURE_`
+values of the **App sign-in**. Its default place is
+`~/.gld-readiness/credentials.env` (on Windows
+`C:\Users\<you>\.gld-readiness\credentials.env`), next to `config.json`.
+`WB_CREDENTIALS_FILE` names another file. It stays outside the repository:
+`.gitignore` ignores `*.env`, and an App run warns when the file is inside
+a git folder or a OneDrive folder.
+
+**Sign-in question.** The question that each launch of
+harmonization-readiness, harmonization-prep and harmonization asks once,
+before any model step: "This run will use model tokens. Choose the sign-in
+to the gateway: [a] App or [d] Desktop." The warning about the World Bank
+network comes before it. `--sign-in` answers it with no prompt. A run with
+no person at the keyboard takes `WB_AUTH_METHOD` and says so in one line.
+The answer holds for every program the run starts. A launch that cannot
+make a model call does not ask.
 
 **Gateway error.** An error of the **bank gateway**, not of the model: HTTP
 429, 500, 502, 503 or 504, a connection error or a timeout. Code reads the

@@ -104,6 +104,15 @@ rebuilds it without the labels and notes of the earlier workbook.
 --workbook names the workbook the accepted labels go into, and
 --apply-proposed-labels writes every eligible label without a question.
 
+THE SIGN-IN QUESTION. After the readiness gate and before any model step,
+the run asks once which sign-in to use: App (client credentials, World
+Bank network only, not on the VPN) or Desktop (gateway_sign_in.py).
+--sign-in app or --sign-in desktop answers with no prompt. A run with no
+person at the keyboard takes WB_AUTH_METHOD from the settings. The answer
+reaches the agent and every other child process. --profiles-only, a run
+with no team name, a run with every billable step off and the short form
+(GLD_PILOT=1, a child form) do not ask.
+
 ONE FOLDER FOR PREP. Every file this command and its agent write goes
 into the survey's durable Work/harmonization-prep folder (prep_paths.py):
 the reports, the profile workbook with its CSVs, receipt and logs in
@@ -150,6 +159,7 @@ from short_paths import (  # noqa: E402
 )
 from survey_paths import survey_folder_of  # noqa: E402
 from survey_tools import PREVIEW_COLS, PREVIEW_ROWS  # noqa: E402
+import gateway_sign_in  # noqa: E402
 from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
@@ -2060,6 +2070,50 @@ def _retire_questionnaire_proposal_for_new_profile(
     return True
 
 
+def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
+    """Whether this launch can make a model call, so it asks the sign-in
+    question.
+
+    No backend means no model step. --profiles-only runs no model step.
+    --chat-only opens the agent, which is a model step. Otherwise the run
+    makes no model call only when every billable step is off: --no-chat,
+    --no-classify, --no-assemble, and --no-profile or --no-labels.
+    """
+    if backend is None or getattr(args, "profiles_only", False):
+        return False
+    if getattr(args, "chat_only", False):
+        return True
+    labels = (getattr(args, "profile_live", None) is not False
+              and getattr(args, "labels_live", None) is not False)
+    return not (getattr(args, "no_chat", False)
+                and getattr(args, "classify_live", None) is False
+                and getattr(args, "assemble_live", None) is False
+                and not labels)
+
+
+def settle_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
+    """Ask the sign-in question when this launch can make a model call.
+
+    Returns False when the launch must stop: App was chosen and a value is
+    missing. The text names it, and no model call is made. The answer
+    reaches the agent and every other child process through the
+    environment, so none of them asks again.
+
+    The short form (GLD_PILOT=1) asks nothing and prints nothing. In that
+    form prep is a child of the pilot, and the agent opens with no text of
+    this command. Its model calls take the answer of the parent from the
+    environment, or WB_AUTH_METHOD.
+    """
+    if prep_screen.pilot_mode() or not asks_sign_in(args, backend):
+        return True
+    _, stop = gateway_sign_in.settle(getattr(args, "sign_in", None),
+                                     ask=ui.ask)
+    if stop:
+        print(stop)
+        return False
+    return True
+
+
 def _find_stata_dir(survey: Path) -> Path | None:
     """The Data/Stata folder that holds the survey's datasets."""
     from survey_paths import find_stata_dir
@@ -2158,6 +2212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-short-paths", action="store_true",
                         help="disable the temporary Windows drive alias of "
                              "the prep folder")
+    gateway_sign_in.add_flag(parser)
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -2848,6 +2903,8 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
         if detect_model_backend() is None:
             view.no_connection()
             return 1
+        if not settle_sign_in(args, "wb_gateway"):
+            return 1
         return subprocess.run(build_chat_command(
             metadata_dir, docreview_dir, survey, args.provider,
             prep_dir=prep_dir)).returncode
@@ -2865,6 +2922,8 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
             # Stopped before the agent starts: without the team name there
             # is no model route, and nothing is sent.
             print(f"   not opened: {NO_TEAM_SENTENCE}")
+            return 1
+        if not settle_sign_in(args, "wb_gateway"):
             return 1
         for line in prep_agent_lines(prep_dir):
             print("   " + line if line else "")
@@ -2923,6 +2982,10 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
                   "classification, the assembly and the agent will be "
                   "skipped.", "yellow")
         ui.styled(NO_TEAM_SENTENCE, "dim")
+    # The sign-in question, once per launch and before any model step.
+    # The readiness gate above reads logs only.
+    if not settle_sign_in(args, backend):
+        return 1
 
     stata_dir = _find_stata_dir(survey)
     datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []

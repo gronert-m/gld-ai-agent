@@ -93,6 +93,20 @@ model-authored code is never run. The result and checker findings are printed
 before the person approves, asks the agent to start another attempt, or
 skips. ``--plan-only`` makes no model or network call unless a response other
 than yes opens the planning agent.
+
+CHANGED (2026-10-01, gateway sign-in): the command asks which sign-in the
+gateway uses before the plan page: "This run will use model tokens. Choose
+the sign-in to the gateway: [a] App or [d] Desktop.", after the warning
+"App works only on the World Bank network. It does not work outside the
+World Bank network, even on the VPN." (Codes/readiness/gateway_sign_in.py).
+Owner, 2026-10-01: "it should ask everytime we launch the
+harmonization-readiness or prep or harmonization". ``--sign-in app`` or
+``--sign-in desktop`` answers with no prompt. With no person at the
+keyboard, the setting WB_AUTH_METHOD answers. The answer reaches the
+planning agent and every model session through GLD_GATEWAY_SIGN_IN. A
+launch with no team name asks nothing, because it cannot make a model call.
+``--plan-only`` asks nothing at the start. When an answer other than yes
+opens the planning agent, the question comes once, before the agent.
 """
 from __future__ import annotations
 
@@ -139,6 +153,13 @@ WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
 # The line of a yes when the page shows no assembled dataset.
 NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
               "saved.")
+
+# The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
+# Written here, so the parser needs no import of the gateway modules.
+SIGN_IN_CHOICES = ("app", "desktop")
+# The --sign-in answer of this launch, for the question before a planning
+# agent of --plan-only. main() sets it.
+_SIGN_IN_FLAG: str | None = None
 
 # The two lines before the planning agent opens: the lines of prep
 # (prep_screen.part_done), with "planning agent".
@@ -351,10 +372,62 @@ def run_agent(command: list[str]) -> int:
         signal.signal(signal.SIGINT, held)
 
 
+def _sign_in_module():
+    """gateway_sign_in, or None when it cannot be imported (then no
+    model call can be made either)."""
+    try:
+        import gateway_sign_in  # noqa: PLC0415 - Codes/readiness
+    except ImportError:
+        return None
+    return gateway_sign_in
+
+
+def settle_sign_in(survey_dir: Path | str, flag: str | None) -> int | None:
+    """The sign-in question at the start of a launch.
+
+    Asks nothing when the survey folder does not exist (run() says so)
+    or when no team name is set (no model call can be made). Returns the
+    exit code when the launch must stop, else None.
+    """
+    if not Path(survey_dir).is_dir():
+        return None
+    sign_in = _sign_in_module()
+    if sign_in is None or not sign_in.model_route():
+        return None
+    _, stop = sign_in.settle(flag)
+    if stop:
+        print(stop)
+        return 1
+    return None
+
+
+def agent_sign_in(screen: plan_page.Screen) -> bool:
+    """The sign-in question before a planning agent, when the launch did
+    not ask it (``--plan-only``). False when the agent must not open.
+
+    A launch that asked already holds the answer in GLD_GATEWAY_SIGN_IN,
+    so nothing is asked again. Without a team name the agent says so
+    itself and makes no model call.
+    """
+    sign_in = _sign_in_module()
+    if sign_in is None or not sign_in.model_route():
+        return True
+    if sign_in.chosen():
+        return True
+    _, stop = sign_in.settle(_SIGN_IN_FLAG, ask=screen.ask, say=screen.line)
+    if stop:
+        screen.mark("flag", stop, whole=True)
+        return False
+    return True
+
+
 def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
                answer: str) -> None:
     """The two lines of prep, then the planning agent with the page and
-    the typed text."""
+    the typed text. The sign-in question comes first when the launch did
+    not ask it."""
+    if not agent_sign_in(screen):
+        return
     screen.blank()
     screen.line(screen.c("y", AGENT_COST))
     screen.line(AGENT_CAN)
@@ -560,6 +633,11 @@ def main(argv: list[str] | None = None) -> None:
     # changes behavior: with no flag, the command runs the whole survey.
     parser.add_argument("--lstatus-pilot", action="store_true",
                         help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--sign-in", dest="sign_in", choices=SIGN_IN_CHOICES, default=None,
+        help="answer the sign-in question with no prompt: app (client "
+             "credentials; World Bank network only, not on the VPN) or "
+             "desktop (the bank's desktop sign-in)")
     args = parser.parse_args(argv)
 
     if not args.plan_only \
@@ -571,6 +649,15 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.section and args.plan_only:
         parser.error("--section cannot be combined with --plan-only")
+
+    global _SIGN_IN_FLAG
+    _SIGN_IN_FLAG = args.sign_in
+    # The sign-in question, before the plan page. --plan-only asks it only
+    # when a planning agent opens (agent_sign_in).
+    if not args.plan_only:
+        stopped = settle_sign_in(args.survey_dir, args.sign_in)
+        if stopped is not None:
+            sys.exit(stopped)
 
     if args.plan_only:
         after_confirmation = None

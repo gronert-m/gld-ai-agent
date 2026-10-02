@@ -369,7 +369,14 @@ class ConfigureCallsItTests(ShortcutFixture):
     def test_the_interview_ends_by_offering_the_shortcut(self) -> None:
         import gld_settings
 
-        answers = iter(["gld-test", "", "", "no"])
+        # CHANGED (2026-10-01, gateway sign-in): the interview asks three
+        # more questions before the shortcut (the sign-in method, the
+        # credentials file and the scope), so three more Enters come
+        # before the "no". The assertions do not change. Owner's go-ahead:
+        # "Yes, keep 5.6 sol, then build this overnight as well" (brief
+        # item 3: --configure asks for WB_AUTH_METHOD, WB_CREDENTIALS_FILE
+        # and WB_AUTH_SCOPE).
+        answers = iter(["gld-test", "", "", "", "", "", "no"])
         # configure() calls offer() with no confirm, so this proves the
         # prompt reaches the real input() and a "no" stops there.
         with mock.patch("builtins.input", lambda prompt="": next(answers)), \
