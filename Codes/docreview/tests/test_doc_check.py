@@ -367,6 +367,13 @@ class TestTheState(unittest.TestCase):
         self.assertEqual(state, "BLOCKED")
         self.assertIn("duplicate proposed filename", text)
 
+    # CHANGED (2026-10-01, no questionnaire is a flag): the state was
+    # REVIEW with the reason "no questionnaire", and prep then waited. The
+    # owner: "we have to let the agent decide where to look not impose that
+    # it should look for the questionnaire", and "sometimes there is no
+    # questionnaire then it should rely on codebooks in that case". The
+    # state is PROCEED now. The flag stays on the screen: the questionnaire
+    # line still says NONE and still says to ask the NSO.
     def test_a_missing_questionnaire_is_a_flag_and_never_blocks(self):
         # No contract makes the questionnaire mandatory, so blocking on it
         # would refuse to file a good report with no code to explain why.
@@ -374,9 +381,38 @@ class TestTheState(unittest.TestCase):
             intake.QUESTIONNAIRES: [],
             intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
         state, text = self.screen([], summary(), man)
-        self.assertEqual(state, "REVIEW")
-        self.assertIn("no questionnaire", text)
+        self.assertEqual(state, "PROCEED")
         self.assertIn("NONE", text)
+        self.assertIn("No questionnaire was found", text)
+
+    def test_no_questionnaire_adds_no_reason_even_with_no_filed_document(self):
+        # Doc holds the ReadMe only: no questionnaire, no codebook, no
+        # stand-in. The reasons stay empty, so the state is PROCEED.
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        folders = doc_check.folder_report(self.doc, self.contracts)
+        answer = doc_check.questionnaire_answer([], man, {})
+        self.assertEqual("NONE", answer.text)
+        self.assertEqual(("PROCEED", []),
+                         doc_check.state_of(folders, man, [], {}, summary(),
+                                            answer))
+
+    def test_a_questionnaire_that_needs_a_look_still_stops(self):
+        # The other direction: an image-scan questionnaire is present and
+        # its text cannot be read without OCR. That reason stays.
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        scan = row("scan.pdf", type="questionnaire",
+                   readability_status="image_scan")
+        answer = doc_check.questionnaire_answer([scan], man,
+                                                {"scan.pdf": "AF"})
+        state, reasons = doc_check.state_of(
+            doc_check.folder_report(self.doc, self.contracts), man, [scan],
+            {"scan.pdf": "AF"}, summary(), answer)
+        self.assertEqual("REVIEW", state)
+        self.assertEqual(["the questionnaire needs a look"], reasons)
 
     def test_a_missing_questionnaire_names_what_could_stand_in(self):
         man = manifest(subfolder_files={

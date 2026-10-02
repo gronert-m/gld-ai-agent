@@ -31,6 +31,25 @@ FIXTURE_SURVEY = (Path(__file__).resolve().parents[2] / "datacheck" / "tests"
                   / "SCN_2024_LFS_V01_M")
 
 
+def write_records(meta: Path, *, data_state: str = "REVIEW",
+                  stops: dict | None = None, doc_state: str = "PROCEED",
+                  **doc_fields) -> None:
+    """One data run entry and one doc run entry, as the checks write them.
+
+    The readiness rule reads these records (2026-10-01, one readiness
+    rule), so a test of assess_readiness writes them as its fixture.
+    """
+    import runlog  # noqa: PLC0415
+
+    runlog.RunLog(meta, "data", "SCN_2024_LFS", run_id="r1").record(
+        "run", check="Data check", state=data_state,
+        stops=stops if stops is not None else {"names_disagreed": 1},
+        can_begin=True)
+    fields = {"unfiled": 0, "waived_files": [], **doc_fields}
+    runlog.RunLog(meta, "doc", "SCN_2024_LFS", run_id="r1").record(
+        "run", check="Doc check", state=doc_state, **fields)
+
+
 def make_survey(tmp: Path) -> Path:
     survey = tmp / "SCN_2024_LFS_V01_M"
     (survey / "Data" / "Stata").mkdir(parents=True)
@@ -318,6 +337,12 @@ class TestReviewLoopTools(unittest.TestCase):
             ],
             "conversions_needed": [],
         }))
+        # CHANGED (2026-10-01, one readiness rule): the fixture also writes
+        # the two run records, data REVIEW with one name disagreed and doc
+        # PROCEED. assess_readiness now reads the run records through the
+        # one rule. The owner: "That should be the same mechanism for the
+        # harmonization-prep to know im ready for prep".
+        write_records(self.meta)
         self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
 
     def test_waive_needs_the_keyboard_yes(self):
@@ -338,16 +363,33 @@ class TestReviewLoopTools(unittest.TestCase):
         entry = self.tools.load_waivers()[0]
         self.assertIn("void", self.tools.waiver_status(entry))
 
-    def test_assess_readiness_applies_waivers(self):
+    # CHANGED (2026-10-01, one readiness rule): this was
+    # test_assess_readiness_applies_waivers, which asserted that a waiver
+    # on Data/Stata/a.csv turned needs_human into ready. data-check reads
+    # no waiver, so the data log stays REVIEW and prep refuses; the chat
+    # said ready while prep said "not run". The owner chose that a waiver
+    # on a data finding does not count (D1, option A: "ok it should be
+    # able to move it Data/Archive on option A"). The test does not become
+    # weaker: it now asserts that the fault stays visible after a waiver,
+    # and that the answer no longer copies the row text, which can hold a
+    # column's value.
+    def test_a_data_waiver_does_not_clear_data_check(self):
         first = json.loads(self.tools.assess_readiness())
         self.assertEqual(first["verdict"], "needs_human")
-        self.assertTrue(any("wage mean" in u for u in first["unresolved"]))
-        self.tools.waive("Data/Stata/a.csv", "known benign", confirm=lambda _: "yes")
+        self.assertTrue(any("1 dataset name(s) disagreed between the copies"
+                            in u for u in first["unresolved"]))
+        self.assertFalse(any("wage mean" in u for u in first["unresolved"]))
+        out = self.tools.waive("Data/Stata/a.csv", "known benign",
+                               confirm=lambda _: "yes")
+        self.assertIn("does not let harmonization-prep start", out)
         second = json.loads(self.tools.assess_readiness())
-        self.assertEqual(second["verdict"], "ready")
-        self.assertEqual(second["unresolved"], [])
-        self.assertIn("Data/Stata/a.csv", second["waivers_active"])
-        self.assertTrue((self.meta / "readiness_assessment.json").exists())
+        self.assertEqual(second["verdict"], "needs_human")
+        self.assertIn("Data/Stata/a.csv",
+                      [item["target"] for item in second["waivers_not_counted"]])
+        self.assertEqual([], second["waivers_used"])
+        self.assertFalse(any("wage mean" in u for u in second["unresolved"]))
+        saved = (self.meta / "readiness_assessment.json").read_text()
+        self.assertNotIn("wage mean", saved)
 
     def test_read_proposals_reports_both_stores(self):
         self.assertIn("no proposals logged yet", self.tools.read_proposals())
@@ -531,19 +573,27 @@ class TestReviewFixes(unittest.TestCase):
             "rows": [{"filename": "a", "reasons": "numeric_summary: wage 10 vs 99"}],
             "conversions_needed": [],
         }))
+        # CHANGED (2026-10-01, one readiness rule): the run records are the
+        # fixture now, as in TestReviewLoopTools.
+        write_records(self.meta)
         self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
 
+    # CHANGED (2026-10-01, one readiness rule): the second assess said
+    # ready after the waiver on a.csv. No data waiver counts now (D1,
+    # option A, the owner: "ok it should be able to move it Data/Archive
+    # on option A"), so both assess calls say needs_human and both waivers
+    # are listed as not counted. The stem match that this test guarded is
+    # gone, because the rule matches no data waiver at all.
     def test_a_waiver_on_one_file_cannot_silence_another(self):
-        # The unanchored substring bug: waiving clean b.csv used to clear the
-        # finding on dataset "a", because "a" appears inside "Data/Stata".
         self.tools.waive("Data/Stata/b.csv", "b is fine", confirm=lambda _: "yes")
         out = json.loads(self.tools.assess_readiness())
         self.assertEqual(out["verdict"], "needs_human")
-        self.assertTrue(any("wage" in u for u in out["unresolved"]))
-        # waiving the right file still works
         self.tools.waive("Data/Stata/a.csv", "a reviewed", confirm=lambda _: "yes")
         out = json.loads(self.tools.assess_readiness())
-        self.assertEqual(out["verdict"], "ready")
+        self.assertEqual(out["verdict"], "needs_human")
+        self.assertEqual(
+            ["Data/Stata/b.csv", "Data/Stata/a.csv"],
+            [item["target"] for item in out["waivers_not_counted"]])
 
     def test_control_characters_never_reach_the_prompt_or_the_record(self):
         evil = "benign\x1b[1A\x1b[2K\x1b[Gforged target line"
@@ -594,16 +644,22 @@ class TestReviewFixes(unittest.TestCase):
         out = self.tools.describe_dataset("Data/Stata/empty.dta")
         self.assertIn("rows: 0 (from the file header)", out)
 
-    def test_assess_honours_an_explicit_docs_dir(self):
-        docs = Path(self._tmp.name) / "somewhere_else"
-        docs.mkdir()
-        (docs / "review_table.csv").write_text(
-            "original_filename,recommended_action,evidence_summary\n"
-            "m.pdf,needs_human,classified as Unknown\n"
-        )
-        tools = SurveyTools(self.survey, metadata_dir=self.meta, docs_dir=docs)
+    # CHANGED (2026-10-01, one readiness rule): this was
+    # test_assess_honours_an_explicit_docs_dir, which read review_table.csv
+    # from the docs folder. assess no longer reads review_table.csv; it
+    # reads the doc check's run record through the one rule, the record
+    # prep reads too. The owner: "That should be the same mechanism for the
+    # harmonization-prep to know im ready for prep".
+    def test_assess_reads_the_doc_check_record(self):
+        meta = Path(self._tmp.name) / "metadata_review"
+        meta.mkdir()
+        write_records(meta, data_state="OK", stops={}, doc_state="REVIEW",
+                      why=["1 file(s) need a person"])
+        tools = SurveyTools(self.survey, metadata_dir=meta)
         out = json.loads(tools.assess_readiness())
-        self.assertIn("1 waiting on a person", out["documents"])
+        self.assertEqual("needs_human", out["verdict"])
+        self.assertIn("doc-review's last recorded run was REVIEW, not clean "
+                      "(1 file(s) need a person)", out["unresolved"])
 
     def test_list_problems_reports_waivers(self):
         self.tools.waive("Data/Stata/a.csv", "reviewed", confirm=lambda _: "yes")

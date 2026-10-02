@@ -93,6 +93,11 @@ import gld_settings  # noqa: E402 - needs HERE on the path first
 import ui  # noqa: E402
 from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
+# The one readiness rule. The closing lines ask it, and so do the chat and
+# the harmonization-prep gate.
+from readiness_rule import (  # noqa: E402
+    DATA_STOP_WORDS as _DATA_COUNT_ITEMS, decide_readiness, find_doc_dir,
+)
 OUT_DIRNAME = "harmonization-readiness"
 
 # import name -> pip name, for the self-install preflight. itsai is absent on
@@ -1004,16 +1009,9 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None,
     return ("review" if needs else "ok"), finding, detail
 
 
-# What each open data-check count means, spoken as one pending item.
-_DATA_COUNT_ITEMS = {
-    "names_disagreed": "dataset name(s) disagreed between the copies",
-    "names_not_checked": "dataset name(s) were not checked",
-    "conversions_needed": "file(s) still need converting",
-    "duplicate_file_groups": "duplicate file group(s) in the data folders",
-    "formats_not_read": "format(s) no reader could open",
-    "possible_variant_groups": ("group(s) of possible alternate "
-                                "representations of one dataset in Data/Stata"),
-}
+# What each open data-check count means, spoken as one pending item, is
+# _DATA_COUNT_ITEMS, imported from readiness_rule.DATA_STOP_WORDS above, so
+# the closing and the rule say a count in the same words.
 
 
 def _variant_item(group: dict, number: int) -> str:
@@ -1148,18 +1146,45 @@ def doc_pending_items(ran_docs: bool,
 
 
 def closing_lines(doc_items: list[str], data_items: list[str],
-                  survey: Path | str) -> list[tuple[str, str]]:
+                  survey: Path | str, readiness: Any = None
+                  ) -> list[tuple[str, str]]:
     """The closing lines under the verdict box, as (text, style) pairs.
 
-    The next-step line is a claim that both checks are settled, so it
-    prints only when both pending lists are empty. Anything pending
-    prints the review instruction with the items, documents first,
-    because the doc check gates more of the downstream work.
+    ``readiness`` is the readiness rule's answer for the survey
+    (readiness_rule.Readiness), the same answer harmonization-prep uses.
+    The closing never points at prep when prep would refuse, and it never
+    says "Not ready" when prep would pass:
+
+      not ready, items      the review instruction with this run's items,
+                            documents first, because the doc check gates
+                            more of the downstream work
+      not ready, no item    "Not ready for harmonization-prep:" and the
+                            rule's reasons
+      ready, no item        the next-step line
+      ready, items          the next-step line, then "Also open" with the
+                            items, which do not stop prep
+
+    A call with no ``readiness`` gives the closing of earlier versions:
+    the next-step line only when both item lists are empty.
     """
-    if not doc_items and not data_items:
-        return [(f"next: harmonization-prep {survey} for the label check, "
+    ready = bool(getattr(readiness, "ready", False))
+    next_line = (f"next: harmonization-prep {survey} for the label check, "
                  "the variable labels, the dataset classification and the "
-                 "assembly", "dim")]
+                 "assembly", "dim")
+    if ready:
+        lines = [next_line]
+        items = [*doc_items, *data_items]
+        if items:
+            lines.append(("Also open. These do not stop harmonization-prep, "
+                          "because the last recorded runs of both checks are "
+                          "clean:", "yellow"))
+            lines += [(f"  - {item}", "") for item in items]
+        return lines
+    if not doc_items and not data_items:
+        if readiness is None:
+            return [next_line]
+        return ([("Not ready for harmonization-prep:", "yellow")]
+                + [(f"  - {reason}", "") for reason in readiness.reasons])
     lines: list[tuple[str, str]] = []
     if doc_items:
         lines.append(("Not ready for harmonization-prep. Please review the "
@@ -1556,7 +1581,11 @@ def main() -> None:
                    # merge-investigation verbs answer with a pointer to
                    # harmonization-prep instead of starting prep's work.
                    "--stage", "readiness"]
-        if with_docs and ran_docs:
+        # The final chat also gets the doc folders when an earlier live
+        # run wrote the doc reports and live_config.yaml. The readiness
+        # rule then may ask for run_doc_check, and the chat can run it.
+        if with_docs and doc_dir is not None and (
+                ran_docs or (docreview_dir / "live_config.yaml").is_file()):
             command += ["--docs", str(docreview_dir),
                         "--doc-dir", str(doc_dir)]
         return command
@@ -1636,12 +1665,7 @@ def main() -> None:
     # -- who the model steps would touch, settled once ---------------------
     # The document step below and the label proposals at the end both need
     # these, and neither may ask anything before they are known.
-    doc_dir = None
-    for candidate in (*sorted(survey.glob("*_M/Doc")), survey / "Doc",
-                      *sorted(survey.glob("*/Doc"))):
-        if candidate.is_dir():
-            doc_dir = candidate
-            break
+    doc_dir = find_doc_dir(survey)
     backend = detect_model_backend()
     top_docs, below_docs = count_documents(doc_dir)
     classifying = doc_dir is not None and bool(top_docs or below_docs)
@@ -1760,22 +1784,26 @@ def main() -> None:
     _verdict_summary(metadata_dir, report)
 
     # -- the honest closing ------------------------------------------------
-    # The next-step line is a claim that both checks are settled, so it
-    # may print only when both pending lists are empty. A run whose
-    # documents were never classified must not end by pointing at
-    # harmonization-prep. This block is display only: the gate into
-    # harmonization-prep keeps reading the run logs, and no recorded
-    # state word changes here. The doc files are read only when this run
-    # wrote them, which fresh_json enforces.
+    # The next-step line is a claim that harmonization-prep will start, so
+    # it prints only when the readiness rule says ready. The rule reads the
+    # last recorded run of each check, and this run's own open items print
+    # under it. A run that did not classify the documents can therefore
+    # point at prep when the last recorded doc check is clean; the yellow
+    # line then says where the verdict comes from. This block is display
+    # only: no recorded state word changes here. The doc files are read
+    # only when this run wrote them, which fresh_json enforces.
     screen = fresh_json(docreview_dir / "doc_check_screen.json",
                         docs_started) if ran_docs else None
     proposed = fresh_json(docreview_dir / "proposed_actions.json",
                           docs_started) if ran_docs else None
     voided = (voided_waiver_names(metadata_dir, doc_dir)
               if ran_docs and doc_dir is not None else {})
+    # The one readiness rule decides whether prep can start, so the
+    # closing and the prep gate cannot disagree.
+    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir)
     for text, style in closing_lines(
             doc_pending_items(ran_docs, _BOARD, screen, proposed, voided),
-            data_pending_items(report, _BOARD), survey):
+            data_pending_items(report, _BOARD), survey, readiness):
         ui.styled(text, style)
 
     # -- the chat -----------------------------------------------------------

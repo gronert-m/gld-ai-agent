@@ -1063,10 +1063,17 @@ class TestStartingTheAgentAgainLater(unittest.TestCase):
             # CHANGED (2026-09-18, no workbook): the "no step may run"
             # guard sat on build_the_profiles, the first step, which is
             # gone. It sits on the readiness gate now.
+            # CHANGED (2026-10-01, one readiness rule): the gate now calls
+            # decide_readiness, so the guard covers it too. The owner:
+            # "That should be the same mechanism for the harmonization-prep
+            # to know im ready for prep". The guard is stronger, not weaker.
             with mock.patch.object(prep_run.subprocess, "run", fake_run), \
                     mock.patch.object(prep_run, "detect_model_backend",
                                       return_value="wb_gateway"), \
                     mock.patch.object(prep_run, "last_check_state",
+                                      side_effect=AssertionError(
+                                          "no step may run")), \
+                    mock.patch.object(prep_run, "decide_readiness",
                                       side_effect=AssertionError(
                                           "no step may run")), \
                     mock.patch.object(prep_run, "ensure_dependencies",

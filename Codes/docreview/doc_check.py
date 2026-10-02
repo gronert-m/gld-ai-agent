@@ -1317,8 +1317,15 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
     if any(action == "HR" for action in actions.values()):
         n = sum(1 for a in actions.values() if a == "HR")
         reasons.append(f"{n} file(s) need a person")
+    # No questionnaire is a flag on the screen and never a reason. Some
+    # surveys have no questionnaire, and the agents then decide where to
+    # look: a codebook, a data layout, or the dataset labels. The owner,
+    # 2026-10-01: "we have to let the agent decide where to look not
+    # impose that it should look for the questionnaire". The questionnaire
+    # line of the screen still says NONE. An image-scan questionnaire
+    # still needs a look, because its text cannot be read without OCR.
     if questionnaire.text.startswith(("NONE", "none")):
-        reasons.append("no questionnaire")
+        pass
     elif questionnaire.style == "yellow":
         reasons.append("the questionnaire needs a look")
     if folders.unread_subfolders:

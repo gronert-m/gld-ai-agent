@@ -90,17 +90,44 @@ platforms keep their normal paths. This shortens generated report paths;
 it does not change raw dataset paths or fix unrelated profile errors.
 
 Run it independently, by hand, once `harmonization-readiness` has come out
-clear. It never runs readiness for you and it never chains from it; instead
-it **reads readiness's own logs** (`data_log.jsonl` and `doc_log.jsonl`, in
-the survey's `Work/harmonization-readiness/metadata`) for the last recorded state of data-check
-and doc-review. Both must read clean, `OK` and `PROCEED`, or it refuses and
-names which one is not:
+clear. It never runs readiness for you and it never chains from it. Instead
+it asks **the readiness rule**, `readiness_rule.decide_readiness`. The
+readiness chat's `assess_readiness` and the closing lines of
+`harmonization-readiness` ask the same rule, so the three never disagree.
+The rule reads readiness's own logs (`data_log.jsonl` and `doc_log.jsonl`,
+in the survey's `Work/harmonization-readiness/metadata`) and `waivers.json`
+beside them. A survey is ready when three things are true:
+
+1. The last data-check run says `OK`, and the last doc check says `PROCEED`.
+2. The last doc check left no classified document unfiled.
+3. The waivers that the last doc check applied are still active.
+
+A waiver counts only where a check applies it. The doc check applies a
+waiver to a file directly in `Doc` that needs a person. data-check reads no
+waiver, so a waiver on a data file does not let prep start: convert the file,
+or move a file the survey does not need to `Data/Archive`. A missing
+questionnaire is a flag on the doc screen and never a stop.
+
+When the rule says no, prep gives the reasons and the next steps:
 
 ```
-$ harmonization-prep GEO_2024_LFS
-not run: doc-review's last recorded run was REVIEW, not clean.
-Run harmonization-readiness GEO_2024_LFS first, or pass --force to override.
+$ harmonization-prep GHA_2025_QLFS
+not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
+  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to Data/Archive. A helper table that the converter skips passes only with --force for now.
+  - data-check does not read waivers, so a waiver on a data file does not let harmonization-prep start.
+  - Rerun data-check (rerun_check in the chat).
+  - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
+  - Run the doc check again: run_doc_check in the readiness chat, or run harmonization-readiness on the survey.
+Run harmonization-readiness GHA_2025_QLFS first, or pass --force to override.
 ```
+
+The detail in parentheses comes from the run entries. A run entry written
+before this rule has no detail, so the reasons of an older record are
+shorter until each check runs again. An older record is read as before: it
+is not stopped because of its age.
+
+When the survey is ready because of a waiver, prep says so on one dim line,
+for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.`
 
 There is no point checking the labels of a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
@@ -526,14 +553,23 @@ confined to the survey folder and size-capped:
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
   human dismissal (asks the person at the keyboard to type yes, and voids
-  itself if the file changes); `assess_readiness` writes the one verdict,
-  `readiness_assessment.json`: ready, needs_human, or not_ready
-- **act**: `rename_file` and `move_file` change real files inside the survey.
+  itself if the file changes); `assess_readiness` gives the one verdict,
+  the same one harmonization-prep uses, and writes it to
+  `readiness_assessment.json`: ready, needs_human, or not_ready, with the
+  reasons and the next steps
+- **act**: `rename_file`, `move_file` and `copy_file` change real files inside the survey.
   Each one prints exactly what will happen and waits for a typed yes; nothing
   is ever overwritten or deleted, the provenance ReadMe can never be touched,
-  and every change lands in `chat_changes.json`. Both refuse a destination
+  and every change lands in `chat_changes.json`. All three refuse a destination
   inside an archive folder in `Data/Original` or `Data/Stata`, at any depth,
   with no question asked, because archive folders belong directly in `Data`.
+  `Data/Archive` itself takes any file type. `copy_file` copies any file,
+  data files included. Its panel flags a copy into `Doc` (the doc check can
+  see an exact copy as a duplicate, and classifies an unfiled copy again)
+  and a copy into `Data` (a second copy of a dataset can make data-check say
+  REVIEW), and asks "Are you sure you want to proceed?". A name that exists
+  at the destination is flagged, and the copy takes the free name
+  `<stem>-copy<suffix>`, then `<stem>-copy2<suffix>`.
   `create_folder`, `convert_document`, `split_pdf`, `merge_pdfs` and
   `convert_nesstar_to_dta` refuse the same places. `create_folder` also
   refuses a master or harmonized folder inside a `Data` or `Doc` folder
@@ -584,6 +620,7 @@ what will happen and waits for a typed yes at the keyboard.
 | `waive` | records a human dismissal of a finding |
 | `rename_file` | renames one file in place |
 | `move_file` | moves one file into an existing survey folder |
+| `copy_file` | copies one file, data files included, into an existing survey folder; the source does not change |
 | `create_folder` | creates one folder the GLD structure names |
 | `split_pdf` | copies a page range out of a PDF into a new file |
 | `merge_pdfs` | joins two or more PDFs into one new file |

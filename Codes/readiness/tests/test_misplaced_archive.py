@@ -676,9 +676,18 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
         text = " ".join(rc.SYSTEM.split())
         self.assertIn("Four rules from those contracts are worth carrying", text)
         self.assertNotIn("Three rules from those contracts", text)
+        # CHANGED (2026-10-01, any file type in Data/Archive): the line
+        # said "It holds data files retired from the current delivery". The
+        # owner: "I got error ealrier that only certain types of files can
+        # be moved to Data/Archive. I dont like restrictions like that". It
+        # now says that Data/Archive takes any file type, and the old
+        # wording must be gone. The rest of the rule stays pinned.
         self.assertIn("Data/Archive sits directly inside Data of the master "
-                      "folder. It holds data files retired from the current "
-                      "delivery, and no step reads it.", text)
+                      "folder. It holds any file retired from the current "
+                      "delivery, of any type, and no step reads it.", text)
+        self.assertIn("move_file accepts every file type for Data/Archive.",
+                      text)
+        self.assertNotIn("It holds data files retired", text)
         self.assertIn("An archive folder inside Data/Original or Data/Stata is "
                       "misplaced: tell the person to move its files to "
                       "Data/Archive, and never propose creating an archive "

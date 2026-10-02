@@ -2,7 +2,7 @@
 
 The owner approved the tiers on 2026-09-28: "Yes, that looks good! Lets
 do it". The plan chat sends the model 7 tier-1 tools with their full
-definitions, and describe_tool and call_tool. The other 54 tools of the
+definitions, and describe_tool and call_tool. The other 55 tools of the
 stage are on a menu in the system text. call_tool runs a menu tool
 through the same dispatch as a direct call. These tests prove that the
 plan stage sends 9 tools, that the menu lists each menu tool once, that
@@ -48,6 +48,11 @@ import survey_tools  # noqa: E402
 OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
                   "describe_datasets", "describe_dataset", "measure_key",
                   "list_problems", "read_report"}
+# CHANGED (2026-10-01, copy_file): the "Documents and files" group gains
+# copy_file after move_file, so the menu holds 55 tools and the plan stage
+# mounts 62. The owner approved the tool: "yes" to "Shall I build the prep
+# fix and copy_file together", and "No let me copy data files, stop being
+# so strict". Each count assertion rises by one tool; none is removed.
 OWNER_MENU = {
     "Change the assembly": ["set_assembly_step", "set_merge_keep",
                             "write_assembly_do", "run_assembly_do"],
@@ -59,7 +64,8 @@ OWNER_MENU = {
                          "preview_rows", "variable_profile"],
     "Documents and files": ["list_files", "read_document",
                             "search_document", "inspect_file", "file_hash",
-                            "rename_file", "move_file", "create_folder",
+                            "rename_file", "move_file", "copy_file",
+                            "create_folder",
                             "split_pdf", "merge_pdfs", "convert_document",
                             "promote_doc", "apply_proposed_action",
                             "convert_nesstar_to_dta"],
@@ -116,6 +122,7 @@ ARGUMENTS = {
     "file_hash": {"path": DOC},
     "rename_file": {"path": DOC, "new_name": "THA_2004_LFS_renamed.txt"},
     "move_file": {"path": DOC, "destination": TECHNICAL},
+    "copy_file": {"path": DOC, "destination": TECHNICAL},
     "create_folder": {"path": NEW_FOLDER},
     "split_pdf": {"path": DOC, "pages": "1", "new_name": "part.pdf"},
     "merge_pdfs": {"paths": [DOC, DOC], "new_name": "joined.pdf"},
@@ -267,12 +274,12 @@ class TierTests(_Plan):
                           for name in names}, rc.PLAN_MENU_GROUPS)
         self.assertEqual(list(OWNER_MENU), list(dict.fromkeys(
             rc.PLAN_MENU_GROUPS.values())))
-        self.assertEqual(54, len(rc.PLAN_MENU_GROUPS))
+        self.assertEqual(55, len(rc.PLAN_MENU_GROUPS))
         self.assertFalse(OWNER_TIER_ONE & set(rc.PLAN_MENU_GROUPS))
 
     def test_the_plan_stage_sends_exactly_nine_tools(self):
         tools, _, sent, _, _ = self.mount()
-        self.assertEqual(61, len(tools))
+        self.assertEqual(62, len(tools))
         self.assertEqual(OWNER_TIER_ONE | set(OWNER_MENU_NAMES),
                          {tool["name"] for tool in tools})
         self.assertEqual(9, len(sent))
@@ -305,7 +312,7 @@ class TierTests(_Plan):
         self.assertEqual(rc.MENU_HEADING, lines[0])
         listed = [line[2:].split(":", 1)[0] for line in lines
                   if line.startswith("- ")]
-        self.assertEqual(54, len(listed))
+        self.assertEqual(55, len(listed))
         self.assertEqual(collections.Counter(OWNER_MENU_NAMES),
                          collections.Counter(listed))
         groups = [line[:-1] for line in lines[1:] if not line.startswith("- ")]
@@ -432,7 +439,7 @@ class CallTests(_Plan):
                     by_name[name]["input_schema"], arguments))
 
     def test_each_menu_tool_gives_the_answer_of_a_direct_call(self):
-        """Each of the 54 menu tools, called directly and then through
+        """Each of the 55 menu tools, called directly and then through
         call_tool, on the same fixture. Every question gets a no, so no
         gated tool changes a file between the two calls."""
         _, dispatch, _, tiered, _ = self.mount()
@@ -623,7 +630,7 @@ class OtherStageTests(_Plan):
                                  stage="prep", code_changes=True,
                                  prep_dir=self.prep_dir)
         plan, _, _, _, _ = self.mount()
-        self.assertEqual(61, len(prep))
+        self.assertEqual(62, len(prep))
         self.assertEqual(plan, prep)
 
 

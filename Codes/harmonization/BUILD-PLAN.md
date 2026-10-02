@@ -335,6 +335,12 @@ whole test survey before any paid run.
 
 - The ISIC study of 50 GLD surveys: the pilot on 3 surveys is done. Four
   schema changes and the list of 50 surveys wait for the owner's approval.
+- One readiness rule and the chat's copy_file (branch feat/ready-rule, not
+  pushed). The owner asked: "how does the agent know that i am ready to go?
+  That should be the same mechanism for the harmonization-prep to know im
+  ready for prep". The chat, prep and the readiness closing call
+  readiness_rule.decide_readiness. Freshness (the spec's section 3.4) is on
+  the later list.
 
 ## 7. Open questions
 

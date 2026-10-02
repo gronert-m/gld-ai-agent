@@ -713,8 +713,12 @@ class TestTheChatMountsThem(unittest.TestCase):
                              dispatch("search_pipeline", {"text": SENTINEL}))
 
     def test_the_tools_are_free_silent_and_write_nothing(self) -> None:
+        # CHANGED (2026-10-01, copy_file): copy_file joins the writers, so
+        # this test also proves that it never runs from a read-only tool.
+        # The owner approved the tool: "No let me copy data files, stop
+        # being so strict". The test grows; nothing is removed.
         writers = ("log_proposal", "waive", "revoke_waiver", "rename_file",
-                   "move_file", "convert_document", "create_folder",
+                   "move_file", "copy_file", "convert_document", "create_folder",
                    "split_pdf", "merge_pdfs", "apply_proposed_action",
                    "promote_doc", "apply_label_proposals", "run_doc_check",
                    "rerun_check", "assess_readiness")

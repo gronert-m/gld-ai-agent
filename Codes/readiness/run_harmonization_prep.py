@@ -11,16 +11,21 @@ data and documents still read as unfinished because forty variables had no
 label.
 
 So this command does not run inside readiness, and it does not re-run
-readiness either. It reads readiness's OWN LOGS, data_log.jsonl and
-doc_log.jsonl in the survey's Work/harmonization-readiness/metadata, for the last
-recorded state of data-check and doc-review. Both must be clean, or it
-refuses and says which one is not, because there is no point profiling
-variables in a dataset that is still going to be converted, or labelling
-a survey whose documents nobody has filed. Pass --force to override.
+readiness either. It asks the one readiness rule, readiness_rule.
+decide_readiness, which the readiness chat and the closing of
+harmonization-readiness also ask. The rule reads readiness's OWN LOGS,
+data_log.jsonl and doc_log.jsonl in the survey's
+Work/harmonization-readiness/metadata, and waivers.json beside them. Both
+checks must be clean, the doc check must have left no document unfiled, and
+the waivers it applied must still be active. Otherwise it refuses, gives the
+reasons and the next steps, because there is no point profiling variables
+in a dataset that is still going to be converted, or labelling a survey
+whose documents nobody has filed. Pass --force to override.
 
 The steps, in order:
 
-  1. The readiness gate reads the two logs and stops a run that is early.
+  1. The readiness gate asks the readiness rule and stops a run that is
+     early.
   2. ONE QUESTION: "Run the variable and categories profile and the
      labels?" One yes covers the profile, the label check and the label
      proposals. --profile answers yes and --no-profile answers no. A run
@@ -152,11 +157,13 @@ from run_readiness import (  # noqa: E402
     model_steps_plan, step_consent,
 )
 
-# The clean top-line state each check logs on a run entry. Different words,
-# because the two screens grew their own vocabulary before this command
-# needed to compare them: data-check says OK, doc-review says PROCEED.
-CLEAN_STATE = {"data": "OK", "doc": "PROCEED"}
-CHECK_NAME = {"data": "Data check", "doc": "Doc check"}
+# The readiness rule lives in readiness_rule, the one module that the chat,
+# this gate and the closing of harmonization-readiness all call. The names
+# stay importable from here for the tests and for other callers.
+from readiness_rule import (  # noqa: E402
+    CHECK_NAME, CLEAN_STATE, decide_readiness, find_doc_dir,
+    last_check_state, readiness_gate,
+)
 
 # Prep runs independently of readiness, including when main is called twice
 # in one process. Only this run's outcomes may decide its exit status.
@@ -170,34 +177,6 @@ def board_row(mark: str, step: str, finding: str, elapsed: str = "") -> None:
 def print_board() -> None:
     if _PREP_BOARD:
         ui.step_table(_PREP_BOARD)
-
-
-def last_check_state(metadata_dir: Path, which: str) -> str | None:
-    """The state of the most recent recorded run of a check, or None.
-
-    None means "never recorded", not "found and it was bad": the two read
-    differently in the gate's message, and conflating them would tell a
-    person who has never run readiness that it failed.
-    """
-    history = runlog.History(metadata_dir, which)
-    matches = [e for e in history.runs() if e.get("check") == CHECK_NAME[which]]
-    return matches[-1].get("state") if matches else None
-
-
-def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
-    """Why prep should not proceed, or "" when both checks are clean.
-
-    Pulled out as a pure function so the rule ("both must be clean") is
-    testable without a survey, a log file, or a terminal.
-    """
-    problems = []
-    if data_state != CLEAN_STATE["data"]:
-        problems.append(f"data-check's last recorded run was "
-                        f"{data_state or 'never run'}, not clean")
-    if doc_state != CLEAN_STATE["doc"]:
-        problems.append(f"doc-review's last recorded run was "
-                        f"{doc_state or 'never run'}, not clean")
-    return "; ".join(problems)
 
 
 # ---------------------------------------------------------------------------
@@ -2046,6 +2025,11 @@ def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
         command += ["--prep", str(prep_dir)]
     if docreview_dir.is_dir():
         command += ["--docs", str(docreview_dir)]
+        # The Doc folder, so the chat's run_doc_check and filing tools act
+        # on the folder the checks read. Without it, run_doc_check refuses.
+        doc_dir = find_doc_dir(survey)
+        if doc_dir is not None:
+            command += ["--doc-dir", str(doc_dir)]
     return command
 
 
@@ -2905,20 +2889,27 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
         ui.styled(f"\n{ending} Reports are under {durable_out_root}", wrap=False)
         return 1 if failed else 0
 
-    data_state = last_check_state(metadata_dir, "data")
-    doc_state = last_check_state(metadata_dir, "doc")
-    reason = readiness_gate(data_state, doc_state)
-    if reason and view is not None:
-        view.readiness(data_state, doc_state, forced=bool(args.force))
+    # The one readiness rule, computed again on every run. It writes
+    # nothing, so a refused run leaves the Work folder as it was.
+    readiness = decide_readiness(metadata_dir, survey)
+    reason = "; ".join(readiness.reasons)
+    if not readiness.ready and view is not None:
+        view.readiness(readiness, forced=bool(args.force))
         if not args.force:
             return 1
-    elif reason and not args.force:
+    elif not readiness.ready and not args.force:
         print(f"not run: {reason}.")
+        for step in readiness.next_steps:
+            print(f"  - {step}")
         print(f"Run harmonization-readiness {survey} first, or pass --force "
               "to override.")
         return 1
-    elif reason and args.force:
+    elif not readiness.ready and args.force:
         ui.styled(f"--force given, proceeding anyway: {reason}.", "yellow")
+    elif readiness.waivers_used and view is not None:
+        view.dim(readiness.waiver_line())
+    elif readiness.waivers_used:
+        ui.styled(readiness.waiver_line(), "dim")
     prep_dir.mkdir(parents=True, exist_ok=True)
 
     backend = detect_model_backend()

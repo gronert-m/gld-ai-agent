@@ -22,8 +22,17 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import readiness_rule
 import run_harmonization_prep as prep
 import runlog
+
+# CHANGED (2026-10-01, one readiness rule): the run_main and run_full
+# helpers below patched last_check_state to the clean states. Prep's gate
+# now calls decide_readiness, the one rule the chat also uses, so the
+# helpers patch that call with a ready answer. The owner: "That should be
+# the same mechanism for the harmonization-prep to know im ready for prep".
+# The assertions of the tests that use the helpers do not change.
+READY = readiness_rule.Readiness()
 
 
 class TestTheGateItself(unittest.TestCase):
@@ -211,9 +220,16 @@ class TestProfilesOnly(unittest.TestCase):
                 module.build.return_value = result
                 stack.enter_context(mock.patch.dict(sys.modules, {"build_profiles": module}))
                 stack.enter_context(mock.patch.object(prep, "ensure_dependencies"))
+                # CHANGED (2026-10-01, one readiness rule): decide_readiness
+                # joins the names that must not run. The owner: "That should
+                # be the same mechanism for the harmonization-prep to know
+                # im ready for prep". Prep's gate now calls decide_readiness,
+                # so the guard keeps guarding the gate. It is stronger, not
+                # weaker: the two older names stay forbidden too.
                 forbidden = [stack.enter_context(mock.patch.object(
                     prep, name, side_effect=AssertionError(f"unexpected {name}")))
                     for name in ("last_check_state", "readiness_gate",
+                                 "decide_readiness",
                                  "detect_model_backend",
                                  "write_labels_to_workbook")]
                 launch = stack.enter_context(mock.patch.object(
@@ -470,7 +486,7 @@ class TestFullLabelCompletion(unittest.TestCase):
         }), encoding="utf-8")
         with mock.patch.dict(sys.modules, {"build_profiles": builder, "completeness": completeness}), \
                 mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "decide_readiness", return_value=READY), \
                 mock.patch.object(prep, "detect_model_backend", return_value="company"), \
                 mock.patch.object(propose_from_documents, "build_adapter", side_effect=new_adapter), \
                 mock.patch.object(propose_from_documents, "run", side_effect=propose) as model, \
@@ -626,7 +642,7 @@ class TestCurrentRunResults(unittest.TestCase):
             return {"status": "built" if profile_mark == "ok" else "failed"}
 
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "decide_readiness", return_value=READY), \
                 mock.patch.object(prep, "detect_model_backend", return_value="company"), \
                 mock.patch.object(prep, "build_the_profiles", side_effect=profiles), \
                 mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \

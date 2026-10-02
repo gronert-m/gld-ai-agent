@@ -455,23 +455,41 @@ class PilotView:
             return f"{which}: never run"
         return f"{which}: the last run said {state}. It must say {clean}."
 
-    def readiness(self, data_state: str | None, doc_state: str | None, *,
-                  forced: bool) -> None:
-        """The readiness check of the prep log, in the words of screen 1."""
-        states = self.join(self._state_words("data-check", data_state, "OK")
-                           if data_state != "OK" else None,
-                           self._state_words("doc-review", doc_state,
-                                             "PROCEED")
-                           if doc_state != "PROCEED" else None)
+    def readiness(self, result: Any, *, forced: bool) -> None:
+        """The readiness rule's answer, in the words of screen 1.
+
+        ``result`` is readiness_rule.Readiness. Each check that is not
+        clean keeps its state words, with the rule's detail after them.
+        The other reasons and the next steps follow, one line each.
+        """
+        details = getattr(result, "details", {}) or {}
+        unclean = getattr(result, "unclean", []) or []
+        states = []
+        for which, name, clean, state in (
+                ("data", "data-check", "OK", result.data_state),
+                ("doc", "doc-review", "PROCEED", result.doc_state)):
+            if which not in unclean:
+                continue
+            words = self._state_words(name, state, clean)
+            if details.get(which):
+                words += f" {details[which]}."
+            states.append(words)
+        others = [f"{reason[0].upper()}{reason[1:]}."
+                  for reason in getattr(result, "other_reasons", [])
+                  if reason]
+        steps = list(getattr(result, "next_steps", []) or [])
         if forced:
-            self.flag(f"You gave --force, so the run goes on. {states}")
+            self.flag("You gave --force, so the run goes on. "
+                      + self.join(*states, *others))
             return
         self.screen.mark("fail", f"Readiness has not cleared "
                                  f"{self.survey.name}.", whole=True)
-        self.line(states, 4)
+        for text in (*states, *others, *steps):
+            self.line(text, 4)
         self.line(f'Run harmonization-readiness "{self.survey.name}" first. '
                   "Nothing ran.", 4)
-        self.stop([f"Readiness has not cleared {self.survey.name}.", states,
+        self.stop([f"Readiness has not cleared {self.survey.name}.",
+                   *states, *others, *steps,
                    f'Run harmonization-readiness "{self.survey.name}" '
                    "first. Nothing ran."])
 

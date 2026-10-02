@@ -244,6 +244,8 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"Renamed {_name(get('from'))} to {_name(get('to'))}."
     if kind == "moved":
         return f"Moved {get('from')} to {get('to')}."
+    if kind == "copied":
+        return f"Copied {get('from')} to {get('to')}."
     if kind == "waived":
         return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
     if kind == "waiver_void":

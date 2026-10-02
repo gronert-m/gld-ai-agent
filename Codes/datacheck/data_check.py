@@ -149,6 +149,13 @@ CONVERTIBLE_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
 # which is exactly the file a reviewer needs to hear about. This short list is
 # the exception: documentation and images that land in Data/ by accident and are
 # obviously not datasets.
+# The converter writes "<file>.dta.names.json" next to each .dta it makes
+# (name_lineage.sidecar_path): the column names it saw in the source. It is
+# conversion evidence, not a dataset. Before 2026-10-02 data-check listed it
+# as a dataset with no .dta, so every survey that the converter touched read
+# REVIEW and harmonization-prep refused it.
+CONVERTER_SIDECAR_SUFFIX = ".names.json"
+
 NON_DATA_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".rtf", ".md", ".html", ".htm",
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
@@ -369,6 +376,7 @@ def list_top_level(folder: Path) -> list[Path]:
         and p.name not in JUNK_NAMES
         and not p.name.startswith("._")  # macOS resource forks
         and p.suffix.lower() not in NON_DATA_EXTENSIONS
+        and not p.name.lower().endswith(CONVERTER_SIDECAR_SUFFIX)
     )
 
 
@@ -2912,6 +2920,13 @@ def _plain_rows(columns: list[str], cells: list[list[Any]]) -> None:
         print("  " + line.rstrip())
 
 
+# The counts that stop the state from OK. The run entry records each one
+# that is above zero, and readiness_rule.DATA_STOP_WORDS says them in words.
+RECORDED_STOPS = ("names_disagreed", "names_not_checked", "conversions_needed",
+                  "duplicate_file_groups", "formats_not_read",
+                  "possible_variant_groups")
+
+
 def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
     """One line in the data log saying this run happened and what it found.
 
@@ -2924,6 +2939,11 @@ def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
         import runlog  # noqa: PLC0415
 
         counts = summary.get("counts", {}) or {}
+        # The counts that keep the state from OK, by name, for the readiness
+        # rule's reasons. RunLog drops a None value, so a clean run writes
+        # an empty dict: the entry then still says that it found nothing.
+        stops = {key: counts[key] for key in RECORDED_STOPS
+                 if isinstance(counts.get(key), int) and counts[key] > 0}
         runlog.RunLog(metadata_dir, "data", summary.get("survey_id", "")).record(
             "run",
             check="Data check",
@@ -2932,6 +2952,8 @@ def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
             agreed=counts.get("names_agreed"),
             disagreed=counts.get("names_disagreed"),
             to_convert=counts.get("conversions_needed"),
+            stops=stops,
+            can_begin=summary.get("harmonization_can_begin"),
         )
     except Exception:
         # A log that can stop the check is worse than no log.

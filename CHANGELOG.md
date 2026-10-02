@@ -17,6 +17,101 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: one readiness rule, and the chat's copy_file (hash: pending)
+
+What changed: the readiness chat, harmonization-prep and the closing of
+harmonization-readiness now ask one **readiness rule**, so they always give
+the same verdict and the same reasons. The chat also has a new tool,
+`copy_file`.
+
+1. **One readiness rule.** A survey is ready when the last data-check run
+   says OK, the last doc check says PROCEED and left no classified document
+   unfiled, and the waivers that the last doc check applied are still
+   active. The chat's `assess_readiness` used to count any waiver and read
+   the report rows, while prep read only the two state words, so the chat
+   could say ready while prep said "not run". Both now give the reasons and
+   the next steps, word for word the same. The owner asked: "how does the
+   agent know that i am ready to go? That should be the same mechanism for
+   the harmonization-prep to know im ready for prep".
+2. **A waiver counts only where a check reads it.** The doc check reads a
+   waiver on a file directly in `Doc` that needs a person, so that waiver
+   still counts. data-check reads no waiver, so a waiver on a data file no
+   longer makes the chat say ready. When you ask the chat to waive a data
+   file, it says that the waiver does not let prep start and offers to move
+   the file to `Data/Archive`. The owner chose this: "ok it should be able
+   to move it Data/Archive on option A".
+3. **`Data/Archive` takes any file type.** The chat's prompt and the
+   `move_file` description said that `Data/Archive` holds data files. They
+   now say that it takes any file retired from the current delivery, of any
+   type. No code rule refused a file type; the words did. The owner said: "I
+   dont like restrictions like that".
+4. **Unfiled documents stop prep.** The doc check now records how many
+   classified documents it left unfiled, and the rule waits until they are
+   filed and the doc check runs again.
+5. **No questionnaire is a flag, never a stop.** The doc check no longer
+   says REVIEW only because no questionnaire was found, also when `Doc`
+   holds no filed document at all. The questionnaire line of the doc screen
+   still says NONE and names what could stand in. The owner said: "we have
+   to let the agent decide where to look not impose that it should look for
+   the questionnaire".
+6. **The run entries carry the reasons.** The data-check run entry records
+   the counts that stopped it and whether a `.dta` exists. The doc check run
+   entry records the screen's reasons, the unfiled count and the waived
+   files. An older entry has none of these, and it is read as before.
+7. **A converted survey can read OK.** The converter writes
+   `<file>.dta.names.json` next to each `.dta` it makes, with the column
+   names it saw in the source. data-check listed that file as a dataset with
+   no `.dta`, so every survey that the converter touched read REVIEW, and
+   harmonization-prep refused it. data-check now skips that file. A real
+   `.json` data file is still listed.
+7. **`copy_file`.** The chat copies one file, data files included, into an
+   existing folder of the survey, after a typed yes. The source does not
+   change, nothing is overwritten, the provenance ReadMe is never copied,
+   a misplaced archive is refused, and the copy is recorded. A copy into
+   `Doc` or `Data` is flagged, because a second copy can make a check stop,
+   and the panel asks "Are you sure you want to proceed?". A name that
+   exists is flagged, and the copy takes a free name such as
+   `<stem>-copy.pdf`. The owner said: "No let me copy data files, stop being
+   so strict".
+8. **The chats can run the doc check.** The prep chat and the final
+   readiness chat now get the `Doc` folder, so `run_doc_check` works there
+   too.
+
+Why: the owner's GHA_2025_QLFS session showed the chat saying ready while
+prep refused the same survey. The two used different rules.
+
+What you will see: `harmonization-prep` stops with the reasons and a list of
+next steps, and with one dim line when it relies on a waiver. The chat's
+`assess_readiness` gives the same reasons. The closing of
+harmonization-readiness points at prep only when prep would start. A run
+that did not classify the documents can now point at prep when the last
+recorded doc check is clean, with a yellow "Also open" line above this
+run's own items. A doc check with no questionnaire can say PROCEED.
+
+Later (not in this build):
+
+1. Freshness. The rule does not yet check that the files the checks read
+   are unchanged since the checks ran, and it does not yet record the
+   version of each check. A file added to `Data` or `Doc` after a clean
+   run is not seen until the check runs again. This needs the `rule` and
+   `inputs` fields and the stale reasons of the spec, and the owner's
+   decision D2 about records from before the change.
+2. The doc check reads waivers only for files directly in `Doc`. A file in
+   a `Doc` subfolder that needs a person is settled only by a move or a
+   rename.
+3. The companion-file rule for unreadable companions of a `.dta`. Until it
+   exists, only `--force` passes "formats not read".
+4. data-check counts a helper table, such as a crosswalk CSV, as a
+   conversion, and the converter plans nothing for it. Only `--force`
+   passes it for now.
+5. The two GFFS contracts, `gffs_folder_schema.yaml` and
+   `GFFS_Structure_and_Naming_Convention.md`, still describe `Data/Archive`
+   as "Data files retired from the survey's current delivery". The YAML is
+   one of the contract files that the doc check fingerprints, so a change
+   makes the next doc check pay for its answers again. The owner decides.
+
+---
+
 ## 2026-10-01: four fixes from the free simulation of build B4b (hash: c8b8a13)
 
 What changed: the free simulation of landing step L4 ran the whole GEO run
@@ -71,6 +166,8 @@ The resumed plan page gives its maximum. The labor-status card shows
 `G5_Type_of_employment_sought (Type of desired workload)` in "codes used",
 and the route table folds that name as "G5_Type_of_" and
 "employment_sought".
+
+---
 
 ## 2026-10-01: the cards, the [s] conversation and the rules (build B4b) (hash: e5c90ee)
 

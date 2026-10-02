@@ -218,9 +218,17 @@ class TestNoAndTheReturningOffer(PromotionCase):
 
 class TestTheOfferNeverFires(PromotionCase):
     def test_a_non_proceed_close_never_offers(self):
-        # No questionnaire means REVIEW, and REVIEW never offers.
-        (self.doc / "Questionnaires" / Q_FILED).unlink()
+        # CHANGED (2026-10-01, no questionnaire is a flag): the fixture
+        # made REVIEW by removing the only questionnaire. No questionnaire
+        # is no longer a REVIEW reason. The owner: "we have to let the
+        # agent decide where to look not impose that it should look for
+        # the questionnaire". A Doc subfolder outside the GLD tree makes
+        # REVIEW now, and the assertions do not change: REVIEW never
+        # offers.
+        (self.doc / "Extra").mkdir()
+        (self.doc / "Extra" / "notes.pdf").write_bytes(b"%PDF extra")
         bundle, _, prompts = self.run_session([])
+        self.assertEqual("REVIEW", bundle["state"])
         self.assertNotEqual("PROCEED", bundle["state"])
         self.assertFalse(bundle["asked"])
         self.assertEqual([], prompts)

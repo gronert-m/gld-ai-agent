@@ -1069,6 +1069,41 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
         return None
 
 
+def _recorded_screen(out_dir: Path | str | None,
+                     state: str) -> tuple[list[str] | None, int | str]:
+    """(why, unfiled) for the run entry, from this run's saved files.
+
+    why is the reasons list of doc_check_screen.json, and unfiled is the
+    number of rename actions in proposed_actions.json. A rename action is
+    a classified document that this run did not file. Each file counts
+    only when its state equals the recorded state, so a file left from an
+    earlier screen is never read as this run's. When proposed_actions.json
+    does not match, unfiled is "unknown", and the readiness rule does not
+    trust it.
+    """
+    why: list[str] | None = None
+    unfiled: int | str = "unknown"
+    if not out_dir:
+        return why, unfiled
+    try:
+        screen = json.loads((Path(out_dir) / doc_check.SCREEN_FILENAME)
+                            .read_text(encoding="utf-8"))
+        if isinstance(screen, dict) and screen.get("state") == state:
+            why = [str(item) for item in (screen.get("reasons") or [])]
+    except (OSError, ValueError):
+        pass
+    try:
+        plan = json.loads((Path(out_dir) / "proposed_actions.json")
+                          .read_text(encoding="utf-8"))
+        if isinstance(plan, dict) and plan.get("state") == state:
+            unfiled = sum(1 for action in (plan.get("actions") or [])
+                          if isinstance(action, dict)
+                          and action.get("kind") == "rename")
+    except (OSError, ValueError):
+        pass
+    return why, unfiled
+
+
 def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                doc_dir: Path, run_id: str | None = None,
                metadata_dir: Path | str | None = None,
@@ -1101,13 +1136,18 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
     # and the harmonization-prep gate, which string-matches "PROCEED",
     # then refused a survey the person had just settled. The story of a
     # resolved halt lives in the blocked/archived/filed entries above it.
+    why, unfiled = _recorded_screen(out_dir, state)
     log.record("run", check="Doc check", state=state,
                files=summary.get("total_files"),
                auto=summary.get("auto_file"),
                human=summary.get("needs_human"),
                waived=len(waivers) or None,
                classifier=(summary.get("attribution") or {}).get("model")
-               or summary.get("classifier_mode"))
+               or summary.get("classifier_mode"),
+               # The readiness rule reads these three. why is the
+               # screen's reasons, unfiled the classified documents this
+               # run left unfiled, and waived_files the waivers it applied.
+               why=why, unfiled=unfiled, waived_files=sorted(waivers))
     for name, reason in sorted(voided.items()):
         # The file changed, so its waiver died with the old content. The
         # finding is back, and this entry is the only place that connects

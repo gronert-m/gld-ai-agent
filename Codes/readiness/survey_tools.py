@@ -29,7 +29,7 @@ Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
 assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
-(rename, move, convert, create a folder, split, merge) change survey files,
+(rename, move, copy, convert, create a folder, split, merge) change survey files,
 each behind its own typed yes; nothing is ever deleted or overwritten. No file
 verb puts a file or a folder inside an archive folder at any depth in
 Data/Original or Data/Stata; see _misplaced_data_archive. Every change and
@@ -74,6 +74,7 @@ from pathlib import Path
 import file_inspect
 import gld_settings
 import pipeline_source
+import readiness_rule
 import runlog
 import ui
 from survey_paths import find_stata_dir, survey_folder_of
@@ -130,6 +131,20 @@ PROPOSALS_FILENAME = "chat_proposals.md"
 WAIVERS_FILENAME = "waivers.json"
 CHANGES_FILENAME = "chat_changes.json"
 PROTECTED_FILENAME = "Where is this data from - ReadMe.txt"
+README_REFUSAL = ("the provenance ReadMe is protected and is never renamed, "
+                  "moved or copied.")
+# The flags copy_file prints in its panel. A flag never refuses: the person
+# reads it and types yes or no.
+COPY_DOC_FLAG = (
+    "This copy goes into Doc, and it may not be safe. The doc check can see "
+    "an exact copy as a duplicate, and it classifies an unfiled copy again.")
+COPY_DATA_INTO_DOC_FLAG = (
+    "The source is a data file. The doc check sends the text of a document "
+    "in Doc to the model, so a dataset copied into Doc can send its rows.")
+COPY_DATA_FLAG = (
+    "This copy goes into Data. A second copy of a dataset can make "
+    "data-check say REVIEW, and harmonization-prep then waits until one "
+    "copy moves to Data/Archive.")
 _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
                 "recorded in the run log; nothing changed. Open the chat "
                 "through the pipeline, which passes the metadata folder.")
@@ -151,9 +166,9 @@ _HARMONIZED_SUFFIX = re.compile(r"_V\d+_A_GLD$")
 GFFS_FOLDERS = (
     "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
     "Data/Additional Data",
-    # Created on demand by a person, for data files retired from the current
-    # delivery. The pipeline files nothing there, and data-check only counts
-    # its files.
+    # Created on demand by a person, for any file retired from the current
+    # delivery, of any type. The pipeline files nothing there, and data-check
+    # only counts its files.
     "Data/Archive",
     "Doc", "Doc/Questionnaires", "Doc/Technical",
     # Created on demand for the originals of converted documents. Never a
@@ -162,6 +177,12 @@ GFFS_FOLDERS = (
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
+# What waive says about a waiver on a file under Data, before the yes and in
+# the answer. The readiness rule counts no data waiver (decision D1).
+DATA_WAIVER_NOTE = (
+    "data-check does not read waivers, so a waiver on a data file does not "
+    "let harmonization-prep start. To settle the finding, convert the file, "
+    "or move a file the survey does not need to Data/Archive with move_file.")
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
@@ -762,6 +783,69 @@ def _spell_pages(numbers: list[int]) -> str:
     return ", ".join(parts)
 
 
+def _free_copy_name(folder: Path, name: str) -> str | None:
+    """The first free name <stem>-copy<suffix>, <stem>-copy2<suffix>, ...
+
+    None when the first 999 names are all taken.
+    """
+    stem, suffix = Path(name).stem, Path(name).suffix
+    for number in range(1, 1000):
+        candidate = f"{stem}-copy{number if number > 1 else ''}{suffix}"
+        if not os.path.lexists(folder / candidate):
+            return candidate
+    return None
+
+
+# The type part of a name that follows the naming contract, such as Q in
+# GEO_2024_LFS_Q-Main.pdf or Codebook in GEO_2024_LFS_Codebook-Main.pdf.
+_NAMED_TYPE = re.compile(r"^[A-Za-z]{3}_\d{4}_[^_]+_([^_-]+)-")
+
+
+def _type_change_line(source_name: str, copy_name: str) -> str:
+    """The panel line for a copy whose name changes the document type, or "".
+
+    questionnaire_answer counts any _Q- name in Doc/Questionnaires, and
+    intake never classifies a name that follows the convention again, so
+    the person must know that no check reads the content.
+    """
+    old = _NAMED_TYPE.match(source_name)
+    new = _NAMED_TYPE.match(copy_name)
+    if not old or not new or old.group(1) == new.group(1):
+        return ""
+    return (f"This copy changes the document type from {old.group(1)} to "
+            f"{new.group(1)}. No check reads the content again, so make sure "
+            "that the document holds what the new name says.")
+
+
+def _copy_verified(source: Path, target: Path) -> str:
+    """Copy source to target through a .part file. "" on success.
+
+    The .part file is opened with "xb", so a file of that name already
+    there is never touched. It moves into place only when its sha256
+    equals the source's, so a failure leaves nothing at the target name.
+    """
+    part = target.with_name(target.name + ".part")
+    try:
+        handle = part.open("xb")
+    except FileExistsError:
+        return (f"refusing: {part.name} is in the way. Nothing changed.")
+    except OSError as exc:
+        return (f"the copy failed and nothing was written: "
+                f"{type(exc).__name__}: {exc}")
+    try:
+        with handle, source.open("rb") as src:
+            shutil.copyfileobj(src, handle, 1 << 20)
+        if _sha256(part) != _sha256(source):
+            part.unlink(missing_ok=True)
+            return "the copy did not match its source; nothing was written."
+        os.replace(part, target)
+    except Exception as exc:  # noqa: BLE001 - said, and nothing is left
+        part.unlink(missing_ok=True)
+        return (f"the copy failed and nothing was written: "
+                f"{type(exc).__name__}: {exc}")
+    return ""
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -1248,9 +1332,16 @@ class SurveyTools:
         _, store_error = self._load_waivers_or_error()
         if store_error:
             return f"refusing to write: {store_error}."
+        # A waiver on a data file is recorded, and it settles nothing:
+        # data-check reads no waiver, so the readiness rule does not count
+        # it. The person reads that before the yes, and the answer says it
+        # again with the way out.
+        data_note = (DATA_WAIVER_NOTE
+                     if self._under_survey(rel).startswith("Data/") else "")
         ui.confirm_panel("waive", [
             f"The chat proposes to WAIVE findings about {shown_rel}:",
             f"  reason: {reason}",
+            *([data_note] if data_note else []),
         ])
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
         if not ui.is_yes(answer):
@@ -1280,7 +1371,8 @@ class SurveyTools:
         if log is not None:
             log.record("waived", actor="person via chat", file=rel,
                        why=reason, sha256=waivers[-1]["sha256"])
-        return f"waiver recorded for {rel}. It voids itself if the file changes."
+        return (f"waiver recorded for {rel}. It voids itself if the file "
+                "changes." + (f" {data_note}" if data_note else ""))
 
     def _waiver_store_target(self, raw: str) -> str:
         """The waiver-store form of a model-supplied target path.
@@ -1465,6 +1557,9 @@ class SurveyTools:
             if action in ("rename", "move"):
                 log.record("renamed" if action == "rename" else "moved",
                            actor=actor, **{"from": source, "to": target})
+            elif action == "copy":
+                log.record("copied", actor=actor,
+                           **{"from": source, "to": target})
             elif action == "convert document":
                 log.record("converted", actor=actor,
                            **{"from": source, "to": target})
@@ -1528,8 +1623,9 @@ class SurveyTools:
         path.write_text(json.dumps(blob, indent=2))
 
     def _gated_file_change(self, action: str, source_raw: str, target_raw: str,
-                          confirm) -> str:
-        """The shared gate for rename and move: confined, confirmed, recorded.
+                          confirm, notes: tuple[str, ...] = ()) -> str:
+        """The shared gate for rename, move and copy: confined, confirmed,
+        recorded.
 
         Refuses the protected ReadMe, refuses to overwrite anything, prints
         exactly what will happen (control characters stripped), and acts only
@@ -1537,7 +1633,8 @@ class SurveyTools:
         destination inside a misplaced archive (see _misplaced_data_archive).
         Only the destination is tested, so a file can leave such a folder.
         A rename keeps the file in its folder, so a rename inside a
-        misplaced archive is refused too.
+        misplaced archive is refused too. ``notes`` are the flags a copy
+        prints in the panel before the question.
         """
         source = self._inside(source_raw)
         target = self._inside(target_raw)
@@ -1550,8 +1647,7 @@ class SurveyTools:
         if refusal:
             return refusal
         if source.name == PROTECTED_FILENAME or target.name == PROTECTED_FILENAME:
-            return ("the provenance ReadMe is protected and is never renamed "
-                    "or moved.")
+            return README_REFUSAL
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and nothing is ever overwritten.")
@@ -1564,25 +1660,41 @@ class SurveyTools:
         shown_from = "".join(ch for ch in rel_from if ch.isprintable())
         shown_to = "".join(ch for ch in rel_to if ch.isprintable())
         caution = ""
-        if self._under_survey(rel_from).startswith("Data/"):
+        # A copy changes the folder it lands in, so the Data caution reads
+        # the target for a copy and the source for a rename or a move.
+        changed = rel_to if action == "copy" else rel_from
+        if self._under_survey(changed).startswith("Data/"):
             caution = ("\n  CAUTION: this is inside the Data folder; re-run "
                        "data-check afterwards so the reports match the disk.")
         if self.metadata_dir is None:
             return _NO_LOG_HOME
-        ui.confirm_panel(action, [
+        lines = [
             f"The chat proposes to {action.upper()}:",
             f"  from: {shown_from}",
             f"  to  : {shown_to}{caution}",
-        ])
+        ]
+        if action == "copy":
+            lines.append(f"{source.name} is not changed and not deleted.")
+            lines += ["".join(ch for ch in note if ch.isprintable())
+                      for note in notes]
+            if notes:
+                lines.append("Are you sure you want to proceed?")
+        ui.confirm_panel(action, lines)
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
         if not ui.is_yes(answer):
             self._record_decline(f"{action} {rel_from} to {rel_to}", rel_to)
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
-        shutil.move(str(source), str(target))
+        if action == "copy":
+            failed = _copy_verified(source, target)
+            if failed:
+                return failed
+        else:
+            shutil.move(str(source), str(target))
         self._record_change(action, rel_from, rel_to)
-        return (f"{action}d: {rel_from} -> {rel_to}. Recorded in "
+        done = "copied" if action == "copy" else f"{action}d"
+        return (f"{done}: {rel_from} -> {rel_to}. Recorded in "
                 f"{CHANGES_FILENAME}.")
 
     def rename_file(self, path: str, new_name: str, confirm=input) -> str:
@@ -1604,6 +1716,70 @@ class SurveyTools:
         return self._gated_file_change(
             "move", path, str(dest_dir / source.name), confirm
         )
+
+    def copy_file(self, path: str, destination: str, new_name: str = "",
+                  confirm=input) -> str:
+        """Copy one file into an existing survey folder, after a typed yes.
+
+        Any file, data files included, into any existing folder of the
+        survey. The owner, 2026-10-01: "No let me copy data files, stop
+        being so strict." The guards against loss stay: the survey
+        confinement, the protected ReadMe, no overwrite, the misplaced-
+        archive rule, a typed yes and a record. Where a copy can make a
+        check stop, the panel flags it before the question:
+
+          * a copy into Doc, because the doc check can see an exact copy
+            as a duplicate and classifies an unfiled copy again;
+          * a data file copied into Doc, because the doc check sends a
+            document's text to the model;
+          * a copy into Data (not Data/Archive), because a second copy of
+            a dataset can make data-check say REVIEW;
+          * a name that exists at the destination: the copy takes the
+            free name <stem>-copy<suffix>, then <stem>-copy2<suffix>;
+          * a change of the document type in the name.
+
+        The source never changes. The copy is written to a .part file,
+        compared with the source by sha256, and only then put in place.
+        """
+        source = self._inside(path)
+        dest_dir = self._inside(destination)
+        if not source.is_file():
+            return f"{path!r} is not a file in this survey."
+        if not dest_dir.is_dir():
+            return f"{destination!r} is not a folder in this survey."
+        name = Path(str(new_name).strip()).name or source.name  # a name, never a path
+        if name == "..":
+            return "give a file name for the copy, not a folder."
+        if source.name == PROTECTED_FILENAME or name == PROTECTED_FILENAME:
+            return README_REFUSAL
+        notes: list[str] = []
+        dest_rel = dest_dir.relative_to(self.root).as_posix() if dest_dir != self.root else "."
+        if os.path.lexists(dest_dir / name):
+            free = _free_copy_name(dest_dir, name)
+            if free is None:
+                return (f"refusing: {name} already exists in {dest_rel}, and "
+                        "no free name was found. Nothing changed.")
+            notes.append(f"{name} already exists in {dest_rel}. Nothing is "
+                         f"overwritten: the copy takes the free name {free}.")
+            name = free
+        target = dest_dir / name
+        rel_from = source.relative_to(self.root).as_posix()
+        rel_to = target.relative_to(self.root).as_posix()
+        # The folder names are compared in any capitals, as the archive
+        # rule compares them.
+        under_to = _plain(self._under_survey(rel_to))
+        if under_to.startswith("doc/"):
+            notes.append(COPY_DOC_FLAG)
+            if _data_rule_note(rel_from):
+                notes.append(COPY_DATA_INTO_DOC_FLAG)
+        elif (under_to.startswith("data/")
+              and not under_to.startswith("data/archive/")):
+            notes.append(COPY_DATA_FLAG)
+        type_line = _type_change_line(source.name, target.name)
+        if type_line:
+            notes.append(type_line)
+        return self._gated_file_change("copy", path, str(target), confirm,
+                                       notes=tuple(notes))
 
     def file_hash(self, path: str, algorithm: str = "sha256") -> str:
         """The checksum of one file. Read-only.
@@ -3088,103 +3264,35 @@ class SurveyTools:
         return _capped(json.dumps(diff, indent=2))
 
     def assess_readiness(self) -> str:
-        """Assemble the one verdict: ready, not_ready, or needs_human.
+        """The one verdict: ready, needs_human or not_ready, with reasons.
 
-        Joins the data check, the conversion state, the doc review, and the
-        active waivers into a single record, writes it to
-        readiness_assessment.json, and returns it. Deterministic rules:
+        A thin call to readiness_rule.decide_readiness, the same rule the
+        harmonization-prep gate and the closing of harmonization-readiness
+        use, so the chat and prep can never disagree. The rule reads the
+        two run logs and waivers.json. It counts a waiver only where a
+        check applies it, so a waiver on a data file settles nothing.
 
-          ready       harmonization_can_begin, and no unwaived finding
-                      anywhere, and the doc review (when present) holds
-                      nothing for a person
-          needs_human something is unresolved but a person can settle it
-          not_ready   no usable .dta, or the data check itself failed
+        The answer is also written to readiness_assessment.json. It holds
+        states, counts, names and the rule's reasons, never row text: a
+        data-check row can hold a column's smallest or largest value.
         """
         if self.metadata_dir is None:
             return "no metadata folder was given."
-        data_path = self.metadata_dir / "data_check.json"
-        if not data_path.exists():
-            return "there is no data_check.json; run the check first."
-        data = json.loads(data_path.read_text())
-
-        waivers, store_error = self._load_waivers_or_error()
-        waived_targets = {
-            entry["target"] for entry in waivers
-            if self.waiver_status(entry) == "active"
-        }
-
-        def is_waived(name: str) -> bool:
-            """Anchored match only: the full path, the filename, or the stem.
-
-            An unanchored substring test let a waiver on one file silence
-            findings about any dataset whose short name appeared anywhere in
-            the waived path, which defeated the per-file sha256 binding.
-            """
-            if not name:
-                return False
-            name_path = Path(str(name))
-            for target in waived_targets:
-                t = Path(target)
-                if (str(name) == target or name_path.name == t.name
-                        or name_path.stem == t.stem):
-                    return True
-            return False
-
-        unresolved: list[str] = []
-        if store_error:
-            unresolved.append(f"waivers: {store_error}")
-        for row in data.get("rows", []):
-            reason = (row.get("reasons") or "").strip()
-            if reason and not is_waived(row.get("filename", "")):
-                unresolved.append(f"data: {row.get('filename')}: {reason[:160]}")
-        for conv in data.get("conversions_needed", []):
-            if not is_waived(str(conv)):
-                unresolved.append(f"conversion outstanding: {conv}")
-
-        prep_path = self.metadata_dir / "stata_input_preparation.json"
-        if prep_path.exists():
-            prep = json.loads(prep_path.read_text())
-            for held in prep.get("held_back_files", []):
-                if not is_waived(str(held)):
-                    unresolved.append(f"conversion held back: {held}")
-
-        docs_note = "doc review not present"
-        docs_pending = 0
-        if self.docs_dir is not None:
-            docs_path = self.docs_dir / "review_table.csv"
-        else:
-            docs_path = self.metadata_dir.parent / "docreview" / "review_table.csv"
-        if docs_path.exists():
-            import csv as _csv  # noqa: PLC0415
-
-            with docs_path.open(newline="", encoding="utf-8") as handle:
-                rows = list(_csv.DictReader(handle))
-            pending = [
-                r for r in rows
-                if (r.get("recommended_action") or "").strip() != "auto_file"
-                and not is_waived(r.get("original_filename", ""))
-            ]
-            docs_pending = len(pending)
-            docs_note = f"{len(rows)} documents, {docs_pending} waiting on a person"
-
-        can_begin = bool(data.get("harmonization_can_begin"))
-        if not can_begin:
-            verdict = "not_ready"
-        elif unresolved or docs_pending:
-            verdict = "needs_human"
-        else:
-            verdict = "ready"
-
+        result = readiness_rule.decide_readiness(
+            self.metadata_dir, survey_folder_of(self.root),
+            doc_dir=self.doc_dir)
         assessment = {
-            "survey_id": data.get("survey_id"),
+            "survey": survey_folder_of(self.root).name,
             "assessed_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "verdict": verdict,
-            "harmonization_can_begin": can_begin,
-            "unresolved": unresolved,
-            "documents": docs_note,
-            "waivers_active": sorted(waived_targets),
-            "rule": ("ready = a usable .dta, no unwaived finding, and no "
-                     "document waiting on a person"),
+            "verdict": result.verdict,
+            # The key name stays: earlier answers used "unresolved".
+            "unresolved": result.reasons,
+            "next_steps": result.next_steps,
+            "data_state": result.data_state,
+            "doc_state": result.doc_state,
+            "waivers_used": result.waivers_used,
+            "waivers_not_counted": result.waivers_not_counted,
+            "rule": readiness_rule.RULE_TEXT,
         }
         (self.metadata_dir / ASSESSMENT_FILENAME).write_text(
             json.dumps(assessment, indent=2)
@@ -4257,15 +4365,48 @@ def tool_schemas() -> list[dict]:
                            "ever overwritten, and the change is recorded. It "
                            "refuses a destination inside an archive folder in "
                            "Data/Original or Data/Stata, because archive "
-                           "folders belong directly in Data. The place for "
-                           "retired data files is Data/Archive. Use only when "
-                           "the user explicitly asked for the move.",
+                           "folders belong directly in Data. Data/Archive "
+                           "takes any file retired from the current "
+                           "delivery, of any type. Use only when the user "
+                           "explicitly asked for the move.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "destination": {"type": "string",
                                     "description": "an existing survey folder"},
+                },
+                "required": ["path", "destination"],
+            },
+        },
+        {
+            "name": "copy_file",
+            "description": "Copy one file, data files included, into an "
+                           "existing folder inside the survey. The source "
+                           "does not change. new_name is optional; without "
+                           "it the copy keeps the source name. The person at "
+                           "the keyboard must type yes first, nothing is ever "
+                           "overwritten, and the copy is recorded. When the "
+                           "name exists at the destination, the copy takes a "
+                           "free name, <stem>-copy<suffix>, and the panel "
+                           "says so. The panel flags a copy into Doc (the doc "
+                           "check can see an exact copy as a duplicate, and "
+                           "classifies an unfiled copy again) and a copy into "
+                           "Data (a second copy of a dataset can make "
+                           "data-check say REVIEW). It refuses the provenance "
+                           "ReadMe and a destination inside an archive folder "
+                           "in Data/Original or Data/Stata. The copy is a "
+                           "second copy on purpose, so say so. Use only when "
+                           "the user explicitly asked for the copy.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "destination": {"type": "string",
+                                    "description": "an existing survey folder"},
+                    "new_name": {"type": "string",
+                                 "description": "the name of the copy, not a "
+                                                "path; optional"},
                 },
                 "required": ["path", "destination"],
             },
@@ -4610,10 +4751,13 @@ def tool_schemas() -> list[dict]:
         },
         {
             "name": "assess_readiness",
-            "description": "Assemble the one verdict for this survey - ready, "
-                           "needs_human, or not_ready - from the data check, "
-                           "the conversion state, the doc review, and the "
-                           "active waivers. Writes readiness_assessment.json.",
+            "description": "Give the one readiness verdict for this survey "
+                           "(ready, needs_human or not_ready), from the same "
+                           "rule that harmonization-prep uses: the last "
+                           "recorded data-check and doc-check runs. A waiver "
+                           "counts only on a file directly in Doc that the "
+                           "doc check applied. A data waiver does not count. "
+                           "Writes readiness_assessment.json.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {

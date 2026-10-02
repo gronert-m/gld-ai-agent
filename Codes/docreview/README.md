@@ -692,14 +692,20 @@ when, a condition with the action `block_batch` fired, which is the same
 condition that makes `blocking.halt` true. This module never invents a reason
 to block.
 
-A missing questionnaire is a **flag**, never a block. No contract makes the
-questionnaire mandatory; the ReadMe is the only mandatory file. Blocking a
-survey because a questionnaire is absent would refuse to file a perfectly good
-report and leave no code in the audit log to explain why. When no questionnaire
+A missing questionnaire is a **flag**, never a block and never a reason for
+`REVIEW`. No contract makes the questionnaire mandatory; the ReadMe is the only
+mandatory file. Blocking a survey because a questionnaire is absent would refuse
+to file a perfectly good report and leave no code in the audit log to explain
+why. Some surveys have no questionnaire, and the agents then decide where to
+look: a codebook, a data layout or the dataset labels. So a doc check with no
+questionnaire can say `PROCEED`, also when `Doc` holds no filed document at all.
+The questionnaire line of the screen still says `NONE`. When no questionnaire
 is found, the note names the files that may carry the same information, such as
 a codebook or a report that could hold the instrument as an annex. That is a
 list of places to look, decided by type alone. No contract says a codebook
-contains a questionnaire, and this module does not claim it does.
+contains a questionnaire, and this module does not claim it does. An image-scan
+questionnaire still gives the reason "the questionnaire needs a look", because
+its text cannot be read without OCR.
 
 A folder name that does not parse is `REVIEW`, not `BLOCKED`, because the
 contract gives `survey_identifier_unparseable` the action

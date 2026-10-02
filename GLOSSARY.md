@@ -62,11 +62,12 @@ pipeline deletes nothing in them.
 - **`Doc/Archive`.** The originals of upgraded documents (see
   Upgrade). The pipeline moves them there after a typed yes. The doc
   check counts its files on a line of its own.
-- **`Data/Archive`.** Data files retired from the current delivery,
-  such as an earlier delivery or last year's `.dta`. A person creates
-  the folder and puts the files there. It sits directly inside `Data`
-  of the master folder, and it is the only data archive. The data
-  check counts its files on a line of its own.
+- **`Data/Archive`.** Any file retired from the current delivery, of
+  any type, such as an earlier delivery, last year's `.dta` or a helper
+  table the survey does not need. A person creates the folder and puts
+  the files there; `move_file` takes every file type into it. It sits
+  directly inside `Data` of the master folder, and it is the only data
+  archive. The data check counts its files on a line of its own.
 
 A folder with the same name in other capitals, such as `archive`, is
 the same folder. The check adds a note that asks for a rename, and
@@ -77,8 +78,9 @@ inside `Data/Original` or `Data/Stata`, at any depth. It is not an
 archive folder, so do not create one. The data check does not look in
 it, and its line tells the person to move the files to `Data/Archive`.
 The chat refuses to put a file or a folder into it with
-`rename_file`, `move_file`, `create_folder`, `convert_document`,
-`split_pdf`, `merge_pdfs`, or `convert_nesstar_to_dta`. The chat has
+`rename_file`, `move_file`, `copy_file`, `create_folder`,
+`convert_document`, `split_pdf`, `merge_pdfs`, or
+`convert_nesstar_to_dta`. The chat has
 no free-form Stata, and `run_assembly_do` saves only under `Work`, so no
 Stata run puts a file there. Until the files move, it is an ordinary
 folder for the label steps, and they can read its files. One exception
@@ -529,7 +531,33 @@ tied to the file's exact content: change the file and the waiver dies
 by itself. A person can also revoke a waiver in the chat, behind a
 typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
-returns on the next run.
+returns on the next run. A waiver counts for the **readiness rule** only
+where a check applies it: the doc check applies a waiver to a file
+directly in `Doc` that needs a person. data-check reads no waiver, so a
+waiver on a data file does not let harmonization-prep start. The chat
+says so when a person asks to waive a data file, and offers `move_file`
+to `Data/Archive`.
+
+**Readiness rule.** The one rule that says whether a survey is ready for
+harmonization-prep: `readiness_rule.decide_readiness`. The chat's
+`assess_readiness`, the harmonization-prep gate and the closing lines of
+harmonization-readiness all call it, so they give the same verdict and
+the same reasons. A survey is ready when the last data-check run says
+`OK`, the last doc check says `PROCEED` and left no classified document
+unfiled, and the waivers that the last doc check applied are still
+active. The verdict is ready, needs_human or not_ready, with the reasons
+and the next steps. A missing questionnaire is a flag on the doc screen
+and never stops the rule. The rule writes nothing.
+
+**`copy_file`.** The chat's gated copy. It copies one file, data files
+included, into an existing folder of the survey, after a typed yes. The
+source does not change, nothing is overwritten, the provenance ReadMe is
+never copied, a misplaced archive is refused, and the copy is recorded in
+the doc log or the data log. The panel flags a copy into `Doc` and a copy
+into `Data`, where a second copy can make a check stop, and asks "Are you
+sure you want to proceed?". A name that exists at the destination is
+flagged, and the copy takes the free name `<stem>-copy<suffix>`. Compare
+`move_file`, which moves one file and keeps no copy.
 
 **Year mismatch.** A document that states its own year, and that year
 is not the survey folder's year. It never blocks the batch; it asks a
