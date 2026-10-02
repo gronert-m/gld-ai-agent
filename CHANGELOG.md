@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-02: lighter checks, a shorter wait between cards, and every source category in LOGIC (hash: pending)
+## 2026-10-02: lighter checks, a shorter wait between cards, and every source category in LOGIC (hash: 689ad76)
 
 What changed: the checks of each card of **harmonization** are lighter, and
 the recode table of LOGIC lists every category of the source column.
@@ -74,7 +74,7 @@ code, and most recode cards have no "otherwise" line.
 
 ---
 
-## 2026-10-02: the agents read the documents that they need (document access; hash: pending)
+## 2026-10-02: the agents read the documents that they need (document access; hash: 8e1e698)
 
 What changed: when the questionnaire PDFs of a survey total more than 25
 pages, the harmonization agents no longer get them in full. Each agent gets
