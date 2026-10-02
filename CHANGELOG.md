@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: choose the gateway sign-in at every launch, App or Desktop (hash: pending)
+## 2026-10-01: choose the gateway sign-in at every launch, App or Desktop (hash: b41d385)
 
 What changed: the **bank gateway** has a second sign-in, and each run asks
 which one to use.
@@ -90,7 +90,7 @@ how to set up App.
 
 ---
 
-## 2026-10-01: the column index in the labor-status opening (hash: pending)
+## 2026-10-01: the column index in the labor-status opening (hash: db938bc)
 
 What changed: the first message of the labor-status session sends the
 **column index** in place of the full profile of every column. The index
@@ -117,7 +117,7 @@ before.
 
 ---
 
-## 2026-10-01: one readiness rule, and the chat's copy_file (hash: pending)
+## 2026-10-01: one readiness rule, and the chat's copy_file (hash: fe0a243)
 
 What changed: the readiness chat, harmonization-prep and the closing of
 harmonization-readiness now ask one **readiness rule**, so they always give
