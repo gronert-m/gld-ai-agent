@@ -1357,7 +1357,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_ed_mod_age.json",
-    "source_sha256": "0ea2556090355087d7430585a30b4612eabb4bfde0fc96f09abf3790a472b837",
+    "source_sha256": "9f1e7b760af1a654e396c5a667ead798f01b2933e7cf013cc774ea9b9b3ca819",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

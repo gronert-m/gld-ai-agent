@@ -100,10 +100,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "path": "Environment Prepping/GLD Schema/EDU/VAR-ed_mod_age.md",
-      "sha256": "0ea2556090355087d7430585a30b4612eabb4bfde0fc96f09abf3790a472b837",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/EDU/VAR-ed_mod_age.md"
+      "sha256": "9f1e7b760af1a654e396c5a667ead798f01b2933e7cf013cc774ea9b9b3ca819",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/EDU/VAR-ed_mod_age.md"
     },
     "canonical_label": "Education module minimum age",
     "module": "MOD-EDU",
@@ -141,11 +141,11 @@
       }
     ],
     "guidance": {
-      "Definition": "`ed_mod_age` records the minimum age at which the survey asks the education module. Use 0 when the module applies to people of all ages.",
-      "Construction notes": "Use the age condition in the questionnaire routing. Store it as one survey-level value. Do not infer the rule from the youngest observed person with education data alone.\n\nIf separate education questions use different age universes, document each route. Use one value only when it describes the common education-module threshold. Keep narrower question-specific restrictions in the construction notes for the affected variables.\n\n\n\nReplace the missing initialization with the documented nonnegative integer in\nthe survey-specific program.",
+      "Definition": "ed_mod_age is the minimum age at which the questionnaire asks the school attendance question. With no attendance question, it is the minimum age at which the questionnaire asks the educational attainment question. Use 0 when the question applies to people of all ages.",
+      "Construction notes": "Read the printed filter (\"asked if\") of the school attendance question. With no attendance question, read the printed filter of the educational attainment question. Store its minimum age as one survey-level value. Do not infer the rule from the youngest observed person with education data alone.\n\n\n\nReplace the missing initialization with the documented nonnegative integer in\nthe survey-specific program.",
       "Consistency checks": "- The value must be a nonnegative integer and must be constant within the survey.\n- Education variables must be missing when `age < ed_mod_age` and age is known.\n- The youngest age with education responses should agree with the questionnaire routing, subject to item nonresponse.",
-      "Escalation triggers": "- The questionnaire does not state an education-module age universe.\n- Education questions use different thresholds that one value cannot represent.\n- Observed education responses appear below the documented threshold.",
-      "Common mistakes": "- Using the minimum observed age as the rule without checking questionnaire routing.\n- Using the school-entry age or labor-module age as the education-module age.\n- Applying the threshold to some education variables but not others."
+      "Escalation triggers": "- The questionnaire prints no age filter for the attendance question or, with no attendance question, for the attainment question.\n- Observed education responses appear below the documented threshold.",
+      "Common mistakes": "- Using the minimum observed age as the rule without checking questionnaire routing.\n- Using the school-entry age or labor-module age as the education-module age.\n- Applying the threshold to some education variables but not others.\n- Using the attainment question when the questionnaire has an attendance question."
     },
     "cautions": [
       "Observed lower ages are diagnostic evidence, not automatic proof of the module threshold."

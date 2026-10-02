@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-01: the cards, the [s] conversation and the rules (build B4b) (hash: pending)
+## 2026-10-01: the cards, the [s] conversation and the rules (build B4b) (hash: e5c90ee)
 
 What changed: build B4b changes the cards, the [s] key and three coding
 rules. It came in three stages: stage 1 (the cards, their display, the

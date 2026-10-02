@@ -1539,7 +1539,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_unitwage.json",
-    "source_sha256": "e67116805649536b36b8177c3dc791885dbf6e14c792a5cb3ffe65892cd14405",
+    "source_sha256": "f4fa37187a780155411d769cddec900c100dbb99bff5a5405a31c3bc550340e3",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

@@ -1852,7 +1852,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_wage_no_compen.json",
-    "source_sha256": "a675b301928f7fd1afb788ba06f70489ea3b87e1b5143efc3ae246e88f7629d0",
+    "source_sha256": "5d0baaa1588d1881f26f701da95188b8697d254588cda8e15e4d6aacb60d15e7",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

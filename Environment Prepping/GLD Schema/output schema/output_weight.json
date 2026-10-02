@@ -1521,7 +1521,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_weight.json",
-    "source_sha256": "4bfadb6c9d99effb419e46c04e77f20892e518650d2026be98ce0a3933f5c073",
+    "source_sha256": "fb997cb0cd03c9df6de7685bd025f95775cadc12cf28cf0d5bdda2b2db3ac70c",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

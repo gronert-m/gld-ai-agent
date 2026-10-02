@@ -319,7 +319,7 @@ CARD-RULES.md sections 3 and 4:
 | B3. The rulings of 1 October | Landed (5583455) | the short fixes F1 to F5; pad_full and its Python-Stata parity (R1); the documented version wins (R2); the codes of a period key (R4); the payload numbers kept (R6); the classification tool limited to industry and occupation columns (R7) |
 | P1. A survey delivered as one Stata file | Landed (4a16a95) | a one-dataset plan: the master with its key and no step; Stata runs it after the typed yes and prep saves assembled.dta (owner, 2026-10-01: "Yes! please prioritize that one... thats super important") |
 | B4a. Stopping, resuming and reading | Landed (bf9f718) | items 1 to 12 of SPEC.md part B4a: the resume prompt, gateway errors, no silent rebuild, Office owner files, not looked at, the questionnaire checker, no crosswalk candidates, and the cheaper reads (the layout extract, the file search, one read per part, the read budget) |
-| B4b. The cards, the [s] conversation and the rules | Landed (hash: pending) | items 13 to 28 of SPEC.md part B4b: the CHECKER block leaves the card, the source label on every recode row, the card display (magenta labels, a line between blocks, the variable label in codes used, the whole interpretation and chain), the request log names the variables, the last-request notice; the weight rule, the wage bands, ed_mod_age, the scope rule, the icls_v rule, a limit of 10 requests; the [s] conversation |
+| B4b. The cards, the [s] conversation and the rules | Landed (e5c90ee) | items 13 to 28 of SPEC.md part B4b: the CHECKER block leaves the card, the source label on every recode row, the card display (magenta labels, a line between blocks, the variable label in codes used, the whole interpretation and chain), the request log names the variables, the last-request notice; the weight rule, the wage bands, ed_mod_age, the scope rule, the icls_v rule, a limit of 10 requests; the [s] conversation |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -343,7 +343,8 @@ whole test survey before any paid run.
 4. The ISIC study: parked, "do this later" (2026-10-01).
 5. Settled: the annual weight rule ("yes that makes sense", 2026-10-01). See
    section 8, B4 item 1.
-6. The scope rule (decision 5 of 2026-10-01): pending.
+6. Settled: the scope rule (decision 5 of 2026-10-01: "yes aprpove"). Built in
+   B4b (e5c90ee).
 7. Settled: `wage_no_compen` on a survey with only earnings bands: the
    midpoint, and the lower bound of the open top band ("Ok if no exact amount
    then lets impute the wage_no_compen using the midpoint, for the top band,
@@ -353,13 +354,17 @@ whole test survey before any paid run.
 9. Settled: literacy keeps the GLD rule and does not infer literacy from
    attainment ("i think our current approach makes sense! lets just leave it
    to the user to make those assumptions... i think this is an edge case").
-10. Pending: retry a gateway server error once inside the session; stop the
-    run on a gateway error in a find (in place of D5); carry over the
-    approvals of unchanged variables after a code update.
+10. Settled: retry a gateway server error once inside the session; stop the
+    run on a gateway error in a find (in place of D5); no carry-over of the
+    approvals after a code update (the approved defaults, built in B4a,
+    bf9f718).
 
 ## 8. The later builds (compiled 2026-10-01)
 
 ### B4, the next build (the owner's rulings are given)
+
+Status: items 0, 4, 6 and 11 landed in B4a (bf9f718). Items 1, 2, 3, 7, 8, 9
+and 10 landed in B4b (e5c90ee). Item 5 is not in B4.
 
 0. FIRST: the resume after an interruption. On the laptop, a gateway
    internal server error stopped a run, and the rerun started back at SUR

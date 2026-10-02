@@ -1343,7 +1343,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_icls_v.json",
-    "source_sha256": "fe5b3f5f52e90992aec71b1a2b59c53e5b3f4cd056c022b7f295bba9d844bc5b",
+    "source_sha256": "72a8a144c850aa4c5181fe7480f00675de81b56ef7a757ff4e4236e6d1bc153b",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

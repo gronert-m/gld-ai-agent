@@ -113,10 +113,10 @@
     "schema_version": "1.0",
     "source": {
       "repository": "gronert-m/gld-ai-agent",
-      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "path": "Environment Prepping/GLD Schema/LAB/VAR-unitwage.md",
-      "sha256": "e67116805649536b36b8177c3dc791885dbf6e14c792a5cb3ffe65892cd14405",
-      "url": "https://github.com/gronert-m/gld-ai-agent/blob/b01a19839ebaf2536302f80a61e8eca653316109/Environment%20Prepping/GLD%20Schema/LAB/VAR-unitwage.md"
+      "sha256": "f4fa37187a780155411d769cddec900c100dbb99bff5a5405a31c3bc550340e3",
+      "url": "https://github.com/gronert-m/gld-ai-agent/blob/e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a/Environment%20Prepping/GLD%20Schema/LAB/VAR-unitwage.md"
     },
     "canonical_label": "Time unit of last wages payment, primary job (7-day ref period)",
     "module": "MOD-LAB",
@@ -236,7 +236,7 @@
     ],
     "guidance": {
       "Definition": "`unitwage` is the GLD variable for time unit of last wages payment, primary job (7-day ref period).",
-      "Construction notes": "`unitwage` records the time period covered by the reported `wage_no_compen` amount. It does not record general pay frequency or payment regularity.\n\nMap the source period to the canonical codes. Use the period attached to the amount question, or the fixed period stated in that question. Keep `unitwage` missing when `wage_no_compen` is missing. If the amount was converted from a raw monetary scale, keep the unit for the amount's time period. Do not change the unit because a later variable annualizes the wage.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`). Restrict the variable to the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n\nDo not copy or inherit the matching 12-month value.",
+      "Construction notes": "`unitwage` records the time period covered by the reported `wage_no_compen` amount. It does not record general pay frequency or payment regularity.\n\nMap the source period to the canonical codes. Use the period attached to the amount question, or the fixed period stated in that question. Keep `unitwage` missing when `wage_no_compen` is missing. If the amount was converted from a raw monetary scale, keep the unit for the amount's time period. Do not change the unit because a later variable annualizes the wage.\n\nWith wage_no_compen from earnings bands, unitwage is the fixed value of the period that the band question prints, with that question as evidence.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`). Restrict the variable to the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n\nDo not copy or inherit the matching 12-month value.",
       "Consistency checks": "- Apply the labour-module age universe before constructing this variable.\n- The population and missingness of this variable must follow the questionnaire universe and skip pattern.\n- Every populated value must be one of: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10.\n- `unitwage` must normally be missing when `wage_no_compen` is missing.\n- Each populated unit must describe the period covered by `wage_no_compen`, not a separate payment schedule.\n- Populate `unitwage` only in the seven-day employed universe defined by `lstatus = 1` and the questionnaire's primary-job routing.\n- Compare the unit distribution with questionnaire routing and with the wage amount distribution.",
       "Escalation triggers": "- The source asks about pay frequency but does not state the period covered by the reported amount.\n- One amount combines components with different time units that cannot be converted to one unit.\n- `unitwage` is populated for many cases with missing `wage_no_compen`.\n- The source does not identify the primary job or the seven-day reference family.",
       "Common mistakes": "- Using a general pay-frequency question instead of the period covered by the wage amount.\n- Assigning a unit to a missing wage amount.\n- Changing the unit to annual because a later total is annualized.\n- Combining amount components with different time units before conversion.\n- Filling a primary-job or seven-day unit from another job or reference family."

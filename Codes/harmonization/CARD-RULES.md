@@ -192,7 +192,7 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (build B4a, hash bf9f718): the unresolved card
   of a variable that the fill did not reach ("not looked at" or "not
   finished").
-- Built on harmonization-2 (build B4b, hash pending): items 13 to 28 of
+- Built on harmonization-2 (build B4b, hash e5c90ee): items 13 to 28 of
   SPEC.md part B4b. A card has no CHECKER block, magenta block labels and
   a thin rule between its blocks. A fail or blocked result gives one check
   line for each failed check. A recode row shows its code label source.

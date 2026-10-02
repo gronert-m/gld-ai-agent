@@ -99,8 +99,21 @@ class ContractOutputAuditTests(unittest.TestCase):
         self.assertEqual(set(adapter['files']), {'implementation', 'documentation', 'tests'})
 
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
+        # CHANGED (2026-10-01, B4b landing step L2): the set holds ten names.
+        # B4b pins six VAR pages to its landing commit, so that each page and
+        # its contract say the same (the owner's VAR audit rule). The owner
+        # approved the rules on 2026-10-01. Item 16: "an annual source weight
+        # gives weight = source and no weight_q; a period weight gives
+        # weight_q = source and weight = source / k". Item 17:
+        # "wage_no_compen from earnings bands: the midpoint, and the lower
+        # bound of the open top band; 0 for non-paid workers; unitwage takes
+        # the period of the band question". Item 18: "The policy statement
+        # and the VAR page change together." Item 25: "lets use ICLS-13 by
+        # default". The wage_no_compen pin moves from 3e7c3da to the landing
+        # commit. The loop below checks each pinned contract.
         corrected = {'educat7', 'empstat', 'empstat_2',
-                     'subnatidsurvey', 'wage_no_compen'}
+                     'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
+                     'weight', 'weight_q', 'unitwage'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its
