@@ -1091,6 +1091,24 @@ the rerun, the live line says "replaying, free". The code is
 2026-10-01: "continue where you left off at [variable]. If no previous run,
 no need to mention anything").
 
+**Fresh run.** A **whole run** that starts from scratch: the **saved run**
+is set aside, and every find and fill is paid again. You type
+`harmonization "<survey folder>" --fresh`, or you answer `start fresh` at
+the resume prompt or the replay prompt of the **plan page**. Before
+anything paid, the screen lists what it sets aside, per **agent** (the
+approved cards, the saved finds, the saved fills and the lstatus attempts),
+and the most requests of a first run. Only a typed yes moves it. The move
+puts the folders `payloads`, `sections` and `variables` of
+`Work/harmonization` in `Work/harmonization/archive/<YYYYMMDD-HHMMSS>/`.
+Nothing is deleted. The request log, `benchmarks.json` and `plan.json`
+stay. To undo it, move the folders back. With `--section <code>`, only the
+saved work of that agent moves, and the list names the approved cards of
+other agents that use its results: after its new approvals with other
+results, they are **stale approvals** or unresolved. `--plan-only --fresh`
+shows the list and moves nothing. The code is `fresh_run.py`. A fresh run
+is not the **fresh checks** of harmonization-readiness. Added on 2026-10-02
+(owner: "yes --fresh would be good.. put that in the pipeline").
+
 **Agent.** One part of the **whole run** with its own payload, its own
 find and one fill. There are 9: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND

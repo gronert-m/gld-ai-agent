@@ -143,6 +143,12 @@ SAVED_RUN_LINE = ("A saved run exists. yes resumes it. A model request starts "
 # Before, only the page of a first run gave "at most 200 requests in all".
 REQUESTS_LEFT = "at most {count} requests in this run"
 NO_REQUEST_LEFT = "no model request in this run"
+# CHANGED (2026-10-02, the fresh run): the third answer at the resume prompt
+# (fresh_run.ANSWER). Owner, 2026-10-02: "yes --fresh would be good.. put
+# that in the pipeline". The brief: "The resume prompt gets a third answer,
+# "start fresh", with the same list and the same typed yes as --fresh."
+FRESH_HINT = ('Type "start fresh" to set the saved run aside and start from '
+              "scratch.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -759,7 +765,11 @@ class PlanPage:
         CHANGED (2026-10-01, B4b simulation fix F3): the page ends with the
         maximum of the requests that this run can still make
         (session_limits.requests_left). With no scan, the maximum of a first
-        run holds, because the run then builds every agent again."""
+        run holds, because the run then builds every agent again.
+
+        CHANGED (2026-10-02, the fresh run): one dim line after the maximum
+        names the answer "start fresh" (FRESH_HINT). The prompt keeps its
+        words."""
         import resume_scan  # noqa: PLC0415
         import schema_catalog  # noqa: PLC0415
         import session_limits  # noqa: PLC0415
@@ -809,6 +819,9 @@ class PlanPage:
             {agent.code: agent.decided for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
         s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)
+        # CHANGED (2026-10-02, the fresh run): one dim line names the third
+        # answer of the prompt below (harmonize.run reads it).
+        s.dim(FRESH_HINT)
 
     def section_pilot(self) -> None:
         """The scope and consent screen of one section run (GEO).

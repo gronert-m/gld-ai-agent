@@ -17,6 +17,51 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: start a harmonization run from scratch with --fresh (hash: pending)
+
+What changed: harmonization can set its **saved run** aside and start a
+**fresh run**.
+
+1. **`harmonization "<survey folder>" --fresh`.** Before anything paid, and
+   before the sign-in question, the screen lists what it sets aside, per
+   **agent**: the approved cards, the saved finds, the saved fills and the
+   lstatus attempts. It also gives the most requests of a first run. Then it
+   asks: "Type yes to set the saved run aside and start from scratch". A yes
+   moves the folders `payloads`, `sections` and `variables` of
+   `Work/harmonization` into `Work/harmonization/archive/<YYYYMMDD-HHMMSS>/`.
+   Nothing is deleted. The request log, `benchmarks.json` and `plan.json`
+   stay. The screen names the folder and says how to undo the move: move
+   the folders back. Then the run is a first run: the sign-in question, the
+   plan page, and every find and fill paid again, with no replay and no
+   resume prompt. Any other answer, and the end of input, stop the command
+   with nothing moved.
+2. **One agent.** `--section <code> --fresh` sets aside the saved work of
+   that agent only. The list names the approved cards of other agents that
+   use its results. When the agent gets new approvals with other results,
+   the next run checks these cards again with the dependency rule of build
+   B1: a card whose result stays the same counts as a **stale approval**,
+   and any other card becomes unresolved.
+3. **A third answer at the resume prompt.** At "Continue where you left off
+   at <variable>?" (and at the replay prompt), the answer `start fresh`
+   shows the same list and asks the same typed yes. A dim line on the page
+   names the answer. After the move, the page shows again as the page of a
+   first run.
+4. **A preview.** `--plan-only --fresh` shows the list and moves nothing.
+
+Why: the owner asked: "is there an option to start harminization from
+scratch? like repeat the full process maybe add somethign like
+harmoniztaion {file} --override". In prep, `--force` and "override"
+already mean "skip the readiness gate", so the switch is `--fresh`. His
+go-ahead: "yes --fresh would be good.. put that in the pipeline".
+
+What you will see: with `--fresh`, a box "fresh run" and the list before
+the plan page, and a typed-yes question. On the page of a saved run, the
+line `Type "start fresh" to set the saved run aside and start from
+scratch.` The code is `Codes/harmonization/fresh_run.py` (new),
+`harmonize.py` and `plan_page.py`.
+
+---
+
 ## 2026-10-02: archives in Data/Original and Data/Stata, optional labels in prep, the stored-as-text note, file and assembly tools for the planning agent, and flags in write_readme (hash: pending)
 
 What changed: five items of the owner's list of 2 October. Two change what

@@ -1,0 +1,644 @@
+"""Set the saved harmonization run aside and start from scratch.
+
+Added (2026-10-02, the fresh run). Owner, 2026-10-02: "is there an option
+to start harminization from scratch? like repeat the full process maybe add
+somethign like harmoniztaion {file} --override". In prep, --force and
+"override" already mean "skip the readiness gate", so the switch is
+--fresh. His go-ahead: "yes --fresh would be good.. put that in the
+pipeline".
+
+Three things start a fresh run (harmonize.py):
+
+* ``harmonization <survey> --fresh`` sets the whole saved run aside.
+* ``harmonization <survey> --section <code> --fresh`` sets aside the saved
+  work of that agent only.
+* The answer "start fresh" at the resume prompt of the whole run.
+
+Before anything moves, ``show`` prints what the move sets aside, per agent:
+the approved cards, the saved finds, the saved fills and the lstatus
+attempts. It also prints the most requests of a first run
+(session_limits.max_requests). ``confirm`` asks for a typed yes. Any other
+answer and the end of input move nothing. ``--plan-only`` shows the same
+list and moves nothing.
+
+``move`` moves the saved run into Work/harmonization/archive/<stamp>/, with
+the same layout below it. For the whole run, the saved run is the folders
+payloads, sections and variables. They hold the payloads and their current
+pointers, the finds, the fills, the attempts, the approvals and the lstatus
+extracts. The current pointers are the resume state. Nothing is deleted.
+The request log, benchmarks.json, plan.json, the archive folder and the
+files of other tools stay. To undo the move, move what is in the archive
+folder back to the same place in Work/harmonization.
+
+For one agent, the move takes its payload pointer and its payload
+revisions (LS also takes the LAB payload of lstatus), its section folder of
+finds, and the folders of its variables and of their automatic variables.
+The approved cards of other agents stay. When one of them uses a result of
+the agent, its result.json pins the result revision of that input. When the
+agent gets new approvals with other results, the next run checks the card
+again with the dependency rule of build B1 (decision D4): a card whose
+result stays the same counts as stale, and any other card becomes
+unresolved. ``SetAside.dependents`` names these cards, and the screen shows
+them before the question.
+
+This module imports no model module and makes no model call and no network
+call. Only ``move`` changes files, and it only moves them.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import sys
+import textwrap
+from typing import Any, Callable, Iterable
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import file_retry  # noqa: E402
+import payload_builder  # noqa: E402
+import plan_page  # noqa: E402
+import progress  # noqa: E402
+import proposal_review  # noqa: E402
+import resume_scan  # noqa: E402
+import schema_catalog  # noqa: E402
+import session_limits  # noqa: E402
+
+# The folder of the archives, below Work/harmonization.
+ARCHIVE_FOLDER = "archive"
+VARIABLES_FOLDER = "variables"
+# The folders of the saved run. The request log, benchmarks.json and
+# plan.json are outside them, so they stay.
+RUN_FOLDERS = (payload_builder.PAYLOAD_FOLDER, resume_scan.SECTIONS_FOLDER,
+               VARIABLES_FOLDER)
+# The agent names in task.json. section_session imports a model module, so
+# this module cannot import its constants. A drift test compares them.
+FILL_AGENT = "section-fill"
+LSTATUS_AGENT = "lstatus-specialist"
+TALK_AGENT = proposal_review.CONVERSATION_AGENT
+# The answer at the resume prompt.
+ANSWER = "start fresh"
+
+RULE = "set aside for a fresh run"
+LEAD = "A fresh run sets this saved work aside:"
+LEAD_AGENT = "A fresh {code} run sets this saved work aside:"
+NO_SAVED_WORK = "No saved work for {names}."
+NOTHING_SAVED = "There is no saved run to set aside, so the run starts as a first run."
+NOTHING_SAVED_AGENT = ("There is no saved {code} work to set aside, so {code} starts "
+                       "as a first run.")
+WHERE = ("The move puts it in a new folder of the archive below. Nothing is "
+         "deleted, and the request log and benchmarks.json stay.")
+FIRST_RUN = ("Then the run starts as a first run. Every find and fill is paid "
+             "again: at most {count} requests.")
+FIRST_RUN_AGENT = ("Then {code} starts as a first run. Its find and fill are paid "
+                   "again: at most {count} requests.")
+DEPENDENTS = "These approved cards of other agents use its results:"
+DEPENDENTS_RULE = ("When {code} gets new approvals with other results, the next "
+                   "run checks these cards again (decision D4). A card whose "
+                   "result stays the same counts as stale. Any other card "
+                   "becomes unresolved.")
+PROMPT = ("Type yes to set the saved run aside and start from scratch; any "
+          "other answer stops the run. ")
+PROMPT_AGENT = ("Type yes to set the saved {code} work aside and start {code} "
+                "from scratch; any other answer stops the run. ")
+PLAN_ONLY = ("Plan-only mode: nothing was moved. Run the command without "
+             "--plan-only to set it aside.")
+KEPT = "Nothing was moved. The saved run was kept."
+MOVED = "The saved run was set aside in this folder:"
+MOVED_AGENT = "The saved {code} work was set aside in this folder:"
+UNDO = ("To undo it, move the folders in it back into Work/harmonization, "
+        "before a new run writes new ones.")
+UNDO_AGENT = ("To undo it, move what is in its folders payloads, sections and "
+              "variables back into the same folders of Work/harmonization, "
+              "before a new {code} run writes new ones.")
+NOT_MOVED = "The saved run could not be moved: {error} Nothing was moved."
+PART_MOVED = ("The saved run could not be moved: {error} A part of it is in "
+              "the folder below. Move it back before the next run.")
+
+_SAFE_ATTEMPT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_REVISION = re.compile(r"[0-9a-f]{64}")
+# The widest line, in columns.
+LINE_LIMIT = plan_page.LINE_LIMIT
+
+
+class FreshRunError(RuntimeError):
+    """The saved run cannot be read or moved. The message holds no data
+    value."""
+
+
+class PartlyMoved(FreshRunError):
+    """A move failed, and a part of the saved run could not go back."""
+
+    def __init__(self, message: str, folder: Path) -> None:
+        super().__init__(message)
+        self.folder = folder
+
+
+@dataclass(frozen=True)
+class AgentWork:
+    """The saved work of one agent that a fresh run sets aside.
+
+    ``entries`` are the paths below Work/harmonization that hold it, in
+    POSIX form. ``approved``, ``skipped`` and ``unresolved`` count the
+    decisions of its variables, as the summary line counts them
+    (proposal_review.outcome). ``fills`` and ``talks`` count sessions (one fill batch or
+    one card conversation each); ``lstatus`` counts lstatus attempts."""
+
+    code: str
+    entries: tuple[str, ...] = ()
+    approved: int = 0
+    skipped: int = 0
+    unresolved: int = 0
+    finds: int = 0
+    fills: int = 0
+    lstatus: int = 0
+    talks: int = 0
+
+    @property
+    def saved(self) -> bool:
+        return bool(self.entries)
+
+    def row(self) -> str:
+        """"SUR   14 approved cards, 2 saved finds, 3 saved fills"."""
+        parts = [progress.count(self.approved, "approved card")]
+        if self.skipped:
+            parts.append(f"{self.skipped:,} skipped")
+        if self.unresolved:
+            parts.append(f"{self.unresolved:,} unresolved")
+        if self.finds:
+            parts.append(progress.count(self.finds, "saved find"))
+        if self.fills:
+            parts.append(progress.count(self.fills, "saved fill"))
+        if self.lstatus:
+            parts.append(progress.count(self.lstatus, "lstatus attempt"))
+        if self.talks:
+            parts.append(progress.count(self.talks, "card conversation"))
+        return f"{self.code:<5} " + ", ".join(parts)
+
+
+@dataclass(frozen=True)
+class SetAside:
+    """What one fresh run moves. ``section`` is None for the whole run.
+    ``entries`` are the paths that move, below ``work``. ``dependents``
+    holds (agent code, variable) for each approved card of another agent
+    that uses a result of the agent, directly or through another card."""
+
+    work: Path
+    section: str | None
+    agents: tuple[AgentWork, ...]
+    entries: tuple[str, ...]
+    requests: int
+    dependents: tuple[tuple[str, str], ...] = field(default=())
+
+    @property
+    def empty(self) -> bool:
+        return not self.entries
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """The end of a fresh question: "moved" (with the archive folder),
+    "nothing" (no saved work), "kept" (no yes) or "failed"."""
+
+    status: str
+    archive: Path | None = None
+
+    @property
+    def goes_on(self) -> bool:
+        return self.status in {"moved", "nothing"}
+
+
+def is_answer(text: str | None) -> bool:
+    """Whether a typed line is the answer "start fresh" (any case, any
+    spaces between the words)."""
+    return " ".join(str(text or "").split()).casefold() == ANSWER
+
+
+def _agent(code: str) -> schema_catalog.Agent:
+    for agent in schema_catalog.AGENTS:
+        if agent.code == str(code).upper():
+            return agent
+    raise FreshRunError(f"The agent {code} is not in the agent table.")
+
+
+def _automatic(names: Iterable[str]) -> list[str]:
+    return [child for name in names
+            for child in schema_catalog.AUTOMATIC_AFTER.get(name, ())]
+
+
+def agent_variables(code: str) -> tuple[str, ...]:
+    """The variable folders of one agent: its variables in card order,
+    then the automatic variables of its parents."""
+    agent = _agent(code)
+    return (*agent.variables, *_automatic(agent.variables))
+
+
+def _payload_sections(code: str) -> tuple[str, ...]:
+    """The payload sections of one agent: its own, and LAB for the agent
+    with a route (lstatus keeps its own payload)."""
+    agent = _agent(code)
+    return (agent.code, payload_builder.POINTER_SECTION) \
+        if agent.route is not None else (agent.code,)
+
+
+def work_folder(survey: Path | str) -> Path:
+    """Work/harmonization of the survey. A path with a link, or a path
+    outside the survey, raises FreshRunError."""
+    try:
+        return payload_builder._harmonization_output_root(Path(survey).resolve())
+    except Exception as error:  # noqa: BLE001 - one value-free message
+        raise FreshRunError(str(error) or type(error).__name__) from None
+
+
+def _exists(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - an unreadable record counts as none
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def current_attempt(work: Path, variable: str) -> Path | None:
+    """The attempt that the current pointer of one variable names, after
+    the checks of resume_scan.decided, or None. It does not compare the
+    payload revision, because the move takes the attempt either way."""
+    pointer = _read_json(work / VARIABLES_FOLDER / variable / "current.json")
+    if pointer is None or pointer.get("variable") != variable:
+        return None
+    attempt_id = pointer.get("attempt_id")
+    expected = f"{VARIABLES_FOLDER}/{variable}/attempts/{attempt_id}"
+    if (not isinstance(attempt_id, str) or not _SAFE_ATTEMPT.fullmatch(attempt_id)
+            or ".." in attempt_id or pointer.get("attempt_ref") != expected):
+        return None
+    attempt = work / expected
+    return attempt if attempt.is_dir() and not attempt.is_symlink() else None
+
+
+def _outcome(work: Path, variable: str) -> str:
+    attempt = current_attempt(work, variable)
+    if attempt is None:
+        return "open"
+    try:
+        return proposal_review.outcome(attempt)
+    except Exception:  # noqa: BLE001 - a record that does not load is open
+        return "open"
+
+
+def _attempts(work: Path, variable: str) -> list[tuple[str, dict[str, Any]]]:
+    """(attempt id, task.json) of each attempt of one variable."""
+    folder = work / VARIABLES_FOLDER / variable / "attempts"
+    if not folder.is_dir():
+        return []
+    found = []
+    for attempt in sorted(folder.iterdir()):
+        task = _read_json(attempt / "task.json") if attempt.is_dir() else None
+        if task is not None:
+            found.append((attempt.name, task))
+    return found
+
+
+def _batch(attempt_id: str, variable: str) -> str:
+    """The session part of an attempt id: "<batch>-<variable>" gives the
+    batch."""
+    suffix = f"-{variable}"
+    return attempt_id[:-len(suffix)] if attempt_id.endswith(suffix) else attempt_id
+
+
+def _json_files(folder: Path) -> int:
+    return sum(1 for path in folder.glob("*.json") if path.is_file()) \
+        if folder.is_dir() else 0
+
+
+def _revision_section(folder: Path) -> str | None:
+    """The section of one payload revision folder, from its shared
+    payload, or None when it cannot be read."""
+    shared = _read_json(folder / payload_builder.SHARED_NAME)
+    section = shared.get("section") if shared is not None else None
+    return section if isinstance(section, str) else None
+
+
+def _agent_entries(work: Path, code: str) -> list[str]:
+    """The paths of the saved work of one agent, below Work/harmonization."""
+    entries: list[str] = []
+    payloads = work / payload_builder.PAYLOAD_FOLDER
+    sections = _payload_sections(code)
+    for section in sections:
+        name = payload_builder.current_name(section)
+        if _exists(payloads / name):
+            entries.append(f"{payload_builder.PAYLOAD_FOLDER}/{name}")
+    if payloads.is_dir():
+        for folder in sorted(payloads.iterdir()):
+            if folder.is_dir() and not folder.is_symlink() \
+                    and _REVISION.fullmatch(folder.name) \
+                    and _revision_section(folder) in sections:
+                entries.append(f"{payload_builder.PAYLOAD_FOLDER}/{folder.name}")
+    if _exists(work / resume_scan.SECTIONS_FOLDER / code):
+        entries.append(f"{resume_scan.SECTIONS_FOLDER}/{code}")
+    for variable in agent_variables(code):
+        if _exists(work / VARIABLES_FOLDER / variable):
+            entries.append(f"{VARIABLES_FOLDER}/{variable}")
+    return entries
+
+
+def agent_work(work: Path, code: str) -> AgentWork:
+    """What one agent has saved: its entries and its counts."""
+    agent = _agent(code)
+    approved = skipped = unresolved = fills = lstatus = talks = 0
+    batches: set[str] = set()
+    conversations: set[str] = set()
+    for variable in agent.variables:
+        kind = _outcome(work, variable)
+        approved += kind == "approved"
+        skipped += kind == "skipped"
+        unresolved += kind == "unresolved"
+        for attempt_id, task in _attempts(work, variable):
+            owner = task.get("agent")
+            if owner == FILL_AGENT:
+                batches.add(_batch(attempt_id, variable))
+            elif owner == TALK_AGENT:
+                conversations.add(_batch(attempt_id, variable))
+            elif owner == LSTATUS_AGENT:
+                lstatus += 1
+    fills = len(batches)
+    talks = len(conversations)
+    finds = _json_files(work / resume_scan.SECTIONS_FOLDER / agent.code
+                        / resume_scan.FIND_FOLDER)
+    if agent.route is not None:
+        finds += _json_files(work / VARIABLES_FOLDER / resume_scan.EXTRACT_VARIABLE
+                             / resume_scan.EXTRACT_FOLDER)
+    return AgentWork(agent.code, tuple(_agent_entries(work, agent.code)),
+                     approved, skipped, unresolved, finds, fills, lstatus, talks)
+
+
+def dependents(work: Path, code: str) -> tuple[tuple[str, str], ...]:
+    """The approved cards of the other agents that use a result of one
+    agent, directly or through another approved card, in run order.
+
+    The approved inputs come from result.json (proposal_review
+    .approved_inputs), the record of the dependency rule (decision D4)."""
+    names = set(agent_variables(code))
+    held: list[tuple[str, str, set[str]]] = []
+    for agent in schema_catalog.AGENTS:
+        if agent.code == str(code).upper():
+            continue
+        for variable in agent.variables:
+            attempt = current_attempt(work, variable)
+            if attempt is None:
+                continue
+            try:
+                if proposal_review.outcome(attempt) != "approved":
+                    continue
+                used = set(proposal_review.approved_inputs(attempt))
+            except Exception:  # noqa: BLE001 - a record that does not load
+                continue
+            held.append((agent.code, variable, used))
+    found: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for _code, variable, used in held:
+            if variable not in found and used & (names | found):
+                found.add(variable)
+                grew = True
+    return tuple((owner, variable) for owner, variable, _used in held
+                 if variable in found)
+
+
+def scan(survey: Path | str, *, section: str | None = None) -> SetAside:
+    """What a fresh run of the whole run (``section`` None) or of one agent
+    sets aside. It reads the saved run and writes nothing."""
+    work = work_folder(survey)
+    codes = [section.upper()] if section else list(schema_catalog.AGENT_CODES)
+    agents = tuple(agent_work(work, code) for code in codes)
+    if section:
+        entries = agents[0].entries
+        found = dependents(work, codes[0]) if entries else ()
+        requests = session_limits.max_requests([_agent(codes[0])])
+    else:
+        entries = tuple(name for name in RUN_FOLDERS if _exists(work / name))
+        found = ()
+        requests = session_limits.max_requests(schema_catalog.AGENTS)
+    return SetAside(work, codes[0] if section else None, agents, tuple(entries),
+                    requests, found)
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _fold(items: list[str], width: int) -> list[str]:
+    """Join the items with ", " into lines of at most ``width`` columns. An
+    item is never cut, so "LS icls_v" stays on one line."""
+    lines: list[str] = []
+    for index, item in enumerate(items):
+        part = item + ("," if index < len(items) - 1 else "")
+        if lines and len(lines[-1]) + 1 + len(part) <= width:
+            lines[-1] += " " + part
+        else:
+            lines.append(part)
+    return lines
+
+
+def _wrap(screen: plan_page.Screen, text: str, *, dim: bool = False,
+          indent: int = 2) -> None:
+    for piece in textwrap.wrap(text, LINE_LIMIT - indent - 2):
+        (screen.dim if dim else screen.line)(piece, indent)
+
+
+def show(screen: plan_page.Screen, plan: SetAside, *, plan_only: bool = False) -> None:
+    """The list of what a fresh run sets aside, per agent, and the most
+    requests of a first run. No line holds a data value."""
+    screen.rule(RULE)
+    if plan.empty:
+        _wrap(screen, NOTHING_SAVED_AGENT.format(code=plan.section) if plan.section
+              else NOTHING_SAVED)
+        return
+    screen.line(LEAD_AGENT.format(code=plan.section) if plan.section else LEAD)
+    for agent in plan.agents:
+        if agent.saved:
+            for piece in textwrap.wrap(agent.row(), LINE_LIMIT - 4,
+                                       subsequent_indent="      "):
+                screen.line(piece, 4)
+    missing = [agent.code for agent in plan.agents if not agent.saved]
+    if missing and not plan.section:
+        _wrap(screen, NO_SAVED_WORK.format(names=_names(missing)), dim=True)
+    if plan.dependents:
+        screen.line(DEPENDENTS)
+        for piece in _fold([f"{owner} {variable}"
+                            for owner, variable in plan.dependents], LINE_LIMIT - 6):
+            screen.line(piece, 4)
+        _wrap(screen, DEPENDENTS_RULE.format(code=plan.section))
+    _wrap(screen, WHERE)
+    screen.dim(plan_page.durable(str(plan.work / ARCHIVE_FOLDER)), 4)
+    _wrap(screen, (FIRST_RUN_AGENT.format(code=plan.section, count=f"{plan.requests:,}")
+                   if plan.section else FIRST_RUN.format(count=f"{plan.requests:,}")),
+          dim=True)
+    if plan_only:
+        screen.mark("flag", PLAN_ONLY, whole=True)
+
+
+def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
+    """One answer without its end spaces, or None at the end of input. An
+    empty line shows the prompt again."""
+    while True:
+        answer = screen.ask(prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.asking = False
+            return None
+        if answer.strip():
+            return answer.strip()
+
+
+def _stamp_folder(work: Path, now: Callable[[], datetime]) -> Path:
+    """A new folder archive/<YYYYMMDD-HHMMSS>; a second one in the same
+    second gets "-2", "-3" and so on."""
+    archive = work / ARCHIVE_FOLDER
+    if archive.is_symlink():
+        raise FreshRunError("Work/harmonization/archive cannot be a link.")
+    archive.mkdir(exist_ok=True)
+    stamp = now().strftime("%Y%m%d-%H%M%S")
+    for number in range(1, 1000):
+        folder = archive / (stamp if number == 1 else f"{stamp}-{number}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+    raise FreshRunError("The archive folder has no free name for this second.")
+
+
+def _prune(folder: Path, stop: Path) -> None:
+    """Remove the empty folders that the move made, from ``folder`` up to
+    ``stop``. A folder with anything in it stays."""
+    current = folder
+    while current != stop and stop in current.parents:
+        try:
+            current.rmdir()
+        except OSError:
+            return
+        current = current.parent
+
+
+def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now) -> Path:
+    """Move the saved run into a new archive folder and return it.
+
+    Each entry keeps its place below the archive folder. Nothing is
+    deleted. When one move fails, the entries that moved go back, and
+    FreshRunError says so. When they cannot go back, the error is
+    ``PartlyMoved`` and names the archive folder."""
+    if plan.empty:
+        raise FreshRunError("There is no saved run to move.")
+    folder = _stamp_folder(plan.work, now)
+    done: list[tuple[Path, Path]] = []
+    try:
+        for entry in plan.entries:
+            source = plan.work / entry
+            target = folder / entry
+            target.parent.mkdir(parents=True, exist_ok=True)
+            file_retry.rename(source, target)
+            done.append((source, target))
+    except BaseException as error:
+        stuck = False
+        for source, target in reversed(done):
+            try:
+                file_retry.rename(target, source)
+                _prune(target.parent, folder)
+            except OSError:
+                stuck = True
+        if not stuck:
+            _prune(folder, plan.work / ARCHIVE_FOLDER)
+        if isinstance(error, (KeyboardInterrupt, SystemExit)) and not stuck:
+            raise
+        message = str(error) if isinstance(error, OSError) and str(error) \
+            else type(error).__name__
+        if stuck:
+            raise PartlyMoved(message, folder) from None
+        raise FreshRunError(message) from None
+    return folder
+
+
+def confirm(survey: Path | str, screen: plan_page.Screen, *,
+            section: str | None = None,
+            now: Callable[[], datetime] = datetime.now) -> Outcome:
+    """Show what a fresh run sets aside, ask for a typed yes, and move it.
+
+    "nothing" when there is no saved work (no question), "kept" for any
+    answer other than yes and for the end of input, "moved" after the
+    move, and "failed" when the move failed."""
+    try:
+        plan = scan(survey, section=section)
+    except FreshRunError as error:
+        screen.mark("fail", f"The saved run cannot be read: {error}", whole=True)
+        return Outcome("failed")
+    show(screen, plan)
+    if plan.empty:
+        return Outcome("nothing")
+    prompt = PROMPT_AGENT.format(code=plan.section) if plan.section else PROMPT
+    answer = _answer(screen, prompt)
+    if answer is None or answer.casefold() != "yes":
+        screen.mark("flag", KEPT, whole=True)
+        return Outcome("kept")
+    try:
+        folder = move(plan, now=now)
+    except PartlyMoved as error:
+        screen.mark("fail", PART_MOVED.format(error=_sentence(error)), whole=True)
+        screen.dim(plan_page.durable(str(error.folder)), 4)
+        return Outcome("failed", error.folder)
+    except FreshRunError as error:
+        screen.mark("fail", NOT_MOVED.format(error=_sentence(error)), whole=True)
+        return Outcome("failed")
+    screen.mark("done", MOVED_AGENT.format(code=plan.section) if plan.section
+                else MOVED, whole=True)
+    screen.dim(plan_page.durable(str(folder)), 4)
+    _wrap(screen, UNDO_AGENT.format(code=plan.section) if plan.section else UNDO)
+    return Outcome("moved", folder)
+
+
+def preview(survey: Path | str, screen: plan_page.Screen, *,
+            section: str | None = None) -> Outcome:
+    """``--plan-only`` with ``--fresh``: the same list, and nothing moves."""
+    try:
+        plan = scan(survey, section=section)
+    except FreshRunError as error:
+        screen.mark("fail", f"The saved run cannot be read: {error}", whole=True)
+        return Outcome("failed")
+    show(screen, plan, plan_only=not plan.empty)
+    return Outcome("nothing" if plan.empty else "kept")
+
+
+def _sentence(error: BaseException) -> str:
+    text = " ".join(str(error).split()) or type(error).__name__
+    return text if text.endswith(".") else text + "."
+
+
+__all__ = [
+    "ANSWER",
+    "ARCHIVE_FOLDER",
+    "AgentWork",
+    "FreshRunError",
+    "Outcome",
+    "PROMPT",
+    "PartlyMoved",
+    "RUN_FOLDERS",
+    "SetAside",
+    "agent_work",
+    "confirm",
+    "current_attempt",
+    "dependents",
+    "is_answer",
+    "move",
+    "preview",
+    "scan",
+    "show",
+    "work_folder",
+]

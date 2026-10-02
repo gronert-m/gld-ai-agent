@@ -24,6 +24,36 @@ consent; there is no second yes before each payload or attempt artifact. Use
 without building a payload or starting a model session. `--section LS` runs
 the labor-status agent alone.
 
+CHANGED (2026-10-02, the fresh run): to start the run from scratch, type:
+
+```console
+harmonization "<survey-folder>" --fresh
+```
+
+Before anything paid, the command lists what it sets aside, per agent (the
+approved cards, the saved finds, the saved fills and the lstatus attempts),
+and the most requests of a first run. Then it asks: "Type yes to set the
+saved run aside and start from scratch". A yes moves the folders `payloads`,
+`sections` and `variables` of `Work/harmonization` to
+`Work/harmonization/archive/<YYYYMMDD-HHMMSS>/`. Nothing is deleted. The
+request log, `benchmarks.json` and `plan.json` stay. To undo it, move the
+folders back before a new run writes new ones. Then the run is a first run:
+the sign-in question, the plan page, and every find and fill paid again. Any
+other answer stops the command, and nothing moves.
+
+- `--section <code> --fresh` sets aside the saved work of that agent only:
+  its payload pointer and revisions (LS also takes the LAB payload of
+  lstatus), its finds, and the folders of its variables. The list names the
+  approved cards of other agents that use its results. When the agent gets
+  new approvals with other results, the next run checks these cards again
+  (decision D4): a card whose result stays the same counts as stale, and any
+  other card becomes unresolved.
+- `--plan-only --fresh` shows the list and moves nothing.
+- At the resume prompt ("Continue where you left off at <variable>?") and at
+  the replay prompt, the answer `start fresh` shows the same list and asks
+  the same typed yes. After the move, the page shows again as the page of a
+  first run.
+
 The approved results of the earlier agents feed this step (spec R5). The
 lstatus payload itself never lists an approved dependency, so the saved
 lstatus attempts stay valid. When `age` and `minlaborage` are approved, the

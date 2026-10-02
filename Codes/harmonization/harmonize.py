@@ -4,6 +4,7 @@
     python3 Codes/harmonization/harmonize.py <survey folder> --plain
     python3 Codes/harmonization/harmonize.py <survey folder> --plan-only
     python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
+    python3 Codes/harmonization/harmonize.py <survey folder> --fresh
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
@@ -107,6 +108,27 @@ planning agent and every model session through GLD_GATEWAY_SIGN_IN. A
 launch with no team name asks nothing, because it cannot make a model call.
 ``--plan-only`` asks nothing at the start. When an answer other than yes
 opens the planning agent, the question comes once, before the agent.
+
+CHANGED (2026-10-02, the fresh run): ``--fresh`` starts the run from
+scratch (fresh_run.py). Owner, 2026-10-02: "is there an option to start
+harminization from scratch? like repeat the full process", and his go-ahead
+"yes --fresh would be good.. put that in the pipeline". Before the sign-in
+question and before anything paid, the command shows what it sets aside,
+per agent (the approved cards, the saved finds, the saved fills and the
+lstatus attempts), and the most requests of a first run. Then it asks:
+"Type yes to set the saved run aside and start from scratch". On yes, it
+moves the saved run (the folders payloads, sections and variables of
+Work/harmonization) to Work/harmonization/archive/<YYYYMMDD-HHMMSS>/ and
+says how to undo it. Nothing is deleted, and the request log and
+benchmarks.json stay. Then the run is a first run: the sign-in question,
+the plan page, and every find and fill paid again. Any other answer and the
+end of input stop with nothing moved (exit 0). ``--section <code>
+--fresh`` sets aside the saved work of that agent only, and names the
+approved cards of other agents that use its results (decision D4).
+``--plan-only --fresh`` shows the same list and moves nothing. At the resume
+prompt and at the replay prompt of the whole run, the answer "start fresh"
+shows the same list and asks the same typed yes; after the move, the page
+shows again as the page of a first run.
 """
 from __future__ import annotations
 
@@ -434,6 +456,62 @@ def open_agent(screen: plan_page.Screen, page: plan_page.PlanPage,
     run_agent(agent_command(page.tasks.survey, opening(page, answer)))
 
 
+def fresh_start(survey_dir: Path | str, *, section: str | None = None,
+                plan_only: bool = False, plain: bool = False,
+                ask: Callable | None = None, say: Callable | None = None,
+                stream: Any = None,
+                clock: Callable[[], str] | None = None) -> int | None:
+    """``--fresh``, before the sign-in question and the plan page.
+
+    Added (2026-10-02, the fresh run). It shows what a fresh run sets aside
+    and asks for a typed yes (fresh_run.confirm). With ``plan_only`` it shows
+    the list and moves nothing (fresh_run.preview). The return value is the
+    exit code when the command must stop: 0 after an answer other than yes,
+    1 when the saved run cannot be read or moved, and 130 after a Ctrl-C.
+    None goes on to the sign-in question and the plan page. A survey folder
+    that does not exist goes on too, so run() names it."""
+    survey = Path(survey_dir)
+    if not survey.is_dir():
+        return None
+    import fresh_run  # noqa: PLC0415
+
+    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
+                              clock=clock)
+    try:
+        screen.box(f"GLD HARMONIZATION · {survey.resolve().name} · fresh run")
+        if plan_only:
+            outcome = fresh_run.preview(survey, screen, section=section)
+        else:
+            outcome = fresh_run.confirm(survey, screen, section=section)
+    except KeyboardInterrupt:
+        nothing_ran(screen, cut=screen.asking)
+        if _on_windows():
+            screen.dim(WINDOWS_HINT)
+        return INTERRUPTED
+    if outcome.status == "failed":
+        return 1
+    if outcome.status == "kept" and not plan_only:
+        return 0
+    return None
+
+
+def fresh_answer(screen: plan_page.Screen, survey: Path) -> int | None:
+    """The answer "start fresh" at the resume prompt.
+
+    Added (2026-10-02, the fresh run). The brief: "The resume prompt ("Continue
+    where you left off at <variable>?") gets a third answer, "start fresh",
+    with the same list and the same typed yes as --fresh." None means that
+    the saved run moved, so the page shows again as the page of a first run.
+    Otherwise it is the exit code: 0 after an answer other than yes (nothing
+    moved), 1 when the saved run cannot be read or moved."""
+    import fresh_run  # noqa: PLC0415
+
+    outcome = fresh_run.confirm(survey, screen)
+    if outcome.goes_on:
+        return None
+    return 1 if outcome.status == "failed" else 0
+
+
 def continue_with_run(
     survey: Path,
     screen: plan_page.Screen,
@@ -520,6 +598,10 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     stage called after the confirmed dataset is saved.
     ``whole_run`` shows the page of the whole harmonization run.
     The return value is the exit code.
+
+    CHANGED (2026-10-02, the fresh run): when the page shows the saved run,
+    the answer "start fresh" sets it aside after a typed yes (fresh_answer),
+    and the page shows again as the page of a first run.
     """
     screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
                               clock=clock)
@@ -580,6 +662,18 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                     )
                     return 1
                 return int(after_confirmation(survey, screen, confirmation))
+            # CHANGED (2026-10-02, the fresh run): the third answer of the
+            # resume prompt. The page holds a scan only when it showed the
+            # saved run of the whole run.
+            if whole_run and not confirmation_only \
+                    and getattr(page, "scan", None) is not None:
+                import fresh_run  # noqa: PLC0415
+
+                if fresh_run.is_answer(answer):
+                    stopped = fresh_answer(screen, survey)
+                    if stopped is not None:
+                        return stopped
+                    continue
             planning_agent_started = True
             open_agent(screen, page, answer)
     except KeyboardInterrupt:
@@ -633,6 +727,14 @@ def main(argv: list[str] | None = None) -> None:
     # changes behavior: with no flag, the command runs the whole survey.
     parser.add_argument("--lstatus-pilot", action="store_true",
                         help=argparse.SUPPRESS)
+    # CHANGED (2026-10-02, the fresh run): start from scratch. Owner,
+    # 2026-10-02: "yes --fresh would be good.. put that in the pipeline".
+    parser.add_argument(
+        "--fresh", action="store_true",
+        help="set the saved run aside after a typed yes (moved to "
+             "Work/harmonization/archive, nothing is deleted) and start from "
+             "scratch; with --section only that agent; with --plan-only show "
+             "what would be set aside and move nothing")
     parser.add_argument(
         "--sign-in", dest="sign_in", choices=SIGN_IN_CHOICES, default=None,
         help="answer the sign-in question with no prompt: app (client "
@@ -652,6 +754,13 @@ def main(argv: list[str] | None = None) -> None:
 
     global _SIGN_IN_FLAG
     _SIGN_IN_FLAG = args.sign_in
+    # CHANGED (2026-10-02, the fresh run): the fresh question comes before
+    # the sign-in question, so a no asks nothing more.
+    if args.fresh:
+        stopped = fresh_start(args.survey_dir, section=args.section,
+                              plan_only=args.plan_only, plain=args.plain)
+        if stopped is not None:
+            sys.exit(stopped)
     # The sign-in question, before the plan page. --plan-only asks it only
     # when a planning agent opens (agent_sign_in).
     if not args.plan_only:

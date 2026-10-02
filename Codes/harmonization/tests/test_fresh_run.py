@@ -1,0 +1,584 @@
+"""The fresh run: set the saved run aside and start from scratch.
+
+Added (2026-10-02, the fresh run). Owner, 2026-10-02: "is there an option to
+start harminization from scratch? like repeat the full process maybe add
+somethign like harmoniztaion {file} --override", and his go-ahead: "yes
+--fresh would be good.. put that in the pipeline". The brief asks for tests
+in both directions:
+
+1. --fresh moves exactly the saved run and keeps the request log and
+   benchmarks.json. A no moves nothing.
+2. --section moves only that agent and names the approved cards of other
+   agents that use its results. After its new approvals with other results,
+   the dependency rule (decision D4) counts them as stale.
+3. The answer "start fresh" at the resume prompt.
+4. A run after --fresh starts as a first run, with no replay.
+5. --plan-only moves nothing.
+6. Moving the archive back restores the resume.
+
+The fixtures are the whole-run fixture of run_fixtures (through
+test_payload_rebuild) and the job fixture of test_approved_columns. Every
+name, value and label is invented. No model call and no network call
+happen: a scripted runner answers every session.
+"""
+from __future__ import annotations
+
+import contextlib
+from datetime import datetime
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
+                HERE.parents[1] / "readiness" / "tests"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import card_conversation  # noqa: E402
+import file_retry  # noqa: E402
+import fresh_run  # noqa: E402
+import harmonize  # noqa: E402
+import plan_fixtures as fx  # noqa: E402
+import plan_page  # noqa: E402
+import resume_scan  # noqa: E402
+import run_fixtures as rf  # noqa: E402
+import schema_catalog  # noqa: E402
+import section_run  # noqa: E402
+import section_session  # noqa: E402
+import session_limits  # noqa: E402
+import test_approved_columns as job  # noqa: E402
+import test_payload_rebuild as rebuild  # noqa: E402
+
+SURVEY = "TST_2024_LFS"
+STAMP = "20261002-093015"
+
+
+def now() -> datetime:
+    """The invented clock of the archive name."""
+    return datetime(2026, 10, 2, 9, 30, 15)
+
+
+def tree(root: Path) -> dict[str, str]:
+    """Every file below ``root``: its POSIX path and its SHA-256."""
+    return {path.relative_to(root).as_posix():
+            hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def trap(*_args, **_kwargs):
+    raise AssertionError("a question was asked")
+
+
+def first_answers() -> list[str]:
+    """The card answers of the paused first run, up to subnatid1."""
+    return rf.card_answers()[:rf.card_names().index("subnatid1")]
+
+
+class FreshCase(rebuild.PausedRunCase):
+    """The paused whole run of test_payload_rebuild: SUR and DEM are decided,
+    GEO has its find and its fill, and the later agents never ran."""
+
+    def screen(self, *answers):
+        ask, lines, held = self.answers(*answers)
+        return plan_page.Screen(say=lines.append, ask=ask), lines, held
+
+    def confirm(self, *answers, section=None):
+        screen, lines, held = self.screen(*answers)
+        outcome = fresh_run.confirm(self.survey, screen, section=section, now=now)
+        return outcome, lines, held
+
+    def plant_kept_files(self) -> None:
+        """benchmarks.json and a file of another tool, which stay."""
+        (self.work / "benchmarks.json").write_text(
+            json.dumps({"invented": True}), encoding="utf-8")
+        other = self.work / "question_index"
+        other.mkdir()
+        (other / "manifest.json").write_text("{}", encoding="utf-8")
+
+    def plain_run(self, *answers, script):
+        """The whole run on a plain stream, so the live lines show."""
+        stream = fx.Capture(tty=False)
+        with mock.patch.object(section_session.readiness_chat, "build_runner",
+                               side_effect=script.factory):
+            code = harmonize.run(
+                self.survey, gld_schema=plan_page.DEFAULT_SCHEMA, stream=stream,
+                plain=True, ask=fx.answering(stream, *answers),
+                clock=lambda: fx.CLOCK,
+                after_confirmation=harmonize.continue_with_run, whole_run=True)
+        return code, stream.getvalue()
+
+
+class TheListTests(FreshCase):
+    """What the question shows before anything moves."""
+
+    def test_the_list_names_the_saved_work_of_each_agent(self) -> None:
+        self.first_run()
+        outcome, lines, held = self.confirm("no")
+        self.assertEqual(("kept", []), (outcome.status, held))
+        stripped = [line.strip() for line in lines]
+        self.assertIn("-- set aside for a fresh run", "\n".join(lines))
+        self.assertIn(fresh_run.LEAD, stripped)
+        self.assertIn("SUR   5 approved cards, 9 unresolved, 1 saved find", stripped)
+        self.assertIn("DEM   1 approved card, 4 unresolved, 1 saved find, 1 saved fill",
+                      stripped)
+        self.assertIn("GEO   0 approved cards, 1 saved find, 1 saved fill", stripped)
+        self.assertIn("No saved work for EDU, LS, JOB, IND, OCC and WAGE.", stripped)
+        self.assertIn(fresh_run.FIRST_RUN.format(
+            count=f"{session_limits.max_requests():,}"), "\n".join(lines))
+        self.assertIn(fresh_run.PROMPT + "no", lines)
+        self.assertIn(fresh_run.KEPT, "\n".join(lines))
+
+    def test_with_no_saved_run_nothing_is_asked(self) -> None:
+        screen = plan_page.Screen(say=(lines := []).append, ask=trap)
+        outcome = fresh_run.confirm(self.survey, screen, now=now)
+        self.assertEqual("nothing", outcome.status)
+        self.assertTrue(outcome.goes_on)
+        self.assertIn(fresh_run.NOTHING_SAVED, " ".join(lines))
+        self.assertFalse((self.work / fresh_run.ARCHIVE_FOLDER).exists())
+
+
+class TheMoveTests(FreshCase):
+    """--fresh moves exactly the saved run; a no moves nothing."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.first_run()
+        self.plant_kept_files()
+        self.assertTrue((self.work / "request-log").is_dir())
+        self.assertTrue((self.work / "plan.json").is_file())
+
+    def test_yes_moves_exactly_the_saved_run_and_keeps_the_rest(self) -> None:
+        before = tree(self.work)
+        outcome, lines, held = self.confirm("yes")
+        self.assertEqual(("moved", []), (outcome.status, held))
+        archive = self.work / fresh_run.ARCHIVE_FOLDER / STAMP
+        self.assertEqual(archive, outcome.archive)
+        moved = {f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/{name}": digest
+                 for name, digest in before.items()
+                 if name.split("/")[0] in fresh_run.RUN_FOLDERS}
+        kept = {name: digest for name, digest in before.items()
+                if name.split("/")[0] not in fresh_run.RUN_FOLDERS}
+        # Every file is in the archive or in its own place, unchanged:
+        # nothing is deleted and nothing else moves.
+        self.assertEqual({**kept, **moved}, tree(self.work))
+        self.assertTrue(moved)
+        for name in ("benchmarks.json", "plan.json", "question_index/manifest.json"):
+            self.assertIn(name, kept)
+        self.assertTrue(any(name.startswith("request-log/") for name in kept))
+        for folder in fresh_run.RUN_FOLDERS:
+            self.assertFalse((self.work / folder).exists(), folder)
+            self.assertTrue((archive / folder).is_dir(), folder)
+        text = "\n".join(lines)
+        self.assertIn(fresh_run.MOVED, text)
+        self.assertIn(str(archive), text)
+        self.assertIn(fresh_run.UNDO, " ".join(line.strip() for line in lines))
+
+    def test_yes_in_any_case_moves(self) -> None:
+        outcome, _lines, _held = self.confirm("YES")
+        self.assertEqual("moved", outcome.status)
+
+    def test_any_other_answer_moves_nothing(self) -> None:
+        before = tree(self.work)
+        for answers in (("no",), (None,), ("", "no"), ("yes please",), ("y",)):
+            with self.subTest(answers=answers):
+                outcome, lines, _held = self.confirm(*answers)
+                self.assertEqual("kept", outcome.status)
+                self.assertFalse(outcome.goes_on)
+                self.assertIn(fresh_run.KEPT, "\n".join(lines))
+                self.assertEqual(before, tree(self.work))
+                self.assertFalse((self.work / fresh_run.ARCHIVE_FOLDER).exists())
+
+    def test_a_failed_move_puts_every_entry_back(self) -> None:
+        before = tree(self.work)
+        real = file_retry.rename
+        calls = []
+
+        def held_second(source, target):
+            calls.append(source)
+            if len(calls) == 2:
+                raise file_retry.FileHeldError(
+                    "Windows would not let the run create sections.")
+            return real(source, target)
+
+        with mock.patch.object(fresh_run.file_retry, "rename",
+                               side_effect=held_second):
+            outcome, lines, _held = self.confirm("yes")
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual(before, tree(self.work))
+        for folder in fresh_run.RUN_FOLDERS:
+            self.assertTrue((self.work / folder).is_dir(), folder)
+        self.assertEqual([], list((self.work / fresh_run.ARCHIVE_FOLDER).iterdir()))
+        self.assertIn(fresh_run.NOT_MOVED.format(
+            error="Windows would not let the run create sections."), "\n".join(lines))
+
+    def test_the_command_exit_codes(self) -> None:
+        """fresh_start: 0 after a no, 130 after a Ctrl-C, 1 after a failed
+        move, and None (go on) after a yes."""
+        before = tree(self.work)
+
+        def run(*answers, **options):
+            ask, lines, _held = self.answers(*answers)
+            return harmonize.fresh_start(self.survey, ask=ask, say=lines.append,
+                                         **options), lines
+
+        self.assertEqual(0, run("no")[0])
+
+        def interrupt(_prompt):
+            raise KeyboardInterrupt
+
+        code = harmonize.fresh_start(self.survey, ask=interrupt,
+                                     say=(lines := []).append)
+        self.assertEqual(harmonize.INTERRUPTED, code)
+        self.assertIn(harmonize.NOTHING_RAN, lines)
+        with mock.patch.object(fresh_run.file_retry, "rename",
+                               side_effect=file_retry.FileHeldError("held.")):
+            self.assertEqual(1, run("yes")[0])
+        self.assertEqual(before, tree(self.work))
+        code, lines = run("yes")
+        self.assertIsNone(code)
+        self.assertIn(f"GLD HARMONIZATION - {SURVEY} - fresh run", lines)
+        self.assertFalse((self.work / "variables").exists())
+
+    def test_two_moves_in_one_second_get_two_folders(self) -> None:
+        first = fresh_run._stamp_folder(self.work, now)
+        second = fresh_run._stamp_folder(self.work, now)
+        self.assertEqual(STAMP, first.name)
+        self.assertEqual(f"{STAMP}-2", second.name)
+
+
+class TheFirstRunTests(FreshCase):
+    """A run after --fresh is a first run: the first-run page, every find and
+    fill paid again, and no replay."""
+
+    def test_a_run_after_fresh_starts_as_a_first_run(self) -> None:
+        self.first_run()
+        self.assertEqual("moved", self.confirm("yes")[0].status)
+        script = rf.RunScript()
+        code, text = self.plain_run("yes", "yes", *first_answers(), script=script)
+        self.assertEqual(2, code, text)
+        self.assertNotIn("-- the saved run", text)
+        self.assertNotIn("Continue where you left off", text)
+        self.assertIn("Type yes to run the 9 agents in order", text)
+        self.assertNotIn("replaying, free", text)
+        self.assertEqual(["SUR", "DEM", "GEO"], script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO"], script.sections("section_fill_task"))
+        self.assertIn(f"GLD HARMONIZATION - {SURVEY} - age", text)
+
+    def test_without_fresh_the_rerun_replays_for_free(self) -> None:
+        """The other direction: the same rerun without --fresh."""
+        self.first_run()
+        script = rf.RunScript()
+        code, text = self.plain_run("yes", "yes", script=script)
+        self.assertEqual(2, code, text)
+        self.assertIn("Continue where you left off at subnatid1?", text)
+        self.assertIn("SUR, replaying, free, loading the saved payload", text)
+        self.assertEqual([], script.sessions)
+        self.assertNotIn(f"GLD HARMONIZATION - {SURVEY} - age", text)
+
+
+class TheResumeAnswerTests(FreshCase):
+    """The third answer at the resume prompt."""
+
+    def test_start_fresh_sets_the_run_aside_and_shows_a_first_run_page(self) -> None:
+        self.first_run()
+        with mock.patch.object(harmonize, "open_agent") as agent:
+            code, lines, held = self.front_door("start fresh", "yes")
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        agent.assert_not_called()
+        self.assertIn(plan_page.FRESH_HINT, [line.strip() for line in lines])
+        resume = text.index("Continue where you left off at subnatid1?")
+        moved = text.index(fresh_run.MOVED)
+        self.assertLess(resume, text.index(fresh_run.LEAD))
+        self.assertIn(fresh_run.PROMPT + "yes", lines)
+        # After the move, the page shows again as the page of a first run,
+        # and the end of input stops it.
+        again = text[moved:]
+        self.assertIn("run 9 agents in order", again)
+        self.assertIn("Type yes to run the 9 agents in order", again)
+        self.assertNotIn("the saved run", again)
+        self.assertIn(harmonize.NOTHING_RAN, again)
+        self.assertFalse((self.work / "variables").exists())
+        self.assertTrue((self.work / fresh_run.ARCHIVE_FOLDER).is_dir())
+
+    def test_any_other_answer_to_the_question_keeps_the_run(self) -> None:
+        self.first_run()
+        before = tree(self.work)
+        with mock.patch.object(harmonize, "open_agent") as agent:
+            code, lines, held = self.front_door("Start  FRESH", "no")
+        self.assertEqual((0, []), (code, held))
+        agent.assert_not_called()
+        self.assertIn(fresh_run.KEPT, "\n".join(lines))
+        self.assertEqual(before, tree(self.work))
+
+    def test_a_first_run_page_has_no_third_answer(self) -> None:
+        """The other direction: with no saved run, "start fresh" is text for
+        the planning agent, and the hint does not show."""
+        with mock.patch.object(harmonize, "open_agent") as agent:
+            code, lines, _held = self.front_door("start fresh")
+        self.assertEqual(0, code)
+        agent.assert_called_once()
+        self.assertNotIn(plan_page.FRESH_HINT, "\n".join(lines))
+        self.assertNotIn(fresh_run.LEAD, "\n".join(lines))
+
+    def test_the_plan_only_page_has_no_third_answer(self) -> None:
+        self.first_run()
+        before = tree(self.work)
+        ask, lines, _held = self.answers("start fresh")
+        with mock.patch.object(harmonize, "open_agent") as agent:
+            code = harmonize.run(self.survey, gld_schema=plan_page.DEFAULT_SCHEMA,
+                                 ask=ask, say=lines.append, proposal_only=True,
+                                 confirmation_only=True, whole_run=True)
+        self.assertEqual(0, code)
+        agent.assert_called_once()
+        self.assertNotIn(plan_page.FRESH_HINT, "\n".join(lines))
+        self.assertEqual(before, tree(self.work))
+
+
+class ThePlanOnlyTests(FreshCase):
+    """--plan-only with --fresh shows the list and moves nothing."""
+
+    def test_plan_only_shows_the_list_and_moves_nothing(self) -> None:
+        self.first_run()
+        before = tree(self.work)
+        code = harmonize.fresh_start(self.survey, plan_only=True, ask=trap,
+                                     say=(lines := []).append)
+        self.assertIsNone(code)
+        stripped = [line.strip() for line in lines]
+        self.assertIn("DEM   1 approved card, 4 unresolved, 1 saved find, 1 saved fill",
+                      stripped)
+        self.assertIn(fresh_run.PLAN_ONLY, " ".join(stripped))
+        self.assertEqual(before, tree(self.work))
+
+    def test_the_command_with_plan_only_and_fresh_moves_nothing(self) -> None:
+        self.first_run()
+        before = tree(self.work)
+        out = io.StringIO()
+        with mock.patch.object(harmonize, "run", return_value=0) as run, \
+                mock.patch.object(harmonize, "settle_sign_in", side_effect=trap), \
+                mock.patch("builtins.input", side_effect=trap), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as stop:
+                harmonize.main([str(self.survey), "--plan-only", "--fresh"])
+        self.assertEqual(0, stop.exception.code)
+        run.assert_called_once()
+        self.assertTrue(run.call_args.kwargs["confirmation_only"])
+        self.assertIn(fresh_run.PLAN_ONLY, out.getvalue())
+        self.assertEqual(before, tree(self.work))
+
+
+class TheUndoTests(FreshCase):
+    """Moving the archive back restores the resume."""
+
+    def test_moving_the_archive_back_restores_the_resume(self) -> None:
+        self.first_run()
+        before = tree(self.work)
+        self.assertEqual("subnatid1", resume_scan.scan(self.survey).left_off)
+        outcome = self.confirm("yes")[0]
+        scan = resume_scan.scan(self.survey)
+        self.assertEqual(schema_catalog.AGENTS[0].variables[0], scan.left_off)
+        self.assertFalse(any(agent.saved for agent in scan.agents))
+        # The undo of the screen: move what is in the folder back.
+        for child in outcome.archive.iterdir():
+            os.rename(child, self.work / child.name)
+        outcome.archive.rmdir()
+        (self.work / fresh_run.ARCHIVE_FOLDER).rmdir()
+        self.assertEqual(before, tree(self.work))
+        self.assertEqual("subnatid1", resume_scan.scan(self.survey).left_off)
+        code, lines, _held = self.front_door()
+        self.assertEqual(0, code)
+        self.assertIn("Continue where you left off at subnatid1?", "\n".join(lines))
+
+
+class TheSectionTests(job.JobRunCase):
+    """--section moves only that agent, names the cards that use its
+    results, and the dependency rule (D4) applies after its new approvals."""
+
+    DEPENDENTS = "LS lstatus, LS icls_v, JOB firmsize_l, JOB firmsize_u, JOB whours"
+
+    def setUp(self) -> None:
+        super().setUp()
+        code, lines, _held = self.run_all(self.script(), *job.run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn(f"{SURVEY}: 14 approved, 0 skipped", "\n".join(lines))
+
+    def confirm(self, *answers, section):
+        ask, lines, held = self.answers(*answers)
+        screen = plan_page.Screen(say=lines.append, ask=ask)
+        return fresh_run.confirm(self.survey, screen, section=section, now=now), lines
+
+    def rerun_dem(self, age) -> str:
+        script = self.script(age=age)
+        ask, lines, held = self.answers("a", "k", "k", "k", "k")
+        code = section_run.run(self.survey, section="DEM", say=lines.append,
+                               ask=ask, runner_factory=script.factory)
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        # The DEM work is gone, so the find and the fill are paid again.
+        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        return "\n".join(lines)
+
+    def summary(self) -> str:
+        code, lines, _held = self.run_all(None, *(["k"] * 10))
+        self.assertEqual(0, code, "\n".join(lines))
+        return next(line for line in lines if f"{SURVEY}:" in line)
+
+    def test_section_moves_only_that_agent(self) -> None:
+        before = tree(self.work)
+        dem = fresh_run.scan(self.survey, section="DEM").entries
+        outcome, lines = self.confirm("yes", section="DEM")
+        self.assertEqual("moved", outcome.status)
+        names = {"payloads/current-DEM.json", "sections/DEM",
+                 *(f"variables/{name}" for name in schema_catalog.agent_variables("DEM"))}
+        self.assertTrue(names <= set(dem))
+        # The other entries of DEM are its payload revisions.
+        for entry in set(dem) - names:
+            self.assertRegex(entry, r"^payloads/[0-9a-f]{64}$")
+            shared = json.loads((outcome.archive / entry / "shared-section.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual("DEM", shared["section"])
+
+        def of_dem(name: str) -> bool:
+            return any(name == entry or name.startswith(entry + "/") for entry in dem)
+
+        expected = {(f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/{name}" if of_dem(name) else name):
+                    digest for name, digest in before.items()}
+        self.assertEqual(expected, tree(self.work))
+        scan = resume_scan.scan(self.survey)
+        self.assertFalse(scan.agent("DEM").saved)
+        for code in ("SUR", "GEO", "LS", "JOB"):
+            with self.subTest(agent=code):
+                self.assertTrue(scan.agent(code).saved)
+        self.assertIn(fresh_run.MOVED_AGENT.format(code="DEM"), "\n".join(lines))
+
+    def test_the_list_names_the_cards_that_use_its_results(self) -> None:
+        outcome, lines = self.confirm("no", section="DEM")
+        self.assertEqual("kept", outcome.status)
+        stripped = [line.strip() for line in lines]
+        self.assertIn(fresh_run.LEAD_AGENT.format(code="DEM"), stripped)
+        self.assertIn(fresh_run.DEPENDENTS, stripped)
+        self.assertIn(self.DEPENDENTS, stripped)
+        self.assertIn(fresh_run.PROMPT_AGENT.format(code="DEM") + "no", lines)
+        dem = [agent for agent in schema_catalog.AGENTS if agent.code == "DEM"]
+        self.assertIn(fresh_run.FIRST_RUN_AGENT.format(
+            code="DEM", count=f"{session_limits.max_requests(dem):,}"), " ".join(stripped))
+        # The other direction: no approved card uses a GEO result.
+        self.assertEqual((), fresh_run.scan(self.survey, section="GEO").dependents)
+        _outcome, lines = self.confirm("no", section="GEO")
+        self.assertNotIn(fresh_run.DEPENDENTS, [line.strip() for line in lines])
+
+    def test_new_approvals_with_another_result_make_a_dependent_stale(self) -> None:
+        self.assertEqual("moved", self.confirm("yes", section="DEM")[0].status)
+        # The invented code 12 becomes missing: age changes, and lstatus
+        # does not, because the person aged 12 is below the labor age.
+        self.rerun_dem(lambda _opening: rf.age_copy(missing_code=12))
+        self.assertIn(f"{SURVEY}: 14 approved (1 stale), 0 skipped", self.summary())
+
+    def test_new_approvals_with_the_same_result_make_nothing_stale(self) -> None:
+        """The other direction: the same age result is not a new result."""
+        self.assertEqual("moved", self.confirm("yes", section="DEM")[0].status)
+        self.rerun_dem(lambda _opening: rf.age_retained())
+        summary = self.summary()
+        self.assertIn(f"{SURVEY}: 14 approved, 0 skipped", summary)
+        self.assertNotIn("stale", summary)
+
+
+class TheEntryTests(FreshCase):
+    """The order of the questions in main()."""
+
+    def launch(self, *flags, fresh=None):
+        order: list[str] = []
+
+        def fake_fresh(*args, **kwargs):
+            order.append(("fresh", kwargs))
+            return fresh
+
+        def fake_sign_in(*args, **kwargs):
+            order.append(("sign-in", {}))
+
+        with mock.patch.object(harmonize, "fresh_start", side_effect=fake_fresh), \
+                mock.patch.object(harmonize, "settle_sign_in",
+                                  side_effect=fake_sign_in), \
+                mock.patch.object(harmonize, "run", return_value=0) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as stop:
+                harmonize.main([str(self.survey), *flags])
+        return stop.exception.code, order, run
+
+    def test_the_fresh_question_comes_before_the_sign_in(self) -> None:
+        code, order, run = self.launch("--fresh")
+        self.assertEqual(0, code)
+        self.assertEqual(["fresh", "sign-in"], [name for name, _ in order])
+        self.assertEqual({"section": None, "plan_only": False, "plain": False},
+                         order[0][1])
+        run.assert_called_once()
+
+    def test_a_no_stops_before_the_sign_in_and_the_page(self) -> None:
+        code, order, run = self.launch("--fresh", fresh=0)
+        self.assertEqual(0, code)
+        self.assertEqual(["fresh"], [name for name, _ in order])
+        run.assert_not_called()
+
+    def test_the_section_reaches_the_question(self) -> None:
+        _code, order, _run = self.launch("--section", "GEO", "--fresh")
+        self.assertEqual("GEO", order[0][1]["section"])
+
+    def test_without_fresh_nothing_is_asked(self) -> None:
+        """The other direction."""
+        code, order, run = self.launch()
+        self.assertEqual(0, code)
+        self.assertEqual(["sign-in"], [name for name, _ in order])
+        run.assert_called_once()
+
+    def test_the_command_moves_the_saved_run_after_yes(self) -> None:
+        self.first_run()
+        out = io.StringIO()
+        with mock.patch.object(harmonize, "run", return_value=0) as run, \
+                mock.patch.object(harmonize, "settle_sign_in", return_value=None), \
+                mock.patch("builtins.input", side_effect=["yes"]), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as stop:
+                harmonize.main([str(self.survey), "--fresh"])
+        self.assertEqual(0, stop.exception.code)
+        run.assert_called_once()
+        self.assertIn(fresh_run.MOVED, out.getvalue())
+        self.assertFalse((self.work / "variables").exists())
+
+
+class TheRulesTests(unittest.TestCase):
+    """The names that this module copies, and the answer."""
+
+    def test_the_agent_names_match_their_modules(self) -> None:
+        self.assertEqual(section_session.FILL_AGENT_NAME, fresh_run.FILL_AGENT)
+        self.assertEqual(section_session.AGENT_NAME, fresh_run.LSTATUS_AGENT)
+        self.assertEqual(card_conversation.TALK_AGENT_NAME, fresh_run.TALK_AGENT)
+
+    def test_the_hint_names_the_answer(self) -> None:
+        self.assertIn(f'"{fresh_run.ANSWER}"', plan_page.FRESH_HINT)
+
+    def test_the_answer(self) -> None:
+        for text in ("start fresh", "Start Fresh", "  START   fresh "):
+            self.assertTrue(fresh_run.is_answer(text), text)
+        for text in ("fresh", "start", "start fresh now", "yes", "", None):
+            self.assertFalse(fresh_run.is_answer(text), text)
+
+    def test_the_module_imports_no_model_module(self) -> None:
+        code = ("import sys; sys.path[:0] = [{0!r}, {1!r}]; import fresh_run; "
+                "bad = [name for name in ('readiness_chat', 'openai', 'wb_auth', "
+                "'model_adapter', 'section_session') if name in sys.modules]; "
+                "print(bad)").format(str(HERE.parent), str(HERE.parents[1] / "readiness"))
+        found = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                               text=True, env={**os.environ,
+                                               "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(0, found.returncode, found.stderr)
+        self.assertEqual("[]", found.stdout.strip())
+
+
+if __name__ == "__main__":
+    unittest.main()
