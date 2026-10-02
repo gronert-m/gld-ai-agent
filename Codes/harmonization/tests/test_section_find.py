@@ -148,9 +148,18 @@ class SectionFindTests(unittest.TestCase):
         self.assertIn({"action": "checking the find result"}, told)
         saved = qx.find_path(self.work, "GEO", build.revision)
         record = json.loads(saved.read_text(encoding="utf-8"))
+        # CHANGED (2026-10-02, document access): a new find record also
+        # holds the value-free ``reads`` summary (spec section 3.8), so the
+        # paid THA comparison can measure the reads. Owner, 2026-10-01:
+        # "make a decision efficiently how it will send or pick up the
+        # information it needs". The attached labor form has 2 pages, and
+        # this find read no page.
         self.assertEqual({"schema_version", "section", "agent",
-                          "payload_revision", "created_at_utc", "find"},
-                         set(record))
+                          "payload_revision", "created_at_utc", "find",
+                          "reads"}, set(record))
+        self.assertEqual({"attached_pages": 2, "pages_read": 0,
+                          "pages_read_as_image": 0, "empty_searches": 0},
+                         record["reads"])
         self.assertEqual(("GEO", "section-find", build.revision),
                          (record["section"], record["agent"],
                           record["payload_revision"]))

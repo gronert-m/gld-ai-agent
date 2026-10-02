@@ -38,6 +38,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import child_screen  # noqa: E402
+import document_access  # noqa: E402
 import file_retry  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
@@ -77,6 +78,12 @@ REVISION_FAILED_MESSAGE = (
 # gives no valid extract. The agent then gets the full questionnaire.
 READ_FAILED_MESSAGE = (
     "The questionnaire extract failed, so the full questionnaire is attached."
+)
+# CHANGED (2026-10-02, document access): the flag line when the read fails
+# and a questionnaire PDF is not attached (the attach rule).
+READ_FAILED_LISTED_MESSAGE = (
+    "The questionnaire extract failed. The labor-status agent reads the pages "
+    "that it needs."
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -460,8 +467,16 @@ def _questionnaire_text(
     CHANGED (2026-09-29, questionnaire read): with a saved extract, a cited
     page gives a list: its page text first, then the extract texts of that
     page. The checker counts a quote that matches only the extract.
+
+    CHANGED (2026-10-02, document access): the pages, the paths and the
+    provider come from the document list (document_access.holder), so a
+    quote on a cited page of a Doc/Technical file counts.
     """
-    pages = _document_pages(shared)
+    try:
+        holder = document_access.holder(survey, shared)
+    except section_session.SectionSessionError as error:
+        raise LstatusPilotError(str(error)) from None
+    pages = _document_pages(holder)
     requested: dict[str, set[int]] = {}
     references: list[tuple[str, str, int]] = []
     for evidence in proposal.get("evidence") or []:
@@ -482,14 +497,14 @@ def _questionnaire_text(
     if not requested:
         return {}
     try:
-        paths = section_session.resolve_questionnaire_paths(survey, shared)
-        holder = shared.get("questionnaires")
-        manifest = holder.get("documents") if isinstance(holder, Mapping) else None
+        paths = section_session.resolve_questionnaire_paths(survey, holder)
+        held = holder.get("questionnaires")
+        manifest = held.get("documents") if isinstance(held, Mapping) else None
         if not isinstance(manifest, list):
             raise section_session.SectionSessionError(
                 "The questionnaire manifest is malformed"
             )
-        provider = section_session.QuestionnaireToolProvider(shared, paths)
+        provider = section_session.QuestionnaireToolProvider(holder, paths)
         extracted: dict[tuple[str, int], str] = {}
         for document_id, selected in requested.items():
             for page in selected:
@@ -1142,6 +1157,10 @@ def run(
                     status=tell,
                     before_read=lambda: live.step(
                         "reading the questionnaire", child_screen.WAITING),
+                    **({"say": lambda text: screen.mark("flag", text,
+                                                        whole=True)}
+                       if read_questionnaire is questionnaire_extract.read_or_load
+                       else {}),
                 )
             except questionnaire_extract.SavedExtractError:
                 raise
@@ -1151,8 +1170,20 @@ def run(
                 # error in a find stops the run". The read of LS is its find.
                 if section_session.gateway_fault(error) is not None:
                     raise
-                screen.mark("flag", READ_FAILED_MESSAGE, whole=True)
+                screen.mark("flag", read_failed_line(), whole=True)
         return extract_state["value"]
+
+    def read_failed_line() -> str:
+        """READ_FAILED_MESSAGE when the set is attached, else the line of a
+        listed questionnaire PDF (document access)."""
+        try:
+            shared, _task = _payload_records(payload)
+            documents = document_access.document_set(survey, shared)
+        except Exception:  # noqa: BLE001 - the line of before
+            return READ_FAILED_MESSAGE
+        listed = [item for item in documents.listed_pdfs
+                  if item in documents.questionnaire_ids]
+        return READ_FAILED_LISTED_MESSAGE if listed else READ_FAILED_MESSAGE
 
     def session_options(feedback: str | None) -> dict[str, Any]:
         options: dict[str, Any] = {}
@@ -1209,11 +1240,31 @@ def run(
         )
 
     try:
+        # CHANGED (2026-10-02, document access): a bad GLD_ATTACH_MAX_PAGES
+        # stops the run before any request.
+        import session_limits  # noqa: PLC0415
+
+        try:
+            session_limits.attach_max_pages()
+        except ValueError:
+            raise LstatusPilotError(session_limits.ATTACH_ERROR) from None
         live.step("building the payload", "reading the assembled dataset")
         if confirmation is None:
             payload = build_payload(survey)
         else:
             payload = build_payload(survey, confirmation=confirmation)
+        # CHANGED (2026-10-02, document access): before the first request,
+        # the one question about the Doc/Technical tables that look like
+        # data exports, and the flag lines of the document list. In a whole
+        # run, section_run asked it already in this process.
+        if default_session:
+            try:
+                shared_records = _payload_records(payload)[0]
+            except Exception:  # noqa: BLE001 - the session gives the real error
+                shared_records = None
+            if shared_records is not None:
+                document_access.confirm_exports(survey, shared_records, screen,
+                                                before_ask=live.close)
         # CHANGED (2026-09-29, check cleanup): no line about the stored
         # labels. The run uses them when no reviewed labels exist.
         feedback: str | None = None

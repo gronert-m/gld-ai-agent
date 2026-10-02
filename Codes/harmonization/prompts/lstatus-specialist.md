@@ -28,10 +28,12 @@ rules and recall periods, and the printed universe of the labor module in
 `labor_universe`. It is survey evidence like the rest of the payload. Work
 from it. It can also hold `layout_variables`, the variables that a data
 layout or a codebook lists, with their codes and code labels. Open a
-questionnaire file only for something that the extract does not hold. When
-you need a question that it does not hold, or you need to see a page, use
-`search_questionnaire` and `read_questionnaire_pages`. A quote in `evidence`
-may copy the extract text or the page text exactly.
+questionnaire file only for something that the extract does not hold.
+<!-- tool: read_questionnaire_pages -->
+When you need a question that it does not hold, or you need to see a page,
+use `search_questionnaire` and `read_questionnaire_pages`.
+<!-- end tool -->
+A quote in `evidence` may copy the extract text or the page text exactly.
 
 The shared payload in the first message holds `column_index`. It is a short
 index of every column of the approved assembled dataset. Each row gives the
@@ -39,9 +41,11 @@ name, the label, the storage type, the count of distinct values, and whether
 the column has value labels. The index does not hold the full profiles. Before
 you build the routes, read the full profile and the codes of each column that
 you use with `read_column_profiles`. One call reads up to 50 columns. Work
-from the exact column names. When those tools are
-available, use `search_questionnaire` and `read_questionnaire_pages` for exact
-wording, response options, reference periods, universes, or routing.
+from the exact column names.
+<!-- tool: read_questionnaire_pages -->
+Use `search_questionnaire` and `read_questionnaire_pages` for exact wording,
+response options, reference periods, universes, or routing.
+<!-- end tool -->
 <!-- tool: read_questionnaire_file -->
 Use `read_questionnaire_file` to read a listed file that is not a PDF,
 such as a sheet. Cite such a file as page 1. When its text shows a sheet
@@ -52,12 +56,14 @@ The reference period of a question is the recall period printed in it.
 Use `cross_tabulate_columns` to see how 2 to 4 categorical columns
 combine, for example a filter question and its follow-up question. It
 returns counts and labels only.
-There is no prebuilt question index. If a page has no usable text layer, inspect the
-attached native PDF page visually and treat the wording as verified only when
-it is legible. Record only questions you actually verified in a
-source document, and distinguish original English from your English
-translation. Never invent a question, page, response code, skip condition, or
-dataset column.
+There is no prebuilt question index.
+<!-- tool: read_questionnaire_pages -->
+If a page has no usable text layer, read it with `image` true and inspect it
+visually, and treat the wording as verified only when it is legible.
+<!-- end tool -->
+Record only questions you actually verified in a source document, and
+distinguish original English from your English translation. Never invent a
+question, page, response code, skip condition, or dataset column.
 
 Take the meaning of a stored code from its printed response option
 through the binding `code_map`.

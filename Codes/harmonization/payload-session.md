@@ -150,8 +150,9 @@ were requested. An older `variable_labels.do` is also retired when there are no
 approved variable labels to emit. Neither this step nor payload publication
 edits raw or assembled data.
 
-The payload also lists the exact questionnaire files. The questionnaire list
-is every file in Doc/Questionnaires: a person filed and accepted each one, so
+The payload also lists the exact questionnaire files (the files of
+Doc/Technical are listed when a session opens, outside the payload; see the
+model session). The questionnaire list is every file in Doc/Questionnaires: a person filed and accepted each one, so
 no stage judges again whether it fits the survey. The list skips an Office
 owner file ("~$<name>"), and it lists each copy once: a file with the same
 bytes under another name, or a PDF with the same page count and the same text
@@ -209,9 +210,11 @@ Payload publication refuses any path that leaves the survey's canonical
 ## Model session
 
 One attempt opens one model session and gives the variable specialist the shared
-payload and one task once. Every manifest-listed questionnaire PDF is attached
-in full. That one session may make multiple requests while the model does the
-following:
+payload and one task once. The questionnaire PDFs of the **attach rule** are
+attached in full: every Doc/Questionnaires PDF when these PDFs total 25 pages
+or fewer (`GLD_ATTACH_MAX_PAGES` changes the number), and none otherwise. A
+fill attaches none. That one session may make multiple requests while the
+model does the following:
 
 1. read cached profiles for named assembled columns;
 2. search questionnaire text;
@@ -228,6 +231,19 @@ following:
 6. if local validation rejects that draft, make up to two restricted JSON Patch
    repairs. One answer lists every schema error with its place. The second
    repair is allowed only when the first one left fewer errors.
+
+CHANGED (2026-10-02, document access): the document list lives outside the
+payload revision. document_access.document_set adds the files of
+Doc/Technical (label_fill_sources.fill_sources, with its data guard) and each
+DDI `.xml` codebook to the questionnaires of the payload, and the tools, the
+validators and the quote check read that list (document_access.holder). The
+payload, its schema and every saved file do not change, so a new Technical
+file makes no payload stale. A changed Technical file gets a new id, and a
+saved find that cites the old id stops before a request and names the
+reason. A page read in the form "once" sends the text of a page with good
+text, and also the page image when the text is missing or incomplete; the
+page reads share the read budget of the file tool, and a repeated page is
+refused. A lost conversation clears the reads.
 
 If the payload has no questionnaire PDF, the session omits the questionnaire
 tools and attachments. The specialist must use a supported provided-source

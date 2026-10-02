@@ -12,6 +12,12 @@ name or the question id.'" On THA the lstatus specialist made 35
 read_questionnaire_file calls, and one request grew from about 25,000 to
 195,000 input tokens.
 
+CHANGED (2026-10-02, document access): seven assertions of the "already
+read" text now hold the longer text of spec section 3.4, from the owner's
+plan (PLAN.md): "already read in request N. Search the file to see those
+rows again." What the tests check does not change: a repeated part is still
+refused with the request of its first read.
+
 Every survey, workbook, sheet, variable name, label, code and line in here
 is invented. The layout workbook has 3 sheets with 120 made-up variables
 each and 4 made-up codes each. No model call and no network call happen:
@@ -221,12 +227,14 @@ class PartTests(FileReadCase):
         self.assertFalse(found.fresh)
         self.assertEqual({"status": "already_read", "document_id": "layout",
                           "sheet": None, "part": 1,
-                          "reason": "already read in request 1"}, again)
+                          "reason": "already read in request 1. Search the "
+                                    "file to see those rows again."}, again)
         # The same part twice in one request.
         fresh = self.provider()
         self.call(fresh, request=1)
         twice, _found = self.call(fresh, request=1)
-        self.assertEqual("already read in request 1", twice["reason"])
+        self.assertEqual("already read in request 1. Search the file to see "
+                         "those rows again.", twice["reason"])
         self.assertNotIn("text", twice)
         # A direct call with no request number.
         direct = self.provider()
@@ -348,10 +356,12 @@ class SessionTests(FileReadCase):
         session = runner.dispatch.__self__
         self.assertIsInstance(session, section_session.SectionFillSession)
         self.assertIn("text", runner.replies[0][0])
-        self.assertEqual("already read in request 1",
+        self.assertEqual("already read in request 1. Search the file to "
+                         "see those rows again.",
                          runner.replies[1][0]["reason"])
         self.assertIn("text", runner.replies[1][1])
-        self.assertEqual("already read in request 1",
+        self.assertEqual("already read in request 1. Search the file to "
+                         "see those rows again.",
                          runner.replies[2][0]["reason"])
         # Request 2 made progress (a new part), so only request 3 counts.
         self.assertEqual(3, session.observed_requests)
@@ -392,7 +402,8 @@ class SessionTests(FileReadCase):
                     total += len(reply["text"])
                 elif reply.get("status") == "already_read":
                     repeats += 1
-                    self.assertEqual(f"already read in request {first[key]}",
+                    self.assertEqual(f"already read in request {first[key]}. "
+                                     "Search the file to see those rows again.",
                                      reply["reason"])
         self.assertGreater(repeats, 0)
         self.assertLessEqual(total, section_session.FILE_READ_BUDGET_CHARS
@@ -425,7 +436,8 @@ class SessionTests(FileReadCase):
                 self.assertEqual(3, session.observed_requests)
                 # Requests 1 and 2 made progress; request 3 repeated part 1.
                 self.assertEqual(1, session.consecutive_no_progress)
-                self.assertEqual("already read in request 1",
+                self.assertEqual("already read in request 1. Search the file "
+                                 "to see those rows again.",
                                  runner.replies[2][0]["reason"])
                 self.assertEqual({("layout", None, 1), ("layout", None, 2)},
                                  session._file_reads)
@@ -484,9 +496,11 @@ class ToolSchemaTests(unittest.TestCase):
                          section_session.FILE_READ_BUDGET_CHARS)
 
     def test_the_texts_are_the_texts_of_the_plan(self):
-        self.assertEqual("already read in request {request}",
+        self.assertEqual("already read in request {request}. Search the file "
+                         "to see those rows again.",
                          section_session.FILE_ALREADY_READ)
-        self.assertEqual("already read in an earlier call",
+        self.assertEqual("already read in an earlier call. Search the file to "
+                         "see those rows again.",
                          section_session.FILE_ALREADY_READ_CALL)
         self.assertEqual("More rows match. Search with more words, or name a "
                          "sheet.", section_session.FILE_SEARCH_MORE)

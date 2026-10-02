@@ -683,4 +683,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         # facts of the fill.
         weight_rule=section_session.weight_rule_facts(
             inputs.survey, inputs.shared, find, [variable], column_loader),
+        # CHANGED (2026-10-02, document access): the document list of the
+        # fill, so the conversation reaches the files of Doc/Technical.
+        documents=inputs.documents,
     )

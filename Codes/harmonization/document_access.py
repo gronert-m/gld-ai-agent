@@ -1,0 +1,785 @@
+"""The document list of a harmonization session and the attach rule.
+
+Added (2026-10-02, document access). Owner, 2026-10-01: "it shouldnt be
+part of the payload, it should just have access to it, and make a decision
+efficiently how it will send or pick up the information it needs", and "we
+have to let the agent decide where to look not impose that it should look
+for the questionnaire".
+
+``document_set(survey, shared)`` gives the documents that the agents can
+read (a DocumentSet):
+
+* the files of Doc/Questionnaires, exactly as the payload manifest
+  ``shared["questionnaires"]`` lists them (their ids, refs and hashes do
+  not change);
+* the files of Doc/Technical that label_fill_sources.fill_sources lists
+  (the ids start with ``technical-``). A table that looks like a data
+  export with respondent rows is left out unless the person answers yes to
+  the one question of ``confirm_exports``;
+* each DDI .xml codebook (root codeBook) of Doc/Questionnaires or
+  Doc/Technical (owner addition, 2026-10-02: "If there are two codebooks, it
+  should prioritize reading the xml over the pdf").
+
+The list lives outside the payload revision: no payload file, no saved find
+and no approval changes. The holder (``holder``) is the manifest that the
+tools, the validators and the quote check read.
+
+The attach rule. Every Doc/Questionnaires PDF is attached in full when the
+survey has at least one such PDF and these PDFs total
+session_limits.attach_max_pages() pages or fewer (25 by default). Otherwise
+none is attached. A Doc/Technical file, a file that is not a PDF, and a PDF
+made from a DDI codebook are never attached.
+
+The facts of each document come from code and cost no request: the folder,
+the kind, the pages, the doc-review type and readability, the bookmarks,
+the first line of each page of a listed questionnaire PDF, the pages whose
+text is missing or incomplete, and the sheets, rows and parts of a table.
+No row text of a Doc/Technical file, and none of a flagged
+Doc/Questionnaires table, goes into the facts.
+
+The module writes no file. It makes no model call and no network call.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sys
+from typing import Any, Callable, Iterable, Mapping
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "varprofile"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import document_text  # noqa: E402
+import questionnaire_log  # noqa: E402
+import session_limits  # noqa: E402
+
+QUESTIONNAIRES = "Questionnaires"
+TECHNICAL = "Technical"
+# The extensions of the Doc/Technical files that the list holds. They equal
+# label_fill_sources.TECHNICAL_EXTENSIONS (a test keeps the two equal). The
+# copy here keeps the plan page free of the payload modules.
+TECHNICAL_EXTENSIONS = frozenset({
+    ".pdf", ".xls", ".xlsx", ".xlsm", ".csv", ".txt", ".docx"})
+WORKBOOK_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm"})
+DDI_EXTENSIONS = frozenset({".xml"})
+# A PDF whose name starts with this, or whose text holds DDI_SHARE of the
+# variable names of a DDI codebook, is made from that codebook.
+DDI_PDF_PREFIX = "ddi-documentation"
+DDI_SHARE = 0.8
+SAME_AS = "{name} (read by code)"
+# The facts of a table.
+MAX_PART_ROWS = 50
+FIRST_ROW_CHARS = 200
+PART_LINE_CHARS = 80
+
+# CHANGED (2026-10-02, document access): the words of prep's question
+# (run_harmonization_prep.EXPORTS_QUESTION). Owner's label-fill decision 2:
+# the data-export checks "do not hold a file silently. They become a flag
+# and one question".
+EXPORTS_QUESTION = ("These files look like data exports with respondent "
+                    "rows: {names}. Include them? (y/n)")
+EXPORT_NOTE = ("Doc/Technical/{name} looks like a data export ({detail}). "
+               "The agents do not read it.")
+UNREADABLE_NOTE = ("Doc/Technical/{name} cannot be read: {reason} The agents "
+                   "do not read it.")
+DDI_NOTE = ("Doc/{folder}/{name} cannot be read as a DDI codebook: {reason}. "
+            "The agents do not read it.")
+LISTING_NOTE = ("The files of Doc/Technical could not be listed ({reason}). "
+                "The agents read the questionnaire files only.")
+# The sentence that a saved find or extract adds when it cites a document
+# that the list no longer holds.
+TECHNICAL_GONE = ("It cites a file of Doc/Technical that changed, left the "
+                  "folder, or was left out by your answer.")
+DDI_GONE = "It cites a DDI codebook that changed or left the folder."
+
+
+@dataclass(frozen=True)
+class DocumentSet:
+    """The documents of one survey for the harmonization agents.
+
+    ``manifest`` is {"source", "documents", "files"}: shared["questionnaires"]
+    plus the Doc/Technical and DDI entries. ``facts`` has one entry for each
+    document. ``attached`` holds the ids of the Doc/Questionnaires PDFs that
+    the attach rule attaches. ``notes`` are the flag lines of the run.
+    ``flagged`` holds the refs of the Doc/Technical tables that look like
+    data exports. ``questionnaire_ids`` are the ids of the payload manifest.
+    ``ddi`` holds {"id", "path", "sha256", "ref"} of each DDI codebook.
+    """
+
+    manifest: dict
+    facts: tuple[dict, ...]
+    attached: frozenset[str]
+    notes: tuple[str, ...] = ()
+    flagged: tuple[str, ...] = ()
+    questionnaire_ids: frozenset[str] = frozenset()
+    ddi: tuple[dict, ...] = ()
+    same_as: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def pdf_ids(self) -> tuple[str, ...]:
+        return tuple(str(item["id"]) for item in self.manifest.get("documents") or [])
+
+    @property
+    def file_ids(self) -> tuple[str, ...]:
+        return tuple(str(item["id"]) for item in self.manifest.get("files") or [])
+
+    @property
+    def listed_pdfs(self) -> tuple[str, ...]:
+        """The PDFs that the session does not attach."""
+        return tuple(item for item in self.pdf_ids if item not in self.attached)
+
+    @property
+    def new_document(self) -> bool:
+        """True when the list holds a Doc/Questionnaires PDF that is not
+        attached, or a document that the payload manifest does not list (a
+        Doc/Technical file or a DDI codebook). A session with no new
+        document keeps the opening, the tools and the checks of before."""
+        questionnaire_pdfs = [item for item in self.pdf_ids
+                              if item in self.questionnaire_ids]
+        return (any(item not in self.attached for item in questionnaire_pdfs)
+                or any(item not in self.questionnaire_ids
+                       for item in (*self.pdf_ids, *self.file_ids)))
+
+    @property
+    def attached_pages(self) -> int:
+        return sum(int(item.get("pages") or 0)
+                   for item in self.manifest.get("documents") or []
+                   if item.get("id") in self.attached)
+
+    def holder(self) -> dict:
+        return {"questionnaires": self.manifest}
+
+    def workbooks(self) -> tuple[str, ...]:
+        return tuple(str(item["id"]) for item in self.manifest.get("files") or []
+                     if PurePosixPath(str(item.get("ref"))).suffix.lower()
+                     in WORKBOOK_EXTENSIONS)
+
+
+# The process caches: the sets by their key, the facts of each document, the
+# text of each PDF for the DDI check, the answer of the data-export question
+# and the surveys whose notes were printed.
+_SETS: dict[tuple[Any, ...], DocumentSet] = {}
+_FACTS: dict[tuple[Any, ...], dict] = {}
+_PDF_WORDS: dict[str, tuple[frozenset[str], str]] = {}
+_INCLUDE: dict[str, tuple[str, ...]] = {}
+_ASKED: set[str] = set()
+_NOTED: set[str] = set()
+# The doc-review entries of each survey, by sha256.
+_REVIEWS: dict[str, dict[str, tuple[Any, Any]]] = {}
+
+
+def clear_cache() -> None:
+    """Forget every cached set, fact, text and answer (for the tests)."""
+    for held in (_SETS, _FACTS, _PDF_WORDS, _INCLUDE, _REVIEWS):
+        held.clear()
+    _ASKED.clear()
+    _NOTED.clear()
+
+
+def _survey_key(survey: Path | str) -> str:
+    return str(Path(survey).resolve())
+
+
+def _session_error(text: str) -> Exception:
+    from section_session import SectionSessionError  # noqa: PLC0415
+
+    return SectionSessionError(text)
+
+
+def _canonical_sha(value: Any) -> str:
+    return hashlib.sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        default=str).encode("utf-8")).hexdigest()
+
+
+def _folder_of(ref: str) -> str:
+    """The Doc folder of a survey ref, such as Questionnaires."""
+    parts = PurePosixPath(ref).parts
+    for index, part in enumerate(parts[:-1]):
+        if part.casefold() == "doc" and index + 1 < len(parts) - 1:
+            return parts[index + 1]
+    return ""
+
+
+def _relative(path: Path, survey: Path) -> str:
+    try:
+        return path.resolve().relative_to(survey.resolve()).as_posix()
+    except (OSError, ValueError):
+        return path.name
+
+
+def _digest(path: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        for piece in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(piece)
+            size += len(piece)
+    return size, digest.hexdigest()
+
+
+def _slug(text: str) -> str:
+    held = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
+    return held or "document"
+
+
+def _doc_files(survey: Path, folder: str, extensions: Iterable[str]) -> list[Path]:
+    import progress  # noqa: PLC0415
+
+    try:
+        return list(progress.doc_folder_files(survey, folder, extensions))
+    except OSError:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# the DDI codebooks (section 17)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Codebooks:
+    """The DDI codebooks of a survey and the notes of the XML files that do
+    not parse."""
+
+    found: tuple[dict, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def _codebooks(survey: Path) -> _Codebooks:
+    """Each distinct DDI .xml of Doc/Questionnaires and Doc/Technical."""
+    found: list[dict] = []
+    notes: list[str] = []
+    seen: set[str] = set()
+    for folder in (QUESTIONNAIRES, TECHNICAL):
+        for path in _doc_files(survey, folder, DDI_EXTENSIONS):
+            try:
+                size, sha = _digest(path)
+            except OSError:
+                continue
+            if size < 1 or sha in seen:
+                continue
+            seen.add(sha)
+            if questionnaire_log.is_ddi(path) is False:
+                continue
+            codebook, reason = questionnaire_log.read_codebook(path)
+            if codebook is None:
+                notes.append(DDI_NOTE.format(folder=folder, name=path.name,
+                                             reason=reason))
+                continue
+            ref = _relative(path, survey)
+            prefix = "technical" if folder == TECHNICAL else "ddi"
+            found.append({
+                "id": f"{prefix}-{_slug(path.name)}-{sha[:12]}", "ref": ref,
+                "sha256": sha, "size": size, "path": path,
+                "name": path.name,
+                "names": frozenset(document_text.fold(name)
+                                   for name in codebook.names()),
+                "variables": len(codebook.variables),
+            })
+    return _Codebooks(tuple(found), tuple(notes))
+
+
+def _pdf_words(path: Path, sha: str) -> frozenset[str]:
+    """The folded words of the text of a PDF, cached by its sha256."""
+    if sha not in _PDF_WORDS:
+        try:
+            from pypdf import PdfReader  # noqa: PLC0415
+
+            text = " ".join((page.extract_text() or "")
+                            for page in PdfReader(str(path)).pages)
+        except Exception:  # noqa: BLE001 - no text means no copy by text
+            text = ""
+        folded = document_text.fold(text)
+        _PDF_WORDS[sha] = (frozenset(re.findall(r"\w+", folded)), folded)
+    return _PDF_WORDS[sha][0]
+
+
+def _has_name(name: str, words: frozenset[str], sha: str) -> bool:
+    if re.fullmatch(r"\w+", name):
+        return name in words
+    text = _PDF_WORDS.get(sha, (frozenset(), ""))[1]
+    return re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text) is not None
+
+
+def ddi_source(name: str, path: Path, sha: str,
+               codebooks: Iterable[dict]) -> dict | None:
+    """The DDI codebook that a PDF is made from, or None: its name starts
+    with "ddi-documentation", or its text holds DDI_SHARE or more of the
+    variable names of the codebook."""
+    books = list(codebooks)
+    if not books:
+        return None
+    if name.casefold().startswith(DDI_PDF_PREFIX):
+        return books[0]
+    words = _pdf_words(path, sha)
+    for book in books:
+        names = book["names"]
+        if names and sum(_has_name(item, words, sha) for item in names) \
+                >= DDI_SHARE * len(names):
+            return book
+    return None
+
+
+# ---------------------------------------------------------------------------
+# the plan page and the start question (no payload, no model module)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PlanView:
+    """What the plan page and the start question say about the documents.
+
+    ``attached`` holds the refs of the Doc/Questionnaires PDFs that each
+    find attaches. ``listed`` is True when a questionnaire PDF is not
+    attached. ``same_as`` maps the ref of a PDF made from a DDI codebook to
+    its words. ``technical`` counts the distinct Doc/Technical files."""
+
+    attached: frozenset[str] = frozenset()
+    listed: bool = False
+    same_as: Mapping[str, str] = field(default_factory=dict)
+    technical: int = 0
+
+
+def technical_count(survey: Path | str) -> int:
+    """The distinct files (by sha256) of Doc/Technical that the list can
+    hold, empty files left out."""
+    seen: set[str] = set()
+    for path in _doc_files(Path(survey), TECHNICAL, TECHNICAL_EXTENSIONS):
+        try:
+            size, sha = _digest(path)
+        except OSError:
+            continue
+        if size > 0:
+            seen.add(sha)
+    return len(seen)
+
+
+def plan_view(survey: Path | str, held: Any) -> PlanView:
+    """The attach rule on the questionnaire set ``held``
+    (questionnaire_set.read_set). session_limits.attach_max_pages() raises
+    ValueError for a bad GLD_ATTACH_MAX_PAGES."""
+    survey = Path(survey)
+    limit = session_limits.attach_max_pages()
+    pdfs = [item for item in held.files if item.pdf and item.pages]
+    books = _codebooks(survey).found
+    same_as: dict[str, str] = {}
+    for item in pdfs:
+        book = ddi_source(item.name, item.path, item.sha256, books)
+        if book is not None:
+            same_as[item.ref] = SAME_AS.format(name=book["name"])
+    counted = [item for item in pdfs if item.ref not in same_as]
+    attached = frozenset(item.ref for item in counted) \
+        if counted and sum(item.pages for item in counted) <= limit \
+        else frozenset()
+    return PlanView(attached=attached,
+                    listed=any(item.ref not in attached for item in pdfs),
+                    same_as=same_as, technical=technical_count(survey))
+
+
+# ---------------------------------------------------------------------------
+# the set
+# ---------------------------------------------------------------------------
+
+
+def _column_names(shared: Mapping[str, Any]) -> list[str]:
+    columns = shared.get("columns")
+    if not isinstance(columns, list):
+        return []
+    return [str(row.get("variable") or row.get("name") or "")
+            for row in columns if isinstance(row, Mapping)]
+
+
+def _questionnaire_holder(shared: Mapping[str, Any]) -> dict:
+    held = shared.get("questionnaires")
+    if not isinstance(held, Mapping):
+        return {"source": "none", "documents": []}
+    result = {"source": held.get("source", "none"),
+              "documents": [dict(item) for item in held.get("documents") or []
+                            if isinstance(item, Mapping)]}
+    if held.get("files"):
+        result["files"] = [dict(item) for item in held.get("files") or []
+                           if isinstance(item, Mapping)]
+    return result
+
+
+def _technical_key(survey: Path) -> tuple[Any, ...]:
+    found = []
+    for folder, extensions in ((TECHNICAL, TECHNICAL_EXTENSIONS | DDI_EXTENSIONS),
+                               (QUESTIONNAIRES, DDI_EXTENSIONS)):
+        for path in _doc_files(survey, folder, extensions):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            found.append((_relative(path, survey), stat.st_size,
+                          stat.st_mtime_ns))
+    return tuple(sorted(found))
+
+
+@dataclass(frozen=True)
+class _Technical:
+    documents: tuple[dict, ...] = ()
+    files: tuple[dict, ...] = ()
+    notes: tuple[str, ...] = ()
+    flagged: tuple[str, ...] = ()
+    flagged_questionnaires: frozenset[str] = frozenset()
+
+
+def _technical(survey: Path, shared: Mapping[str, Any],
+               include: tuple[str, ...]) -> _Technical:
+    """The Doc/Technical part of fill_sources: the technical- records, the
+    notes, the refs of the flagged Technical tables and of the flagged
+    Doc/Questionnaires tables."""
+    try:
+        import label_fill_sources  # noqa: PLC0415
+
+        sources = label_fill_sources.fill_sources(
+            survey, _column_names(shared), with_readability=False,
+            include=include)
+    except Exception as error:  # noqa: BLE001 - one line, the run goes on
+        return _Technical(notes=(LISTING_NOTE.format(
+            reason=type(error).__name__),))
+    documents = tuple(dict(item) for item in sources.manifest.get("documents") or []
+                      if str(item.get("id", "")).startswith("technical-"))
+    files = tuple(dict(item) for item in sources.manifest.get("files") or []
+                  if str(item.get("id", "")).startswith("technical-"))
+    notes: list[str] = []
+    flagged: list[str] = []
+    flagged_questionnaires: set[str] = set()
+    for note in sources.flagged:
+        if note.folder == label_fill_sources.TECHNICAL:
+            flagged.append(note.ref)
+            if note.ref not in sources.included:
+                notes.append(EXPORT_NOTE.format(
+                    name=PurePosixPath(note.ref).name, detail=note.detail))
+        else:
+            flagged_questionnaires.add(note.ref)
+    for note in sources.not_listed:
+        reason = note.detail if note.detail.endswith(".") else note.detail + "."
+        notes.append(UNREADABLE_NOTE.format(name=PurePosixPath(note.ref).name,
+                                            reason=reason))
+    return _Technical(documents, files, tuple(notes), tuple(flagged),
+                      frozenset(flagged_questionnaires))
+
+
+def document_set(survey: Path | str, shared: Mapping[str, Any], *,
+                 include: Iterable[str] | None = None) -> DocumentSet:
+    """The documents of the survey for one payload (cached for the process).
+
+    ``include`` holds the refs of the flagged Doc/Technical tables that the
+    person included. None takes the answer of confirm_exports in this
+    process (none when no question was asked). A bad GLD_ATTACH_MAX_PAGES
+    raises SectionSessionError before any request."""
+    try:
+        limit = session_limits.attach_max_pages()
+    except ValueError:
+        raise _session_error(session_limits.ATTACH_ERROR) from None
+    root = Path(survey).resolve()
+    chosen = tuple(sorted(str(item) for item in (
+        _INCLUDE.get(str(root), ()) if include is None else include)))
+    base = _questionnaire_holder(shared)
+    key = (str(root), _canonical_sha(base), _technical_key(root), limit, chosen,
+           _canonical_sha(_column_names(shared)))
+    if key in _SETS:
+        return _SETS[key]
+    technical = _technical(root, shared, chosen)
+    books = _codebooks(root)
+    questionnaire_ids = frozenset(
+        str(item.get("id")) for item in [*base["documents"], *base.get("files", [])])
+    known = {str(item.get("sha256")) for item in
+             [*base["documents"], *base.get("files", []),
+              *technical.documents, *technical.files]}
+    ddi = []
+    for book in books.found:
+        if book["sha256"] in known:
+            continue
+        ddi.append(book)
+    documents = [*base["documents"], *sorted(
+        technical.documents, key=lambda item: str(item["ref"]).casefold())]
+    files = [*base.get("files", []), *sorted(
+        [*technical.files,
+         *({"id": book["id"], "ref": book["ref"], "sha256": book["sha256"],
+            "size": book["size"]} for book in ddi)],
+        key=lambda item: str(item["ref"]).casefold())]
+    manifest: dict[str, Any] = {"source": base["source"], "documents": documents}
+    if files:
+        manifest["files"] = files
+    # Which PDF is made from a DDI codebook.
+    same_as: dict[str, str] = {}
+    for item in documents if books.found else []:
+        path = root / str(item.get("ref"))
+        book = ddi_source(PurePosixPath(str(item.get("ref"))).name, path,
+                          str(item.get("sha256")), books.found)
+        if book is not None:
+            same_as[str(item["id"])] = SAME_AS.format(name=book["name"])
+    # The attach rule.
+    counted = [item for item in base["documents"]
+               if str(item.get("id")) not in same_as]
+    attached = frozenset(str(item["id"]) for item in counted) \
+        if counted and sum(int(item.get("pages") or 0) for item in counted) <= limit \
+        else frozenset()
+    facts = tuple(_facts(root, item, attached=str(item["id"]) in attached,
+                         pdf=True, questionnaire=str(item["id"]) in questionnaire_ids,
+                         same=same_as.get(str(item["id"])),
+                         flagged=False)
+                  for item in documents)
+    ddi_ids = {book["id"]: book for book in ddi}
+    facts += tuple(_facts(root, item, attached=False, pdf=False,
+                          questionnaire=str(item["id"]) in questionnaire_ids,
+                          same=None,
+                          flagged=str(item["ref"]) in technical.flagged_questionnaires,
+                          book=ddi_ids.get(str(item["id"])))
+                   for item in files)
+    result = DocumentSet(
+        manifest=manifest, facts=facts, attached=attached,
+        notes=(*technical.notes, *books.notes), flagged=technical.flagged,
+        questionnaire_ids=questionnaire_ids,
+        ddi=tuple({"id": book["id"], "path": book["path"],
+                   "sha256": book["sha256"], "ref": book["ref"]} for book in ddi),
+        same_as=tuple(sorted(same_as.items())))
+    _SETS[key] = result
+    return result
+
+
+def holder(survey: Path | str, shared: Mapping[str, Any]) -> dict:
+    """{"questionnaires": the manifest of document_set}."""
+    return document_set(survey, shared).holder()
+
+
+# ---------------------------------------------------------------------------
+# the facts (section 2.4)
+# ---------------------------------------------------------------------------
+
+
+def _reviews(survey: Path) -> dict[str, tuple[Any, Any]]:
+    """{sha256: (document_type, readability_status)} from the doc-review
+    audits of the survey, the newest audit first. The first entry of a hash
+    wins; an entry with no hash is skipped."""
+    try:
+        import prep_paths  # noqa: PLC0415
+
+        folder = prep_paths.work_folder(survey) / "harmonization-readiness" \
+            / "docreview"
+        logs = sorted(folder.glob("doc_actions_*.log"),
+                      key=lambda path: path.stat().st_mtime, reverse=True)
+    except Exception:  # noqa: BLE001 - no audit gives no type
+        return {}
+    found: dict[str, tuple[Any, Any]] = {}
+    for log in logs:
+        try:
+            text = log.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        try:
+            records = json.loads(text)
+            records = records if isinstance(records, list) else [records]
+        except ValueError:
+            records = []
+            for line in text.splitlines():
+                try:
+                    records.append(json.loads(line))
+                except ValueError:
+                    continue
+        for record in records:
+            if not isinstance(record, Mapping):
+                continue
+            sha = record.get("file_hash")
+            if isinstance(sha, str) and sha and sha not in found:
+                found[sha] = (record.get("document_type"),
+                              record.get("readability_status"))
+    return found
+
+
+def _review_of(survey: Path, sha: str) -> tuple[Any, Any] | None:
+    key = str(survey)
+    if key not in _REVIEWS:
+        _REVIEWS[key] = _reviews(survey)
+    return _REVIEWS[key].get(sha)
+
+
+def _pdf_facts(path: Path, *, attached: bool, questionnaire: bool,
+               same: str | None, pages: int) -> dict:
+    """bookmarks, page_map and image_pages of one PDF."""
+    found: dict[str, Any] = {}
+    if attached:
+        return found
+    try:
+        from pypdf import PdfReader  # noqa: PLC0415
+
+        reader = PdfReader(str(path))
+    except Exception as error:  # noqa: BLE001 - the reason is the fact
+        return {"reason": f"The PDF does not open ({type(error).__name__})."}
+    found["bookmarks"] = document_text.bookmarks(reader)
+    if questionnaire and same is None and pages <= session_limits.PAGE_MAP_MAX_PAGES:
+        texts: list[str | None] = []
+        image_pages: list[int] = []
+        for number, page in enumerate(reader.pages, 1):
+            try:
+                text = page.extract_text() or ""
+            except Exception:  # noqa: BLE001 - a page that fails has no text
+                text = ""
+            texts.append(text)
+            if document_text.needs_image(page, text):
+                image_pages.append(number)
+        found["page_map"] = document_text.page_rows(texts)
+        found["image_pages"] = image_pages
+    return found
+
+
+def _rows_facts(path: Path, *, show_rows: bool, book: dict | None) -> dict:
+    """sheets, or rows and parts, of a file that is not a PDF."""
+    import section_session  # noqa: PLC0415
+
+    if book is not None:
+        found = questionnaire_log.ddi_rows(path)
+    else:
+        import survey_tools  # noqa: PLC0415
+
+        found = survey_tools.document_rows(path)
+    if found.problem is not None:
+        return {"reason": found.problem}
+    rows = list(found.rows)
+    if path.suffix.lower() in WORKBOOK_EXTENSIONS:
+        sheets = []
+        for name in dict.fromkeys(row.sheet for row in rows if row.sheet is not None):
+            inside = [row for row in rows if row.sheet == name]
+            parts, _where = section_session.split_parts(rows, name)
+            entry: dict[str, Any] = {"name": name, "rows": len(inside),
+                                     "parts": len(parts)}
+            if show_rows and inside:
+                entry["first_row"] = inside[0].line()[:FIRST_ROW_CHARS]
+            sheets.append(entry)
+        return {"sheets": sheets}
+    parts, where = section_session.split_parts(rows, None)
+    result: dict[str, Any] = {"rows": len(rows), "parts": len(parts)}
+    if show_rows and rows:
+        spans: dict[int, list[int]] = {}
+        for index, number in where.items():
+            spans.setdefault(number, []).append(index)
+        part_rows = []
+        for number in sorted(spans)[:MAX_PART_ROWS]:
+            low, high = min(spans[number]), max(spans[number])
+            part_rows.append({
+                "part": number, "rows": f"{low + 1}-{high + 1}",
+                "first": rows[low].line()[:PART_LINE_CHARS],
+                "last": rows[high].line()[:PART_LINE_CHARS]})
+        result["part_rows"] = part_rows
+    return result
+
+
+def _facts(survey: Path, item: Mapping[str, Any], *, attached: bool, pdf: bool,
+           questionnaire: bool, same: str | None, flagged: bool,
+           book: dict | None = None) -> dict:
+    """The facts of one document, cached by its id and sha256."""
+    document_id = str(item["id"])
+    ref = str(item["ref"])
+    sha = str(item.get("sha256"))
+    key = (str(survey), document_id, sha, attached, pdf, questionnaire, same,
+           flagged)
+    if key in _FACTS:
+        return dict(_FACTS[key])
+    path = survey / ref
+    suffix = PurePosixPath(ref).suffix.lower()
+    kind = "pdf" if pdf else "ddi" if book is not None \
+        else "workbook" if suffix in WORKBOOK_EXTENSIONS else "text"
+    fact: dict[str, Any] = {
+        "document_id": document_id, "file": PurePosixPath(ref).name,
+        "folder": _folder_of(ref), "kind": kind, "attached": attached,
+    }
+    review = _review_of(survey, sha)
+    if review is not None:
+        if review[0] is not None:
+            fact["type"] = review[0]
+        if review[1] is not None:
+            fact["readability"] = review[1]
+    if pdf:
+        fact["pages"] = int(item.get("pages") or 0)
+        if same is not None:
+            fact["same_as"] = same
+        fact.update(_pdf_facts(path, attached=attached,
+                               questionnaire=questionnaire, same=same,
+                               pages=fact["pages"]))
+    else:
+        if book is not None:
+            fact["variables"] = book["variables"]
+            fact["read_by_code"] = ("Code read this codebook into the "
+                                    "questionnaire log.")
+        try:
+            fact.update(_rows_facts(path, show_rows=questionnaire and not flagged,
+                                    book=book))
+        except Exception as error:  # noqa: BLE001 - the reason is the fact
+            fact["reason"] = f"The file does not read ({type(error).__name__})."
+    _FACTS[key] = fact
+    return dict(fact)
+
+
+# ---------------------------------------------------------------------------
+# the question and the flag lines (sections 2.6 and 5.3)
+# ---------------------------------------------------------------------------
+
+
+def _yes_no(screen: Any, question: str) -> bool:
+    """One y/n answer. An empty line asks again; the end of input, or any
+    answer other than y or yes, is no."""
+    while True:
+        answer = screen.ask(question + " ")
+        if answer is None:
+            try:
+                screen.end_prompt_line()
+                screen.asking = False
+            except Exception:  # noqa: BLE001 - a screen with no prompt line
+                pass
+            return False
+        if answer.strip():
+            return answer.strip().casefold() in {"y", "yes"}
+
+
+def confirm_exports(survey: Path | str, shared: Mapping[str, Any], screen: Any,
+                    *, before_ask: Callable[[], None] | None = None
+                    ) -> DocumentSet:
+    """Ask once per process about the flagged Doc/Technical tables, then
+    print the flag lines once. Returns the set with the answer.
+
+    A yes lists the flagged tables for every agent. A no, or no person at
+    the keyboard (the end of input), leaves them out. The answer is not
+    saved, so a later run asks again."""
+    key = _survey_key(survey)
+    found = document_set(survey, shared, include=_INCLUDE.get(key, ()))
+    if key not in _ASKED:
+        _ASKED.add(key)
+        if found.flagged:
+            if before_ask is not None:
+                before_ask()
+            names = ", ".join(PurePosixPath(ref).name for ref in found.flagged)
+            if _yes_no(screen, EXPORTS_QUESTION.format(names=names)):
+                _INCLUDE[key] = tuple(found.flagged)
+            found = document_set(survey, shared)
+    if key not in _NOTED:
+        _NOTED.add(key)
+        for note in found.notes:
+            screen.mark("flag", note, whole=True)
+    return found
+
+
+def gone_sentence(ids: Iterable[str]) -> str:
+    """The sentence of a saved find or extract that cites a document that
+    the list no longer holds: "" for a questionnaire id."""
+    held = [str(item) for item in ids]
+    if any(item.startswith("technical-") for item in held):
+        return " " + TECHNICAL_GONE
+    if any(item.startswith("ddi-") for item in held):
+        return " " + DDI_GONE
+    return ""
+
+
+__all__ = [
+    "DocumentSet", "EXPORTS_QUESTION", "PlanView", "TECHNICAL_EXTENSIONS",
+    "clear_cache", "confirm_exports", "ddi_source", "document_set",
+    "gone_sentence", "holder", "plan_view", "technical_count",
+]

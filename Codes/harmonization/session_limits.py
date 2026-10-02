@@ -46,6 +46,38 @@ SERVER_RETRIES = 1
 # request logs)." A whole read starts only while the count is below the
 # budget, so the read that crosses it returns in full.
 FILE_READ_BUDGET_CHARS = 60_000
+# CHANGED (2026-10-02, document access): the attach rule. A survey whose
+# Doc/Questionnaires PDFs total ATTACH_MAX_PAGES pages or fewer gets them
+# attached in full to each find; a larger set is listed, and the agents read
+# the pages that they need. The environment variable ATTACH_ENV replaces the
+# value. Owner, 2026-10-01: "it shouldnt be part of the payload, it should
+# just have access to it, and make a decision efficiently how it will send
+# or pick up the information it needs".
+ATTACH_MAX_PAGES = 25
+ATTACH_ENV = "GLD_ATTACH_MAX_PAGES"
+ATTACH_ERROR = "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."
+# The page map of a listed questionnaire PDF covers PDFs of this many pages
+# or fewer.
+PAGE_MAP_MAX_PAGES = 300
+# In the page form "once", a page sent as an image counts this many
+# characters toward FILE_READ_BUDGET_CHARS (the mean text of a GEO page:
+# 46,920 characters on 23 pages).
+PAGE_IMAGE_CHARS = 2_000
+
+
+def attach_max_pages() -> int:
+    """The attach threshold: ATTACH_ENV when it is set, else
+    ATTACH_MAX_PAGES. A value that is not a whole number of 0 or more
+    raises ValueError with ATTACH_ERROR."""
+    import os  # noqa: PLC0415
+
+    raw = os.environ.get(ATTACH_ENV)
+    if raw is None or raw.strip() == "":
+        return ATTACH_MAX_PAGES
+    text = raw.strip()
+    if not text.isdigit() or not text.isascii():
+        raise ValueError(ATTACH_ERROR)
+    return int(text)
 
 
 def max_requests(agents: Iterable | None = None) -> int:

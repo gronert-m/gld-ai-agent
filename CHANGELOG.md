@@ -17,6 +17,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: the agents read the documents that they need (document access; hash: pending)
+
+What changed: when the questionnaire PDFs of a survey total more than 25
+pages, the harmonization agents no longer get them in full. Each agent gets
+a **document list** of the files in Doc/Questionnaires and Doc/Technical
+with free facts: pages, bookmarks, the first line of each page, the pages
+whose text is missing, and sheets with rows. The agent reads the pages and
+parts that it needs. A page with good text comes back as text, and a page
+without good text also comes back as an image. A set of 25 pages or fewer
+stays attached, as before (the **attach rule**; `GLD_ATTACH_MAX_PAGES`
+changes the number). Search now finds text that a PDF stores in another
+Unicode form or with spaces between its letters, and it reads each page of
+a document once per session. While a search reads a long PDF, the live line
+says "searching <file> · page N of M". Each find logs what it found, and
+later finds see an index of that log and of prep's log (the
+**questionnaire log**). A logged entry helps an agent choose its pages, but
+an agent must read each page that it cites. A Doc/Technical file that looks
+like a data export is left out unless you answer yes. A DDI `.xml` codebook
+is read by code into the questionnaire log, and a PDF made from it is
+listed as "same as <xml file> (read by code)" and never attached. A session
+offers the PDF tools only when it has a PDF, and its prompt names only the
+tools that it offers. Every agent sees the words about Doc/Technical files,
+also on a survey with a codebook and no questionnaire PDF. Saved work stays
+valid, so the first run after this change asks no rebuild question.
+
+Why: "it shouldnt be part of the payload, it should just have access to it,
+and make a decision efficiently how it will send or pick up the information
+it needs", "we have to let the agent decide where to look not impose that
+it should look for the questionnaire", and "If there are two codebooks, it
+should prioritize reading the xml over the pdf".
+
+What you will see differently: a survey with a large questionnaire set gets
+new words on the plan page ("the documents that each agent reads when it
+asks") and in the start question ("listed for every agent"). The plan page
+adds one line for Doc/Technical. The run names each Doc/Technical file that
+it leaves out. The cost of a find on a large set falls; the paid THA
+comparison measures it.
+
+---
+
 ## 2026-10-02: start a harmonization run from scratch with --fresh (hash: 1d684d5)
 
 What changed: harmonization can set its **saved run** aside and start a

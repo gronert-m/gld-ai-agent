@@ -123,6 +123,24 @@ QUESTIONNAIRE_FLAG = ("{count} files and {pages} go to every find. After yes, "
                       "a separate question asks you to confirm them.")
 QUESTIONNAIRE_FLAG_PLAN_ONLY = "{count} files and {pages} go to every find."
 QUESTIONNAIRE_NONE = "No questionnaire file: the finds read the data only."
+# CHANGED (2026-10-02, document access): the words of a survey whose
+# questionnaire PDFs are not attached (the attach rule of document_access),
+# and the line of Doc/Technical. Drafts for the owner to change.
+QUESTIONNAIRE_RULE_LISTED = "the documents that each agent reads when it asks"
+QUESTIONNAIRE_LISTED = "{pages}, read when an agent asks"
+COPY_LINE_LISTED = "listed once: {name} is a copy of {kept} ({how})"
+QUESTIONNAIRE_FLAG_LISTED = ("{count} files and {pages} are listed for every "
+                             "agent. After yes, a separate question asks you "
+                             "to confirm them.")
+QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY = ("{count} files and {pages} are listed "
+                                       "for every agent.")
+QUESTIONNAIRE_TECHNICAL_ONLY = ("No questionnaire file. The agents can read "
+                                "{files} in Doc/Technical.")
+TECHNICAL_ROW = "Doc/Technical"
+TECHNICAL_DETAIL = "{files}, read when an agent asks"
+FIND_ATTACHED = "One session, at most {limit} requests, the PDFs attached once."
+FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
+               "pages that it needs.")
 # CHANGED (2026-10-01, B4a item 1): the saved run on the page of the whole
 # run, and the resume prompt. Owner, 2026-10-01: "it should ask: continue
 # where you left off at [variable]. If no previous run, no need to mention
@@ -847,8 +865,8 @@ class PlanPage:
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, f"find the {name} sources", s.c("y", "billable"))
-        s.dim(f"One session, at most {session_limits.MAX_READ_REQUESTS} requests, "
-              "the PDFs attached once.", 4)
+        s.dim((FIND_LISTED if self.documents_listed() else FIND_ATTACHED)
+              .format(limit=session_limits.MAX_READ_REQUESTS), 4)
         self.row(4, f"fill the {name} variables", s.c("y", "billable"))
         s.dim(f"One session, at most {session_limits.MAX_FILL_REQUESTS} requests. "
               "[s] on a card opens a conversation with the agent.", 4)
@@ -993,6 +1011,24 @@ class PlanPage:
 
     # -- the questionnaires (B4a item 6) --------------------------------
 
+    def _document_view(self, held: Any) -> Any:
+        """The attach rule of document_access on the questionnaire set, or
+        None when GLD_ATTACH_MAX_PAGES is bad (the start check stops the
+        run)."""
+        import document_access  # noqa: PLC0415
+
+        try:
+            return document_access.plan_view(self.tasks.survey, held)
+        except ValueError:
+            return None
+
+    def documents_listed(self) -> bool:
+        """True when a questionnaire PDF of the survey is not attached."""
+        import questionnaire_set  # noqa: PLC0415
+
+        view = self._document_view(questionnaire_set.read_set(self.tasks.survey))
+        return bool(view is not None and view.listed)
+
     def questionnaires(self) -> None:
         """The files that each find attaches, one row per file, one dim
         line per copy that is attached once, and the flag line.
@@ -1001,44 +1037,85 @@ class PlanPage:
         the sizes and the page counts only. With two or more files, the
         flag line says that a separate question follows the yes
         (run_start.py). The plan-only page says the count only, because
-        no question follows."""
+        no question follows.
+
+        CHANGED (2026-10-02, document access): a survey whose questionnaire
+        PDFs are all attached keeps these words, with one more row for
+        Doc/Technical when it has files. A survey with a PDF that is not
+        attached gets the words of QUESTIONNAIRE_RULE_LISTED. The block
+        does not run the data guard; the run names each file that it
+        leaves out."""
+        import document_access  # noqa: PLC0415
         import questionnaire_set  # noqa: PLC0415
 
         s = self.screen
         held = questionnaire_set.read_set(self.tasks.survey)
-        s.rule(QUESTIONNAIRE_RULE)
+        view = self._document_view(held)
+        if view is None:
+            import session_limits  # noqa: PLC0415
+
+            s.mark("fail", session_limits.ATTACH_ERROR, whole=True)
+            view = document_access.PlanView(technical=document_access.technical_count(
+                self.tasks.survey))
+        listed = view.listed
+        technical = (progress.count(view.technical, "file")
+                     if view.technical else None)
         if not held.files:
-            s.line(QUESTIONNAIRE_NONE)
+            s.rule(QUESTIONNAIRE_RULE_LISTED if technical else QUESTIONNAIRE_RULE)
+            s.line(QUESTIONNAIRE_TECHNICAL_ONLY.format(files=technical)
+                   if technical else QUESTIONNAIRE_NONE)
             return
+        s.rule(QUESTIONNAIRE_RULE_LISTED if listed else QUESTIONNAIRE_RULE)
         # The second column starts after the longest name, at column 60 at
         # most. A longer name folds its detail onto the next line (fit).
-        width = min(max(len(item.name) for item in held.files) + 2, 60)
+        names = [item.name for item in held.files]
+        if technical:
+            names.append(TECHNICAL_ROW)
+        width = min(max(len(name) for name in names) + 2, 60)
+        rows: list[tuple[str, str]] = []
         for item in held.files:
             if not item.pdf:
                 detail = s.c("dim", QUESTIONNAIRE_OTHER)
             elif item.pages is None:
                 detail = s.c("y", QUESTIONNAIRE_UNREADABLE)
+            elif item.ref in view.same_as:
+                detail = s.c("dim", "same as " + view.same_as[item.ref])
+            elif listed and item.ref not in view.attached:
+                detail = QUESTIONNAIRE_LISTED.format(
+                    pages=progress.count(item.pages, "page"))
             else:
                 detail = progress.count(item.pages, "page")
-            if len(item.name) + 2 <= width \
-                    and 2 + width + progress.visible_length(detail) <= LINE_LIMIT:
-                s.line(f"{item.name:<{width}}{detail}")
-                continue
-            for text in self.fit(item.name, detail):
-                s.line(text)
+            rows.append((item.name, detail))
+        for name, detail in rows:
+            self._document_row(name, detail, width)
         for copy in held.duplicates:
-            s.dim(COPY_LINE.format(name=copy.name, kept=copy.kept_name,
-                                   how=copy.how))
+            s.dim((COPY_LINE_LISTED if listed else COPY_LINE).format(
+                name=copy.name, kept=copy.kept_name, how=copy.how))
+        if technical:
+            self._document_row(TECHNICAL_ROW, s.c("dim", TECHNICAL_DETAIL.format(
+                files=technical)), width)
         if held.count < 2:
             return
         words = {"count": held.count,
                  "pages": progress.count(held.pages, "page")}
         if self.confirmation_only:
-            s.line(QUESTIONNAIRE_FLAG_PLAN_ONLY.format(**words))
+            s.line((QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY if listed
+                    else QUESTIONNAIRE_FLAG_PLAN_ONLY).format(**words))
             return
-        for piece in textwrap.wrap(QUESTIONNAIRE_FLAG.format(**words),
+        for piece in textwrap.wrap((QUESTIONNAIRE_FLAG_LISTED if listed
+                                    else QUESTIONNAIRE_FLAG).format(**words),
                                    LINE_LIMIT - 2):
             s.line(s.c("y", piece))
+
+    def _document_row(self, name: str, detail: str, width: int) -> None:
+        """One row of the questionnaire block: the name, then the detail."""
+        s = self.screen
+        if len(name) + 2 <= width \
+                and 2 + width + progress.visible_length(detail) <= LINE_LIMIT:
+            s.line(f"{name:<{width}}{detail}")
+            return
+        for text in self.fit(name, detail):
+            s.line(text)
 
     # -- the assembled dataset (the owner's addition of 2026-09-26) -----
 

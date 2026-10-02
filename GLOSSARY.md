@@ -1500,8 +1500,10 @@ the extract, when it has some.
 
 **Find session.** The first model session of a **section run**. It gets
 the section brief (the label, the data type, the value labels and the
-allowed strategies of each variable), the **column index** and the full
-questionnaire PDFs, attached once. It submits the questions of the section
+allowed strategies of each variable), the **column index** and the
+**document list**. The **attach rule** decides whether the questionnaire
+PDFs are attached once in full; otherwise the session reads the pages that
+it needs. It submits the questions of the section
 and a **shortlist** for each variable. It does not classify and does not
 code. Code checks each column name, question id, document and page. The
 session has at most 10 requests (build B4b; it was 3) and stops after 3
@@ -1514,6 +1516,33 @@ B4a: when a listed file or an attached PDF is a data layout or a codebook,
 the find also records the **layout variables** that the section needs, and
 code checks their documents, pages and sheets.
 
+**Attach rule.** The rule that decides whether the questionnaire PDFs go
+to a find in full. When the PDFs of Doc/Questionnaires total 25 pages or
+fewer, each find and the labor-status read get all of them attached. When
+they total more, none is attached, and the agents read the pages that they
+need. A file of Doc/Technical, a file that is not a PDF, and a PDF made from
+a DDI codebook are never attached. `GLD_ATTACH_MAX_PAGES` changes the
+number 25.
+
+**Document list.** The documents that the harmonization agents can read:
+the files of Doc/Questionnaires (as the payload lists them), the files of
+Doc/Technical, and each DDI `.xml` codebook. It lives outside the payload,
+so a new file of Doc/Technical makes no saved work stale. Each document
+comes with free facts that code read: its folder, its pages, its bookmarks,
+the first line of each page, the pages whose text is missing or incomplete,
+and the sheets and rows of a table. A Doc/Technical table that looks like a
+data export is left out unless the person answers yes.
+
+**Questionnaire log.** What earlier sessions found in the documents, under
+the sha256 of each document: the questions and codebook rows that each find
+and the labor-status read submitted, prep's label findings, and the
+variables of a DDI codebook that code read. It lives in
+`Work/harmonization/questionnaire-reads.jsonl` and in prep's
+`labels/questionnaire-reads.jsonl`. A find gets an index of it (the ids on
+each page) and can read the logged universe and routing. A logged entry is
+not a page read: an agent reads each page that it cites. A changed document
+gets a new sha256, so its old entries drop out.
+
 **Office owner file.** A file "~$<name>" that Word or Excel writes beside a
 document while the document is open. It is not a document. The
 questionnaire list of a survey skips it, as prep and doc-review do, so it
@@ -1522,7 +1551,8 @@ before, it made every saved payload stale, and the run built every payload
 again with no message.
 
 **Questionnaire check.** The list of the questionnaire files that each
-**find session** attaches, and the question that confirms them. The **plan
+**find session** attaches or lists (the **attach rule**), and the question
+that confirms them. The **plan
 page** of a run and of one agent lists the files with their pages. A copy
 is attached once, and the page names it: a file with the same bytes under
 another name, or a PDF with the same page count and the same text. The

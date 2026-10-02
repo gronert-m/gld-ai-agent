@@ -138,8 +138,17 @@ class SectionFillTests(SectionFillCase):
             runner.system)
         self.assertNotIn("read_questionnaire_file", runner.system)
         self.assertNotIn("<!--", runner.system)
-        self.assertIn("Use `search_questionnaire` and\n`read_questionnaire_pages` "
-                      "to see a page.", runner.system)
+        # CHANGED (2026-10-02, document access): the sentence moved into a
+        # tool block of read_questionnaire_pages (owner addition: the
+        # prompts name only the tools that the request offers), so its line
+        # breaks changed, and the block adds the image read (spec 3.9).
+        # Owner, 2026-10-01: "if it's not machine readable, if it's a
+        # scanned document, then that's when we have to really just go look
+        # into it."
+        self.assertIn("Use `search_questionnaire` and `read_questionnaire_pages` "
+                      "to see a page.", " ".join(runner.system.split()))
+        self.assertIn("Ask with `image` true to see the page itself",
+                      " ".join(runner.system.split()))
         tasks = opening["tasks"]
         self.assertEqual(section_session.PACKING_RULE, tasks["packing_rule"])
         for name in geo.BATCH:

@@ -24,7 +24,7 @@ the full schema of each variable in `packing_rule`. Rebuild the schema of a
 variable before you write its proposal. The runtime checks each proposal
 against the full output schema of its variable.
 
-A first find session read the full questionnaires and the column index. The
+A first find session read the questionnaires and the column index. The
 evidence holds its result for this batch: the shortlisted columns with their
 full profiles and categories, the related questions with their pages, texts
 and options, and the shortlist of each variable. When the find read a data
@@ -35,8 +35,14 @@ file only for something that the evidence does not hold. `columns_shown` says
 how many of the assembled columns the evidence shows. The shortlist can miss
 a column. `read_column_profiles` and `cross_tabulate_columns` accept every
 column name of the assembled dataset, so read another column when you need
-it. No questionnaire PDF is attached. Use `search_questionnaire` and
-`read_questionnaire_pages` to see a page.
+it. No questionnaire PDF is attached. An id that starts with `technical-` is
+a file of Doc/Technical.
+<!-- tool: read_questionnaire_pages -->
+Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
+page read gives the text of the page, and also its image when the text is
+missing or incomplete. Ask with `image` true to see the page itself, for
+example when the text of a grid looks broken.
+<!-- end tool -->
 <!-- tool: read_questionnaire_file -->
 Use `read_questionnaire_file` to read a listed file that is not a PDF. Cite
 such a file as page 1. When its text shows a sheet name, write the evidence
@@ -45,8 +51,10 @@ name or the question id before you read a whole part.
 <!-- end tool -->
 The reference period of a question is the recall period printed in it. A
 quote in `evidence` may copy the find text or the page text exactly.
-If a page has no usable text layer, inspect the attached native PDF page
-visually and treat the wording as verified only when it is legible.
+<!-- tool: read_questionnaire_pages -->
+If a page has no usable text layer, read it with `image` true and inspect it
+visually, and treat the wording as verified only when it is legible.
+<!-- end tool -->
 Record only questions you actually verified in a source document, distinguish
 original English from your English translation, and never invent a question,
 page, response code, skip condition, or dataset column. If no questionnaire is

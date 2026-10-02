@@ -247,8 +247,19 @@ class TheFillToolTests(unittest.TestCase):
         runner = self.fill(("subnatid1", "urban"), [[self.call()]])
         self.assertNotIn(TOOL, [tool["name"] for tool in runner.tools])
         self.assertNotIn("analyze_gld_classification", runner.system)
-        # A call of a tool that the request does not offer fails, as before.
-        self.assertEqual("failed", runner.replies[0][0]["status"])
+        # CHANGED (2026-10-02, document access): a call of a tool that the
+        # request does not offer gets one refusal that names the tools of
+        # the session, and it counts as no progress, as the failed call did.
+        # Owner addition, 2026-10-02 ("Those fixes make sense, please
+        # continue"): "A call of a tool that is not offered gets one plain
+        # refusal that names the tools the session has".
+        reply = runner.replies[0][0]
+        self.assertEqual("refused", reply["status"])
+        self.assertIn("This session does not offer that tool. Its tools are: ",
+                      reply["reason"])
+        self.assertIn("submit_variable_proposal", reply["reason"])
+        self.assertNotIn(TOOL, reply["reason"])
+        self.assertEqual(1, runner.dispatch.__self__.consecutive_no_progress)
 
     def test_the_counts_are_plain_whole_numbers(self):
         import numpy  # noqa: PLC0415

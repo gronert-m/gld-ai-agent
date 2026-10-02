@@ -32,6 +32,12 @@ holds the agents to rebuild and the scan, so the run can say "replaying,
 free" (item 1) and can stop when another payload stops loading during the
 run (decision D8).
 
+CHANGED (2026-10-02, document access): a survey whose questionnaire PDFs
+are not attached (the attach rule of document_access) gets the words
+QUESTIONNAIRE_LEAD_LISTED. The typed yes stays, because a questionnaire of
+another survey still misleads the agent when it is only listed. A bad
+GLD_ATTACH_MAX_PAGES stops the run here, before any paid step.
+
 No model call, no network call and no file write happens here.
 """
 from __future__ import annotations
@@ -40,13 +46,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import document_access
 import plan_page
 import progress
 import questionnaire_set
 import resume_scan
+import session_limits
 
 QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
                       "Confirm that they all belong to {survey}.")
+QUESTIONNAIRE_LEAD_LISTED = ("{count} questionnaire files are listed for every "
+                             "agent ({pages}). Confirm that they all belong to "
+                             "{survey}.")
 QUESTIONNAIRE_PROMPT = ("Type yes to use all {count} files; any other answer "
                         "stops the run. ")
 STOPPED = "The run stopped before any paid step."
@@ -101,12 +112,15 @@ def confirm_questionnaires(survey: Path, screen: plan_page.Screen) -> bool:
     held = questionnaire_set.read_set(survey)
     if held.count < 2:
         return True
+    view = document_access.plan_view(survey, held)
+    lead = QUESTIONNAIRE_LEAD_LISTED if view.listed else QUESTIONNAIRE_LEAD
     screen.blank()
-    screen.mark("flag", QUESTIONNAIRE_LEAD.format(
+    screen.mark("flag", lead.format(
         count=held.count, pages=progress.count(held.pages, "page"),
         survey=Path(survey).name), whole=True)
+    copy_line = plan_page.COPY_LINE_LISTED if view.listed else plan_page.COPY_LINE
     for copy in held.duplicates:
-        screen.dim(plan_page.COPY_LINE.format(
+        screen.dim(copy_line.format(
             name=copy.name, kept=copy.kept_name, how=copy.how), 4)
     answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
     if answer is not None and answer.casefold() == "yes":
@@ -160,6 +174,12 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     payload no longer loads, with its cause. The returned StartCheck
     holds those agents and the scan."""
     survey = Path(survey)
+    try:
+        session_limits.attach_max_pages()
+    except ValueError:
+        screen.mark("fail", session_limits.ATTACH_ERROR, whole=True)
+        screen.mark("flag", STOPPED, whole=True)
+        return None
     if not confirm_questionnaires(survey, screen):
         return None
     scan = resume_scan.scan(survey, confirmation=confirmation, codes=tuple(codes))
@@ -172,6 +192,7 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
 __all__ = [
     "LEAVE_OUT",
     "QUESTIONNAIRE_LEAD",
+    "QUESTIONNAIRE_LEAD_LISTED",
     "QUESTIONNAIRE_PROMPT",
     "REBUILD_LEAD",
     "REBUILD_PROMPT",

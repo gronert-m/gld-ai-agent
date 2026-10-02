@@ -9,7 +9,10 @@ and its revision then get the extract as text and not the full PDFs.
 
 The extract uses the question shape of the lstatus output schema, so there is
 no second format. The saved file holds the extract and the payload revision
-only. The payload revision already covers every questionnaire file.
+only. The payload revision covers the files of Doc/Questionnaires. The files
+of Doc/Technical are listed when a session opens. A changed Technical file
+gets a new id, and a saved find that cites the old id stops with its file
+named.
 
 CHANGED (2026-09-30, GEO section run): the same session class also runs the
 find session of a section. One short model session reads the full
@@ -29,6 +32,22 @@ seeing that, just do an extract of that as well, i mean the excel file?" and
 "Yes!". The key is optional, so every saved find and extract stays valid.
 The runtime checks the documents, the pages and the sheets of the items, and
 a file read counts as progress once for each search and each part.
+
+CHANGED (2026-10-02, document access): the find and the reader get the
+document list of document_access. Owner, 2026-10-01: "we have to let the
+agent decide where to look not impose that it should look for the
+questionnaire". A set of 25 questionnaire pages or fewer stays attached.
+When the session has a new document (a questionnaire PDF that is not
+attached, a file of Doc/Technical or a DDI codebook), the opening holds
+``documents`` (the facts of each document) in place of ``questionnaires``
+and ``log_index`` (questionnaire_log.index), and the session gets the
+search and page tools over the PDFs that it does not attach, the file tool
+over every listed file, and read_questionnaire_log when the index has a
+row. The session then checks that the chain read each page that it cites in
+a document that it did not attach. A session with no new document keeps the
+opening, the tools and the checks of before. Each new find and extract
+record holds a value-free ``reads`` summary, and code appends each accepted
+item to the questionnaire log.
 """
 from __future__ import annotations
 
@@ -45,6 +64,9 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import document_access  # noqa: E402
+import document_text  # noqa: E402
+import questionnaire_log  # noqa: E402
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
@@ -356,6 +378,13 @@ class QuestionnaireReadSession:
     repair reply, and the model sends the full extract again under the
     MAX_REPAIRS rule of the variable sessions.
 
+    CHANGED (2026-10-02, document access): with ``documents`` (a
+    document_access.DocumentSet) that holds a new document, the session
+    attaches only the PDFs of the attach rule, reads the others with the
+    search and page tools, reads the log with read_questionnaire_log, and
+    checks that it saw each cited page (_seen_errors). The last allowed
+    request carries a notice while no result is accepted.
+
     CHANGED (2026-09-30, GEO section run): the names, texts and checks are
     class attributes and hooks, so SectionFindSession uses the same
     machinery. The values below are the lstatus values of 757909d.
@@ -383,6 +412,13 @@ class QuestionnaireReadSession:
                   "incomplete."),
         "no_result": "The questionnaire read gave no valid extract.",
         "unknown_tool": "Unknown questionnaire read tool",
+        # CHANGED (2026-10-02, document access): the last-request notice and
+        # the repair line of an item whose page the chain did not read.
+        "last_request": ("This is the last request of this read. Submit the "
+                         "extract now."),
+        "seen": ("Read each page marked 'page not read' and search the rows "
+                 "marked 'row not read', then send the complete extract "
+                 "again."),
     }
 
     def __init__(
@@ -396,16 +432,32 @@ class QuestionnaireReadSession:
         attempt_id: str,
         runner_factory: Callable[..., Any] | None = None,
         status: Callable[..., None] | None = None,
+        documents: Any = None,
+        log_entries: Sequence[Any] | None = None,
     ) -> None:
         self.status = status
+        # CHANGED (2026-10-02, document access): the document list, whether
+        # it holds a new document, the log entries and the log index.
+        self.documents = documents
+        self.new_document = bool(documents is not None
+                                 and documents.new_document)
+        holder = documents.holder() if documents is not None else shared_payload
         self.provider = section_session.QuestionnaireToolProvider(
-            shared_payload, questionnaire_paths)
-        self.page_counts = section_session.questionnaire_page_counts(
-            shared_payload)
+            holder, questionnaire_paths, page_form="once",
+            offered=documents.listed_pdfs if self.new_document else (),
+            attached=documents.attached if documents is not None else None)
+        self.provider.progress = lambda text: self._tell(action=text)
+        self.page_counts = section_session.questionnaire_page_counts(holder)
+        self.attached = (documents.attached if documents is not None
+                         else frozenset(self.provider.document_ids))
+        self.log_entries = list(log_entries or []) if self.new_document else []
+        self.log_index = questionnaire_log.index(
+            self.log_entries, self.attached,
+            documents.workbooks() if documents is not None else ())
         self.schema = self._result_schema(task_payload)
         self.tools = [
-            *([section_session._file_tool_schema(self.provider.file_ids)]
-              if self.provider.file_ids else []),
+            *self.provider.tool_schemas(),
+            *([questionnaire_log.tool_schema()] if self.log_index else []),
             self._tool(),
         ]
         readiness_chat.assert_no_gated_tools(self.tools)
@@ -428,6 +480,10 @@ class QuestionnaireReadSession:
         # CHANGED (2026-10-01, B4a items 9 and 10): the read keys of the file
         # tool (a search, or a part of a file or sheet), not the document ids.
         self._file_reads: set[tuple[Any, ...]] = set()
+        # CHANGED (2026-10-02, document access): the keys of the searches,
+        # the page reads and the log reads, and the request of the notice.
+        self._read_keys: set[tuple[Any, ...]] = set()
+        self._notice_request: int | None = None
         self.request_audit_failed = False
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
@@ -474,9 +530,15 @@ class QuestionnaireReadSession:
         return tool_schema(self.schema)
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
-        """The value-free error locations of one submission."""
-        return validate_extract(arguments, self.schema, self.page_counts,
-                                sheets=self._sheets(arguments))
+        """The value-free error locations of one submission.
+
+        CHANGED (2026-10-02, document access): with a new document, also the
+        cited items that the chain did not see (_seen_errors)."""
+        found = validate_extract(arguments, self.schema, self.page_counts,
+                                 sheets=self._sheets(arguments))
+        if not found:
+            found = self._seen_errors(arguments)
+        return found[:MAX_LOCATIONS]
 
     def _sheets(self, arguments: Any) -> dict[str, tuple[str, ...]] | None:
         """The sheets of each listed workbook, for a submission that holds
@@ -485,6 +547,18 @@ class QuestionnaireReadSession:
         if isinstance(arguments, Mapping) and "layout_variables" in arguments:
             return self.provider.sheet_names()
         return None
+
+    def _document_parts(self, documents: list[dict[str, Any]]
+                        ) -> dict[str, Any]:
+        """The document keys of an opening. With no new document, the key
+        ``questionnaires`` of before. With a new document, ``documents``
+        (the facts of each document) and ``log_index`` when it has a row."""
+        if not self.new_document:
+            return {"questionnaires": documents}
+        parts: dict[str, Any] = {"documents": list(self.documents.facts)}
+        if self.log_index:
+            parts["log_index"] = self.log_index
+        return parts
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:
@@ -495,8 +569,55 @@ class QuestionnaireReadSession:
             "survey_id": survey_id,
             "contract": (contract.get("knowledge")
                          if isinstance(contract, Mapping) else None),
-            "questionnaires": documents,
+            **self._document_parts(documents),
         })
+
+    def _seen_errors(self, result: Any) -> list[str]:
+        """The value-free locations of the cited items that the chain did
+        not see (Added 2026-10-02, document access). An item of an attached
+        PDF needs no read. A PDF item counts as seen when the chain read its
+        page in any form. An item of a file that is not a PDF counts as
+        seen when its printed id or name (else its text) is in the text that
+        the chain was shown from that file. A logged entry never counts."""
+        if not self.new_document or not isinstance(result, Mapping):
+            return []
+        found: list[str] = []
+
+        def check(prefix: str, item: Any, names: Sequence[str],
+                  row_field: str) -> None:
+            if not isinstance(item, Mapping):
+                return
+            document_id = item.get("document_id")
+            if not isinstance(document_id, str) or document_id in self.attached \
+                    or document_id not in self.page_counts:
+                return
+            if self.provider.is_pdf(document_id):
+                if (document_id, item.get("page")) not in self.provider.pages_seen:
+                    found.append(f"{prefix}/page (page not read)")
+                return
+            values = [item.get(name) for name in names
+                      if isinstance(item.get(name), str) and item.get(name).strip()]
+            if not values:
+                values = [item.get(name) for name in ("text_original", "text_en")
+                          if isinstance(item.get(name), str)
+                          and item.get(name).strip()][:1]
+            if not values or not any(self.provider.seen_in_file(document_id, value)
+                                     for value in values):
+                found.append(f"{prefix}/{row_field} (row not read)")
+
+        for index, item in enumerate(result.get("questions") or []):
+            check(f"/questions/{index}", item, ("printed_id",), "page")
+        for index, item in enumerate(result.get("layout_variables") or []):
+            check(f"/layout_variables/{index}", item, ("name",), "name")
+        if "labor_universe" in result:
+            check("/labor_universe", result.get("labor_universe"), (), "page")
+        return found
+
+    def reads(self) -> dict[str, int]:
+        """The value-free reads summary of the session (section 3.8)."""
+        pages = sum(int(item.get("pages") or 0) for item in self.provider.manifest
+                    if item.get("id") in self.attached)
+        return self.provider.reads_summary(pages)
 
     # -- the machinery -------------------------------------------------
 
@@ -554,11 +675,37 @@ class QuestionnaireReadSession:
         elif self._stalled:
             self.consecutive_no_progress += 1
         self._progress = self._stalled = False
+        entry = dict(record)
+        if self._notice_request is not None \
+                and self.observed_requests == self._notice_request:
+            entry["last_request_notice"] = True
         try:
-            self.request_logger(record)
+            self.request_logger(entry)
         except Exception:
             self.request_audit_failed = True
             raise
+        self._queue_last_request_notice(record)
+
+    def _queue_last_request_notice(self, record: Mapping[str, Any]) -> None:
+        """Queue the notice of the fill for the last allowed request while no
+        result is accepted (Added 2026-10-02, document access). A find stops
+        at its request limit with nothing saved, so the notice asks for the
+        submission. A runner with no queue_note gets none."""
+        if (self.observed_requests != self.MAX_REQUESTS - 1
+                or record.get("status") == "error"
+                or not record.get("tool_calls")
+                or self.extract is not None
+                or self.should_stop()):
+            return
+        queue = getattr(self.runner, "queue_note", None)
+        if not callable(queue):
+            return
+        try:
+            queued = queue(self.TEXTS["last_request"])
+        except Exception:  # noqa: BLE001 - a runner that refuses gets none
+            queued = False
+        if queued is True:
+            self._notice_request = self.MAX_REQUESTS
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
         if self.should_stop():
@@ -580,9 +727,63 @@ class QuestionnaireReadSession:
             else:
                 self._stalled = True
             return read.reply
+        # CHANGED (2026-10-02, document access): the search, the page read
+        # and the log read. A new search key, a new page read (page and
+        # form) or a new log key is progress; a repeat or a refusal is not.
+        if name == "search_questionnaire" and self.provider.handles(name):
+            self._tell(action="searching the questionnaire")
+            found = self.provider.search(arguments)
+            asked = arguments.get("document_ids") \
+                if isinstance(arguments, Mapping) else None
+            self._read_key(("search", document_text.fold(
+                arguments.get("query")),
+                tuple(sorted(asked)) if isinstance(asked, list) else None,
+                arguments.get("max_results", 12)))
+            return section_session._canonical_json(found)
+        if name == "read_questionnaire_pages" and self.provider.handles(name):
+            self._tell(action=self._pages_words(arguments))
+            pages = self.provider.read_pages(
+                arguments, request=self.observed_requests + 1)
+            if pages.fresh:
+                self._progress = True
+            else:
+                self._stalled = True
+            return pages.reply
+        if name == questionnaire_log.TOOL and self.log_index:
+            self._tell(action="reading the questionnaire log")
+            text, key = questionnaire_log.reply(self.log_entries, arguments,
+                                                self.attached)
+            self._read_key(key)
+            return text
         if name == self.TOOL:
             return self._submit(arguments)
-        raise SectionSessionError(self.TEXTS["unknown_tool"])
+        # CHANGED (2026-10-02, document access): one refusal that names the
+        # tools of the session, and no progress.
+        self._stalled = True
+        return section_session.unknown_tool_reply(self.tools)
+
+    def _pages_words(self, arguments: Any) -> str:
+        """The live line of a page read: page numbers and a file name."""
+        asked = arguments.get("pages") if isinstance(arguments, Mapping) else None
+        pages = [page for page in asked if isinstance(page, int)
+                 and not isinstance(page, bool)] if isinstance(asked, list) else []
+        document_id = str(arguments.get("document_id")) \
+            if isinstance(arguments, Mapping) else ""
+        name = self.provider.library.name(document_id) \
+            if document_id in self.provider.document_ids else "a questionnaire"
+        if not pages:
+            return f"reading {name}"
+        import progress  # noqa: PLC0415
+
+        return f"reading pages {progress.page_ranges(pages)} of {name}"
+
+    def _read_key(self, key: tuple[Any, ...] | None) -> None:
+        """A new read key is progress; a known key or a refusal is not."""
+        if key is not None and key not in self._read_keys:
+            self._read_keys.add(key)
+            self._progress = True
+        else:
+            self._stalled = True
 
     def _submit(self, arguments: Mapping[str, Any]) -> str:
         if not self._submit_allowed():
@@ -606,9 +807,12 @@ class QuestionnaireReadSession:
                           f"error{'' if len(errors) == 1 else 's'}")
         if self._submit_allowed():
             self._progress = True
+            detail = self.TEXTS["repair"].format(tool=self.TOOL)
+            if any(error.endswith("not read)") for error in errors):
+                detail += " " + self.TEXTS["seen"]
             return section_session._canonical_json({
                 "status": "repair_required",
-                "detail": self.TEXTS["repair"].format(tool=self.TOOL),
+                "detail": detail,
                 "error_count": len(errors),
                 "locations": errors,
             })
@@ -622,6 +826,12 @@ class QuestionnaireReadSession:
     def _rehydrate(self) -> str:
         if self.extract is not None:
             return self.TEXTS["accepted"]
+        # CHANGED (2026-10-02, document access): the lost chain took its
+        # reads with it, so the reads and the progress keys start again.
+        # The chain gets the attached PDFs again, and only those.
+        self.provider.forget_reads()
+        self._file_reads.clear()
+        self._read_keys.clear()
         self._queue_questionnaires()
         return self._initial_text
 
@@ -952,6 +1162,10 @@ class SectionFindSession(QuestionnaireReadSession):
         "audit": "The value-free request audit of the find is incomplete.",
         "no_result": "The find gave no valid result.",
         "unknown_tool": "Unknown find tool",
+        "last_request": ("This is the last request of this find. Submit the "
+                         "find now."),
+        "seen": ("Read each page marked 'page not read' and search the rows "
+                 "marked 'row not read', then send the complete find again."),
     }
 
     def __init__(
@@ -967,6 +1181,8 @@ class SectionFindSession(QuestionnaireReadSession):
         variables: Sequence[str],
         runner_factory: Callable[..., Any] | None = None,
         status: Callable[..., None] | None = None,
+        documents: Any = None,
+        log_entries: Sequence[Any] | None = None,
     ) -> None:
         self.section = str(shared_payload.get("section"))
         self.variables = list(dict.fromkeys(str(item) for item in variables))
@@ -989,6 +1205,8 @@ class SectionFindSession(QuestionnaireReadSession):
             attempt_id=attempt_id,
             runner_factory=runner_factory,
             status=status,
+            documents=documents,
+            log_entries=log_entries,
         )
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1017,9 +1235,13 @@ class SectionFindSession(QuestionnaireReadSession):
         }
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
-        return validate_find(arguments, self.schema, self.page_counts,
-                             self.column_names, self.variables,
-                             sheets=self._sheets(arguments))
+        found = validate_find(arguments, self.schema, self.page_counts,
+                              self.column_names, self.variables,
+                              sheets=self._sheets(arguments))
+        # CHANGED (2026-10-02, document access): the seen check.
+        if not found:
+            found = self._seen_errors(arguments)
+        return found[:MAX_LOCATIONS]
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:
@@ -1030,7 +1252,7 @@ class SectionFindSession(QuestionnaireReadSession):
             "survey_id": survey_id,
             "section_brief": section_brief(self.task_payloads, self.variables),
             "column_index": self.index,
-            "questionnaires": documents,
+            **self._document_parts(documents),
         })
 
 
@@ -1046,6 +1268,64 @@ def extract_path(harmonization_root: Path, revision: str) -> Path:
         raise SectionSessionError("The trusted payload revision is invalid")
     return (harmonization_root / "variables" / VARIABLE / FOLDER
             / f"{revision}.json")
+
+
+def _cited_ids(result: Any, page_counts: Mapping[str, int]) -> list[str]:
+    """The cited document ids of a saved find or extract that the document
+    list does not hold (Added 2026-10-02, document access)."""
+    if not isinstance(result, Mapping):
+        return []
+    items = [*(result.get("questions") or []),
+             *(result.get("layout_variables") or [])]
+    universe = result.get("labor_universe")
+    if isinstance(universe, Mapping):
+        items.append(universe)
+    return [str(item.get("document_id")) for item in items
+            if isinstance(item, Mapping)
+            and item.get("document_id") not in page_counts]
+
+
+def _say_line(say: Callable[[str], None] | None, text: str) -> None:
+    """One line on the screen of the caller, or on stdout."""
+    try:
+        (say or print)(text)
+    except Exception:  # noqa: BLE001 - the line is only a note
+        pass
+
+
+def _session_documents(survey: Path, shared: Mapping[str, Any], root: Path,
+                       say: Callable[[str], None] | None) -> tuple[Any, list]:
+    """The document list of a find or a read, and its log entries. The DDI
+    codebooks go into the log first (section 17)."""
+    documents = document_access.document_set(survey, shared)
+    if not documents.new_document:
+        return documents, []
+    if documents.ddi:
+        try:
+            questionnaire_log.ensure_ddi(root, documents.ddi)
+        except Exception as error:  # noqa: BLE001 - one line, the run goes on
+            _say_line(say, DDI_LOG_FAILED.format(reason=type(error).__name__))
+    return documents, questionnaire_log.read_entries(
+        survey, documents.manifest, root=root)
+
+
+def _log_result(root: Path, result: Mapping[str, Any], documents: Any,
+                session: "QuestionnaireReadSession", *, source: str,
+                revision: str, failed: str,
+                say: Callable[[str], None] | None) -> None:
+    """Append the accepted items to the questionnaire log. A write that
+    fails keeps the saved work and prints one line."""
+    try:
+        questionnaire_log.append(root, questionnaire_log.lines_for(
+            result, documents.manifest, session.provider.page_text,
+            source=source, payload_revision=revision,
+            pdf_ids=documents.pdf_ids))
+    except Exception as error:  # noqa: BLE001 - the work is saved
+        _say_line(say, failed.format(reason=type(error).__name__))
+
+
+DDI_LOG_FAILED = ("The DDI codebook could not be written to the questionnaire "
+                  "log ({reason}). The agents can still read it.")
 
 
 def _payload_records(payload: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1076,6 +1356,10 @@ def saved_extract(
     problem = SavedExtractError(
         f"The saved questionnaire extract is not valid: Work/harmonization/"
         f"{relative}. Delete it to read the questionnaire again.")
+    # CHANGED (2026-10-02, document access): the page counts of the
+    # document list, so a saved extract can cite a file of Doc/Technical.
+    page_counts = section_session.questionnaire_page_counts(
+        document_access.holder(survey, shared))
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1088,9 +1372,9 @@ def saved_extract(
             or not isinstance(output_schema, Mapping)):
         raise problem
     extract = record.get("extract")
-    if validate_extract(extract, extract_schema(output_schema),
-                        section_session.questionnaire_page_counts(shared)):
-        raise problem
+    if validate_extract(extract, extract_schema(output_schema), page_counts):
+        raise SavedExtractError(str(problem) + document_access.gone_sentence(
+            _cited_ids(extract, page_counts)))
     return dict(extract)
 
 
@@ -1101,11 +1385,17 @@ def read_or_load(
     runner_factory: Callable[..., Any] | None = None,
     status: Callable[..., None] | None = None,
     before_read: Callable[[], None] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> dict[str, Any] | None:
     """Return the extract of this payload revision, reading it once.
 
     None means the payload lists no questionnaire. A saved extract is reused
     without a model request. ``before_read`` runs just before a model read.
+
+    CHANGED (2026-10-02, document access): the read gets the document list
+    and the log entries. The saved record holds ``reads``, and the accepted
+    items go into the questionnaire log. ``say`` prints the one line of a
+    log write that fails (stdout by default).
     """
     survey = Path(survey).resolve()
     shared, task = _payload_records(payload)
@@ -1122,18 +1412,21 @@ def read_or_load(
         datetime.now(timezone.utc).date().isoformat() + ".jsonl")
     section_session._assert_confined_output(path, root)
     section_session._assert_confined_output(log_path, root)
+    documents, entries = _session_documents(survey, shared, root, say)
     if before_read is not None:
         before_read()
     session = QuestionnaireReadSession(
         shared_payload=shared,
         task_payload=task,
         questionnaire_paths=section_session.resolve_questionnaire_paths(
-            survey, shared),
+            survey, documents.holder()),
         request_log_path=log_path,
         output_root=root,
         attempt_id=f"questionnaire-read-{payload.revision[:12]}",
         runner_factory=runner_factory,
         status=status,
+        documents=documents,
+        log_entries=entries,
     )
     extract = session.run()
     section_session._atomic_json(path, {
@@ -1143,7 +1436,12 @@ def read_or_load(
         "payload_revision": payload.revision,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "extract": extract,
+        "reads": session.reads(),
     }, root=root)
+    _log_result(root, extract, documents, session,
+                source=questionnaire_log.EXTRACT_SOURCE,
+                revision=payload.revision,
+                failed=questionnaire_log.READ_FAILED, say=say)
     return extract
 
 
@@ -1245,6 +1543,10 @@ def saved_find(
     problem = SavedFindError(
         f"The saved section find is not valid: Work/harmonization/"
         f"{relative}. Delete it to run the find again.")
+    # CHANGED (2026-10-02, document access): the page counts of the
+    # document list, so a saved find can cite a file of Doc/Technical.
+    page_counts = section_session.questionnaire_page_counts(
+        document_access.holder(survey, shared))
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1265,10 +1567,10 @@ def saved_find(
         schema = _find_schema_of(tasks, variables)
     except SectionSessionError:
         raise problem from None
-    if validate_find(find, schema,
-                     section_session.questionnaire_page_counts(shared),
-                     _column_names(shared), variables):
-        raise problem
+    if validate_find(find, schema, page_counts, _column_names(shared),
+                     variables):
+        raise SavedFindError(str(problem) + document_access.gone_sentence(
+            _cited_ids(find, page_counts)))
     return copy.deepcopy(dict(find))
 
 
@@ -1348,7 +1650,8 @@ def find_from_extract(
         find["layout_variables"] = copy.deepcopy(layout)
     errors = validate_find(
         find, _find_schema_of(tasks, assigned),
-        section_session.questionnaire_page_counts(shared),
+        section_session.questionnaire_page_counts(
+            document_access.holder(survey, shared)),
         _column_names(shared), assigned)
     if errors:
         raise SectionSessionError(
@@ -1386,8 +1689,14 @@ def find_or_load(
     runner_factory: Callable[..., Any] | None = None,
     status: Callable[..., None] | None = None,
     before_find: Callable[[], None] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Return the find of this section and payload revision, running it once.
+
+    CHANGED (2026-10-02, document access): the find gets the document list
+    and the log entries. The saved record holds ``reads``, and the accepted
+    items go into the questionnaire log with the source "find:<S>". ``say``
+    prints the one line of a log write that fails (stdout by default).
 
     The find always covers every assigned variable of the payload, also when
     ``variables`` names fewer. Each name in ``variables`` must be assigned.
@@ -1413,18 +1722,21 @@ def find_or_load(
         datetime.now(timezone.utc).date().isoformat() + ".jsonl")
     section_session._assert_confined_output(path, root)
     section_session._assert_confined_output(log_path, root)
+    documents, entries = _session_documents(survey, shared, root, say)
     session = SectionFindSession(
         shared_payload=shared,
         task_payloads=tasks,
         categorical_profiles=categorical,
         questionnaire_paths=section_session.resolve_questionnaire_paths(
-            survey, shared),
+            survey, documents.holder()),
         request_log_path=log_path,
         output_root=root,
         attempt_id=f"section-find-{section}-{payload.revision[:12]}",
         variables=assigned,
         runner_factory=runner_factory,
         status=status,
+        documents=documents,
+        log_entries=entries,
     )
     if before_find is not None:
         before_find()
@@ -1436,5 +1748,10 @@ def find_or_load(
         "payload_revision": payload.revision,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "find": find,
+        "reads": session.reads(),
     }, root=root)
+    _log_result(root, find, documents, session,
+                source=questionnaire_log.FIND_SOURCE.format(section=section),
+                revision=payload.revision,
+                failed=questionnaire_log.WRITE_FAILED, say=say)
     return find

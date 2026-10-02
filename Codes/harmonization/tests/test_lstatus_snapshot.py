@@ -101,6 +101,36 @@ lstatus-front-door-say.txt sessions 2 and 3 (the session and its automatic
 revision). A check of each opening line found every other part and every
 other shared key equal, and the part order equal. No other golden changed.
 
+CHANGED (2026-10-02, document access): lstatus-reader.txt,
+lstatus-session.txt and lstatus-front-door-say.txt were made again once from
+build_texts() (FINAL-SPEC section 8.2 declares this change). Owner,
+2026-10-01: "we have to let the agent decide where to look not impose that
+it should look for the questionnaire". Section 3.9: the
+reader prompt says which PDFs are attached ("When the first message has
+`questionnaires` ..."), and "a listed file or an attached PDF" became "a
+listed document". Owner addition, section 16: the lstatus prompt names the
+PDF tools only inside their tool blocks, and a page with no usable text is
+read with `image` true. Section 3.3: the page tool of the lstatus session
+has the optional `image` boolean and new description words. Section 3.8:
+the saved extract of the reader holds the value-free ``reads`` summary. The
+fixtures attach their one 2-page PDF, so the ladder, the log and the image
+blocks do not show, and the reader opening keeps ``questionnaires``. The
+diff of the old and the new files holds only these lines. No other golden
+changed, and lstatus-front-door-say.txt shows no read-failure line.
+
+CHANGED (2026-10-02, document access, finish item 1): lstatus-reader.txt and
+lstatus-front-door-say.txt were made again once from build_texts(). Owner,
+2026-10-02: "really there is a survey with no questionnaire but only
+codebook". The reader sentence "Read a file of Doc/Technical when a variable
+needs a codebook, a data layout or a classification that the questionnaires
+do not give." moved out of the read_questionnaire_pages tool block, so a
+reader with a codebook and no PDF sees it too. It names no tool. The
+fixtures attach their PDF and offer no page tool, so the sentence now shows
+in the reader system prompt: one line becomes three lines in each file
+(lstatus-reader.txt line 13, lstatus-front-door-say.txt line 109). The diff
+of the old and the new files holds only these lines. No other golden
+changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

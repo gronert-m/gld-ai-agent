@@ -27,6 +27,19 @@ a file, reads one part of at most 20,000 characters at a time, reads each
 part once per session, and refuses whole-file reads after about 60,000
 characters (session_limits.FILE_READ_BUDGET_CHARS). The trim passes the
 layout variables of the find whose names are shortlisted columns.
+
+CHANGED (2026-10-02, document access): the documents of a session can be
+the document list of document_access (the keyword ``documents``): the
+files of Doc/Questionnaires, the files of Doc/Technical and the DDI
+codebooks. Owner, 2026-10-01: "it shouldnt be part of the payload, it should
+just have access to it". Every harmonization session reads pages in the
+form "once": a page with good text comes back as text only, and a page
+whose text is missing or incomplete also comes as its image. The page reads
+share the read budget of the file tool, a repeated page is refused, and a
+lost conversation clears the reads. The search folds its text with NFKC
+and tries again without spaces, and it extracts each page once per
+session. A call of a tool that the session does not offer gets one refusal
+that names the tools of the session.
 """
 from __future__ import annotations
 
@@ -52,6 +65,7 @@ for _folder in (HERE, READINESS):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import document_text  # noqa: E402
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -99,6 +113,18 @@ FILL_STOPS = {
 LAST_REQUEST_NOTICE = (
     "This is the last request of this fill. Submit a proposal now for every "
     "variable that has none, unresolved with its reason if you must.")
+# CHANGED (2026-10-02, document access): the one refusal of a call of a
+# tool that the session does not offer (owner addition, 2026-10-02). It
+# counts as no progress, as the failed call of before did.
+UNKNOWN_TOOL = "This session does not offer that tool. Its tools are: {names}."
+
+
+def unknown_tool_reply(tools: Sequence[Mapping[str, Any]]) -> str:
+    """The refusal of a tool that the session does not offer."""
+    names = ", ".join(str(tool.get("name")) for tool in tools
+                      if isinstance(tool, Mapping) and tool.get("name"))
+    return _canonical_json({"status": "refused",
+                            "reason": UNKNOWN_TOOL.format(names=names)})
 
 
 def fill_stop_logic(stop: str, looked_at: bool) -> str:
@@ -332,6 +358,12 @@ class QuestionnaireLibrary:
         self._paths: dict[str, Path] = {}
         self._bytes: dict[str, bytes] = {}
         self._page_text_cache: dict[tuple[str, int], str | None] = {}
+        # CHANGED (2026-10-02, document access): one reader for each PDF, the
+        # image rule of each page, and the count of page extractions (the
+        # tests count them).
+        self._readers: dict[str, Any] = {}
+        self._image_cache: dict[tuple[str, int], bool] = {}
+        self.extractions = 0
         for raw in manifest:
             entry = dict(raw)
             document_id = entry.get("id") or entry.get("document_id")
@@ -406,8 +438,12 @@ class QuestionnaireLibrary:
     def _reader(self, document_id: str):
         if document_id not in self._bytes:
             raise SectionSessionError("Unknown questionnaire document id")
+        if document_id in self._readers:
+            return self._readers[document_id]
         try:
-            return self._reader_from_bytes(self._bytes[document_id])
+            self._readers[document_id] = self._reader_from_bytes(
+                self._bytes[document_id])
+            return self._readers[document_id]
         except SectionSessionError:
             raise
         except Exception as error:
@@ -430,12 +466,41 @@ class QuestionnaireLibrary:
             "file_data": f"data:application/pdf;base64,{encoded}",
         }
 
-    def full_attachments(self) -> list[dict[str, str]]:
-        """Return each allowlisted questionnaire as its exact PDF bytes."""
+    def full_attachments(self, only: Iterable[str] | None = None
+                         ) -> list[dict[str, str]]:
+        """Return each allowlisted questionnaire as its exact PDF bytes.
+
+        CHANGED (2026-10-02, document access): ``only`` names the PDFs of
+        the attach rule; None attaches every PDF, as before."""
+        chosen = None if only is None else set(only)
         return [
             self._attachment(f"{document_id}.pdf", self._bytes[document_id])
             for document_id in self.document_ids
+            if chosen is None or document_id in chosen
         ]
+
+    def name(self, document_id: str) -> str:
+        """The file name of one PDF of the manifest."""
+        ref = self._entries.get(document_id, {}).get("ref")
+        return Path(str(ref)).name if isinstance(ref, str) else document_id
+
+    def total_pages(self, document_id: str) -> int:
+        return len(self._reader(document_id).pages)
+
+    def page_object(self, document_id: str, page: int) -> Any:
+        return self._reader(document_id).pages[page - 1]
+
+    def needs_image(self, document_id: str, page: int) -> bool:
+        """The image rule of document_text for one page, cached."""
+        key = (document_id, page)
+        if key not in self._image_cache:
+            text = self.page_text(document_id, page)
+            try:
+                self._image_cache[key] = document_text.needs_image(
+                    self.page_object(document_id, page), text)
+            except Exception:  # noqa: BLE001 - a page that fails needs its image
+                self._image_cache[key] = True
+        return self._image_cache[key]
 
     def page_text(self, document_id: str, page: int) -> str | None:
         """Machine-readable text for one manifest-bound page, cached locally."""
@@ -451,13 +516,30 @@ class QuestionnaireLibrary:
             raise SectionSessionError(
                 f"Requested questionnaire page is outside 1-{len(reader.pages)}"
             )
-        extracted = reader.pages[page - 1].extract_text() or None
+        self.extractions += 1
+        try:
+            extracted = reader.pages[page - 1].extract_text() or None
+        except Exception:  # noqa: BLE001 - a page that fails has no text
+            extracted = None
         self._page_text_cache[key] = extracted
         return extracted
 
     def search(self, query: str, document_ids: Sequence[str] | None = None,
-               max_results: int = 12) -> dict[str, Any]:
-        """Search PDF text layers on demand; no search runs automatically."""
+               max_results: int = 12, *,
+               progress: Callable[[str, int, int], None] | None = None
+               ) -> dict[str, Any]:
+        """Search PDF text layers on demand; no search runs automatically.
+
+        CHANGED (2026-10-02, document access): the search reads each page
+        through page_text, so a session extracts each page once.
+        ``progress(document_id, page, pages)`` hears each page that a search
+        extracts. The query and the text are folded (document_text.fold:
+        NFKC, casefold, one space). When no page holds every word, a second
+        pass compares the forms without spaces (fold_tight), and each of its
+        hits has "match": "without spaces". The snippet is the page text
+        around the match, or the first 480 characters when the match has no
+        place in that text. ``image_pages`` counts the searched pages that
+        need their image (document_text.needs_image)."""
         if not isinstance(query, str) or not query.strip():
             raise SectionSessionError("A questionnaire search needs text")
         if len(query) > MAX_QUERY_CHARS:
@@ -471,31 +553,58 @@ class QuestionnaireLibrary:
             else list(self.document_ids)
         if not selected or any(item not in self._entries for item in selected):
             raise SectionSessionError("A questionnaire search named an unknown document id")
-        terms = [term for term in re.split(r"\s+", query.casefold().strip()) if term]
-        results: list[dict[str, Any]] = []
-        scanned = 0
-        for document_id in selected:
-            reader = self._reader(document_id)
-            for number, page in enumerate(reader.pages, start=1):
+        terms = [term for term in document_text.fold(query).split(" ") if term]
+        tight = document_text.fold_tight(query)
+        def pages() -> Iterable[tuple[str, int, str]]:
+            for document_id in selected:
+                total = self.total_pages(document_id)
+                for number in range(1, total + 1):
+                    fresh = (document_id, number) not in self._page_text_cache
+                    if fresh and progress is not None:
+                        progress(document_id, number, total)
+                    yield (document_id, number,
+                           self.page_text(document_id, number) or "")
+
+        def snippet(text: str) -> str:
+            normalized = " ".join(text.split())
+            low = normalized.casefold()
+            places = [low.find(term) for term in terms if low.find(term) >= 0]
+            if not places:
+                return normalized[:480]
+            first = min(places)
+            start = max(first - 160, 0)
+            end = min(first + len(query) + 320, len(normalized))
+            return normalized[start:end]
+
+        searched: list[tuple[str, int]] = []
+
+        def run(passing: Callable[[str], bool], extra: dict[str, Any]
+                ) -> tuple[list[dict[str, Any]], int, bool]:
+            found: list[dict[str, Any]] = []
+            scanned = 0
+            searched.clear()
+            for document_id, number, text in pages():
                 scanned += 1
-                text = page.extract_text() or ""
-                normalized = " ".join(text.split())
-                folded = normalized.casefold()
-                if terms and all(term in folded for term in terms):
-                    first = min((folded.find(term) for term in terms
-                                 if folded.find(term) >= 0), default=0)
-                    start = max(first - 160, 0)
-                    end = min(first + len(query) + 320, len(normalized))
-                    results.append({
-                        "document_id": document_id,
-                        "page": number,
-                        "snippet": normalized[start:end],
-                    })
-                    if len(results) >= max_results:
-                        return {"query": query, "pages_scanned": scanned,
-                                "truncated": True, "results": results}
+                searched.append((document_id, number))
+                if passing(text):
+                    found.append({"document_id": document_id, "page": number,
+                                  "snippet": snippet(text), **extra})
+                    if len(found) >= max_results:
+                        return found, scanned, True
+            return found, scanned, False
+
+        results, scanned, truncated = run(
+            lambda text: bool(terms) and all(
+                term in document_text.fold(text) for term in terms), {})
+        if not results and tight:
+            results, scanned, truncated = run(
+                lambda text: tight in document_text.fold_tight(text),
+                {"match": "without spaces"})
+        image_pages = sum(1 for document_id, number in searched
+                          if self.needs_image(document_id, number))
         return {"query": query, "pages_scanned": scanned,
-                "truncated": False, "results": results}
+                "truncated": truncated, "results": results,
+                "image_pages": image_pages}
 
     def read_pages(self, document_id: str, pages: Sequence[int]) -> ToolResult:
         """Return page text and attach a PDF of exactly ``pages`` in order."""
@@ -557,8 +666,13 @@ FILE_SEARCH_AROUND = 3
 FILE_SEARCH_MATCHES = 12
 FILE_READ_BUDGET_CHARS = session_limits.FILE_READ_BUDGET_CHARS
 WORKBOOK_EXTENSIONS = frozenset({".xlsx", ".xlsm", ".xls"})
-FILE_ALREADY_READ = "already read in request {request}"
-FILE_ALREADY_READ_CALL = "already read in an earlier call"
+# CHANGED (2026-10-02, document access): the "already read" texts say what
+# to do next. PLAN.md: "already read in request N. Search the file to see
+# those rows again."
+FILE_ALREADY_READ = ("already read in request {request}. Search the file to "
+                     "see those rows again.")
+FILE_ALREADY_READ_CALL = ("already read in an earlier call. Search the file "
+                          "to see those rows again.")
 FILE_BUDGET_REFUSAL = (
     "The whole-file reads of this session reached {budget:,} characters. "
     "Search the file for the variable name or the question id.")
@@ -568,6 +682,21 @@ FILE_NO_PART = "Part {part} does not exist: the text has {parts}."
 FILE_NEXT = ("Part {part} of {parts}. Ask for part {following} to read "
              "further, or search the file.")
 FILE_SEARCH_MORE = "More rows match. Search with more words, or name a sheet."
+# CHANGED (2026-10-02, document access): the page form "once" (section 3.3
+# of the spec). "both" is the reply of before: the text and a PDF of the
+# pages. The label fill keeps it.
+PAGE_FORMS = ("both", "once")
+PAGE_ALREADY_READ = ("already read in request {request}. Search the document "
+                     "to see that text again.")
+PAGE_ALREADY_READ_CALL = ("already read in an earlier call. Search the "
+                          "document to see that text again.")
+PAGE_BUDGET_REFUSAL = ("The reads of this session reached {budget:,} "
+                       "characters. Search the document for a question id or "
+                       "a short term.")
+# The live line while a search extracts pages (owner addition, 2026-10-02).
+SEARCH_LIVE = "searching {file} · page {page} of {pages}"
+SEARCH_LIVE_SECONDS = 1.0
+WITHOUT_SPACES = "without spaces"
 
 
 @dataclass(frozen=True)
@@ -583,6 +712,16 @@ class FileRead:
     fresh: bool
 
 
+@dataclass(frozen=True)
+class PageRead:
+    """One call of read_questionnaire_pages (Added 2026-10-02, document
+    access). ``fresh`` is True when the call read a page that the chain had
+    not read in that form."""
+
+    reply: Any
+    fresh: bool
+
+
 def _file_citation(document_id: str) -> str:
     return (f"Cite this file as document_id {document_id!r}, page 1. "
             "When the text shows a sheet name, write the evidence "
@@ -591,6 +730,34 @@ def _file_citation(document_id: str) -> str:
 
 def _file_refusal(reason: str) -> str:
     return _canonical_json({"status": "refused", "reason": reason})
+
+
+def split_parts(rows: Sequence[Any], sheet: str | None
+                ) -> tuple[list[str], dict[int, int]]:
+    """The text of one sheet, or of the whole file, in parts of whole rows of
+    at most FILE_PART_CHARS characters, and the part number of each row (by
+    its index in ``rows``). A single row longer than a part is cut to fit.
+
+    Added (2026-10-02, document access): the provider and the facts of
+    document_access use this one rule, so they agree on a part."""
+    found: list[str] = []
+    where: dict[int, int] = {}
+    current: list[str] = []
+    size = 0
+    for index, row in enumerate(rows):
+        if sheet is not None and row.sheet != sheet:
+            continue
+        line = row.line()[:FILE_PART_CHARS]
+        cost = len(line) + (1 if current else 0)
+        if current and size + cost > FILE_PART_CHARS:
+            found.append("\n".join(current))
+            current, size, cost = [], 0, len(line)
+        current.append(line)
+        size += cost
+        where[index] = len(found) + 1
+    if current:
+        found.append("\n".join(current))
+    return found, where
 
 
 class QuestionnaireToolProvider:
@@ -609,6 +776,18 @@ class QuestionnaireToolProvider:
     of a file, or reads one part of at most FILE_PART_CHARS characters of
     whole rows. Each session makes its provider once, so the ledger of the
     parts read and the count of the whole-file reads belong to one session.
+
+    CHANGED (2026-10-02, document access): ``page_form`` "once" (every
+    harmonization session) sends a page with good text as text only, and a
+    page that needs its image (document_text.needs_image) as text and image;
+    ``image`` true sends the page as an image. A page read adds its text, and
+    PAGE_IMAGE_CHARS for each page sent as an image, to the read budget of
+    the file tool, and a repeated page in the same form is refused.
+    ``offered`` names the PDFs that the PDF tools reach (None: every PDF),
+    and ``attached`` the PDFs that full_attachments gives (None: every PDF).
+    The provider also keeps what the chain saw (the pages read, the text
+    shown from each file) for the check of a cited item, and the counts of
+    the ``reads`` summary. A DDI .xml is read with questionnaire_log.ddi_rows.
     """
 
     TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages",
@@ -618,7 +797,14 @@ class QuestionnaireToolProvider:
         self,
         shared_payload: Mapping[str, Any],
         questionnaire_paths: Mapping[str, Path | str],
+        *,
+        page_form: str = "both",
+        offered: Iterable[str] | None = None,
+        attached: Iterable[str] | None = None,
     ) -> None:
+        if page_form not in PAGE_FORMS:
+            raise SectionSessionError("The page form must be both or once")
+        self.page_form = page_form
         self.manifest = _manifest_documents(shared_payload)
         self.file_manifest = _manifest_files(shared_payload)
         file_ids = {str(item.get("id")) for item in self.file_manifest}
@@ -627,13 +813,33 @@ class QuestionnaireToolProvider:
             {key: value for key, value in questionnaire_paths.items()
              if key not in file_ids},
         )
+        self.offered = None if offered is None else tuple(sorted(
+            str(item) for item in offered))
+        if self.offered is not None and any(
+                item not in self.library.document_ids for item in self.offered):
+            raise SectionSessionError("An offered questionnaire is not listed")
+        self.attached = None if attached is None else frozenset(
+            str(item) for item in attached)
         self._files: dict[str, Path] = {}
         self._rows: dict[str, Any] = {}
         self._parts: dict[tuple[str, str | None], list[str]] = {}
+        self._row_parts: dict[tuple[str, str | None], dict[int, int]] = {}
         # The read key of each part read, with the request of its first read.
         self._reads: dict[tuple[Any, ...], int | None] = {}
         # The characters of the whole-file parts that this session read.
         self.whole_read_chars = 0
+        # CHANGED (2026-10-02, document access): the pages read in each form,
+        # with the request of the read; the pages that the chain saw; the
+        # text that the chain was shown from each file; the counts of the
+        # reads summary; and the live line of a search.
+        self._page_reads: dict[tuple[str, int, str], int | None] = {}
+        self.pages_seen: set[tuple[str, int]] = set()
+        self._shown: dict[str, list[str]] = {}
+        self.pages_read = 0
+        self.pages_read_as_image = 0
+        self.empty_searches = 0
+        self.progress: Callable[[str], None] | None = None
+        self._progress_at = 0.0
         for entry in self.file_manifest:
             document_id = entry.get("id")
             if (not isinstance(document_id, str)
@@ -669,33 +875,48 @@ class QuestionnaireToolProvider:
         return self.library.document_ids
 
     @property
+    def tool_document_ids(self) -> tuple[str, ...]:
+        """The PDFs that search_questionnaire and read_questionnaire_pages
+        reach."""
+        return self.offered if self.offered is not None else self.document_ids
+
+    @property
     def file_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._files))
 
     def tool_schemas(self) -> list[dict[str, Any]]:
-        schemas = _questionnaire_tool_schemas(self.document_ids)
+        schemas = _questionnaire_tool_schemas(
+            self.tool_document_ids, image=self.page_form == "once")
         if self._files:
             schemas.append(_file_tool_schema(self.file_ids))
         return schemas
 
     def full_attachments(self) -> list[dict[str, str]]:
-        return self.library.full_attachments()
+        return self.library.full_attachments(self.attached)
 
     def handles(self, name: str) -> bool:
         if name == FILE_TOOL:
             return bool(self._files)
-        return name in self.TOOL_NAMES and bool(self.document_ids)
+        return name in self.TOOL_NAMES and bool(self.tool_document_ids)
+
+    def is_pdf(self, document_id: str) -> bool:
+        return document_id in self.library.document_ids
 
     def rows(self, document_id: str) -> Any:
         """The rows of one listed non-PDF file (survey_tools.DocumentRows),
-        read once and cached."""
+        read once and cached. A DDI codebook gives one row per variable."""
         if not isinstance(document_id, str) or document_id not in self._files:
             raise SectionSessionError("Unknown questionnaire file id")
         if document_id not in self._rows:
-            import survey_tools  # noqa: PLC0415
+            path = self._files[document_id]
+            if path.suffix.lower() == ".xml":
+                import questionnaire_log  # noqa: PLC0415
 
-            self._rows[document_id] = survey_tools.document_rows(
-                self._files[document_id])
+                self._rows[document_id] = questionnaire_log.ddi_rows(path)
+            else:
+                import survey_tools  # noqa: PLC0415
+
+                self._rows[document_id] = survey_tools.document_rows(path)
         return self._rows[document_id]
 
     def file_text(self, document_id: str) -> str:
@@ -729,27 +950,49 @@ class QuestionnaireToolProvider:
 
     def parts(self, document_id: str, sheet: str | None) -> list[str]:
         """The text of one sheet, or of the whole file, in parts of whole
-        rows of at most FILE_PART_CHARS characters. A single row longer than
-        a part is cut to fit."""
+        rows of at most FILE_PART_CHARS characters (split_parts)."""
         key = (document_id, sheet)
         if key not in self._parts:
-            found: list[str] = []
-            current: list[str] = []
-            size = 0
-            for row in self.rows(document_id).rows:
-                if sheet is not None and row.sheet != sheet:
-                    continue
-                line = row.line()[:FILE_PART_CHARS]
-                cost = len(line) + (1 if current else 0)
-                if current and size + cost > FILE_PART_CHARS:
-                    found.append("\n".join(current))
-                    current, size, cost = [], 0, len(line)
-                current.append(line)
-                size += cost
-            if current:
-                found.append("\n".join(current))
+            found, where = split_parts(self.rows(document_id).rows, sheet)
             self._parts[key] = found
+            self._row_parts[key] = where
         return self._parts[key]
+
+    def _part_of(self, document_id: str, sheet: str | None, index: int) -> int:
+        """The part number of one row (its index in the rows of the file)."""
+        self.parts(document_id, sheet)
+        return self._row_parts[(document_id, sheet)].get(index, 1)
+
+    def _show(self, document_id: str, text: str) -> None:
+        """Keep the text that the chain was shown from a file."""
+        if text:
+            self._shown.setdefault(document_id, []).append(text)
+
+    def seen_in_file(self, document_id: str, value: Any) -> bool:
+        """True when ``value`` (folded, with no spaces) is in the text that
+        this chain was shown from the file by a part read or a search."""
+        needle = document_text.fold_tight(value)
+        if not needle:
+            return False
+        return needle in document_text.fold_tight(
+            "\n".join(self._shown.get(document_id, [])))
+
+    def forget_reads(self) -> None:
+        """Clear the ledgers of the parts and the pages read, the text shown
+        and the seen pages, and set the read count to 0. A lost conversation
+        took those reads with it (Added 2026-10-02, document access)."""
+        self._reads.clear()
+        self._page_reads.clear()
+        self._shown.clear()
+        self.pages_seen.clear()
+        self.whole_read_chars = 0
+
+    def reads_summary(self, attached_pages: int) -> dict[str, int]:
+        """The value-free ``reads`` summary of a find or an extract."""
+        return {"attached_pages": int(attached_pages),
+                "pages_read": self.pages_read,
+                "pages_read_as_image": self.pages_read_as_image,
+                "empty_searches": self.empty_searches}
 
     def file_read(self, arguments: Mapping[str, Any], *,
                   request: int | None = None) -> FileRead:
@@ -807,6 +1050,7 @@ class QuestionnaireToolProvider:
         text = parts[part - 1]
         self._reads[key] = request
         self.whole_read_chars += len(text)
+        self._show(document_id, text)
         reply: dict[str, Any] = {
             "document_id": document_id, "sheet": sheet, "part": part,
             "parts": len(parts), "citation": _file_citation(document_id),
@@ -824,17 +1068,32 @@ class QuestionnaireToolProvider:
         """The rows of one file or sheet that hold every word of the search,
         each with FILE_SEARCH_AROUND rows before and after it inside its
         sheet, for at most FILE_SEARCH_MATCHES matches and FILE_PART_CHARS
-        characters."""
+        characters.
+
+        CHANGED (2026-10-02, document access): the words and the rows are
+        folded (document_text.fold). When no row holds every word, a second
+        pass compares the forms without spaces, and the reply says "match":
+        "without spaces". ``matches_in`` names the sheet and the part of
+        each shown match, so a read of that part shows the rows around it."""
         if not isinstance(search, str) or not search.strip():
             raise SectionSessionError("A questionnaire search needs text")
         if len(search) > MAX_QUERY_CHARS:
             raise SectionSessionError("The questionnaire search text is too long")
-        terms = [term for term in re.split(r"\s+", search.casefold().strip())
+        terms = [term for term in document_text.fold(search).split(" ")
                  if term]
-        scope = [row for row in self.rows(document_id).rows
-                 if sheet is None or row.sheet == sheet]
+        every = self.rows(document_id).rows
+        places = [index for index, row in enumerate(every)
+                  if sheet is None or row.sheet == sheet]
+        scope = [every[index] for index in places]
         matches = [index for index, row in enumerate(scope)
-                   if all(term in row.text.casefold() for term in terms)]
+                   if all(term in document_text.fold(row.text)
+                          for term in terms)]
+        tight = document_text.fold_tight(search)
+        second = False
+        if not matches and tight:
+            matches = [index for index, row in enumerate(scope)
+                       if tight in document_text.fold_tight(row.text)]
+            second = bool(matches)
         windows: list[list[int]] = []
         for index in matches[:FILE_SEARCH_MATCHES]:
             low = high = index
@@ -874,18 +1133,170 @@ class QuestionnaireToolProvider:
         # A match counts as shown when it is one of the first
         # FILE_SEARCH_MATCHES and its row is in the text. A row around it can
         # match too; it shows as a row around a match.
-        shown = sum(1 for index in matches[:FILE_SEARCH_MATCHES]
-                    if index in shown_rows)
+        shown_matches = [index for index in matches[:FILE_SEARCH_MATCHES]
+                         if index in shown_rows]
+        workbook = self._files[document_id].suffix.lower() in WORKBOOK_EXTENSIONS
+        matches_in = []
+        for index in shown_matches:
+            row = scope[index]
+            part_sheet = row.sheet if workbook else None
+            matches_in.append({"sheet": row.sheet, "part": self._part_of(
+                document_id, part_sheet, places[index])})
+        text = "\n".join(lines)
+        self._show(document_id, text)
+        if not matches:
+            self.empty_searches += 1
         reply: dict[str, Any] = {
             "document_id": document_id, "sheet": sheet, "search": search,
-            "matches": len(matches), "shown": shown,
+            "matches": len(matches), "shown": len(shown_matches),
+            "matches_in": matches_in,
             "citation": _file_citation(document_id),
-            "text": "\n".join(lines),
+            "text": text,
         }
-        if shown < len(matches):
+        if second:
+            reply["match"] = WITHOUT_SPACES
+        if len(shown_matches) < len(matches):
             reply["note"] = FILE_SEARCH_MORE
         key = ("search", document_id, sheet, " ".join(terms))
         return FileRead(_canonical_json(reply), key, True)
+
+    def _search_progress(self, document_id: str, page: int, pages: int) -> None:
+        """The live line while a search extracts pages: the first page of a
+        document, then at most once every SEARCH_LIVE_SECONDS."""
+        if self.progress is None:
+            return
+        import time  # noqa: PLC0415
+
+        now = time.monotonic()
+        if page != 1 and now - self._progress_at < SEARCH_LIVE_SECONDS:
+            return
+        self._progress_at = now
+        try:
+            self.progress(SEARCH_LIVE.format(
+                file=self.library.name(document_id), page=page, pages=pages))
+        except Exception:  # noqa: BLE001 - the live line is only a display
+            pass
+
+    def search(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """One call of search_questionnaire over the offered PDFs."""
+        if not isinstance(arguments, Mapping):
+            raise SectionSessionError("A questionnaire search needs text")
+        asked = arguments.get("document_ids")
+        offered = self.tool_document_ids
+        if asked is not None and (not isinstance(asked, list)
+                                  or any(item not in offered for item in asked)):
+            raise SectionSessionError(
+                "A questionnaire search named an unknown document id")
+        result = self.library.search(
+            arguments.get("query"),
+            list(asked) if asked is not None else list(offered),
+            arguments.get("max_results", 12),
+            progress=self._search_progress)
+        if not result["results"]:
+            self.empty_searches += 1
+        return result
+
+    def read_pages(self, arguments: Mapping[str, Any], *,
+                   request: int | None = None) -> PageRead:
+        """One call of read_questionnaire_pages.
+
+        The form "both" gives the reply of before (QuestionnaireLibrary
+        .read_pages). The form "once" gives each asked page as
+        {"page", "form", "text"}: "text" for a page with good text,
+        "text+image" for a page that needs its image, and "image" (text
+        null) when ``image`` is true. One attachment holds the pages sent as
+        images, in order; a call with no such page has no attachment. A page
+        that this chain already read in the same form is not read again,
+        and a page read starts only while the reads of the session are below
+        FILE_READ_BUDGET_CHARS."""
+        if not isinstance(arguments, Mapping):
+            raise SectionSessionError("Unknown questionnaire document id")
+        document_id = arguments.get("document_id")
+        pages = arguments.get("pages")
+        if document_id not in self.tool_document_ids:
+            raise SectionSessionError("Unknown questionnaire document id")
+        if self.page_form == "both":
+            result = self.library.read_pages(document_id, pages)
+            for page in pages:
+                self.pages_seen.add((document_id, page))
+            return PageRead(result, True)
+        image = arguments.get("image", False)
+        if image is None:
+            image = False
+        if not isinstance(image, bool):
+            raise SectionSessionError("image must be true or false")
+        if (not isinstance(pages, Sequence) or isinstance(pages, (str, bytes))
+                or not pages or len(pages) > MAX_PAGES_PER_READ
+                or any(not isinstance(page, int) or isinstance(page, bool)
+                       or page < 1 for page in pages)
+                or len(set(pages)) != len(pages)):
+            raise SectionSessionError(
+                f"pages must be 1-{MAX_PAGES_PER_READ} distinct positive page numbers"
+            )
+        total = self.library.total_pages(document_id)
+        if any(page > total for page in pages):
+            raise SectionSessionError(
+                f"Requested questionnaire page is outside 1-{total}"
+            )
+        form = "image" if image else "text"
+        entries: list[dict[str, Any]] = []
+        as_image: list[int] = []
+        refusals: set[str] = set()
+        for number in pages:
+            key = (document_id, number, form)
+            if key in self._page_reads:
+                first = self._page_reads[key]
+                entries.append({"page": number, "status": "already_read",
+                                "reason": (PAGE_ALREADY_READ_CALL if first is None
+                                           else PAGE_ALREADY_READ.format(
+                                               request=first))})
+                refusals.add("already_read")
+                continue
+            if self.whole_read_chars >= FILE_READ_BUDGET_CHARS:
+                entries.append({"page": number, "status": "refused",
+                                "reason": PAGE_BUDGET_REFUSAL.format(
+                                    budget=FILE_READ_BUDGET_CHARS)})
+                refusals.add("refused")
+                continue
+            text = self.library.page_text(document_id, number)
+            if image:
+                entry = {"page": number, "form": "image", "text": None}
+                cost = session_limits.PAGE_IMAGE_CHARS
+            elif self.library.needs_image(document_id, number):
+                entry = {"page": number, "form": "text+image", "text": text}
+                cost = len(text or "") + session_limits.PAGE_IMAGE_CHARS
+            else:
+                entry = {"page": number, "form": "text", "text": text}
+                cost = len(text or "")
+            if entry["form"] != "text":
+                as_image.append(number)
+                self.pages_read_as_image += 1
+            self._page_reads[key] = request
+            self.pages_seen.add((document_id, number))
+            self.whole_read_chars += cost
+            self.pages_read += 1
+            entries.append(entry)
+        payload: dict[str, Any] = {"document_id": document_id,
+                                   "pages": list(pages), "total_pages": total,
+                                   "text_pages": entries}
+        fresh = any("form" in entry for entry in entries)
+        if not fresh:
+            payload["status"] = "refused" if "refused" in refusals \
+                else "already_read"
+        if not as_image:
+            return PageRead(_canonical_json(payload), fresh)
+        from pypdf import PdfWriter  # noqa: PLC0415
+
+        writer = PdfWriter()
+        for number in as_image:
+            writer.add_page(self.library.page_object(document_id, number))
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        filename = f"{document_id}-pages-{'-'.join(map(str, as_image))}.pdf"
+        payload["attachment"] = filename
+        return PageRead(ToolResult(_canonical_json(payload), [
+            QuestionnaireLibrary._attachment(filename, buffer.getvalue())]),
+            fresh)
 
     def dispatch(
         self, name: str, arguments: Mapping[str, Any], *,
@@ -893,15 +1304,10 @@ class QuestionnaireToolProvider:
     ) -> str | ToolResult:
         if name == FILE_TOOL and self._files:
             return self.file_read(arguments, request=request).reply
-        if name == "search_questionnaire" and self.document_ids:
-            return _canonical_json(self.library.search(
-                arguments.get("query"), arguments.get("document_ids"),
-                arguments.get("max_results", 12),
-            ))
-        if name == "read_questionnaire_pages" and self.document_ids:
-            return self.library.read_pages(
-                arguments.get("document_id"), arguments.get("pages")
-            )
+        if name == "search_questionnaire" and self.tool_document_ids:
+            return _canonical_json(self.search(arguments))
+        if name == "read_questionnaire_pages" and self.tool_document_ids:
+            return self.read_pages(arguments, request=request).reply
         raise SectionSessionError("Unknown questionnaire tool")
 
 
@@ -1402,11 +1808,15 @@ def _read_profile_schema(names: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def _questionnaire_tool_schemas(document_ids: Sequence[str]) -> list[dict[str, Any]]:
+def _questionnaire_tool_schemas(document_ids: Sequence[str], *,
+                                image: bool = False) -> list[dict[str, Any]]:
+    """The two PDF tools. CHANGED (2026-10-02, document access): ``image``
+    (the page form "once") adds the optional boolean ``image`` to
+    read_questionnaire_pages and says what a page read sends."""
     ids = list(document_ids)
     if not ids:
         return []
-    return [
+    schemas = [
         {
             "name": "search_questionnaire",
             "description": (
@@ -1447,6 +1857,17 @@ def _questionnaire_tool_schemas(document_ids: Sequence[str]) -> list[dict[str, A
             },
         },
     ]
+    if image:
+        pages = schemas[1]
+        pages["description"] = (
+            "Read exact pages of one listed PDF. A page with good text comes "
+            "back as text. A page whose text is missing or incomplete comes "
+            "back as text and as an attached image. With image true, each "
+            "page comes back as an attached image only. Each page is read "
+            "once per session in each form, and the reads of a session stop "
+            f"at about {FILE_READ_BUDGET_CHARS:,} characters.")
+        pages["input_schema"]["properties"]["image"] = {"type": "boolean"}
+    return schemas
 
 
 def _file_tool_schema(file_ids: Sequence[str]) -> dict[str, Any]:
@@ -1523,10 +1944,14 @@ class VariableAgentSession:
         prior_attempt: Mapping[str, Any] | None = None,
         status: Callable[..., None] | None = None,
         questionnaire_extract: Mapping[str, Any] | None = None,
+        documents: Any = None,
     ) -> None:
         # The live line of the caller: ``status(action=...)`` names the
         # current tool call, ``status(tokens=...)`` counts one model reply.
         self.status = status
+        # CHANGED (2026-10-02, document access): the document list of
+        # document_access (a DocumentSet). None keeps shared["questionnaires"].
+        self.documents = documents
         # CHANGED (2026-09-29, questionnaire read): the questionnaire items
         # of the first read. With an extract, the opening message holds it
         # as text and the full PDFs are not attached. The page tools stay.
@@ -1649,9 +2074,15 @@ class VariableAgentSession:
             raise SectionSessionError(
                 "The categorical profile cache belongs to a different input revision"
             )
+        # CHANGED (2026-10-02, document access): the page form "once", and
+        # with a document list its holder and the attached PDFs.
+        self._holder = (documents.holder() if documents is not None
+                        else self.shared_payload)
         questionnaire_tools = QuestionnaireToolProvider(
-            self.shared_payload, questionnaire_paths
+            self._holder, questionnaire_paths, page_form="once",
+            attached=documents.attached if documents is not None else None,
         )
+        questionnaire_tools.progress = lambda text: self._tell(action=text)
         manifest = questionnaire_tools.manifest
         self._document_names = {
             str(item.get("id")): Path(item["ref"]).name
@@ -1726,9 +2157,7 @@ class VariableAgentSession:
             expected_shared_payload_sha256=shared_sha,
             expected_survey_id=survey_id,
             expected_row_unit=row_unit,
-            questionnaire_documents=questionnaire_page_counts(
-                self.shared_payload
-            ),
+            questionnaire_documents=questionnaire_page_counts(self._holder),
             require_questionnaire_evidence=bool(
                 isinstance(self.task_payload.get("questionnaire_requirements"), Mapping)
                 and self.task_payload["questionnaire_requirements"].get("policy")
@@ -2005,10 +2434,13 @@ class VariableAgentSession:
                     str(arguments.get("documented_version")))
         if name == "read_questionnaire_pages":
             pages = arguments.get("pages")
+            # CHANGED (2026-10-02, document access): a text read and an
+            # image read of one page are two reads.
             return (
                 name,
                 str(arguments.get("document_id", "")),
                 tuple(sorted(int(page) for page in pages)),
+                bool(arguments.get("image")),
             )
         raise SectionSessionError("Unknown evidence read")
 
@@ -2036,6 +2468,16 @@ class VariableAgentSession:
         request after its tool calls. A fresh read records the key of the
         provider: a new search or a new part is progress, and a repeat is
         not. A refusal and an "already read" reply are no progress."""
+        if name == "read_questionnaire_pages":
+            # CHANGED (2026-10-02, document access): a page read is progress
+            # when it read a page that the chain had not read in that form.
+            pages = self.questionnaire_tools.read_pages(
+                arguments, request=self.observed_requests + 1)
+            if pages.fresh:
+                self._record_evidence_read(name, arguments)
+            else:
+                self._made_no_progress()
+            return pages.reply
         if name != FILE_TOOL:
             result = self.questionnaire_tools.dispatch(name, arguments)
             self._record_evidence_read(name, arguments)
@@ -2320,7 +2762,10 @@ class VariableAgentSession:
                 "revision": getattr(self.draft, "revision", None),
                 "schema_valid": bool(validation.get("schema_valid")),
             })
-        raise SectionSessionError("Unknown specialist tool")
+        # CHANGED (2026-10-02, document access): one refusal that names the
+        # tools of the session, and no progress.
+        self._made_no_progress()
+        return unknown_tool_reply(self.tools)
 
     def _rehydrate(self) -> str:
         if bool(getattr(self.draft, "has_draft", False)) and not bool(
@@ -2340,6 +2785,10 @@ class VariableAgentSession:
         # The provider lost both the text and the native files. Queue the same
         # manifest-bound documents for the fresh chain before returning the
         # self-contained opening message.
+        # CHANGED (2026-10-02, document access): the lost chain took its
+        # reads with it, so the reads and the progress keys start again.
+        self.questionnaire_tools.forget_reads()
+        self._evidence_reads.clear()
         self._queue_questionnaires()
         return self._initial_text
 
@@ -2662,8 +3111,10 @@ class SectionFillSession(VariableAgentSession):
         status: Callable[..., None] | None = None,
         labor_universe: Mapping[str, Any] | None = None,
         weight_rule: Mapping[str, Any] | None = None,
+        documents: Any = None,
     ) -> None:
         self.status = status
+        self.documents = documents
         names = list(dict.fromkeys(str(item) for item in variables))
         if not names:
             raise SectionSessionError("The fill batch has no variable")
@@ -2697,6 +3148,7 @@ class SectionFillSession(VariableAgentSession):
                 output_root=self.output_root,
                 agent_name=self.AGENT_NAME,
                 status=self._tell,
+                documents=documents,
             )
         # CHANGED (2026-10-01, B4b item 14): a quote of the recode label rule
         # also counts when the find text of its page holds it.
@@ -2940,7 +3392,10 @@ class SectionFillSession(VariableAgentSession):
                     self._request_made_progress = True
                 if slot._request_stalled:
                     self._request_stalled = True
-        raise SectionSessionError("Unknown specialist tool")
+        # CHANGED (2026-10-02, document access): one refusal that names the
+        # tools of the session, and no progress.
+        return self._refused(UNKNOWN_TOOL.format(names=", ".join(
+            str(tool.get("name")) for tool in self.tools)))
 
     def _classification(self, arguments: Mapping[str, Any]) -> str:
         """One call of analyze_gld_classification on the counts of one
@@ -2991,6 +3446,10 @@ class SectionFillSession(VariableAgentSession):
             return ("Every variable of this batch has an accepted proposal or "
                     "no submission left. Do not call any tool again; end this "
                     "turn now.")
+        # CHANGED (2026-10-02, document access): the lost chain took its
+        # reads with it, so the reads and the progress keys start again.
+        self.questionnaire_tools.forget_reads()
+        self._evidence_reads.clear()
         return self._initial_text
 
     @staticmethod
@@ -3188,7 +3647,13 @@ def run_variable_agent(
     shared = _load_json(shared_path)
     task = _load_json(Path(task_paths[variable]))
     categorical = _load_json(Path(payload_build.categorical_profiles_path))
-    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
+    # CHANGED (2026-10-02, document access): the document list of the
+    # survey. The paths come from its holder, so the session reaches the
+    # files of Doc/Technical.
+    import document_access  # noqa: PLC0415
+
+    documents = document_access.document_set(survey, shared)
+    questionnaire_paths = resolve_questionnaire_paths(survey, documents.holder())
     try:
         import plan_choices  # noqa: PLC0415
 
@@ -3301,6 +3766,7 @@ def run_variable_agent(
             prior_attempt=prior_attempt,
             status=status,
             questionnaire_extract=questionnaire_extract,
+            documents=documents,
         )
         return model_session.run()
     except BaseException as error:
@@ -3520,6 +3986,9 @@ class FillInputs:
     questionnaire_paths: dict[str, Path]
     harmonization_root: Path
     log_path: Path
+    # CHANGED (2026-10-02, document access): the document list of the
+    # survey (document_access.DocumentSet).
+    documents: Any = None
 
 
 def fill_inputs(survey_root: Path | str, payload_build: Any, *, section: str,
@@ -3563,7 +4032,12 @@ def fill_inputs(survey_root: Path | str, payload_build: Any, *, section: str,
         raise SectionSessionError(
             "The categorical profile cache does not match the shared payload"
         )
-    questionnaire_paths = resolve_questionnaire_paths(survey, shared)
+    # CHANGED (2026-10-02, document access): the paths come from the
+    # document list, so a fill reaches the files of Doc/Technical.
+    import document_access  # noqa: PLC0415
+
+    documents = document_access.document_set(survey, shared)
+    questionnaire_paths = resolve_questionnaire_paths(survey, documents.holder())
     harmonization_root = _section_output_root(survey, payload_build,
                                               expected_revision)
     log_path = harmonization_root / "request-log" / (
@@ -3573,7 +4047,8 @@ def fill_inputs(survey_root: Path | str, payload_build: Any, *, section: str,
     return FillInputs(survey=survey, revision=expected_revision, shared=shared,
                       tasks=tasks, categorical=categorical,
                       questionnaire_paths=questionnaire_paths,
-                      harmonization_root=harmonization_root, log_path=log_path)
+                      harmonization_root=harmonization_root, log_path=log_path,
+                      documents=documents)
 
 
 def write_fill_task(
@@ -3753,6 +4228,7 @@ def run_section_fill(
             labor_universe=labor_universe,
             weight_rule=weight_rule_facts(survey, shared, find, names,
                                           column_loader),
+            documents=inputs.documents,
         )
         result = session.run()
     except BaseException as error:

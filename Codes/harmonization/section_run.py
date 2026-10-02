@@ -83,6 +83,7 @@ import child_screen  # noqa: E402
 import code_built  # noqa: E402
 import code_cards  # noqa: E402
 import constructions  # noqa: E402
+import document_access  # noqa: E402
 import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
@@ -1112,6 +1113,14 @@ def run_agent(
     """
     section = str(section).upper()
     survey = Path(survey).resolve()
+    # CHANGED (2026-10-02, document access): a bad GLD_ATTACH_MAX_PAGES
+    # stops the run before any request.
+    import session_limits  # noqa: PLC0415
+
+    try:
+        session_limits.attach_max_pages()
+    except ValueError:
+        raise SectionRunError(session_limits.ATTACH_ERROR) from None
     agent = _agent(section)
     variables = agent.variables
     route = agent.route
@@ -1211,7 +1220,9 @@ def run_agent(
             try:
                 held["extract"] = read_questionnaire(
                     survey, held["route_payload"], runner_factory=runner_factory,
-                    status=status, before_read=before_read)
+                    status=status, before_read=before_read,
+                    **say_option(read_questionnaire,
+                                 questionnaire_extract.read_or_load))
             except questionnaire_extract.SavedExtractError:
                 raise
             except Exception as error:
@@ -1220,9 +1231,33 @@ def run_agent(
             state.paid_step = earlier
         return held["extract"]
 
+    def say_option(given: Callable, default: Callable) -> dict[str, Any]:
+        """The ``say`` of the default find and read (document access): the
+        line of a log write that fails is one flag line."""
+        if given is not default:
+            return {}
+        return {"say": lambda text: screen.mark("flag", text, whole=True)}
+
+    def ask_exports() -> None:
+        """CHANGED (2026-10-02, document access): before the first find or
+        read of the process, the one question about the Doc/Technical tables
+        that look like data exports, and the flag lines of the document
+        list (document_access.confirm_exports)."""
+        if "documents_asked" in held:
+            return
+        held["documents_asked"] = True
+        try:
+            shared, _tasks, _categorical, _assigned = _verified_records(
+                payload, section)
+        except Exception:  # noqa: BLE001 - the find gives the real error
+            return
+        document_access.confirm_exports(survey, shared, screen,
+                                        before_ask=live.close)
+
     def the_find() -> Mapping[str, Any]:
         if "find" not in held:
             live.label = section
+            ask_exports()
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway
             # stop, cleared after a normal return.
             state.paid_step = (section, "find")
@@ -1230,7 +1265,8 @@ def run_agent(
                 held["find"] = find(
                     survey, payload, section=section,
                     runner_factory=runner_factory, status=tell,
-                    before_find=lambda: live.step("find", child_screen.WAITING))
+                    before_find=lambda: live.step("find", child_screen.WAITING),
+                    **say_option(find, questionnaire_extract.find_or_load))
             else:
                 extract = route_read(status=tell, before_read=lambda: live.step(
                     "reading the questionnaire", child_screen.WAITING))

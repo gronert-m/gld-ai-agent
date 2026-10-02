@@ -366,9 +366,14 @@ class PromptTests(unittest.TestCase):
                            "the labor-status agent")):
             with self.subTest(prompt=name):
                 text = self.flat(name)
-                self.assertIn("When a listed file or an attached PDF lists the "
-                              "variables of the data (a data layout or a "
-                              "codebook), " + self.LAYOUT.format(who=who), text)
+                # CHANGED (2026-10-02, document access): "a listed file or an
+                # attached PDF" became "a listed document" (spec section
+                # 3.9), because a document can be listed and not attached.
+                # Owner, 2026-10-01: "it shouldnt be part of the payload, it
+                # should just have access to it".
+                self.assertIn("When a listed document lists the variables of "
+                              "the data (a data layout or a codebook), "
+                              + self.LAYOUT.format(who=who), text)
 
     def test_the_fill_and_lstatus_prompts_work_from_the_extract_first(self):
         self.assertIn("Work from the evidence first. Open a questionnaire file "
