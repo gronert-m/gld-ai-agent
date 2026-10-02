@@ -198,7 +198,12 @@ class TheNumbersLinesTests(unittest.TestCase):
         self.assertRegex(text, r"\n168\+ \(impossible\) +1    7\.1%")
         # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
         # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
-        self.assertIn("FAIL 168+ (impossible): 1 row", text)
+        # CHANGED (2026-10-02, lighter checks): the mark is a flag, not FAIL,
+        # because weekly_hours is a review with its count now. Owner,
+        # 2026-10-02: "It should just show me the numbers rather than deny
+        # the coding proposal." The line and its count stay.
+        self.assertIn("flag 168+ (impossible): 1 row", text)
+        self.assertNotIn("FAIL 168+", text)
         self.assertIn("flag 112-167 (implausible): 1 row", text)
         self.assertNotIn("1 rows", text)
         self.assertIn("mean 60.46, median 45, min 10, max 168, SD 43.23", text)
@@ -207,13 +212,21 @@ class TheNumbersLinesTests(unittest.TestCase):
 
 
 class TheHoursCheckTests(unittest.TestCase):
-    def test_168_fails_and_112_to_below_168_is_a_review_line(self):
+    def test_168_is_a_review_and_112_to_below_168_is_a_review_line(self):
+        # CHANGED (2026-10-02, lighter checks): the name said "168 fails".
+        # weekly_hours is a plausibility check, so 168 and -1 give 'review'
+        # with their count, never 'fail'. Owner, 2026-10-02: "It should just
+        # show me the numbers rather than deny the coding proposal." The
+        # counts are still checked in both directions below.
         def hours(value):
             return handler_result("whours", "work_time",
                                   {"whours": [value], "lstatus": [1]})
 
-        self.assertEqual("fail", finding(hours(168), "weekly_hours")["status"])
-        self.assertEqual("fail", finding(hours(-1), "weekly_hours")["status"])
+        for value in (168, -1):
+            with self.subTest(value=value):
+                result = finding(hours(value), "weekly_hours")
+                self.assertEqual(("review", 1),
+                                 (result["status"], result["metrics"]["affected_rows"]))
         for value in (167.5, 112):
             with self.subTest(value=value):
                 result = hours(value)

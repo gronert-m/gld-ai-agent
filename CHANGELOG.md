@@ -17,6 +17,63 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: lighter checks, a shorter wait between cards, and every source category in LOGIC (hash: pending)
+
+What changed: the checks of each card of **harmonization** are lighter, and
+the recode table of LOGIC lists every category of the source column.
+
+1. **Flags with counts in place of a fail.** A value outside the universe,
+   more than 10 disagreements with a provided labor-status variable in one
+   group, and each **plausibility check** (a household size below 1, a bound,
+   a wage or a weight below 0, weekly hours below 0 or at 168 or more) now
+   give a review with the count. The card keeps `[a]` and shows the count
+   with a flag mark, for example "12 people outside the universe have a
+   value". A value that the column cannot store (a **type fault**) still
+   fails. The automatic paid revision of labor status no longer starts on
+   the comparison with the provided variables. It starts only on a real
+   fail of another check, or on a partial proposal, as before. The lstatus
+   contract and prompt now state the new rule. The contract change makes
+   the next run ask the rebuild question for LS. A yes runs the lstatus
+   find and fill again (billable).
+2. **One line for the proposal.** The runtime already validates a proposal
+   when the agent submits it. The checker now reuses that result (the
+   **submission receipt**) and writes one line, "The proposal is well
+   formed", in place of a second validation and the lines for the sources
+   and the row order. A proposal that changed after the receipt, for example
+   a hand-edited file, is validated again and still fails when it is wrong.
+3. **No second computation of the result.** The checker no longer computes
+   the whole result again and compares it row by row, and it no longer
+   compares every input column row by row on each card. The executor reads
+   the input columns as read-only columns, so it cannot change them, and its
+   tests and the Python-Stata parity tests prove the result. The count of
+   the observed source codes with no mapping stays. A result from an
+   **outside executor**, which the run does not use, still gets the second
+   computation, so a wrong value from it still fails. The skip rule of each
+   question is now computed once per card, not once per row.
+4. **Every category in LOGIC.** A recode table lists every observed source
+   code with its rows and its target, also a code that goes to missing. The
+   line "otherwise -> missing" shows only when the profile of the column does
+   not list its codes. checker.json lists the checks that ran (`checks_ran`).
+
+Why: the owner asked, "Are these useful bec some of them could be excessive
+and not really value adding...", said "i dont like the fact that i have to
+wait for the checks to run for every variable before i approve them", and
+approved the plan with "Ok". On LOGIC: "all the source variable categories
+should be shown and mapped to missing rather than hiding them in
+'otherwise'".
+
+What you will see: a card that the checks stopped before (for example
+weekly hours of 168) now shows the count with a flag and can be approved.
+The wait before each card is shorter. On two replays of the GEO run before
+and two after, the median wait before a one-variable card went from 5.17 s
+and 5.71 s to 0.92 s and 0.91 s, all 42 waits from 358.6 s and 372.4 s to
+118.0 s and 113.3 s, and the checks in them from 258.6 s and 266.1 s to
+19.7 s and 19.1 s. The results, the checker verdicts and the decisions of
+the 48 executions did not change. The recode rows show the rows of each
+code, and most recode cards have no "otherwise" line.
+
+---
+
 ## 2026-10-02: the agents read the documents that they need (document access; hash: pending)
 
 What changed: when the questionnaire PDFs of a survey total more than 25

@@ -55,7 +55,11 @@ class TheNumpyTypeTests(unittest.TestCase):
                 report = result(variable, values, p=copy_of(variable))
                 self.assertEqual("pass", finding(report, "type_domain")["status"])
 
-    def test_a_fraction_still_fails_integer(self):
+    def test_a_fraction_in_an_integer_is_a_review(self):
+        # CHANGED (2026-10-02, lighter checks): the name said "still fails";
+        # the assertions below say 'review' since the domain flag build. The
+        # approved plan of the lighter checks (owner: "Ok") renames the test
+        # to match its assertion. No assertion changed.
         # CHANGED (2026-10-02, domain flag): a fraction in an integer variable
         # and a month outside 1 to 12 are a review with their count, not a
         # fail. Owner, 2026-10-02: "This is over engineered. It should just

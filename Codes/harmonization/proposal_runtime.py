@@ -441,6 +441,21 @@ def run_submission(
     context["expected_survey_id"] = expected_survey_id
     context["approved_dependencies"] = dependency_store
     context["actual_dependency_revisions"] = actual_revisions
+    # CHANGED (2026-10-02, lighter checks): the receipt of the submit step.
+    # prepare_submission validated this proposal against this exact column
+    # inventory, so the checker reuses that result for its proposal line and
+    # does not validate a second time. The runtime always sets the key
+    # itself, so a caller cannot supply a receipt. Approved plan of the
+    # lighter checks (owner: "Ok"): "Keep one cheap per-card line 'the
+    # proposal is well formed' that reuses the submit-time result".
+    context["submission_receipt"] = checker_layer.submission_receipt(
+        prepared.proposal, columns)
+    # CHANGED (2026-10-02, lighter checks, verifier round 1): an outside
+    # executor gets the defensive snapshot (the default), and the checker
+    # keeps its mapping replay for it. Only the trusted in-process executor
+    # opts out with defensive_copy_before=False. The runtime always sets the
+    # key itself, so a caller cannot turn the replay off through the context.
+    context["outside_executor"] = defensive_copy_before
 
     report = checker_layer.check_result(
         expected_variable,

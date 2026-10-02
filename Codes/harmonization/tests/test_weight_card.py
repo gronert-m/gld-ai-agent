@@ -82,14 +82,19 @@ class TheWeightSummaryTests(unittest.TestCase):
 
 
 class TheWeightCheckTests(unittest.TestCase):
-    def test_below_zero_fails_and_zero_is_a_review_line(self):
+    def test_below_zero_and_zero_are_review_lines(self):
         result = handler_result("weight", "weight", {"weight": [2.0, 0.0, None, 1.0]})
         self.assertEqual("pass", finding(result, "weight_positive")["status"])
         self.assertEqual(("review", 1), (finding(result, "weight_zero")["status"],
                                          finding(result, "weight_zero")["metrics"]
                                          ["affected_rows"]))
         result = handler_result("weight", "weight", {"weight": [2.0, -0.5, None, 1.0]})
-        self.assertEqual(("fail", 1), (finding(result, "weight_positive")["status"],
+        # CHANGED (2026-10-02, lighter checks): the name said "below zero
+        # fails". weight_positive is a plausibility check, so a weight below
+        # 0 gives 'review' with its count, never 'fail'. Owner, 2026-10-02:
+        # "It should just show me the numbers rather than deny the coding
+        # proposal."
+        self.assertEqual(("review", 1), (finding(result, "weight_positive")["status"],
                                        finding(result, "weight_positive")["metrics"]
                                        ["affected_rows"]))
         self.assertEqual("pass", finding(result, "weight_zero")["status"])
@@ -229,16 +234,23 @@ class TheWeightCardTests(WeightRunCase):
 
 
 class TheBelowZeroWeightTests(WeightRunCase):
-    """The other direction: an invented weight below 0 fails the card."""
+    """The other direction: an invented weight below 0 flags the card.
+
+    CHANGED (2026-10-02, lighter checks): the card kept no [a] for a weight
+    below 0. weight_positive is a review with its count now, so the card
+    shows the count with a flag mark and [a] approves it. Owner, 2026-10-02:
+    "It should just show me the numbers rather than deny the coding
+    proposal." The answers lose the "k" after the refused [a], and the test
+    asserts the approval in place of the refusal."""
 
     extra = {"weight": [1.25, -1.5, 0.75, 2.0]}
 
-    def test_a_weight_below_zero_is_flagged_and_fails(self):
+    def test_a_weight_below_zero_is_flagged_and_can_be_approved(self):
         script = rf.RunScript()
         script.find_columns["weight"] = ["weight"]
         script.proposals["weight"] = lambda opening: weight_retained()
         ask, lines, held = self.answers("k", "k", "k", "k", "k", "k", "a", "k",
-                                        "k", "k")
+                                        "k")
         code = section_run.run(self.survey, section="SUR", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         text = "\n".join(lines)
@@ -247,11 +259,12 @@ class TheBelowZeroWeightTests(WeightRunCase):
         self.assertRegex(text, r"below 0 \(impossible\) +1   25\.0%")
         # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
         # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
-        self.assertIn("below 0 (impossible): 1 row", text)
+        self.assertIn("flag below 0 (impossible): 1 row", text)
         self.assertNotIn("1 rows", text)
-        self.assertIn("weight positive", text)
-        self.assertIn("A fail result cannot be approved.", text)
-        self.assertIn("weight skipped for now", text)
+        self.assertNotIn("weight positive", text)
+        self.assertNotIn("A fail result cannot be approved.", text)
+        self.assertNotIn("weight skipped for now", text)
+        self.assertIn("weight approved", text)
 
 
 if __name__ == "__main__":

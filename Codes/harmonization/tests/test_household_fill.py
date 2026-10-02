@@ -100,16 +100,23 @@ def run(proposal, before=None):
         proposal, data() if before is None else before, column_types=TYPES)
 
 
-def check(proposal, before, after_values=None):
-    """The checker findings by name, for the executor's result."""
+def check(proposal, before, after_values=None, *, outside=False):
+    """The checker findings by name, for the executor's result.
+
+    CHANGED (2026-10-02, lighter checks, verifier round 2): with ``outside``
+    the context holds outside_executor=True, as the runtime sets it for an
+    outside executor, so the checker replays the mapping. Without it the
+    checker takes the path of the trusted in-process executor."""
     result = run(proposal, before)
     after = dict(result.result.after)
     if after_values is not None:
         after[proposal["variable"]] = after_values
+    context = {"expected_revision": copy.deepcopy(proposal["input_revision"]),
+               "actual_revision": copy.deepcopy(proposal["input_revision"])}
+    if outside:
+        context["outside_executor"] = True
     report = checker_layer.check_result(
-        proposal["variable"], before, after, proposal=proposal,
-        context={"expected_revision": copy.deepcopy(proposal["input_revision"]),
-                 "actual_revision": copy.deepcopy(proposal["input_revision"])})
+        proposal["variable"], before, after, proposal=proposal, context=context)
     found: dict[str, list[dict]] = {}
     for item in report["findings"]:
         found.setdefault(item["check"], []).append(item)
@@ -346,11 +353,30 @@ class ExecutorTests(unittest.TestCase):
 
 class CheckerTests(unittest.TestCase):
     def test_the_replay_passes_on_the_executor_result(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the recode and the household fill (the mapping
+        # replay) for the trusted in-process executor of the run. The
+        # approved plan of the lighter checks (owner: "Ok") removes that
+        # second computation, so the trusted path asserts the executor
+        # values. An outside executor (context key outside_executor=True)
+        # keeps the replay, so the test also asserts the replay verdict of
+        # 50e84e0 on that path.
+        # The trusted path also asserts the message of the executor line
+        # (added assertion).
+        self.assertEqual(EXPECTED, list(run(recode()).result.after["subnatid1"]))
         found = check(recode(), data())
+        self.assertEqual(("pass", checker_layer.MAPPING_BY_EXECUTOR),
+                         (found["mapping"][0]["status"],
+                          found["mapping"][0]["message"]))
+        found = check(recode(), data(), outside=True)
         self.assertEqual("pass", found["mapping"][0]["status"])
         self.assertEqual(0, found["mapping"][0]["metrics"]["affected_rows"])
 
-    def test_the_replay_fails_on_a_wrong_fill(self):
+    def test_the_executor_fills_right_and_an_outside_replay_fails_on_a_wrong_fill(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the name
+        # was test_the_replay_fails_on_a_wrong_fill. The test asserts the
+        # executor and the replay of an outside executor now, and the new
+        # name says both. The rename weakens no assertion.
         cases = {
             # A conflict member (row 8) is filled.
             "conflict filled": {7: "1 - Alpha"},
@@ -359,12 +385,23 @@ class CheckerTests(unittest.TestCase):
             # A member's own value (row 6) changes.
             "own value": {6: "1 - Alpha"},
         }
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the recode and the household fill (the mapping
+        # replay) for the trusted in-process executor of the run. The
+        # approved plan of the lighter checks (owner: "Ok") removes that
+        # second computation, so the trusted path asserts the executor
+        # values. An outside executor (context key outside_executor=True)
+        # keeps the replay, so the test also asserts the replay verdict of
+        # 50e84e0 on that path.
+        values = list(run(recode()).result.after["subnatid1"])
         for name, changes in cases.items():
             with self.subTest(case=name):
-                values = list(EXPECTED)
+                wrong = list(EXPECTED)
                 for row, value in changes.items():
-                    values[row] = value
-                found = check(recode(), data(), values)
+                    self.assertNotEqual(value, values[row])
+                    self.assertEqual(EXPECTED[row], values[row])
+                    wrong[row] = value
+                found = check(recode(), data(), wrong, outside=True)
                 self.assertEqual("fail", found["mapping"][0]["status"])
                 self.assertEqual(1, found["mapping"][0]["metrics"]["affected_rows"])
 
@@ -373,15 +410,30 @@ class CheckerTests(unittest.TestCase):
                                            conversion="identity"))
         before = {"hhid": [1, 1, 2, 2, 2],
                   "Region_name": [" ", "", " ", "Alpha", ""]}
-        self.assertEqual("pass", check(proposal, before)["mapping"][0]["status"])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions of 50e84e0 hold
+        # on each path.
+        for outside in (False, True):
+            with self.subTest(outside=outside):
+                self.assertEqual("pass", check(proposal, before, outside=outside)[
+                    "mapping"][0]["status"])
 
     def test_the_filled_unmapped_member_passes_the_replay_and_fails_coverage(self):
-        found = check(recode(), data())
-        self.assertEqual("pass", found["mapping"][0]["status"])
-        self.assertEqual(1, found["unmapped_codes"][0]["metrics"]["affected_rows"])
-        coverage = found["geography_code_coverage"][0]
-        self.assertEqual("fail", coverage["status"])
-        self.assertEqual(1, coverage["metrics"]["affected_rows"])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions of 50e84e0 hold
+        # on each path.
+        for outside in (False, True):
+            with self.subTest(outside=outside):
+                found = check(recode(), data(), outside=outside)
+                self.assertEqual("pass", found["mapping"][0]["status"])
+                self.assertEqual(1, found["unmapped_codes"][0]["metrics"]["affected_rows"])
+                coverage = found["geography_code_coverage"][0]
+                self.assertEqual("fail", coverage["status"])
+                self.assertEqual(1, coverage["metrics"]["affected_rows"])
 
     def test_an_absent_key_column_blocks_the_mapping_check(self):
         proposal = recode()
@@ -395,8 +447,22 @@ class CheckerTests(unittest.TestCase):
         mapping = [item for item in report["findings"] if item["check"] == "mapping"]
         # The proposal check fails first: the key column is not assembled.
         self.assertEqual([], mapping)
-        # The replay alone blocks an absent key column.
-        run_state = checker_layer.Run("subnatid1", before, after, proposal, {})
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the recode and the household fill (the mapping
+        # replay) for the trusted in-process executor of the run. The
+        # approved plan of the lighter checks (owner: "Ok") removes that
+        # second computation, so the trusted path asserts the executor
+        # values. An outside executor (context key outside_executor=True)
+        # keeps the replay, so the test also asserts the replay verdict of
+        # 50e84e0 on that path.
+        # The executor refuses an absent key column: its local validation
+        # stops first, as the proposal check of the checker does.
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "failed local validation"):
+            run(proposal, before)
+        # The replay of an outside executor alone blocks an absent key column.
+        run_state = checker_layer.Run("subnatid1", before, after, proposal,
+                                      {"outside_executor": True})
         run_state.scope_states = [True] * len(after["subnatid1"])
         checker_layer._mapping(run_state, run_state.scope_states)
         self.assertEqual(("blocked", "A household key column is unavailable.",
@@ -411,15 +477,30 @@ class CheckerTests(unittest.TestCase):
         proposal["construction"]["mapping"].append(
             {"source_codes": [3], "target": "3 - Other", "evidence_refs": ["e1"]})
         before = {"hhid": [1, 1], "Region": [3.0, NAN]}
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the recode and the household fill (the mapping
+        # replay) for the trusted in-process executor of the run. The
+        # approved plan of the lighter checks (owner: "Ok") removes that
+        # second computation, so the trusted path asserts the executor
+        # values. An outside executor (context key outside_executor=True)
+        # keeps the replay, so the test also asserts the replay verdict of
+        # 50e84e0 on that path.
+        # The executor refuses a code that matches two recode rows, so no
+        # result of the error row reaches the checker or the household fill.
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "more than one"):
+            run(proposal, before)
         after = {**before, "subnatid1": ["3 - Gamma", None]}
 
         def mapping(values):
             state = checker_layer.Run("subnatid1", before,
-                                      {**after, "subnatid1": values}, proposal, {})
+                                      {**after, "subnatid1": values}, proposal,
+                                      {"outside_executor": True})
             checker_layer._mapping(state, [True, True])
             return state.findings[0]["metrics"]["affected_rows"]
 
-        # The error row gives no household value, so the blank member stays.
+        # The replay of an outside executor: the error row gives no
+        # household value, so the blank member stays.
         self.assertEqual(1, mapping(["3 - Gamma", None]))
         self.assertEqual(2, mapping(["3 - Gamma", "3 - Gamma"]))
 

@@ -161,6 +161,35 @@ def check(p, before, values, **extra):
         context=context(len(values), **extra))
 
 
+def checker_walk(p, before, values):
+    """The route outcomes, the walked values and the route counts that the
+    checker's reader (checker_layer.Run) gives for the in-scope rows.
+
+    Added (2026-10-02, lighter checks). The checker does not walk the
+    routes for the report of the trusted in-process executor of the run (the
+    approved plan of the lighter checks, owner: "Ok", removes that second
+    computation). Its reader still reads the conditions of the universe and
+    the skip rules, so these tests walk the routes with it, as the
+    route_states finding does, and compare it with the executor. An outside
+    executor keeps the route_states finding (CHANGED 2026-10-02, verifier
+    round 2)."""
+    reader = checks.Run('lstatus', before, {**before, 'lstatus': values}, p,
+                        context(len(values)))
+    routes = p['construction']['routes']
+    walked = checks.RouteDiagnostics(routes, p['questions'])
+    outcomes, results = [], []
+    for row in range(len(values)):
+        if reader.condition(reader.scope, row) is not True:
+            outcomes.append(None)
+            results.append(None)
+            continue
+        index, outcome = walked.walk(reader, row)
+        outcomes.append((index, outcome))
+        results.append(routes[index]['assign'].get('value')
+                       if outcome == 'assigned' else None)
+    return outcomes, results, walked.counts
+
+
 def run_stata(test, setup_and_block, assertions):
     text = ('clear all\nset more off\n' + setup_and_block + assertions
             + 'display "SKIP_TABLE_PASSED"\n')
@@ -234,11 +263,22 @@ class SharedTableTests(unittest.TestCase):
                 self.assertEqual(value, actual)
 
         report = check(p, before, run.result.after['lstatus'])
-        # The checker walks the routes on its own and expects the same output.
         self.assertEqual('pass', finding(report, 'mapping')['status'])
         self.assertEqual(expected, run.result.after['lstatus'])
-        states = finding(report, 'route_states')['metrics']
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): for the
+        # trusted in-process executor of the run the checker report has no
+        # route_states finding, because the checker does not walk the routes
+        # a second time (approved plan of the lighter checks, owner: "Ok").
+        # On that path the test walks the routes with the checker's reader
+        # (checker_walk) and compares it with the executor. An outside
+        # executor (context key outside_executor=True) keeps the walk, so the
+        # test also asserts the route_states finding of 50e84e0 on that path.
+        _outcomes, walked, states = checker_walk(p, before, run.result.after['lstatus'])
+        self.assertEqual(expected, walked)
         self.assertEqual(expected_counts(), states)
+        outside = check(p, before, run.result.after['lstatus'], outside_executor=True)
+        self.assertEqual('pass', finding(outside, 'mapping')['status'])
+        self.assertEqual(expected_counts(), finding(outside, 'route_states')['metrics'])
         display = {name: run.display[name] for name in checks.ROUTE_STATE_COUNTS}
         self.assertEqual(expected_counts(), display)
         # Every stored search answer is inside the question universe.
@@ -257,23 +297,57 @@ class SharedTableTests(unittest.TestCase):
                 report = check(p, before, run.result.after['lstatus'])
                 self.assertEqual('pass', finding(report, 'mapping')['status'])
                 wanted = expected_counts([(label, answers, value, names)])
-                self.assertEqual(wanted, finding(report, 'route_states')['metrics'])
+                # CHANGED (2026-10-02, lighter checks, verifier round 2):
+                # for the trusted in-process executor of the run the checker
+                # report has no route_states finding, because the checker
+                # does not walk the routes a second time (approved plan of
+                # the lighter checks, owner: "Ok"). On that path the test
+                # walks the routes with the checker's reader (checker_walk)
+                # and compares it with the executor. An outside executor
+                # (context key outside_executor=True) keeps the walk, so the
+                # test also asserts the route_states finding of 50e84e0 on
+                # that path.
+                _outcomes, walked, states = checker_walk(
+                    p, before, run.result.after['lstatus'])
+                self.assertEqual([value], walked)
+                self.assertEqual(wanted, states)
+                outside = check(p, before, run.result.after['lstatus'],
+                                outside_executor=True)
+                self.assertEqual('pass', finding(outside, 'mapping')['status'])
+                self.assertEqual(wanted, finding(outside, 'route_states')['metrics'])
                 self.assertEqual(wanted, {name: run.display[name]
                                           for name in checks.ROUTE_STATE_COUNTS})
 
-    def test_a_wrong_output_on_any_table_row_fails_the_checker(self):
+    def test_a_wrong_output_on_any_table_row_differs_from_both_readers(self):
+        # CHANGED (2026-10-02, lighter checks): the name was
+        # test_a_wrong_output_on_any_table_row_fails_the_checker. The checker
+        # does not compute the result of the trusted in-process executor of
+        # the run a second time (approved plan of the lighter checks, owner:
+        # "Ok"), so on that path a wrong output passes its mapping line. The
+        # test asserts that the executor and the checker's reader give the
+        # correct value of every table row, so each wrong value differs from
+        # both. CHANGED (verifier round 2): an outside executor (context key
+        # outside_executor=True) keeps the replay, so the test also asserts
+        # the verdict of 50e84e0 on that path: each wrong value fails the
+        # mapping line with one affected row.
         p = skip_proposal()
         before = table_columns()
         correct = [row[2] for row in TABLE]
+        made = executor.execute_lstatus(p, before).result.after['lstatus']
+        _outcomes, walked, _counts = checker_walk(p, before, made)
         for index, (label, _, value, _) in enumerate(TABLE):
             for wrong in ({1, 2, 3, None} - {value}):
                 with self.subTest(row=label, wrong=wrong):
+                    self.assertEqual(value, made[index])
+                    self.assertEqual(value, walked[index])
+                    self.assertNotEqual(wrong, made[index])
                     values = list(correct)
                     values[index] = wrong
-                    report = check(p, before, values)
-                    mapping = finding(report, 'mapping')
+                    mapping = finding(check(p, before, values, outside_executor=True),
+                                      'mapping')
                     self.assertEqual('fail', mapping['status'])
                     self.assertEqual(1, mapping['metrics']['affected_rows'])
+        self.assertEqual(correct, walked)
 
     def test_the_runtime_boundary_connects_the_same_table(self):
         p = skip_proposal()
@@ -301,7 +375,17 @@ class SharedTableTests(unittest.TestCase):
         self.assertEqual('pass', findings['mapping']['status'])
         self.assertEqual([row[2] for row in TABLE],
                          checked.execution.after['lstatus'])
+        # CHANGED (2026-10-02, lighter checks, verifier round 1): the
+        # assertion of 50e84e0 on route_states stays. This executor goes
+        # through run_submission with the default defensive_copy_before=True,
+        # so the checker keeps its replay and walks the routes. The approved
+        # plan of the lighter checks (owner: "Ok") removes the replay only for
+        # the trusted in-process run. The executor display gives the same
+        # counts (added assertion).
         self.assertEqual(expected_counts(), findings['route_states']['metrics'])
+        self.assertEqual(expected_counts(), {
+            name: runtime_executor.last_execution.display[name]
+            for name in checks.ROUTE_STATE_COUNTS})
         # CHANGED (2026-09-29, card): the owner asked, "I want to see that
         # route result and people table in the powershell console, along
         # with the exact do file code that you had there".
@@ -472,7 +556,19 @@ class ApplicabilityTests(unittest.TestCase):
         self.assertEqual(0, run.display['unresolved_route_rows'])
         report = check(p, before, run.result.after['lstatus'])
         self.assertEqual('pass', finding(report, 'mapping')['status'])
-        self.assertEqual(1, finding(report, 'route_states')['metrics'][
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): for the
+        # trusted in-process executor of the run the checker report has no
+        # route_states finding, because the checker does not walk the routes
+        # a second time (approved plan of the lighter checks, owner: "Ok").
+        # On that path the test walks the routes with the checker's reader
+        # (checker_walk) and compares it with the executor. An outside
+        # executor (context key outside_executor=True) keeps the walk, so the
+        # test also asserts the route_states finding of 50e84e0 on that path.
+        self.assertEqual(1, checker_walk(p, before, run.result.after['lstatus'])[2][
+            'applicable_missing_rows'])
+        outside = check(p, before, run.result.after['lstatus'], outside_executor=True)
+        self.assertEqual('pass', finding(outside, 'mapping')['status'])
+        self.assertEqual(1, finding(outside, 'route_states')['metrics'][
             'applicable_missing_rows'])
 
 
@@ -535,8 +631,19 @@ class PartialConstructionTests(unittest.TestCase):
         # little to no value, please just remove". R1 and R2: the
         # ambiguous_rows and route_missingness findings are gone. The
         # route_states finding keeps the unresolved row.
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): for the
+        # trusted in-process executor of the run the route counts are in the
+        # executor display (result.json), because the checker does not walk
+        # the routes (approved plan of the lighter checks, owner: "Ok"). The
+        # unresolved row is still counted. An outside executor (context key
+        # outside_executor=True) keeps the walk, so the test also asserts the
+        # route_states finding of 50e84e0 on that path.
+        self.assertNotIn('route_states', {item['check'] for item in report['findings']})
+        self.assertEqual(1, run.display['unresolved_route_rows'])
+        outside = check(p, before, run.result.after['lstatus'], outside_executor=True)
+        self.assertEqual('pass', finding(outside, 'mapping')['status'])
         self.assertEqual(
-            1, finding(report, 'route_states')['metrics']['unresolved_route_rows'])
+            1, finding(outside, 'route_states')['metrics']['unresolved_route_rows'])
 
     def test_a_complete_partial_result_still_needs_review(self):
         p = partial_proposal()

@@ -2431,6 +2431,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         count = _count(diagnostics.get(name))
         if count:
             lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
+    lines += check_flag_lines(screen, proposal, checker)
     lines += _comparison_lines(screen, proposal, checker)
     return lines + _route_lines(screen, proposal, diagnostics)
 
@@ -2542,13 +2543,14 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     The line holds counts and column names only."""
     report = checker.get("report") if isinstance(checker, Mapping) else None
     findings = report.get("findings") if isinstance(report, Mapping) else None
-    metrics = next((finding.get("metrics") for finding in findings or []
+    finding = next((finding for finding in findings or []
                     if isinstance(finding, Mapping)
                     and finding.get("check") == "provided_comparison"
                     and isinstance(finding.get("metrics"), Mapping)
                     and "agree_rows" in finding["metrics"]), None)
-    if metrics is None:
+    if finding is None:
         return []
+    metrics = finding["metrics"]
     groups = metrics.get("disagreements_by_group")
     groups = groups if isinstance(groups, Mapping) else {}
     limit = metrics.get("maximum_disagreements_per_group")
@@ -2580,8 +2582,13 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         text += " (routes that use a provided variable agree by construction)"
     if not any(_count(groups.get(group)) > limit for group in groups):
         return _dimmed(screen, _fold(text), skip)
+    # CHANGED (2026-10-02, lighter checks): more than the limit in a group is
+    # a flag with the counts of each group, never a fail. Owner, 2026-10-02:
+    # "It should just show me the numbers rather than deny the coding
+    # proposal." A record from before keeps its fail mark.
+    mark = "fail" if finding.get("status") == "fail" else "flag"
     pieces = _dimmed(screen, _fold(text, LINE_LIMIT - CARD_LABEL - 8), skip)
-    return [_flagged(screen, "fail", pieces[0])] + ["  " + piece for piece in pieces[1:]]
+    return [_flagged(screen, mark, pieces[0])] + ["  " + piece for piece in pieces[1:]]
 
 
 # The separator glyph of Screen.sep on a styled screen.
@@ -3258,43 +3265,121 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     if strategy != "recode_or_standardize":
         words = _STRATEGIES.get(strategy) or _words(strategy) or "unknown"
         return lines + [f"{words} (the local runtime does not run it)"]
+    return lines + [f"recode {shown} to {variable}",
+                    *_recode_rows(proposal, root, variable, construction),
+                    *_fill_logic_lines(proposal)]
+
+
+def _observed_codes(root: Path, source: str) -> dict[str, int | None] | None:
+    """The rows (``n_obs``) of each observed stored code of one column, by
+    stored key, or None when the categorical profile does not list the codes
+    of the column (a withheld column, or no profile). A code whose profile
+    row has no count gets None. Counts, codes and labels only: no data row
+    is read.
+
+    Added (2026-10-02, every category in LOGIC)."""
+    for column in _profile_columns(root) or []:
+        if str(column.get("variable")) != source:
+            continue
+        if column.get("status") != "enumerated":
+            return None
+        counts: dict[str, int | None] = {}
+        for value in column.get("values") or []:
+            if not isinstance(value, Mapping):
+                continue
+            key = _stored_key(value.get("raw_value"), column.get("kind"))
+            rows = value.get("n_obs")
+            rows = rows if isinstance(rows, int) and not isinstance(rows, bool) \
+                and rows >= 0 else None
+            known = counts.get(key, 0)
+            counts[key] = None if rows is None or known is None else known + rows
+        return counts or None
+    return None
+
+
+def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
+                 construction: Mapping[str, Any]) -> list[str]:
+    """The rows of the recode table of LOGIC.
+
+    CHANGED (2026-10-02, every category in LOGIC): the table lists every
+    observed source code with its rows and its target: a GLD value, "keep
+    the source code" or missing. A code that goes to missing has its own
+    row. Owner, 2026-10-02: "it should comprehensviely tabulate all the
+    categories, even if it sets it to missing, so all the source variable
+    categories should be shown and mapped to missing rather than hiding them
+    in 'otherwise'. Also, if you have nothing to code to missing, no need to
+    show otherwise --> missing". The codes and the rows come from the
+    categorical profile, sorted by code. The line "otherwise" shows only when
+    it covers observed codes that the table does not list: when the profile
+    does not list the codes of the column (a withheld column), as before. A
+    declared missing code of the source reads as missing in the executor, so
+    its row says missing.
+
+    CHANGED (2026-10-01, B3 short fixes, F1): a recode with
+    preserve_nonmissing_source keeps a code that the table does not list.
+    CHANGED (2026-10-01, B4b item 14): a code with no dataset label shows
+    the label of its code label source and the source."""
+    source = construction.get("source_id")
     labels = (_dataset_labels(root) or {}).get(str(source), {})
     kind = _column_kinds(root).get(str(source))
     files = _document_files(root)
-    pairs: list[tuple[str, str]] = []
+    fallback = ("keep the source code"
+                if construction.get("unmapped") == "preserve_nonmissing_source"
+                else "missing")
+    entry = next((item for item in proposal.get("sources") or []
+                  if isinstance(item, Mapping) and item.get("id") == source), {})
+    declared = {_stored_key(code, kind) for code in entry.get("missing_codes") or []
+                if code is not None}
+
+    def stored_cell(key: str) -> str:
+        label = labels.get(key)
+        found = None if label else source_labels.label_source(
+            proposal, str(source), key, kind)
+        if label:
+            return f'{_cut(key, 12)} "{_cut(label, 30)}"'
+        if found is not None:
+            return _label_source_row(key, found, files)
+        return f"{_cut(key, 12)} (no label)"
+
+    pairs: list[tuple[str, str, str]] = []
     for item in construction.get("mapping") or []:
         if not isinstance(item, Mapping):
             continue
         for code in item.get("source_codes") or []:
             key = _stored_key(code, kind)
-            label = labels.get(key)
-            # CHANGED (2026-10-01, B4b item 14): a code with no dataset label
-            # shows the label of its code label source and the source.
-            found = None if label else source_labels.label_source(
-                proposal, str(source), key, kind)
-            if label:
-                stored = f'{_cut(key, 12)} "{_cut(label, 30)}"'
-            elif found is not None:
-                stored = _label_source_row(key, found, files)
-            else:
-                stored = f"{_cut(key, 12)} (no label)"
-            pairs.append((stored, _gld_value(variable, item.get("target"))))
+            pairs.append((key, stored_cell(key), "missing" if key in declared
+                          else _gld_value(variable, item.get("target"))))
+    observed = _observed_codes(root, str(source))
+    if observed is not None:
+        listed = {key for key, _stored, _target in pairs}
+        pairs += [(key, stored_cell(key), "missing" if key in declared else fallback)
+                  for key in observed if key not in listed]
+        pairs.sort(key=lambda pair: _key_order(pair[0]))
+    # A count column needs the count of every observed code; a mapped code
+    # that nobody has counts 0.
+    counted = observed is not None and None not in observed.values()
     # The stored column is as wide as its longest cell, so the GLD value
     # keeps the rest of the line.
-    width = max([len("otherwise"), *(len(stored) for stored, _ in pairs)]) + 2
-    room = LINE_LIMIT - CARD_LABEL - 2 - width - 4
-    rows = [f"  {stored:<{width}}-> {_cut(value, room)}" for stored, value in pairs]
+    otherwise = observed is None
+    width = max([len("otherwise") if otherwise else 0,
+                 *(len(stored) for _key, stored, _target in pairs)]) + 2
+    if counted:
+        digits = max(len(f"{observed.get(key, 0):,}") for key, _stored, _target in pairs)
+        room = LINE_LIMIT - CARD_LABEL - 2 - width - digits - 2 - 4
+        rows = [f"  {stored:<{width}}{observed.get(key, 0):>{digits},}  -> {_cut(target, room)}"
+                for key, stored, target in pairs]
+    else:
+        room = LINE_LIMIT - CARD_LABEL - 2 - width - 4
+        rows = [f"  {stored:<{width}}-> {_cut(target, room)}"
+                for _key, stored, target in pairs]
     if len(rows) > LOGIC_ROW_LIMIT:
+        place = "in proposal.json" if observed is None \
+            else "in proposal.json and the column profile"
         rows = rows[:LOGIC_ROW_LIMIT] + [
-            f"  ({_rows(len(rows) - LOGIC_ROW_LIMIT, 'more')} in proposal.json)"]
-    # CHANGED (2026-10-01, B3 short fixes, F1): a recode with
-    # preserve_nonmissing_source keeps a code that the table does not list.
-    otherwise = ("keep the source code"
-                 if construction.get("unmapped") == "preserve_nonmissing_source"
-                 else "missing")
-    return lines + [f"recode {shown} to {variable}", *rows,
-                    f"  {'otherwise':<{width}}-> {otherwise}",
-                    *_fill_logic_lines(proposal)]
+            f"  ({_rows(len(rows) - LOGIC_ROW_LIMIT, 'more')} {place})"]
+    if otherwise:
+        rows.append(f"  {'otherwise':<{width}}-> {fallback}")
+    return rows
 
 
 def _names_text(names: Sequence[str]) -> str:
@@ -3585,7 +3670,11 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                     ("below 0 (impossible)", summary["below_zero_rows"])],
         other=0, missing=summary["missing_rows"], blank_label="Blank")
     if below:
-        lines.append(_flagged(screen, "fail", f"below 0 (impossible): {_rows(below)}"))
+        # CHANGED (2026-10-02, lighter checks): weight_positive is a review,
+        # so the line is a flag (plausibility_mark).
+        lines.append(_flagged(screen, plausibility_mark(checker),
+                              f"below 0 (impossible): {_rows(below)}"))
+    lines += check_flag_lines(screen, proposal, checker, shown=("weight_positive",))
     return lines + _weight_sum_lines(screen, summary, checker, root)
 
 
@@ -3612,7 +3701,8 @@ def _stats_line(screen: plan_page.Screen, stats: Mapping[str, Any]) -> str:
 
 def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           summary: Mapping[str, Any],
-                          diagnostics: Mapping[str, Any]) -> list[str]:
+                          diagnostics: Mapping[str, Any],
+                          checker: Mapping[str, Any] | None = None) -> list[str]:
     """The NUMBERS block of a number (spec S6): the universe block with one
     row for each value (12 values or fewer, decision E2), or with the band
     rows and the flag rows; then one marked line for each flag with rows;
@@ -3637,9 +3727,19 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     for item in flags:
         # CHANGED (2026-10-02, domain flag): a row outside the GLD domain
         # gets no line here. The type_domain flag line gives its count.
+        # CHANGED (2026-10-02, lighter checks): a band flag of kind
+        # impossible ("168+", "below 0") is a review of its plausibility
+        # check now, so its line is a flag (plausibility_mark). A value that
+        # is not a number, or outside every band, keeps the fail mark.
         if _count(item.get("rows")) and item.get("kind") != "outside":
+            if item.get("kind") != "impossible":
+                mark = "flag"
+            elif item.get("label") in ("not a number", "outside the bands"):
+                mark = "fail"
+            else:
+                mark = plausibility_mark(checker)
             lines.append(_flagged(
-                screen, "fail" if item.get("kind") == "impossible" else "flag",
+                screen, mark,
                 f"{_terminal_text(item['label'])} ({item['kind']}): "
                 f"{_rows(_count(item['rows']))}"))
     stats = summary.get("stats")
@@ -3756,8 +3856,13 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # CHANGED (2026-10-01, B2 new constructions, stage 3): the numbers card
     # (spec S6), with the pair table on the card of an upper bound.
     if form == "numbers":
-        lines = _numbers_number_lines(screen, proposal, summary, diagnostics)
+        lines = _numbers_number_lines(screen, proposal, summary, diagnostics, checker)
         lines += domain_flag_lines(screen, proposal, checker)
+        # CHANGED (2026-10-02, lighter checks): the flag lines of the checks
+        # whose count no band line shows.
+        lines += check_flag_lines(
+            screen, proposal, checker,
+            shown=("weekly_hours", "wage_nonnegative") if summary.get("flags") else ())
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
@@ -3806,6 +3911,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # CHANGED (2026-10-02, domain flag): the codes form has its line above.
     lines += domain_flag_lines(screen, proposal, checker,
                                skip=("codes_rows",) if form == "codes" else ())
+    lines += check_flag_lines(screen, proposal, checker)
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
@@ -3839,6 +3945,67 @@ def _range_words(bounds: Any) -> str:
     if low_ok:
         return f" ({_number_text(low)} or more)"
     return f" ({_number_text(high)} or less)" if high_ok else ""
+
+
+# CHANGED (2026-10-02, lighter checks): the words of the flag line of each
+# plausibility check (specialized_checks.PLAUSIBILITY_CHECKS). The check is a
+# review with its count now, never a fail. Owner, 2026-10-02: "It should
+# just show me the numbers rather than deny the coding proposal."
+_PLAUSIBILITY_WORDS = {
+    "household_size_positive": "household size below 1",
+    "interval_nonnegative": "below 0",
+    "weekly_hours": "below 0 or 168 hours or more",
+    "wage_nonnegative": "below 0",
+    "weight_positive": "below 0",
+    "annual_hours_nonnegative": "below 0",
+    "job_count": "below 0",
+    "job_count_integer": "not a whole number",
+    "job_count_documented_maximum": "above the documented maximum",
+}
+
+
+def plausibility_mark(checker: Mapping[str, Any] | None) -> str:
+    """"fail" when a plausibility check of the record failed (a record from
+    before 2026-10-02), else "flag"."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report if isinstance(report, Mapping) else {}).get(
+            "findings") or []:
+        if isinstance(finding, Mapping) and finding.get("check") in _PLAUSIBILITY_WORDS \
+                and finding.get("status") == "fail":
+            return "fail"
+    return "flag"
+
+
+def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                     checker: Mapping[str, Any] | None, *,
+                     shown: Sequence[str] = ()) -> list[str]:
+    """The flag lines of the review findings that the lighter checks made
+    from fails, with their counts and never a value.
+
+    Added (2026-10-02, lighter checks). A value outside the universe gives
+    "12 people outside the universe have a value". A plausibility check gives
+    its words and count, for example "household size below 1: 2 people".
+    ``shown`` names the checks whose count another line of the card shows,
+    for example the band flag "168+ (impossible)" of whours."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    lines: list[str] = []
+    for finding in (report if isinstance(report, Mapping) else {}).get(
+            "findings") or []:
+        if not isinstance(finding, Mapping) or finding.get("status") != "review":
+            continue
+        metrics = finding.get("metrics")
+        count = _count(metrics.get("affected_rows")) if isinstance(metrics, Mapping) else 0
+        check = finding.get("check")
+        if not count or check in shown:
+            continue
+        if check == "universe":
+            lines.append(_flagged(screen, "flag",
+                                  f"{_people(count, proposal)} outside the universe "
+                                  f"{'has' if count == 1 else 'have'} a value"))
+        elif check in _PLAUSIBILITY_WORDS:
+            lines.append(_flagged(screen, "flag", f"{_PLAUSIBILITY_WORDS[check]}: "
+                                                  f"{_people(count, proposal)}"))
+    return lines
 
 
 def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],

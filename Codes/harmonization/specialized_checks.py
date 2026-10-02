@@ -75,6 +75,16 @@ def _employed(run):
                   'Job variables must be missing outside confirmed employment, including unknown labor status.')
 
 
+# CHANGED (2026-10-02, lighter checks): the value bounds of one variable that
+# a person can store but should look at. Each is a review with its count on
+# the card, never a fail. Owner, 2026-10-02: "It should just show me the
+# numbers rather than deny the coding proposal." The approved plan of the
+# lighter checks (owner: "Ok") names them the plausibility checks.
+PLAUSIBILITY_CHECKS = ('household_size_positive', 'interval_nonnegative', 'weekly_hours',
+                       'wage_nonnegative', 'weight_positive', 'annual_hours_nonnegative',
+                       'job_count', 'job_count_integer', 'job_count_documented_maximum')
+
+
 def _range(run, check, low=None, high=None, *, review=False):
     bad = sum(not missing(v) and (not numeric(v) or low is not None and v < low or high is not None and v > high) for v in run.values)
     run.count(check, bad, 'Results checked against the applicable numeric bounds.', review=review)
@@ -136,7 +146,8 @@ def _household_groups(run):
         else: groups[key].append(i)
     run.count('household_identifiers', unknown, 'Household checks require nonmissing household and period identifiers.')
     if run.variable == 'hsize':
-        _range(run, 'household_size_positive', 1)
+        # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+        _range(run, 'household_size_positive', 1, review=True)
         inconsistent = sum(len({run.values[i] for i in rows if not missing(run.values[i])}) > 1 for rows in groups.values())
         run.add('household_size_consistency', 'fail' if inconsistent else 'pass', 'Household size must be constant within household-period.', affected_households=inconsistent)
         if run.context.get('complete_roster') is True:
@@ -346,7 +357,8 @@ def _interval(run):
                   pairs=_pair_metric(cols))
         partial = sum(missing(lo) != missing(hi) for lo, hi in zip(*cols))
         run.count('open_interval', partial, 'One-sided intervals require a documented open-ended category.', review=True)
-    _range(run, 'interval_nonnegative', 0)
+    # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+    _range(run, 'interval_nonnegative', 0, review=True)
     if prefix == 'firmsize': _employed(run)
     else:
         status = run.columns('lstatus', check='unemployment_duration_universe')
@@ -359,7 +371,8 @@ def _interval(run):
 
 def _hours(run):
     if run.variable.startswith('t_hours_'):
-        _range(run, 'annual_hours_nonnegative', 0)
+        # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+        _range(run, 'annual_hours_nonnegative', 0, review=True)
         days = run.context.get('hours_reference_days')
         if numeric(days) and days > 0:
             _range(run, 'annual_hours_reference_bound', 0, 24 * days, review=True)
@@ -377,9 +390,10 @@ def _hours(run):
     # flags 112 to 167 as implausible and 168 or more as impossible"
     # (decision B2-D18). 168 failed no check before: the old bound was
     # inclusive. The owner's band: "168+ impossible (24 x 7)".
+    # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
     run.count('weekly_hours', sum(not missing(v) and (not numeric(v) or v < 0 or v >= 168)
                                   for v in run.values),
-              'Weekly hours must be from 0 to below 168 (24 x 7).')
+              'Weekly hours below 0 or at 168 (24 x 7) or more need review.', review=True)
     run.count('weekly_hours_implausible',
               sum(numeric(v) and 112 <= v < 168 for v in run.values),
               'Weekly hours from 112 to below 168 (16 x 7) need review.', review=True)
@@ -401,7 +415,8 @@ def _wage(run):
                   wage_by_unit=_wage_by_unit(cols))
         run.count('unit_without_amount', sum(missing(amount) and not missing(unit) for amount, unit in zip(*cols)), 'A unit without an amount requires review.', review=True)
     if run.variable == 'wage_no_compen':
-        _range(run, 'wage_nonnegative', 0)
+        # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+        _range(run, 'wage_nonnegative', 0, review=True)
         exact = run.context.get('valid_exact_wages')
         if exact is not None and len(exact) == run.n:
             run.count('exact_wage_preservation', sum(not missing(a) and not equal(a, b) for a, b in zip(exact, run.values)), 'Valid exact amounts must survive bracket/donor fallback unchanged.')
@@ -533,11 +548,11 @@ def _period_sums(run, values_by_row):
 
 def _weight(run):
     # CHANGED (2026-10-01, B2 new constructions): spec S5, "below 0 flagged
-    # as impossible" and "A blank weight is not an error by itself". A weight
-    # below 0, or a value that is not a finite number, fails. A zero weight
-    # is a review line: the weight contract says "Review nonpositive
+    # as impossible" and "A blank weight is not an error by itself". A zero
+    # weight is a review line: the weight contract says "Review nonpositive
     # weights". The card shows the period sums (decision B2-D16).
-    run.count('weight_positive', sum(not missing(v) and (not numeric(v) or v < 0) for v in run.values), 'Survey weights must be finite and not below 0 when populated.')
+    # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+    run.count('weight_positive', sum(not missing(v) and (not numeric(v) or v < 0) for v in run.values), 'Survey weights below 0 need review.', review=True)
     run.count('weight_zero', sum(numeric(v) and v == 0 for v in run.values), 'Review the zero weights: the weight contract asks to review nonpositive weights.', review=True)
     values = [v for v in run.values if numeric(v)]
     periods = _period_sums(run, run.values)
@@ -834,15 +849,16 @@ def _automatic(run):
 
 
 def _job_count(run):
-    _range(run, 'job_count', 0)
-    run.count('job_count_integer', sum(numeric(v) and v != int(v) for v in run.values), 'Number of jobs must be an integer.')
+    # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
+    _range(run, 'job_count', 0, review=True)
+    run.count('job_count_integer', sum(numeric(v) and v != int(v) for v in run.values), 'A number of jobs that is not a whole number needs review.', review=True)
     maximum = (run.proposal.get('domain') or {}).get('documented_maximum')
     if maximum is not None:
         run.count(
             'job_count_documented_maximum',
             sum(numeric(value) and value > maximum for value in run.values),
-            'Job counts cannot exceed the questionnaire or routing maximum declared in the proposal.',
-            documented_maximum=maximum,
+            'Job counts above the questionnaire or routing maximum declared in the proposal need review.',
+            review=True, documented_maximum=maximum,
         )
     else:
         run.add(

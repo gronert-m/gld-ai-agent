@@ -1172,8 +1172,8 @@ detailed variable and its version are approved. Added in build B4a (owner,
 looked at.").
 
 **Check line.** The one line under the verdict of a card for each failed or
-blocked check, with its reason, for example "weekly hours: Weekly hours must
-be from 0 to below 168". A group card names the member first. A review
+blocked check, with its reason, for example "type domain: Nonmissing results
+checked against the variable contract." A group card names the member first. A review
 finding gives no check line; it stays in checker.json. The check lines take
 the place of the CHECKER block, which no card has from build B4b (owner,
 2026-10-01: "Can we also remove the checker in the output? we dont need
@@ -1277,6 +1277,51 @@ fails it and the card has no `[a]`.
 "Dont restrict the age!! Use 200 as the age cap"). The official GLD manual
 rejects ages above 120. The checks and the card bands read the cap from
 the contract. An age above the cap or below 0 is a **domain flag**.
+
+**Plausibility check.** A group check of one variable for values that a
+column can store but a person should look at: a household size below 1, a
+bound or a wage or a weight below 0, weekly hours below 0 or at 168 or more,
+and the job-count bounds of the deferred `njobs`. Since 2026-10-02 each one
+is a review with its count, never a fail, so the card keeps `[a]` and shows
+the count with a flag mark (owner: "It should just show me the numbers
+rather than deny the coding proposal."). The list is
+`specialized_checks.PLAUSIBILITY_CHECKS`. A value that is not a number is a
+**type fault** and still fails.
+
+**Universe flag.** The NUMBERS line of a card for the people outside the
+universe of the proposal who have a value in the result, for example "12
+people outside the universe have a value". The check `universe` gives them
+'review' since 2026-10-02. Before, it failed the card.
+
+**Submission receipt.** The fingerprints that the runtime gives the checker
+after it validated a proposal at the submit step: the SHA-256 of the
+proposal and of the sorted column names (`submission_receipt` in the
+checker context). While both still match, the checker writes one line, "The
+proposal is well formed", in place of a second validation and of the lines
+`sources` and `row_stability`. A proposal that changed after the receipt,
+for example a hand-edited file, gets the full validation again. Added on
+2026-10-02 (the lighter checks).
+
+**Outside executor.** An executor of a proposal that is not the trusted
+in-process executor of the run. Nothing else proves its result, so the
+checker computes the result a second time and compares it row by row (the
+mapping replay, with the `route_states` counts of a labor-status result). A
+wrong value from it fails the mapping check. `proposal_runtime.run_submission`
+sets the checker context key `outside_executor` from its argument
+`defensive_copy_before`, which is True by default. The run (`section_run.py`
+and `lstatus_pilot.py`) passes False, so its cards get no mapping replay. The
+runtime always sets the key itself, so a caller cannot turn the replay off
+through the context. Added on 2026-10-02 (the lighter checks).
+
+**Recode table.** The LOGIC rows of a recode: every observed stored code of
+the source column, with its rows from the categorical profile, its label and
+its target (a GLD value, "keep the source code" or missing). A code that
+goes to missing has its own row. The line "otherwise" shows only when the
+profile does not list the codes of the column (a withheld column), because
+only then can the data hold a code that the table does not list. Owner,
+2026-10-02: "all the source variable categories should be shown and mapped
+to missing rather than hiding them in 'otherwise'". The short classification
+card of industry and occupation keeps its own form.
 
 **Parent (of a variable).** A variable whose approved result another
 variable needs: an input of a **fixed template line**, a GLD column that a

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from functools import lru_cache
+import hashlib
 import json
 import math
 from numbers import Real
@@ -83,10 +84,25 @@ ROUTE_STATE_COUNTS = (
 
 # CHANGED (2026-09-29, data logic): the owner ruled that a provided
 # classification is always compared by code with the labor-status result.
-# More than this number of disagreements in any lstatus group fails the
-# check, as the lstatus contract says, so the automatic revision runs.
+# CHANGED (2026-10-02, lighter checks): more than this number of
+# disagreements in any lstatus group gives 'review' with the counts of each
+# group, never 'fail', so the automatic paid revision does not start on
+# this check. Owner, 2026-10-02: "It should just show me the numbers rather
+# than deny the coding proposal." The approved plan of the lighter checks
+# (owner: "Ok") makes this check a flag with counts.
 PROVIDED_GROUP_MAX_DISAGREEMENTS = 10
 _PROVIDED_GROUPS = ((1, 'employed'), (2, 'unemployed'), (3, 'outside'))
+
+# CHANGED (2026-10-02, lighter checks): the one cheap line of a proposal
+# that the runtime validated when the agent submitted it. The approved plan
+# (owner: "Ok") folds the checks proposal, sources and row_stability into
+# the submit step, because they repeat what the runtime checks there. The
+# line reuses the receipt of the submit step (``submission_receipt``): no
+# second schema validation and no column walk. A proposal that differs from
+# the receipt, or a call with no receipt, gets the full validation, so a
+# hand-edited file that no longer validates still fails.
+PROPOSAL_WELL_FORMED = ('The proposal is well formed: the runtime validated it '
+                        'and its sources when the agent submitted it.')
 
 
 def registry() -> dict:
@@ -125,6 +141,54 @@ def check_registry() -> dict:
             f'missing={sorted(groups - set(HANDLERS))}, '
             f'extra={sorted(set(HANDLERS) - groups)}')
     return {scope: len(values) for scope, values in expected.items()}
+
+
+def _unchanged_view(before: Any, after: Any) -> bool:
+    """True when the result holds the same read-only input column object.
+
+    Added (2026-10-02, lighter checks). A numpy array whose flag
+    ``writeable`` is False cannot be written, so the same object holds the
+    same values. A plain list, a writable array or another object is not
+    covered (``getattr`` reads no flag on a list)."""
+    return after is before and getattr(
+        getattr(before, 'flags', None), 'writeable', True) is False
+
+
+def _canonical_sha256(value: Any) -> str:
+    """The SHA-256 of the canonical JSON of one value, in the form of
+    proposal_runtime._canonical_revision (sorted keys, no spaces)."""
+    encoded = json.dumps(value, sort_keys=True, separators=(',', ':'),
+                         ensure_ascii=False, allow_nan=False).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def submission_receipt(proposal: Mapping[str, Any], columns: Any) -> dict:
+    """The receipt of the submit step for the checker context.
+
+    Added (2026-10-02, lighter checks). The runtime (proposal_runtime.
+    run_submission) validated ``proposal`` against the exact assembly
+    inventory ``columns`` before execution. The receipt holds two
+    fingerprints, of the proposal and of the sorted column names, and no
+    value. The checker trusts the receipt only while both still match."""
+    return {'proposal_revision': _canonical_sha256(proposal),
+            'columns_revision': _canonical_sha256(sorted(columns))}
+
+
+def _submission_receipt_matches(run) -> bool:
+    """True when the trusted receipt of the submit step covers this exact
+    proposal and this exact input inventory."""
+    receipt = run.context.get('submission_receipt')
+    if not isinstance(receipt, Mapping) or set(receipt) != {
+            'proposal_revision', 'columns_revision'}:
+        return False
+    if not isinstance(run.raw_proposal, Mapping) \
+            or run.raw_proposal.get('variable') != run.variable:
+        return False
+    try:
+        expected = submission_receipt(run.raw_proposal, run.before)
+    except (TypeError, ValueError):
+        return False
+    return dict(receipt) == expected
 
 
 def missing(value: Any) -> bool:
@@ -692,7 +756,19 @@ class Run:
         self._question_stack = set()
         self._memo_row = None
         self._memo = {}
+        # CHANGED (2026-10-02, lighter checks): the parts of one question
+        # that do not depend on the row (its matched bindings, the question
+        # and its usable skip rule), computed once per card. The approved
+        # plan (owner: "Ok"): "compute each question's applicability once
+        # per card, not once per row". The results do not change.
+        self._question_parts = {}
         self.scope_states = None
+        # CHANGED (2026-10-02, lighter checks): ``submitted`` is True when the
+        # trusted receipt of the submit step covers this proposal, and
+        # ``folded`` names the passing checks that the proposal line covers.
+        self.submitted = False
+        self.folded = []
+        # The route walk of the mapping replay for an outside executor.
         self._route_trace = None
 
     def add(self, check, status, message, **metrics):
@@ -748,21 +824,32 @@ class Run:
             self._memo[qid] = self._question_value(qid, row)
         return self._memo[qid]
 
+    def question_parts(self, qid):
+        """The matched bindings of one question id, the first question with
+        that id ({} when none) and its usable skip rule. The question and
+        the rule are None when the id has not exactly one matched binding.
+        Each part depends on the proposal only, so one card computes it
+        once (CHANGED 2026-10-02, lighter checks)."""
+        if qid not in self._question_parts:
+            bindings = [b for b in self.proposal.get('bindings', [])
+                        if b.get('question_id') == qid and b.get('status') == 'matched']
+            question = rule = None
+            if len(bindings) == 1:
+                question = next((q for q in self.proposal.get('questions', [])
+                                 if q['id'] == qid), {})
+                rule = usable_applies_if(question, self.proposal.get('bindings', []))
+            self._question_parts[qid] = (bindings, question, rule)
+        return self._question_parts[qid]
+
     def _question_value(self, qid, row):
-        ref = {'question_id': qid}
-        bindings = [b for b in self.proposal.get('bindings', [])
-                    if b.get('question_id') == ref['question_id'] and b.get('status') == 'matched']
+        bindings, question, rule = self.question_parts(qid)
         if len(bindings) != 1:
             return _UNKNOWN
-        question = next((q for q in self.proposal.get('questions', []) if q['id'] == ref['question_id']), {})
-        qid = ref['question_id']
         if qid in self._question_stack:
             return _UNKNOWN
         self._question_stack.add(qid)
         try:
-            applicable = self.condition(
-                usable_applies_if(question, self.proposal.get('bindings', [])),
-                row, applicability=True)
+            applicable = self.condition(rule, row, applicability=True)
         finally:
             self._question_stack.remove(qid)
         if applicable is None:
@@ -797,7 +884,6 @@ class Run:
                 continue
             saw_nonmissing = True
             found.extend(matches)
-        question = next((q for q in self.proposal.get('questions', []) if q['id'] == ref['question_id']), {})
         if question.get('response_type') == 'multiple_choice':
             return found if saw_nonmissing else None
         if not saw_nonmissing:
@@ -871,6 +957,7 @@ class Run:
                     outcomes.append(diagnostics.walk(self, row))
             self._route_trace = (diagnostics, outcomes)
         return self._route_trace
+
 
 
 # CHANGED (2026-10-01, B2 new constructions, stage 3): the statistics of the
@@ -991,6 +1078,14 @@ def _common(run):
             run.add('proposal', 'fail', 'Proposal must be a mapping.',
                     error_type=type(run.raw_proposal).__name__)
             return False
+        elif run.submitted:
+            # CHANGED (2026-10-02, lighter checks): the receipt of the submit
+            # step covers this exact proposal and inventory, so the line
+            # reuses it. Approved plan (owner: "Ok"): "Keep one cheap
+            # per-card line 'the proposal is well formed' that reuses the
+            # submit-time result".
+            run.add('proposal', 'pass', PROPOSAL_WELL_FORMED, basis='submission',
+                    covers=['proposal', 'sources', *run.folded])
         else:
             try:
                 schema_catalog.validate_proposal(p, available_columns=run.before)
@@ -1042,9 +1137,13 @@ def _common(run):
               if source_id not in run.before and not
               (entry['kind'] == 'derived_source' and source_id in deps and
                source_id in run.after and source_id in run.approved_dependencies)]
-    run.add('sources', 'fail' if absent else 'pass',
-            'Declared sources checked against the supplied data.',
-            missing_columns=absent)
+    # CHANGED (2026-10-02, lighter checks): with a matching receipt of the
+    # submit step, a passing sources check is part of the proposal line. A
+    # source that is still absent fails here as before.
+    if absent or not run.submitted:
+        run.add('sources', 'fail' if absent else 'pass',
+                'Declared sources checked against the supplied data.',
+                missing_columns=absent)
 
     missing_approvals = sorted(deps - run.approved_dependencies)
     unavailable = sorted(dependency for dependency in deps
@@ -1107,13 +1206,26 @@ def _common(run):
         run.add('dependency_revision', 'pass',
                 'Proposal, approval and current-result revisions agree for every dependency.',
                 dependencies=sorted(deps))
+    # CHANGED (2026-10-02, lighter checks): the run compares no assembled
+    # column row by row. The approved plan (owner: "Ok") removes that
+    # comparison from each card; it took 3.7 s to 5.1 s on every GEO card
+    # (141 columns x 70,816 rows). In the run the executor passes the
+    # read-only input columns into the result: a column that is the same
+    # read-only object in the input and the result cannot have changed,
+    # because the read-only flag stops every write. Any other column (a
+    # replaced column, a writable array, a plain list, a preserved copy)
+    # keeps the row-by-row comparison, so a changed input still fails.
     aliases = {a['source_id']: a['name'] for a in p.get('preserve_and_compare', {}).get('preserved_names', [])}
     changed = []
     for name, values in run.before.items():
         output_name = aliases.get(name, name)
         if name == var and name not in aliases and (p.get('construction') or {}).get('strategy') != 'verified_gld_variable_retained':
             changed.append(name)
-        elif output_name not in run.after or any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
+        elif output_name not in run.after:
+            changed.append(name)
+        elif _unchanged_view(values, run.after[output_name]):
+            continue
+        elif any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
             changed.append(name)
     run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)
     schema = contract(var)
@@ -1148,9 +1260,14 @@ def _common(run):
             run.add('universe', 'fail', 'Trusted universe mask has invalid length or states.')
             mask = None
     if states is not None:
+        # CHANGED (2026-10-02, lighter checks): a value outside the declared
+        # universe is a review with its count, never a fail. Owner,
+        # 2026-10-02: "It should just show me the numbers rather than deny
+        # the coding proposal." The card shows "N people outside the
+        # universe have a value". A malformed trusted mask still fails.
         run.count('universe', sum((s is False or s is _NOT_APPLICABLE) and not missing(v)
                                   for s, v in zip(states, run.values)),
-                  'Values outside declared applicability are invalid.')
+                  'Values outside the declared universe need review.', review=True)
         unknown = sum(s is None and not missing(v) for s, v in zip(states, run.values))
         run.count('universe_unknown', unknown, 'Values with unresolved applicability need review.', review=True)
     if mask is not None:
@@ -1161,13 +1278,20 @@ def _common(run):
     _scope_printed(run, p)
     for question in p.get('questions', []):
         bindings = [b for b in p.get('bindings', []) if b.get('question_id') == question['id']]
+        # CHANGED (2026-10-02, lighter checks): the skip rule of the question
+        # is computed once, before the row loop. It depends on the question
+        # and its bindings, not on the row (approved plan, owner: "Ok"). A
+        # row with no stored answer counts in neither total, so its rule is
+        # not evaluated. The counts do not change.
+        rule = usable_applies_if(question, p.get('bindings', []))
+        sources = [sid for b in bindings for sid in b.get('source_ids', [])]
         bad = unknown = 0
         for i in range(run.n):
-            answered = any(not missing(run.source_value(sid, i)) for b in bindings for sid in b.get('source_ids', []))
-            applies = run.condition(usable_applies_if(question, p.get('bindings', [])), i,
-                                    applicability=True)
-            bad += answered and (applies is False or applies is _NOT_APPLICABLE)
-            unknown += answered and applies is None
+            if not any(not missing(run.source_value(sid, i)) for sid in sources):
+                continue
+            applies = run.condition(rule, i, applicability=True)
+            bad += applies is False or applies is _NOT_APPLICABLE
+            unknown += applies is None
         # CHANGED (2026-09-29, check cleanup): a stored answer outside a
         # resolvable skip rule gives one review line with the count and the
         # question id. It never fails the result.
@@ -1296,7 +1420,62 @@ def _unmapped_stored_codes(run, states):
                         affected_rows=count, question_id=qid, source_id=source_id)
 
 
+# CHANGED (2026-10-02, lighter checks): the strategies that the executor
+# runs. A proposal with another strategy (or no construction) and no
+# operation stays blocked, because nothing checks its result.
+_RUN_STRATEGIES = ('direct_copy', 'verified_gld_variable_retained', 'recode_or_standardize',
+                   'fixed_value_or_metadata', 'multi_question_construction')
+MAPPING_BY_EXECUTOR = ('The executor computed the result from the declared construction. '
+                       'The Python and Stata parity tests prove the operations.')
+
+
+def _code_keys(codes):
+    """The lookup keys of the nonmissing codes of a list, or None when a
+    code cannot be a key. A key keeps a bool apart from a number, as
+    ``equal`` does; equal numbers (1 and 1.0) share one key."""
+    keys = set()
+    for code in codes:
+        if missing(code):
+            continue
+        try:
+            keys.add((isinstance(code, bool), code))
+        except TypeError:
+            return None
+    return keys
+
+
+def _listed(value, keys, codes):
+    """True when a nonmissing value equals one of ``codes``: one set lookup,
+    or ``_has`` for a value or a list that cannot be a key."""
+    if keys is not None:
+        try:
+            return (isinstance(value, bool), value) in keys
+        except TypeError:
+            pass
+    return _has(value, codes)
+
+
 def _mapping(run, states):
+    """The mapping check of one result.
+
+    CHANGED (2026-10-02, lighter checks): the checker no longer computes
+    the whole result a second time and compares it row by row. The approved
+    plan (owner: "Ok") removes that recomputation from each card; the
+    Python-Stata parity tests and the executor tests prove the operations.
+    The check keeps these parts:
+
+    - ``expected_values`` from a trusted independent implementation (the
+      automatic variables) are still compared row by row, because the
+      checker does not compute them;
+    - a construction that the executor does not run stays blocked;
+    - the count of the observed source codes of a recode that no mapping
+      row lists (``unmapped_codes``, review), on the in-scope rows.
+
+    CHANGED (2026-10-02, lighter checks, verifier round 1): an outside
+    executor keeps the full replay (``_replayed_mapping``). The runtime
+    sets the trusted context key ``outside_executor``. Only the trusted
+    in-process executor of the run skips the replay.
+    """
     construction = run.proposal.get('construction') or {}
     strategy = construction.get('strategy')
     expected = run.context.get('expected_values')
@@ -1308,6 +1487,50 @@ def _mapping(run, states):
         else:
             run.count('mapping', sum(not equal(a, b) for a, b in zip(expected, run.values)), 'Output compared with independently calculated expected values.')
         return
+    # CHANGED (2026-10-02, lighter checks, verifier round 1): the approved
+    # plan (owner: "Ok") removes the replay because the trusted
+    # in-process executor computes the result. Nothing proves the result
+    # of an outside executor, so it keeps the replay, and a wrong value
+    # still fails. The runtime sets the key from defensive_copy_before.
+    if run.context.get('outside_executor') is True:
+        _replayed_mapping(run, states)
+        return
+    operation = construction.get('operation')
+    if operation is None and strategy not in _RUN_STRATEGIES:
+        run.add('mapping', 'blocked', 'This construction requires an independent expected result before it can be checked.')
+        return
+    run.add('mapping', 'pass', MAPPING_BY_EXECUTOR,
+            **({'operation': operation} if operation is not None else {}))
+    if operation is not None or strategy != 'recode_or_standardize' \
+            or construction.get('unmapped') == 'preserve_nonmissing_source':
+        return
+    source = construction.get('source_id')
+    if source not in run.before and source not in run.after:
+        run.add('mapping', 'blocked',
+                'The declared mapping source is unavailable.', source=source)
+        return
+    codes = [code for item in construction.get('mapping') or []
+             if isinstance(item, Mapping) for code in item.get('source_codes') or []]
+    keys = _code_keys(codes)
+    unmapped = 0
+    for row in range(run.n):
+        if states is not None and states[row] is not True:
+            continue
+        value = run.source_value(source, row)
+        if not missing(value) and not _listed(value, keys, codes):
+            unmapped += 1
+    if unmapped:
+        run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+
+
+def _replayed_mapping(run, states):
+    """The mapping replay of a result from an outside executor.
+
+    CHANGED (2026-10-02, lighter checks, verifier round 1): this is the
+    replay of harmonization-2 50e84e0, unchanged. It computes the result a
+    second time on the in-scope rows and compares it row by row."""
+    construction = run.proposal.get('construction') or {}
+    strategy = construction.get('strategy')
     # CHANGED (2026-10-01, B2 new constructions): an operation of the closed
     # set is replayed with its Python form (constructions.row_function) on
     # the in-scope rows. It comes before the strategy test, because
@@ -1406,6 +1629,7 @@ def _mapping(run, states):
                 'This counts the question states and the route outcomes for the in-scope rows.',
                 **trace.counts)
     if unmapped: run.add('unmapped_codes', 'review', 'Observed source codes have no mapping and remain missing.', affected_rows=unmapped)
+
 
 
 def _compare_with_fixed_rules(run, expected_rows, compared, errors):
@@ -1628,10 +1852,12 @@ def _compare_lstatus(run, provided):
         {source: origins[source] for source in present})
     over = any(count > PROVIDED_GROUP_MAX_DISAGREEMENTS
                for count in metrics['disagreements_by_group'].values())
-    run.add('provided_comparison', 'fail' if over else 'pass',
+    # CHANGED (2026-10-02, lighter checks): over the limit is a review with
+    # the counts of each group, never a fail (see the constant).
+    run.add('provided_comparison', 'review' if over else 'pass',
             'The result was compared by code with the provided classifications. '
             f'More than {PROVIDED_GROUP_MAX_DISAGREEMENTS} disagreements in a '
-            'labor-status group fails.',
+            'labor-status group need review.',
             **metrics)
 
 
@@ -1741,10 +1967,17 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     actual_dependency_revisions. Optional: expected_values, universe_mask,
     evidence_documents, comparison_maps and group-specific data.
     Missing specialized prerequisites remain visible. No pass grants approval.
+
+    CHANGED (2026-10-02, lighter checks): a trusted ``submission_receipt``
+    (proposal_runtime.run_submission) that covers this exact proposal and
+    input inventory replaces the second schema validation with one line,
+    and the passing sources and row checks join that line. The report
+    lists the checks that ran (``checks_ran``).
     """
     if variable not in REGISTRY:
         raise ValueError(f'No checker assignment for {variable}')
     run = Run(variable, before, after, proposal, context)
+    run.submitted = run.rule['scope'] == 'active' and _submission_receipt_matches(run)
     run.add('checker_assignment', 'pass', 'Registered common and specialized checks selected.', group=run.rule['group'], scope=run.rule['scope'])
     sizes_before = {len(v) for v in before.values()}
     sizes_after = {len(v) for v in after.values()}
@@ -1755,7 +1988,13 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     views = _row_key_views(run, keys) if keys else {}
     if keys and all(k in before and views[k] in after for k in keys):
         if _trusted_row_key_receipt_matches(run, keys):
-            run.count('row_stability', 0, 'Row identifiers checked in their original order.')
+            # CHANGED (2026-10-02, lighter checks): with the receipt of the
+            # submit step too, the passing row check is part of the proposal
+            # line. A length difference above still fails.
+            if run.submitted:
+                run.folded.append('row_stability')
+            else:
+                run.count('row_stability', 0, 'Row identifiers checked in their original order.')
         elif not _row_keys_complete_and_unique(before, keys, run.n):
             run.add('row_stability', 'blocked', 'Supplied row keys are incomplete or nonunique; use unique tracking IDs.')
         else:
@@ -1789,7 +2028,11 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
 def _report(run):
     counts = Counter(f['status'] for f in run.findings)
     status = next((s for s in ('fail', 'blocked', 'review') if counts[s]), 'pass')
+    # CHANGED (2026-10-02, lighter checks): checker.json keeps a record of
+    # the checks that ran, in their order. The checks that the proposal line
+    # covers are in the metric ``covers`` of that line.
+    ran = list(dict.fromkeys(f['check'] for f in run.findings))
     return {'checker_version': 1, 'variable': run.variable, 'scope': run.rule['scope'],
             'status': status, 'approved': False, 'rows': run.n,
-            'summary': dict(counts), 'findings': run.findings,
+            'summary': dict(counts), 'findings': run.findings, 'checks_ran': ran,
             'limits': 'These are deterministic checks of supplied inputs and outputs, not proof of semantic equivalence or human approval.'}

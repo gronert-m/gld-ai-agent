@@ -574,12 +574,31 @@ class IndustryRecodeTests(unittest.TestCase):
             with self.subTest(kind=types["raw_value"]):
                 self.replay_passes(before, types, proposal)
 
-    def test_the_checker_replay_fails_when_a_kept_code_is_lost(self):
+    def test_the_executor_keeps_the_code_and_an_outside_replay_fails_when_it_is_lost(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the name
+        # was test_the_checker_replay_fails_when_a_kept_code_is_lost. The
+        # test asserts the executor and the replay of an outside executor
+        # now, and the new name says both. The rename weakens no assertion.
+        # The checker does not replay the recode (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes that second computation.
+        # The executor keeps the unmapped code and maps the listed code, and
+        # the Stata parity test proves the same rows, so the trusted path
+        # asserts the executor: the kept code "B22" is not lost, and the
+        # mapped code is not the source code. An outside executor (context
+        # key outside_executor=True) keeps the replay, so the test also
+        # asserts the replay verdicts of 50e84e0 on that path.
         before = {"raw_value": ["A1", " ", "", "B22"]}
         proposal = industry_recode(codes=("A1",), target="0101")
+        result = run(proposal, before, column_types={"raw_value": "string"})
+        values = result.result.after["industry_orig"]
+        self.assertEqual(["0101", " ", None, "B22"], values)
+        self.assertNotEqual(["0101", " ", None, None], values)
+        self.assertNotEqual(["B22", " ", None, "B22"], values)
         context = {"expected_revision": proposal["input_revision"],
                    "actual_revision": proposal["input_revision"],
-                   "row_ids_before": [0, 1, 2, 3], "row_ids_after": [0, 1, 2, 3]}
+                   "row_ids_before": [0, 1, 2, 3], "row_ids_after": [0, 1, 2, 3],
+                   "outside_executor": True}
 
         def mapping(values):
             report = executor.checker_layer.check_result(
@@ -592,7 +611,7 @@ class IndustryRecodeTests(unittest.TestCase):
         # A kept code that is lost fails, and so does a wrong mapped code.
         self.assertEqual("fail", mapping(["0101", " ", None, None]))
         self.assertEqual("fail", mapping(["B22", " ", None, "B22"]))
-        # The checker reads a text of spaces as missing, so it cannot tell
+        # The replay reads a text of spaces as missing, so it cannot tell
         # the kept " " from a blank. The Stata parity test proves that row.
         self.assertEqual("pass", mapping(["0101", None, None, "B22"]))
 

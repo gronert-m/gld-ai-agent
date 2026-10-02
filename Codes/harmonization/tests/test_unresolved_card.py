@@ -596,9 +596,16 @@ class CodeMapLabelTests(unittest.TestCase):
     def test_a_dataset_label_is_kept(self):
         # Region has dataset labels in the invented profile, so the code map
         # label does not replace them. The GEO cards do not change.
+        # CHANGED (2026-10-02, every category in LOGIC): the table lists the
+        # observed code 99 "Other" of the profile too, with its target
+        # missing, so the stored column is one character wider. Owner,
+        # 2026-10-02: "all the source variable categories should be shown
+        # and mapped to missing rather than hiding them in 'otherwise'". The
+        # labels of the rows do not change.
         rows = self.logic_rows(marital("Region"), "m-3")
-        self.assertEqual('  1 "Alpha"  -> 5 (widowed)', rows[1])
-        self.assertEqual('  3 "Gamma"  -> 2 (never married)', rows[3])
+        self.assertEqual('  1 "Alpha"   -> 5 (widowed)', rows[1])
+        self.assertEqual('  3 "Gamma"   -> 2 (never married)', rows[3])
+        self.assertEqual('  99 "Other"  -> missing', rows[4])
 
     def test_an_unmatched_binding_gives_no_label(self):
         proposal = marital()

@@ -514,7 +514,19 @@ class OperationExecutorTests(unittest.TestCase):
 
 
 class OperationCheckerTests(unittest.TestCase):
-    """The checker replays the operation and compares row by row."""
+    """The operation on both paths of the checker.
+
+    CHANGED (2026-10-02, lighter checks, verifier round 2): the checker does
+    not replay the operation (the mapping replay) for the trusted in-process
+    executor of the run. The approved plan of the lighter checks (owner:
+    "Ok") removes that second computation; the Python-Stata parity tests and
+    the executor tests prove the operations. On that path each test asserts
+    the values of the executor, and that the checker mapping line passes.
+    The executor refuses a date operation without the trusted formats and a
+    derived operation without the approved column. An outside executor
+    (context key outside_executor=True) keeps the replay, so each test also
+    asserts the replay verdicts of 50e84e0 ("pass", "fail" and "blocked")
+    on that path."""
 
     def check(self, variable, proposal, before, after, **extras):
         return checks.check_result(variable, before, after, proposal=proposal,
@@ -525,10 +537,16 @@ class OperationCheckerTests(unittest.TestCase):
         before = {"raw_value": [111.0, 9811.0, 1.5]}
         result = executor.execute_variable(
             pad_proposal(), before, column_types={"raw_value": "numeric"}).result
+        self.assertEqual(["0100", "9800", None], list(result.after["industrycat_isic"]))
+        found = mapping(self.check("industrycat_isic", pad_proposal(), before, result.after))
+        self.assertEqual(("pass", "pad_two_digit"),
+                         (found["status"], found["metrics"]["operation"]))
         self.assertEqual("pass", mapping(self.check(
-            "industrycat_isic", pad_proposal(), before, result.after))["status"])
+            "industrycat_isic", pad_proposal(), before, result.after,
+            outside_executor=True))["status"])
         wrong = {**result.after, "industrycat_isic": ["1100", "9800", None]}
-        found = mapping(self.check("industrycat_isic", pad_proposal(), before, wrong))
+        found = mapping(self.check("industrycat_isic", pad_proposal(), before, wrong,
+                                   outside_executor=True))
         self.assertEqual(("fail", 1), (found["status"], found["metrics"]["affected_rows"]))
 
     def test_a_date_replay_needs_the_trusted_formats(self):
@@ -536,53 +554,78 @@ class OperationCheckerTests(unittest.TestCase):
         result = executor.execute_variable(
             date_proposal(), before, column_types={"IntDate": "numeric"},
             column_formats={"IntDate": "%td"}).result
+        self.assertEqual([2024], list(result.after["int_year"]))
         self.assertEqual("pass", mapping(self.check(
             "int_year", date_proposal(), before, result.after,
             column_formats={"IntDate": "%td"}))["status"])
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "not a Stata daily date"):
+            executor.execute_variable(date_proposal(), before,
+                                      column_types={"IntDate": "numeric"})
+        self.assertEqual("pass", mapping(self.check(
+            "int_year", date_proposal(), before, result.after,
+            column_formats={"IntDate": "%td"}, outside_executor=True))["status"])
         self.assertEqual("blocked", mapping(self.check(
-            "int_year", date_proposal(), before, result.after))["status"])
+            "int_year", date_proposal(), before, result.after,
+            outside_executor=True))["status"])
 
     def test_a_derivation_replay_reads_only_a_trusted_approved_column(self):
         approved = {"industrycat_isic": ["0111", "8510", "4510"]}
         result = executor.execute_variable(
             derived_proposal(), {"other": [1, 1, 1]},
             approved_columns=approved).result
+        self.assertEqual([1, 10, 6], list(result.after["industrycat10"]))
         before = {"other": [1, 1, 1]}
         self.assertEqual("pass", mapping(self.check(
             "industrycat10", derived_proposal(), before, result.after,
             approved_columns=["industrycat_isic"]))["status"])
-        # The other direction: the column is in the data, but the trusted
-        # context does not name it, so the replay is blocked.
+        # The other direction: without the approved column the executor
+        # refuses the operation, so no result reaches the checker.
+        with self.assertRaisesRegex(executor.ProposalExecutionError,
+                                    "approved industrycat_isic column is unavailable"):
+            executor.execute_variable(derived_proposal(), before)
+        # The replay of an outside executor: with the approved column it
+        # passes. The column is in the data, but without the name in the
+        # trusted context the replay is blocked.
+        self.assertEqual("pass", mapping(self.check(
+            "industrycat10", derived_proposal(), before, result.after,
+            approved_columns=["industrycat_isic"], outside_executor=True))["status"])
         self.assertEqual("blocked", mapping(self.check(
-            "industrycat10", derived_proposal(), before, result.after))["status"])
+            "industrycat10", derived_proposal(), before, result.after,
+            outside_executor=True))["status"])
 
     def test_the_replay_keeps_the_fixed_lines(self):
-        # B2 plan, R11, both directions: the executor and the replay clear
-        # the row of a person who is not employed, and a result that keeps
-        # a value in that row fails.
+        # B2 plan, R11, both directions: the executor and the replay of an
+        # outside executor clear the row of a person who is not employed,
+        # and on the replay a result that keeps a value in that row fails.
         before = {"raw_value": [111.0, 4510.0, 9811.0]}
         approved = {"lstatus": [1, 2, 1]}
         result = executor.execute_variable(
             pad_proposal(), before, column_types={"raw_value": "numeric"},
             approved_columns=approved).result
+        self.assertEqual(["0100", None, "9800"], list(result.after["industrycat_isic"]))
         good = self.check("industrycat_isic", pad_proposal(), before, result.after,
                           approved_columns=["lstatus"])
         self.assertEqual("pass", mapping(good)["status"])
-        kept = {**result.after, "industrycat_isic": ["0100", "4500", "9800"]}
-        bad = self.check("industrycat_isic", pad_proposal(), before, kept,
-                         approved_columns=["lstatus"])
-        self.assertEqual("fail", mapping(bad)["status"])
         details = {"industrycat_isic": ["0111", "8510", "4510"], "lstatus": [1, 2, 1]}
         derived = executor.execute_variable(
             derived_proposal(), {"other": [1, 1, 1]}, approved_columns=details).result
+        self.assertEqual([1, None, 6], list(derived.after["industrycat10"]))
+        good = self.check("industrycat_isic", pad_proposal(), before, result.after,
+                          approved_columns=["lstatus"], outside_executor=True)
+        self.assertEqual("pass", mapping(good)["status"])
+        kept = {**result.after, "industrycat_isic": ["0100", "4500", "9800"]}
+        bad = self.check("industrycat_isic", pad_proposal(), before, kept,
+                         approved_columns=["lstatus"], outside_executor=True)
+        self.assertEqual("fail", mapping(bad)["status"])
         names = ["industrycat_isic", "lstatus"]
         self.assertEqual("pass", mapping(self.check(
             "industrycat10", derived_proposal(), {"other": [1, 1, 1]}, derived.after,
-            approved_columns=names))["status"])
+            approved_columns=names, outside_executor=True))["status"])
         left = {**derived.after, "industrycat10": [1, 10, 6]}
         self.assertEqual("fail", mapping(self.check(
             "industrycat10", derived_proposal(), {"other": [1, 1, 1]}, left,
-            approved_columns=names))["status"])
+            approved_columns=names, outside_executor=True))["status"])
 
 
 class RunnableGateTests(unittest.TestCase):

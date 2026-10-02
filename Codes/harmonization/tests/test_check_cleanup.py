@@ -753,13 +753,19 @@ class ProvidedSourcesTests(unittest.TestCase):
         self.assertEqual({name: 'proposal' for name in FLAGS},
                          comparison['metrics']['alignment_origin'])
 
-    def test_eleven_disagreements_for_an_unlisted_flag_still_fail(self):
+    def test_eleven_disagreements_for_an_unlisted_flag_are_a_review(self):
+        # CHANGED (2026-10-02, lighter checks): more than 10 disagreements in
+        # a group are a review with the counts of each group, never a fail,
+        # so no automatic paid revision starts on this check. Owner,
+        # 2026-10-02: "It should just show me the numbers rather than deny
+        # the coding proposal." The name said "still fail"; it says "are a
+        # review" now. The count is still checked.
         _run, report = checked(self.unlisted(),
                                data_logic.ProvidedComparisonTests.rows(11))
         comparison = finding(report, 'provided_comparison')
-        self.assertEqual('fail', comparison['status'])
+        self.assertEqual('review', comparison['status'])
         self.assertEqual(11, comparison['metrics']['disagreements_by_group']['employed'])
-        self.assertEqual('fail', report['status'])
+        self.assertEqual('review', report['status'])
 
     def test_a_direct_copy_adds_no_comparison(self):
         p = routes_proposal()
@@ -878,7 +884,24 @@ class CheckerLineTests(unittest.TestCase):
             self.assertNotIn(removed, names, removed)
         self.assertNotIn('labor_age_universe', names)
         self.assertIn('eligible_coverage', names)
-        self.assertIn('route_states', names)
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): for the
+        # trusted in-process executor of the run the route counts come from
+        # the executor (result.json), because the checker does not walk the
+        # routes a second time. The approved plan of the lighter checks
+        # (owner: "Ok") removes that recomputation. An outside executor
+        # (context key outside_executor=True) keeps the walk, so the test
+        # also asserts the route_states finding of 50e84e0 on that path, and
+        # that its report has none of the removed findings either.
+        self.assertNotIn('route_states', names)
+        self.assertIn('no_true_route_rows', _run.display)
+        _outside_run, outside = checked(
+            p, rows, evidence_documents={'synthetic-form': ['Page text.',
+                                                            'Did you work']},
+            outside_executor=True)
+        outside_names = {item['check'] for item in outside['findings']}
+        for removed in self.REMOVED:
+            self.assertNotIn(removed, outside_names, removed)
+        self.assertIn('route_states', outside_names)
         self.assertEqual(1, finding(report, 'evidence')['metrics']
                          ['extract_matched_quotes'])
         self.assertNotIn('missingness', checks.COMMON_CHECKS)

@@ -159,9 +159,13 @@ class TheExecutorTests(unittest.TestCase):
 
 
 class TheCheckerTests(unittest.TestCase):
-    def check(self, proposal, before, after):
+    def check(self, proposal, before, after, *, outside=False):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): with
+        # ``outside`` the context holds outside_executor=True, as the runtime
+        # sets it for an outside executor, so the checker replays the mapping.
+        extra = {"outside_executor": True} if outside else {}
         return checks.check_result("industrycat_isic", before, after, proposal=proposal,
-                                   context=context(len(after["industrycat_isic"])))
+                                   context=context(len(after["industrycat_isic"]), **extra))
 
     def test_the_replay_passes_and_a_changed_row_fails(self):
         before = {"raw_value": [111.0, 9811.0, 1.5]}
@@ -169,9 +173,23 @@ class TheCheckerTests(unittest.TestCase):
             full_proposal(), before, column_types={"raw_value": "numeric"}).result
         self.assertEqual("pass", mapping(self.check(full_proposal(), before,
                                                     result.after))["status"])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the operation (the mapping replay) for the trusted
+        # in-process executor of the run. The approved plan of the lighter
+        # checks (owner: "Ok") removes that second computation; the
+        # Python-Stata parity tests prove pad_full. The trusted path asserts
+        # the executor: it keeps every digit, so the two-digit code of the
+        # same row is not its result. An outside executor (context key
+        # outside_executor=True) keeps the replay, so the test also asserts
+        # the replay verdicts of 50e84e0 on that path.
+        values = list(result.after["industrycat_isic"])
+        self.assertEqual(["0111", "9811", None], values)
+        self.assertNotEqual("0100", values[0])
+        self.assertEqual("pass", mapping(self.check(full_proposal(), before,
+                                                    result.after, outside=True))["status"])
         # The two-digit code of the same row is a wrong full-detail code.
         wrong = {**result.after, "industrycat_isic": ["0100", "9811", None]}
-        found = mapping(self.check(full_proposal(), before, wrong))
+        found = mapping(self.check(full_proposal(), before, wrong, outside=True))
         self.assertEqual(("fail", 1), (found["status"], found["metrics"]["affected_rows"]))
 
 

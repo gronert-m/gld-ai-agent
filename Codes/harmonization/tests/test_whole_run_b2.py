@@ -236,13 +236,17 @@ class WholeRunB2Tests(rf.RunCase):
         self.assertIn("computed by code from the approved educat7", " ".join(
             self.card(text, "educat5").split()))
         # The numbers card of whours: one row for each value of a short
-        # column (E2), and the fail line of 168.
+        # column (E2), and the flag line of 168.
+        # CHANGED (2026-10-02, lighter checks): 168 hours gave a FAIL check
+        # line and no [a]. weekly_hours is a plausibility check now, a review
+        # with its count, so the card shows a flag line with the count and
+        # [a] approves it. Owner, 2026-10-02: "It should just show me the
+        # numbers rather than deny the coding proposal."
         card = self.card(text, "whours")
         self.assertRegex(card, r"\n +40 +1   25\.0%\n +168 +1   25\.0%")
-        self.assertIn("FAIL weekly hours: Weekly hours must be from 0 to below 168",
-                      card)
-        self.assertIn("A fail result cannot be approved.", text)
-        self.assertIn("whours skipped for now", text)
+        self.assertIn("flag below 0 or 168 hours or more: 1 person", card)
+        self.assertNotIn("FAIL weekly hours", card)
+        self.assertIn("whours approved", text)
         # The padded classification and its short card, the version by code,
         # and the derived broad group with the comparison line.
         card = self.card(text, "industrycat_isic")
@@ -260,7 +264,10 @@ class WholeRunB2Tests(rf.RunCase):
         self.assertIn("occup from the first digit of occup_isco (isco_2008)",
                       self.card(text, "occup"))
         # The summary line has no B2 waiting list.
-        self.assertIn("TST_2024_LFS: 27 approved, 1 skipped, 23 unresolved, 0 open",
+        # CHANGED (2026-10-02, lighter checks): 28 approved and 0 skipped, it
+        # was 27 and 1. The whours card with 168 hours is approved now (see
+        # the whours note above), so the run skips no card.
+        self.assertIn("TST_2024_LFS: 28 approved, 0 skipped, 23 unresolved, 0 open",
                       text)
         self.assertNotIn("build B2", text)
         self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "

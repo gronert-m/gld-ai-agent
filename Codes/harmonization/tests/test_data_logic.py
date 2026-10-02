@@ -414,9 +414,26 @@ class BlankReadingTests(unittest.TestCase):
         self.assertEqual([2, 1, 3, 3], run.result.after['lstatus'])
         self.assertEqual(0, run.display['unresolved_route_rows'])
         self.assertEqual('pass', finding(report, 'mapping')['status'])
-        states = finding(report, 'route_states')['metrics']
-        self.assertEqual(states, {name: run.display[name]
-                                  for name in checks.ROUTE_STATE_COUNTS})
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): for the
+        # trusted in-process executor of the run the checker report has no
+        # route_states finding, because the checker does not walk the routes
+        # a second time (approved plan of the lighter checks, owner: "Ok").
+        # The checker's reader (checker_layer.Run) still reads the conditions
+        # of the universe and the skip rules, so the test walks the routes
+        # with it and compares its counts with the executor's. An outside
+        # executor (context key outside_executor=True) keeps the walk, so the
+        # test also asserts the route_states finding of 50e84e0 on that path.
+        reader = checks.Run('lstatus', before, run.result.after, p, context(4))
+        walked = checks.RouteDiagnostics(p['construction']['routes'], p['questions'])
+        self.assertEqual([(1, 'assigned'), (0, 'assigned'), (2, 'assigned'),
+                          (2, 'assigned')],
+                         [walked.walk(reader, row) for row in range(4)])
+        self.assertEqual(walked.counts, {name: run.display[name]
+                                         for name in checks.ROUTE_STATE_COUNTS})
+        _run, outside = checked(p, before, outside_executor=True)
+        self.assertEqual('pass', finding(outside, 'mapping')['status'])
+        self.assertEqual(finding(outside, 'route_states')['metrics'],
+                         {name: run.display[name] for name in checks.ROUTE_STATE_COUNTS})
         diagnostics = checks.RouteDiagnostics(p['construction']['routes'],
                                               p['questions'])
         interpreter = executor._Interpreter(p, before, {})
@@ -563,19 +580,25 @@ class ProvidedComparisonTests(unittest.TestCase):
                       metrics['crosstab'])
         self.assertEqual(10, metrics['maximum_disagreements_per_group'])
 
-    def test_more_than_ten_disagreements_in_a_group_fail(self):
+    def test_more_than_ten_disagreements_in_a_group_are_a_review(self):
+        # CHANGED (2026-10-02, lighter checks): more than 10 disagreements in
+        # a group are a review with the counts of each group, never a fail,
+        # so the automatic paid revision does not start on this check.
+        # Owner, 2026-10-02: "It should just show me the numbers rather than
+        # deny the coding proposal." The name said "fail"; it says "are a
+        # review" now. Both directions and the counts are still checked.
         _run, report = checked(self.proposal(), self.rows(10))
         passing = self.comparison(report)
         self.assertEqual('pass', passing['status'])
         self.assertEqual(10, passing['metrics']['disagreements_by_group']['employed'])
         _run, report = checked(self.proposal(), self.rows(11))
-        failing = self.comparison(report)
-        self.assertEqual('fail', failing['status'])
+        flagged = self.comparison(report)
+        self.assertEqual('review', flagged['status'])
         self.assertEqual({'employed': 11, 'unemployed': 0, 'outside': 0, 'missing': 0},
-                         failing['metrics']['disagreements_by_group'])
+                         flagged['metrics']['disagreements_by_group'])
         self.assertIn({'result': 'employed', 'provided': 'unemployed', 'rows': 11},
-                      failing['metrics']['crosstab'])
-        self.assertEqual('fail', report['status'])
+                      flagged['metrics']['crosstab'])
+        self.assertEqual('review', report['status'])
 
     def test_two_flags_on_one_row_are_a_conflict(self):
         rows = self.rows()

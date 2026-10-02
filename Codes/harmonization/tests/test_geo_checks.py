@@ -28,17 +28,23 @@ from test_variable_executor import (  # noqa: E402
 )
 
 
-def findings(proposal, before=None, *, after_values=None):
-    """The checker findings by check name, for the executor's result."""
+def findings(proposal, before=None, *, after_values=None, outside=False):
+    """The checker findings by check name, for the executor's result.
+
+    CHANGED (2026-10-02, lighter checks, verifier round 2): with ``outside``
+    the context holds outside_executor=True, as the runtime sets it for an
+    outside executor, so the checker replays the mapping."""
     before = columns() if before is None else before
     result = executor.execute_variable(proposal, before, column_types=TYPES)
     after = dict(result.result.after)
     if after_values is not None:
         after[proposal["variable"]] = after_values
+    context = {"expected_revision": copy.deepcopy(proposal["input_revision"]),
+               "actual_revision": copy.deepcopy(proposal["input_revision"])}
+    if outside:
+        context["outside_executor"] = True
     report = checker_layer.check_result(
-        proposal["variable"], before, after, proposal=proposal,
-        context={"expected_revision": copy.deepcopy(proposal["input_revision"]),
-                 "actual_revision": copy.deepcopy(proposal["input_revision"])})
+        proposal["variable"], before, after, proposal=proposal, context=context)
     found: dict[str, list[dict]] = {}
     for item in report["findings"]:
         found.setdefault(item["check"], []).append(item)
@@ -94,11 +100,28 @@ class GeoCheckTests(unittest.TestCase):
         self.assertNotIn("geography_code_coverage",
                          {item["check"] for item in report["findings"]})
 
-    def test_the_mapping_replay_catches_a_changed_value(self):
+    def test_the_executor_value_holds_and_an_outside_replay_catches_a_change(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the name
+        # was test_the_mapping_replay_catches_a_changed_value. The test
+        # asserts the executor and the replay of an outside executor now,
+        # and the new name says both. The rename weakens no assertion.
+        # The checker does not replay the recode (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes that second computation,
+        # so the trusted path asserts the executor values: the changed value
+        # of row 2 cannot come from it. An outside executor (context key
+        # outside_executor=True) keeps the replay, so the test also asserts
+        # the replay verdicts of 50e84e0 on that path.
         self.assertEqual("pass", findings(all_mapped())["mapping"][0]["status"])
-        changed = ["1 - Alpha", "3 - Gamma", "3 - Gamma", "99 - Other", None]
-        self.assertEqual("fail", findings(all_mapped(), after_values=changed)[
+        result = executor.execute_variable(all_mapped(), columns(), column_types=TYPES)
+        values = list(result.result.after["subnatid1"])
+        self.assertEqual(["1 - Alpha", "2 - Beta", "3 - Gamma", "99 - Other", None], values)
+        self.assertNotEqual("3 - Gamma", values[1])
+        self.assertEqual("pass", findings(all_mapped(), outside=True)[
             "mapping"][0]["status"])
+        changed = ["1 - Alpha", "3 - Gamma", "3 - Gamma", "99 - Other", None]
+        self.assertEqual("fail", findings(all_mapped(), after_values=changed,
+                                          outside=True)["mapping"][0]["status"])
 
 
 class DeferredSubnatidsurveyTests(unittest.TestCase):

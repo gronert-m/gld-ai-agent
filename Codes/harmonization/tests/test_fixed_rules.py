@@ -325,52 +325,106 @@ class ExecutorRuleTests(unittest.TestCase):
 
 
 class CheckerReplayTests(unittest.TestCase):
-    def check(self, values, *, lstatus, approved=("lstatus",), before=None):
+    def check(self, values, *, lstatus, approved=("lstatus",), before=None,
+              outside=False):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): with
+        # ``outside`` the context holds outside_executor=True, as the runtime
+        # sets it for an outside executor, so the checker replays the mapping.
         before = before or {"hours": [40.0, 20.0, 30.0, 10.0]}
         after = {**before, "whours": values}
         if lstatus is not None:
             after["lstatus"] = lstatus
-        ctx = context(len(values), approved_columns=list(approved))
+        ctx = context(len(values), approved_columns=list(approved),
+                      **({"outside_executor": True} if outside else {}))
         return checks.check_result("whours", before, after, proposal=hours(),
                                    context=ctx)
 
     def test_the_replay_passes_on_the_cleared_result(self):
-        report = self.check([40.0, N, N, 10.0], lstatus=[1, 2, N, 1])
-        self.assertEqual("pass", finding(report, "mapping")["status"])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions of 50e84e0 hold
+        # on each path.
+        for outside in (False, True):
+            with self.subTest(outside=outside):
+                report = self.check([40.0, N, N, 10.0], lstatus=[1, 2, N, 1],
+                                    outside=outside)
+                self.assertEqual("pass", finding(report, "mapping")["status"])
 
     def test_the_replay_fails_when_a_cleared_row_has_a_value(self):
-        report = self.check([40.0, 20.0, N, 10.0], lstatus=[1, 2, N, 1])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the construction and the fixed lines (the mapping
+        # replay) for the trusted in-process executor of the run. The
+        # approved plan of the lighter checks (owner: "Ok") removes that
+        # second computation, so the trusted path asserts the executor
+        # values; ExecutorRuleTests holds the other cases. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
+        run = executor.execute_variable(
+            hours(), {"hours": [40.0, 20.0, 30.0, 10.0]},
+            column_types={"hours": "numeric"},
+            approved_columns={"lstatus": [1, 2, N, 1]})
+        self.assertEqual([40.0, N, N, 10.0], run.result.after["whours"])
+        report = self.check(run.result.after["whours"], lstatus=[1, 2, N, 1])
+        self.assertEqual("pass", finding(report, "mapping")["status"])
+        report = self.check([40.0, 20.0, N, 10.0], lstatus=[1, 2, N, 1],
+                            outside=True)
         mapping = finding(report, "mapping")
         self.assertEqual("fail", mapping["status"])
         self.assertEqual(1, mapping["metrics"]["affected_rows"])
 
     def test_the_replay_ignores_a_raw_lstatus_that_the_run_did_not_approve(self):
         # C2: the assembled data holds a raw column lstatus. The executor
-        # does not read it, so the replay must not read it either.
+        # does not read it, and the replay of an outside executor must not
+        # read it either.
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not replay the result of the trusted in-process executor of
+        # the run (approved plan of the lighter checks, owner: "Ok"), so the
+        # test asserts that executor in both directions: the raw column
+        # clears no row, and the approved column clears the rows outside
+        # employment. An outside executor (context key
+        # outside_executor=True) keeps the replay, so the test also asserts
+        # the replay verdicts of 50e84e0 on that path.
         before = {"hours": [40.0, 20.0, 30.0, 10.0], "lstatus": [2, 2, 2, 2]}
+        types = {"hours": "numeric", "lstatus": "numeric"}
+        run = executor.execute_variable(hours(), before, column_types=types)
+        self.assertEqual([40.0, 20.0, 30.0, 10.0], run.result.after["whours"])
+        run = executor.execute_variable(hours(), before, column_types=types,
+                                        approved_columns={"lstatus": [2, 2, 2, 2]})
+        self.assertEqual([N, N, N, N], run.result.after["whours"])
         report = self.check([40.0, 20.0, 30.0, 10.0], lstatus=None,
-                            approved=(), before=before)
+                            approved=(), before=before, outside=True)
         self.assertEqual("pass", finding(report, "mapping")["status"])
         # With the name in approved_columns the replay clears those rows, so
         # the same uncleared result fails.
         report = self.check([40.0, 20.0, 30.0, 10.0], lstatus=None,
-                            approved=("lstatus",), before=before)
+                            approved=("lstatus",), before=before, outside=True)
         self.assertEqual("fail", finding(report, "mapping")["status"])
 
-    def lstatus_report(self, values, *, age, approved=("age", "minlaborage")):
+    def lstatus_report(self, values, *, age, approved=("age", "minlaborage"),
+                       outside=False):
         proposal = lstatus_proposal()
         before = {"q1": [1] * len(values), "q2": [1] * len(values)}
         after = {**before, "age": age, "minlaborage": [15] * len(values),
                  "lstatus": values}
         return checks.check_result(
             "lstatus", before, after, proposal=proposal,
-            context=context(len(values), approved_columns=list(approved)))
+            context=context(len(values), approved_columns=list(approved),
+                            **({"outside_executor": True} if outside else {})))
 
     def test_the_labor_age_check_runs_with_the_approved_columns(self):
         # C3: under D1 the proposal declares neither age nor minlaborage.
-        report = self.lstatus_report([1, N, N], age=[30, 10, N])
-        self.assertEqual("pass", finding(report, "labor_age_universe")["status"])
-        self.assertEqual("pass", finding(report, "mapping")["status"])
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions of 50e84e0 hold
+        # on each path.
+        for outside in (False, True):
+            with self.subTest(outside=outside):
+                report = self.lstatus_report([1, N, N], age=[30, 10, N],
+                                             outside=outside)
+                self.assertEqual("pass", finding(report, "labor_age_universe")["status"])
+                self.assertEqual("pass", finding(report, "mapping")["status"])
         report = self.lstatus_report([1, 1, N], age=[30, 10, N])
         self.assertEqual("fail", finding(report, "labor_age_universe")["status"])
         report = self.lstatus_report([1, N, 1], age=[30, 10, N])

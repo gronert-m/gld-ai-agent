@@ -12,6 +12,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import checker_layer as checks
+import proposal_executor
 from specialized_checks import HANDLERS
 
 FIXTURES = Path(__file__).parent / 'schema_fixtures'
@@ -147,6 +148,26 @@ def derivation_record(parent='educat7', formula='recode educat7 to educat4'):
             'sha256': 'd' * 64,
         },
     }
+
+
+def executed(variable, columns, p, types=None):
+    """The result column that the executor computes from ``columns``.
+
+    Added (2026-10-02, lighter checks). The checker does not compute the
+    result a second time for the trusted in-process executor of the run, so
+    the tests of the data logic run the executor, which makes the result.
+    The approved plan (owner: "Ok") moves this proof to the executor and the
+    Python-Stata parity tests. An outside executor keeps the replay
+    (``OUTSIDE``)."""
+    run = proposal_executor.execute_variable(p, columns, column_types=types)
+    return list(run.result.after[variable])
+
+
+# Added (2026-10-02, lighter checks, verifier round 2): the trusted context
+# key that the runtime sets for an outside executor. With it the checker
+# replays the mapping, as on 50e84e0. Without it the checker takes the path
+# of the trusted in-process executor of the run.
+OUTSIDE = {'outside_executor': True}
 
 
 def result(variable, values, *, columns=None, p=None, ctx=None, before=None):
@@ -297,8 +318,19 @@ class CommonTests(unittest.TestCase):
         self.assertFalse(r['approved'])
 
     def test_mismatched_copy(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
         p = proposal(); sid = p['sources'][0]['id']
+        self.assertEqual([21], executed('age', {sid: [21]}, p, {sid: 'numeric'}))
         r = result('age', [22], columns={sid: [21]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        r = result('age', [22], columns={sid: [21]}, p=p, ctx=OUTSIDE)
         self.assertEqual(finding(r, 'mapping')['metrics']['affected_rows'], 1)
 
     def test_row_count_and_order(self):
@@ -535,11 +567,22 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(finding(r, 'age_integer')['metrics']['affected_rows'], 1)
 
     def test_placeholders_do_not_become_real_values(self):
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
         p = proposal(); sid = p['sources'][0]['id']; p['sources'][0]['missing_codes'] = [99]
-        r = result('age', [99], columns={sid: [99]}, p=p)
+        self.assertEqual([None], executed('age', {sid: [99]}, p, {sid: 'numeric'}))
+        r = result('age', [99], columns={sid: [99]}, p=p, ctx=OUTSIDE)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
-        r = result('age', [None], columns={sid: [99]}, p=p)
-        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        for ctx in (None, OUTSIDE):
+            with self.subTest(outside=ctx is not None):
+                r = result('age', [None], columns={sid: [99]}, p=p, ctx=ctx)
+                self.assertEqual(finding(r, 'mapping')['status'], 'pass')
 
     def test_eq_and_ne_compare_null_parity(self):
         p = proposal(); sid = p['sources'][0]['id']
@@ -579,15 +622,26 @@ class CommonTests(unittest.TestCase):
                 # a blank q1 (None, pd.NA or the declared
                 # missing code 99) makes route 1 false. The later route then
                 # gives 3. Before, route 1 was unknown and expected missing.
+                # CHANGED (2026-10-02, lighter checks, verifier round 2):
+                # the checker does not compute the result a second time (the
+                # mapping replay) for the trusted in-process executor of the
+                # run. The approved plan of the lighter checks (owner: "Ok")
+                # removes it, so the trusted path proves the data logic on
+                # the executor, which makes the result: a result with the
+                # wrong values cannot come from it. An outside executor
+                # (context key outside_executor=True) keeps the replay, so
+                # the test also asserts the replay verdict of 50e84e0 on
+                # that path.
+                self.assertEqual([3], executed(
+                    'lstatus', {'q1': [missing_value], 'q2': [2]}, p))
                 r = result('lstatus', [3],
                            columns={'q1': [missing_value], 'q2': [2]}, p=p)
                 self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-                # CHANGED (2026-09-29, check cleanup): the owner ruled on
-                # group 2, "if little to no value, please just remove". R1:
-                # routing_incomplete is gone, so the test no longer looks
-                # for it.
-                r = result('lstatus', [None],
-                           columns={'q1': [missing_value], 'q2': [2]}, p=p)
+                r = result('lstatus', [3], columns={'q1': [missing_value], 'q2': [2]},
+                           p=p, ctx=OUTSIDE)
+                self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+                r = result('lstatus', [None], columns={'q1': [missing_value], 'q2': [2]},
+                           p=p, ctx=OUTSIDE)
                 self.assertEqual(finding(r, 'mapping')['status'], 'fail')
 
     def test_not_applicable_question_cannot_satisfy_missing_answer_route(self):
@@ -622,9 +676,20 @@ class CommonTests(unittest.TestCase):
         # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
         # little to no value, please just remove". R1: routing_incomplete is
         # gone, so the test no longer looks for it.
-
-        wrong = result('lstatus', [2],
-                       columns={'q1': [2], 'q2': [None]}, p=p)
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
+        self.assertEqual([3], executed('lstatus', {'q1': [2], 'q2': [None]}, p))
+        correct = result('lstatus', [3], columns={'q1': [2], 'q2': [None]}, p=p,
+                         ctx=OUTSIDE)
+        self.assertEqual(finding(correct, 'mapping')['status'], 'pass')
+        wrong = result('lstatus', [2], columns={'q1': [2], 'q2': [None]}, p=p,
+                       ctx=OUTSIDE)
         self.assertEqual(finding(wrong, 'mapping')['status'], 'fail')
 
     def test_inapplicable_first_form_falls_through_to_second_form(self):
@@ -743,7 +808,23 @@ class CommonTests(unittest.TestCase):
         # little to no value, please just remove". R1: routing_incomplete is
         # gone. The route_states finding holds the same counts, and the
         # eligible coverage line flags the unclassified row.
-        r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p)
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
+        # On the trusted path the route counts are in result.json (the
+        # executor's display), so the checker report has no route_states
+        # finding. The replay of an outside executor keeps it.
+        run = proposal_executor.execute_variable(p, {'q1': [None], 'q2': [2]})
+        self.assertEqual([None], list(run.result.after['lstatus']))
+        self.assertEqual(1, run.display['unresolved_route_rows'])
+        r = result('lstatus', [None], columns={'q1': [None], 'q2': [2]}, p=p)
+        self.assertNotIn('route_states', {item['check'] for item in r['findings']})
+        r = result('lstatus', [2], columns={'q1': [None], 'q2': [2]}, p=p, ctx=OUTSIDE)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
         self.assertEqual(
             finding(r, 'route_states')['metrics']['unresolved_route_rows'], 1)
@@ -758,6 +839,11 @@ class CommonTests(unittest.TestCase):
         p['construction']['routes'] = [first]
         with_questionnaire_logic(p)
         r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        run = proposal_executor.execute_variable(p, {'q1': [-1], 'q2': [2]})
+        self.assertEqual([None], list(run.result.after['lstatus']))
+        self.assertEqual(1, run.display['no_true_route_rows'])
+        r = result('lstatus', [None], columns={'q1': [-1], 'q2': [2]}, p=p, ctx=OUTSIDE)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
         self.assertEqual(
             finding(r, 'route_states')['metrics']['no_true_route_rows'], 1)
@@ -812,7 +898,18 @@ class CommonTests(unittest.TestCase):
         # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
         # little to no value, please just remove". R1: routing_incomplete is
         # gone, so the test no longer looks for it.
-        r = result('lstatus', [None], columns={'q1': [9], 'q2': [2]}, p=p)
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
+        self.assertEqual([2], executed('lstatus', {'q1': [9], 'q2': [2]}, p))
+        r = result('lstatus', [2], columns={'q1': [9], 'q2': [2]}, p=p, ctx=OUTSIDE)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        r = result('lstatus', [None], columns={'q1': [9], 'q2': [2]}, p=p, ctx=OUTSIDE)
         self.assertEqual(finding(r, 'mapping')['status'], 'fail')
 
     def test_routes_outside_scope_remain_a_universe_check(self):
@@ -820,13 +917,30 @@ class CommonTests(unittest.TestCase):
         p['scope']['applies_if'] = {
             'input': {'source_id': 'q1'}, 'operator': 'eq', 'value': 1,
         }
-        r = result('lstatus', [None], columns={'q1': [2], 'q2': [None]}, p=p)
-        self.assertEqual(finding(r, 'universe')['status'], 'pass')
         # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
         # little to no value, please just remove". R1: routing_incomplete is
         # gone, so the test no longer looks for it.
-        r = result('lstatus', [3], columns={'q1': [2], 'q2': [None]}, p=p)
-        self.assertEqual(finding(r, 'universe')['status'], 'fail')
+        # CHANGED (2026-10-02, lighter checks): a value outside the universe
+        # is a review with its count, never a fail. Owner, 2026-10-02: "It
+        # should just show me the numbers rather than deny the coding
+        # proposal." The count still finds the value.
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions hold on each path.
+        # The mapping line passes on each path (added assertion): the replay
+        # of an outside executor does not compare a row outside the scope.
+        for ctx in (None, OUTSIDE):
+            with self.subTest(outside=ctx is not None):
+                r = result('lstatus', [None], columns={'q1': [2], 'q2': [None]},
+                           p=p, ctx=ctx)
+                self.assertEqual(finding(r, 'universe')['status'], 'pass')
+                r = result('lstatus', [3], columns={'q1': [2], 'q2': [None]},
+                           p=p, ctx=ctx)
+                self.assertEqual(('review', 1), (
+                    finding(r, 'universe')['status'],
+                    finding(r, 'universe')['metrics']['affected_rows']))
+                self.assertEqual(finding(r, 'mapping')['status'], 'pass')
 
     def test_recode_preserve_uses_canonical_numeric_strings(self):
         p = proposal()
@@ -854,8 +968,16 @@ class CommonTests(unittest.TestCase):
         }
         source = [1, 1234, 1234.0, 12.5, None]
         expected = ['1', '1234', '1234', '12.5', None]
-        r = result('industry_orig', expected, columns={'raw_value': source}, p=p)
-        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
+        # runs on both paths (added path). The trusted in-process executor
+        # gets no mapping replay, and an outside executor (context key
+        # outside_executor=True) keeps it. The assertions of 50e84e0 hold
+        # on each path.
+        for ctx in (None, OUTSIDE):
+            with self.subTest(outside=ctx is not None):
+                r = result('industry_orig', expected, columns={'raw_value': source},
+                           p=p, ctx=ctx)
+                self.assertEqual(finding(r, 'mapping')['status'], 'pass')
 
     def test_pandas_missing_scalars_are_safe_and_null_equal(self):
         self.assertTrue(checks.missing(pd.NA))
@@ -926,11 +1048,25 @@ class SpecializedTests(unittest.TestCase):
         p = proposal('lstatus-routing')
         r = result('lstatus', [1, None], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
         self.assertEqual(finding(r, 'mapping')['status'], 'pass')
-        r = result('lstatus', [1, 3], columns={'q1': [1, 1], 'q2': [1, None]}, p=p)
-        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
         # CHANGED (2026-09-29, check cleanup): the owner ruled on group 2, "if
         # little to no value, please just remove". R1: routing_incomplete is
-        # gone. The route_states finding counts the row that no route fits.
+        # gone. The route counts hold the row that no route fits.
+        # CHANGED (2026-10-02, lighter checks, verifier round 2): the checker
+        # does not compute the result a second time (the mapping replay) for
+        # the trusted in-process executor of the run. The approved plan of
+        # the lighter checks (owner: "Ok") removes it, so the trusted path
+        # proves the data logic on the executor, which makes the result: a
+        # result with the wrong values cannot come from it. An outside
+        # executor (context key outside_executor=True) keeps the replay, so
+        # the test also asserts the replay verdict of 50e84e0 on that path.
+        run = proposal_executor.execute_variable(p, {'q1': [1, 1], 'q2': [1, None]})
+        self.assertEqual([1, None], list(run.result.after['lstatus']))
+        self.assertEqual(1, run.display['no_true_route_rows'])
+        columns = {'q1': [1, 1], 'q2': [1, None]}
+        r = result('lstatus', [1, None], columns=columns, p=p, ctx=OUTSIDE)
+        self.assertEqual(finding(r, 'mapping')['status'], 'pass')
+        r = result('lstatus', [1, 3], columns=columns, p=p, ctx=OUTSIDE)
+        self.assertEqual(finding(r, 'mapping')['status'], 'fail')
         self.assertEqual(
             finding(r, 'route_states')['metrics']['no_true_route_rows'], 1)
 
@@ -1034,7 +1170,12 @@ class SpecializedTests(unittest.TestCase):
         # nonpositive weights" (B2 plan, section 3.5).
         r = result('weight', [0, -1, math.inf, 5])
         self.assertEqual(finding(r, 'weight_positive')['metrics']['affected_rows'], 2)
-        self.assertEqual(finding(r, 'weight_positive')['status'], 'fail')
+        # CHANGED (2026-10-02, lighter checks): a plausibility check is a
+        # review with its count, never a fail. Owner, 2026-10-02: "It should
+        # just show me the numbers rather than deny the coding proposal."
+        # type_domain still fails the value that is not finite.
+        self.assertEqual(finding(r, 'weight_positive')['status'], 'review')
+        self.assertEqual(finding(r, 'type_domain')['status'], 'fail')
         self.assertEqual(finding(r, 'weight_zero')['status'], 'review')
         self.assertEqual(finding(r, 'weight_zero')['metrics']['affected_rows'], 1)
         # CHANGED (2026-10-01, B4b item 16): the test asserted that the old
@@ -1178,7 +1319,10 @@ class SpecializedTests(unittest.TestCase):
         r = handler_result('njobs', 'job_count', {'njobs': [2, 3], 'lstatus': [1, 1]}, p=p,
                            ctx={'job_count_current_reference': True})
         maximum = finding(r, 'job_count_documented_maximum')
-        self.assertEqual(maximum['status'], 'fail')
+        # CHANGED (2026-10-02, lighter checks): a plausibility check is a
+        # review with its count, never a fail. Owner, 2026-10-02: "It should
+        # just show me the numbers rather than deny the coding proposal."
+        self.assertEqual(maximum['status'], 'review')
         self.assertEqual(maximum['metrics']['affected_rows'], 1)
         self.assertEqual(maximum['metrics']['documented_maximum'], 2)
 

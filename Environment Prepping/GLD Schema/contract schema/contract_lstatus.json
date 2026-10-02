@@ -207,7 +207,7 @@
       },
       {
         "id": "provided_comparison",
-        "statement": "Give the code alignment of each provided classification to 1, 2 and 3 in preserve_and_compare.code_alignment. The checker compares it with the result by code, including missing. More than 10 disagreements in any lstatus group fails the check.",
+        "statement": "Give the code alignment of each provided classification to 1, 2 and 3 in preserve_and_compare.code_alignment. The checker compares it with the result by code, including missing. More than 10 disagreements in any lstatus group give a review flag with the counts per group, and the person decides on the card.",
         "source_heading": "User decision"
       },
       {

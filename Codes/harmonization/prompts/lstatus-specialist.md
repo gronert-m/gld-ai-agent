@@ -105,7 +105,8 @@ Keep every provided classification under a preserved name, for example
 classification to 1, 2 and 3 in `preserve_and_compare.code_alignment`. The
 checker compares it with the result by code, including missing. When the two
 disagree, the questionnaire variables decide `lstatus`. More than 10
-disagreements in any `lstatus` group fails the check.
+disagreements in any `lstatus` group give a review flag with the counts
+per group, and the person decides on the card.
 
 In the data logic a blank is its own value. A test for a listed answer, a
 range or contains is false on a blank. `ne` and `not_in` are true on a blank.

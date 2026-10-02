@@ -131,6 +131,33 @@ in the reader system prompt: one line becomes three lines in each file
 of the old and the new files holds only these lines. No other golden
 changed.
 
+CHANGED (2026-10-02, lighter checks): lstatus-front-door-say.txt was made
+again once from build_texts(). The owner approved the plan of the lighter
+checks with "Ok" ("Are these useful bec some of them could be excessive and
+not really value adding..."). Only the saved checker.json section of the
+file changed: the report lists "checks_ran"; one proposal line ("The
+proposal is well formed", basis submission, covers proposal, sources and
+row_stability) takes the place of the lines proposal, sources and
+row_stability; the universe and mapping lines have their new messages; the
+route_states line is gone (the counts stay in result.json); and the summary
+holds 16 passes in place of 19. The screen, the sessions, result.json and
+the rendered block did not change, and no other golden changed.
+
+CHANGED (2026-10-02, the group rule text): lstatus-session.txt and
+lstatus-front-door-say.txt were made again once from build_texts(). Owner,
+2026-10-02: "yes, do the fix for 2...". The lighter checks made more than
+10 disagreements in one lstatus group a review flag, but the prompt and the
+contract still said that this case fails the check. The sentence now says
+that the case gives a review flag with the counts per group and that the
+person decides on the card. These lines changed. lstatus-session.txt: line
+99 becomes lines 99 and 100, and line 442 becomes lines 443 and 444 (the
+system prompt). lstatus-front-door-say.txt: line 163 (the reader opening),
+line 261 becomes lines 261 and 262 (the system prompt of session 2), line
+301 becomes line 302 (the opening of session 2), line 399 becomes lines 400
+and 401 (the system prompt of session 3), and line 439 becomes line 441
+(the opening of session 3). In each opening only the contract sentence
+changed. No other golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

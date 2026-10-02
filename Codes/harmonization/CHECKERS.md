@@ -65,6 +65,8 @@ Each finding has a check ID, status, message and aggregate metrics:
   remains for review.
 
 Overall status uses `fail`, then `blocked`, then `review`, then `pass` precedence.
+CHANGED (2026-10-02, lighter checks): the report also lists `checks_ran`, the
+check ids of its findings in the order that they ran.
 Every report has `approved: false`. Reports retain counts and column names, not
 respondent records or source values embedded in validation exceptions.
 
@@ -77,6 +79,92 @@ with its reason. Review findings stay in checker.json and decide nothing but
 the status. The approved default: the review lines do not move to NOTES.
 
 ## Common checks
+
+### The lighter checks (2026-10-02)
+
+CHANGED (2026-10-02, lighter checks): the owner asked about the 11 common
+checks, "Are these useful bec some of them could be excessive and not really
+value adding...", and approved the plan of four groups with "Ok". On the age
+card he said: "It should just show me the numbers rather than deny the
+coding proposal." The checks fall into four groups.
+
+1. **Kept as they are:** `revision`, `dependencies`, `dependency_revision`,
+   `evidence`, `limitations` and every group check. The plausibility checks
+   of the groups are the one exception (group 2).
+2. **Flags with counts, never a fail:**
+   - `universe`: a value outside the declared universe gives 'review' with
+     `affected_rows`. The card shows "N people outside the universe have a
+     value". A malformed trusted universe mask still fails. The count
+     against a trusted mask (`trusted_universe`, the automatic cards) keeps
+     its fail, because the template formula decides those values.
+   - `provided_comparison` of labor status: more than
+     `PROVIDED_GROUP_MAX_DISAGREEMENTS` (10) disagreements in a group give
+     'review' with the counts of each group. The card line keeps the counts
+     and has a flag mark. The automatic paid revision does not start on this
+     check. It starts only on a real fail of another check or on a partial
+     proposal, as before.
+   - `type_domain` stays a flag (the domain flag build).
+   - The plausibility checks of the groups
+     (`specialized_checks.PLAUSIBILITY_CHECKS`): `household_size_positive`,
+     `interval_nonnegative`, `weekly_hours` (below 0, or 168 or more),
+     `wage_nonnegative`, `weight_positive`, and the checks of the deferred
+     variables `annual_hours_nonnegative`, `job_count`, `job_count_integer`
+     and `job_count_documented_maximum`. Each gives 'review' with its count.
+     The card shows the count with a flag mark: the band line of the numbers
+     card ("168+ (impossible)"), the weight line ("below 0 (impossible)"), or
+     one line of its own, for example "household size below 1: 2 people".
+     A value that is not a number is a type fault, and `type_domain` still
+     fails it. The pair check `paired_interval` (a lower bound above its
+     upper bound) is a check of two variables, and it keeps its fail.
+3. **Folded into the submit step:** `proposal`, `sources` and
+   `row_stability` repeat what the runtime checks when the agent submits.
+   `proposal_runtime.run_submission` puts the receipt of its validation into
+   the checker context (`submission_receipt`: the SHA-256 of the proposal and
+   of the sorted column names, from `checker_layer.submission_receipt`). The
+   runtime always sets this key itself, so a caller cannot supply it. When
+   the receipt covers the exact proposal and input inventory, the checker
+   writes one line, "The proposal is well formed", with the metrics
+   `basis: submission` and `covers` (`proposal`, `sources` and, when the row
+   key receipt also matches, `row_stability`). It runs no second schema
+   validation and no column walk. A proposal that differs from the receipt,
+   for example a hand-edited file, gets the full validation, so a proposal
+   that no longer validates still fails. A difference in the row counts and
+   an absent derived source still fail.
+4. **Removed from each card:**
+   - `input_preservation` compares no assembled column row by row in the
+     run. The executor passes the read-only input columns into the result,
+     and a column that is the same read-only object in the input and the
+     result cannot have changed, because the read-only flag stops every
+     write. Any other column (a replaced column, a writable array, a plain
+     list, a preserved copy) keeps the row-by-row comparison. A lost input
+     column and an input with the name of the variable that has no
+     preserved name still fail. The executor tests prove that the executor
+     never writes an input column (`test_light_checks.py`).
+   - `mapping` no longer computes the whole result a second time for the
+     trusted in-process executor of the run (`defensive_copy_before=False`
+     in `section_run.py` and `lstatus_pilot.py`). It keeps
+     the comparison with trusted `expected_values` (the automatic
+     variables), the 'blocked' line of a construction that the executor does
+     not run (for example an unresolved proposal), and the count of the
+     observed source codes of a recode that no mapping row lists
+     (`unmapped_codes`, review). The `route_states` finding is gone; the
+     executor saves the same route counts in `result.json`, and the card
+     reads them there. The Python-Stata parity tests and the executor tests
+     prove the operations. An outside executor (`run_submission` with the
+     default `defensive_copy_before=True`) keeps the full replay, with
+     `route_states`, because nothing else proves its result. The runtime
+     sets the trusted context key `outside_executor` itself, so a caller
+     cannot turn the replay off (verifier round 1).
+   - The skip-rule check (`question_universe`) computes the usable skip rule
+     of each question once per card, not once per row, and it reads a rule
+     only on a row with a stored answer. The counts do not change.
+
+The report keeps a record of the checks that ran: `checks_ran` lists the
+check ids in their order. The proposal line names the checks that it covers.
+On two replays of the GEO run before and two after (a busy machine), the
+checks of the 42 card waits took 19.7 s and 19.1 s, down from 258.6 s and
+266.1 s, and the median wait before a one-variable card went from 5.17 s
+and 5.71 s to 0.92 s and 0.91 s.
 
 The checker validates the proposal with `schema_catalog`, source columns,
 proposal-authored executable dependencies, trusted assembly revisions, row identity, unchanged
@@ -143,9 +231,15 @@ execution prerequisites. A `derived_source` must be named in the proposal's
 `dependencies`, carry the same approved-result SHA-256 in
 `dependency_revisions`, and have a materialized, approved column.
 
-Direct copy, retention, recoding, fixed values and literal questionnaire routes
-have local independent checks. CHANGED (2026-09-30, household fill): the
-mapping replay has two passes. The first gives the expected value of each
+CHANGED (2026-10-02, lighter checks): the mapping replay of this paragraph
+and of the next ones is gone from the checker of the run. Only an outside
+executor keeps it (see "The lighter checks" above). The executor applies the same rules, and its tests and the
+Python-Stata parity tests prove them. The data logic of conditions still
+applies to the checker's reader, which reads the universe and the skip
+rules. Before 2026-10-02:
+direct copy, retention, recoding, fixed values and literal questionnaire routes
+had local independent checks. CHANGED (2026-09-30, household fill): the
+mapping replay had two passes. The first gives the expected value of each
 in-scope row; for a proposal with a `household_fill`, the shared rule
 `household_fill` then fills the expected values, and the comparison runs last.
 A replay error row is neither a household value nor filled. An absent key
@@ -172,7 +266,9 @@ gives one `question_universe` review line. The line holds the count and the
 question id. It never fails the result, so it starts no automatic revision.
 
 CHANGED (2026-10-01, B2 new constructions): an operation of the closed set
-(`schema_catalog.OPERATIONS`) has its own mapping replay. The checker calls
+(`schema_catalog.OPERATIONS`) had its own mapping replay until 2026-10-02
+(the lighter checks removed it from the run, and an outside executor keeps
+it; the mapping line names the operation). The checker calls
 the Python form of the operation (`constructions.row_function`) on the
 in-scope rows, then the fixed lines of the template block, then the
 comparison, as the executor does. The branch comes before the strategy
@@ -223,12 +319,15 @@ not work and was not absent" then holds for a person routed past the absence
 question. In a route condition, the skipped question stays not applicable. A
 route of the form `not(skipped question)` therefore never classifies a row.
 
-The executor and the checker walk the routes with one shared class,
-`checker_layer.RouteDiagnostics`. The `route_states` finding holds six counts
+The executor walks the routes with the shared class
+`checker_layer.RouteDiagnostics`. CHANGED (2026-10-02, lighter checks): the
+checker walks them only for an outside executor, so the report of the run
+has no `route_states` finding;
+the counts below are in `result.json`. The six counts are
 for the in-scope rows: `applicable_missing_rows`, `structural_skip_rows`,
 `unresolved_applicability_rows`, `unresolved_route_rows`, `no_true_route_rows`
 and `later_route_rows`. The last count is the rows that a later route classified
-after an earlier route was not applicable. The executor saves the same counts in
+after an earlier route was not applicable. The executor saves the counts in
 `result.json`. The review card shows them in the route table of NUMBERS: the
 people that no route fits and, above zero, the people for whom a route could
 not be decided.
@@ -255,8 +354,9 @@ variable adds no source to the list. The code alignment comes from the proposal'
 `preserve_and_compare.code_alignment`. A reviewed `comparison_maps` entry in the
 trusted context overrides the alignment of its source. The `provided_comparison`
 finding groups the disagreements by the lstatus result: employed, unemployed,
-outside and missing. More than 10 disagreements in a group fails the check, so
-the automatic revision runs. A provided source without an alignment gets one
+outside and missing. CHANGED (2026-10-02, lighter checks): more than 10
+disagreements in a group give 'review' with the counts, so no automatic
+revision starts on this check. A provided source without an alignment gets one
 review finding. For the other variables, a supplied comparator needs an explicit
 `comparison_maps` entry, even when its codes appear to resemble GLD codes. The
 report calculates disagreements; it does not assume equivalent definitions,
@@ -267,21 +367,21 @@ overwrite a source or silently reconcile them.
 | Group | Checks and remaining review duties |
 | --- | --- |
 | Age | Ages from zero through the cap of the age contract (200, owner, 2026-10-02: "Use 200 as the age cap"), fractional ages allowed below five, whole years from age five, independent imputation result and source precedence. A negative age, an age above the cap and a fraction from age five are review lines with their counts, never a fail |
-| Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed. These checks run for `hsize`. For `relationcs` and `relationharm` they wait for build D, because `hhid` does not exist before build B2. The owner, 2026-09-30: "can we move the household checks of relationharm to build D?" Their card shows one review line, "The household checks wait for build D.", and the line does not block the card |
+| Household relationships/size | Household-period grouping, constant size, count against a confirmed complete roster, no-head counts, preserved reported heads; multiple reported heads are allowed. These checks run for `hsize`; a size below 1 (`household_size_positive`) is a review with its count (2026-10-02, lighter checks). For `relationcs` and `relationharm` they wait for build D, because `hhid` does not exist before build B2. The owner, 2026-09-30: "can we move the household checks of relationharm to build D?" Their card shows one review line, "The household checks wait for build D.", and the line does not block the card |
 | Marital status | Review against a supplied age threshold; no invented legal marriage age |
 | Education | Country-specific attainment ages, completion versus attendance and documented participation universe |
 | Labor status | Labor age (when `age` and `minlaborage` are approved), employment precedence, unknown routes, outside-LF universe, incomplete components and the eligible-coverage limit below |
 | Employment arrangement | Employed universe. The second-job membership check stays in the code, but the owner deferred `empstat_2` and `ocusec_2` on 2026-09-30 ("Lets not code secondary employment for now"), so the deferred rule checks them |
 | Employed binary | Contract/underemployment domains and applicable job universe |
-| Intervals | Lower/upper ordering, nonnegative bounds and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run. Build B2 (2026-10-01): on the second card, `paired_interval` has the metric `pairs`: the survey's own lower and upper pairs with their rows, sorted by the lower bound, at most 12 pairs; more pairs give `pair_count` only, because they are exact values (spec S6, decision B2-D25) |
-| Work time | Weekly bounds for `whours`. Build B2 (2026-10-01, decision B2-D18): `weekly_hours` fails below 0 and at 168 or more ("168+ impossible (24 x 7)"), and the new `weekly_hours_implausible` is a review line from 112 to below 168 ("112-167 implausible (16 x 7)"). Before B2 the upper bound 168 passed. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
-| Wage/unit | Amount/unit pairing, nonnegative amount, preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line. Build B2 (2026-10-01): on the `unitwage` card, `wage_unit_pair` has the metric `wage_by_unit`: the count, mean, median, min, max and sample SD of `wage_no_compen` for each `unitwage` code ("the summary statistics, per pay period in unitwage", CARD-RULES.md section 4). Build B4b (2026-10-01, item 17): the operation `band_midpoint` gives `wage_no_compen` from earnings bands (the midpoint of each closed band, the lower bound of the open top band, 0 for approved `empstat` 2). The mapping check replays it with the approved `empstat`, which the run gives as an approved column (`schema_catalog.OPERATION_INPUTS`). B4b simulation fix F1 (2026-10-01): when a condition of the proposal names `empstat`, `empstat` is a declared dependency, and the replay reads the declared column that the runtime pins in `actual_dependency_revisions`. The donor review `wage_imputation` runs only for an imputation with no operation |
-| ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result. Build B2 (2026-10-01, spec S7): the run gives `industrycat_isic` and `occup_isco` the context `classification_reference` (the declared `target_revision` and its bundled list, `classifications.code_lists`) and `classification_candidate_columns` (the saved find shortlist of the variable, decision B2-D19), so `classification_reference` and `classification_inventory` run in place of "blocked". `classification_matches` has the metrics `unmatched` (the output codes outside the list, with rows, at most 20) and `unmatched_codes` (their count) for the short classification card. A derived `industrycat10` or `occup` replays its operation with the approved detailed column, and `provided_comparison` compares it with the broad column through the model's map (the context `comparison_maps`) |
-| Weights | Finite weights that are not below 0 (`weight_positive` fails a value below 0 or a value that is not a finite number), a review line for each zero weight (`weight_zero`; the weight contract: "Review nonpositive weights"), the weight sum and, when the context `period_keys` names one key with two or more values, the sum of each period (`weight_summary`, at most 12 periods; more give the period count only), and the weight rule (`weight_rule`). Build B2 (2026-10-01): spec S5, "below 0 flagged as impossible" and "A blank weight is not an error by itself". Build B4b (2026-10-01, item 16): `weight_rule` replaces the documented benchmark line `weight_population_total`. It reads the context `weight_rule` (code_built.weight_facts): "annual" passes a copy of the source for weight and fails any weight_q; "period" passes `divide_by_periods` of the source with the period column for weight and a copy for weight_q; "other", "no_population" and no context give a review. The metrics hold the verdict, the source, the population, k, the period column, the 10% limit and the ratios |
+| Intervals | Lower/upper ordering, nonnegative bounds (`interval_nonnegative`, a review with its count since 2026-10-02) and documented open ends. Decision D6 of build B1: "A pair is checked on its second card." The first card of a pair (`firmsize_l`, `unempldur_l`) gets one review line, "Checked with its pair on the next card.", in place of the blocked pair check. The second card gets the approved first column from the run. Build B2 (2026-10-01): on the second card, `paired_interval` has the metric `pairs`: the survey's own lower and upper pairs with their rows, sorted by the lower bound, at most 12 pairs; more pairs give `pair_count` only, because they are exact values (spec S6, decision B2-D25) |
+| Work time | Weekly bounds for `whours`. Build B2 (2026-10-01, decision B2-D18): `weekly_hours` counts the hours below 0 and at 168 or more ("168+ impossible (24 x 7)"), a review with its count since 2026-10-02 (lighter checks; it was a fail), and the new `weekly_hours_implausible` is a review line from 112 to below 168 ("112-167 implausible (16 x 7)"). Before B2 the upper bound 168 passed. The checks of `whours_2`, `t_hours_total` and `t_hours_others` (annual totals with their own period and universe; `t_hours_others` excludes the primary and secondary jobs) stay in the code, but the owner deferred the three variables on 2026-09-30, so the deferred rule checks them |
+| Wage/unit | Amount/unit pairing, nonnegative amount (`wage_nonnegative`, a review with its count since 2026-10-02), preserved exact responses, donor/bracket review and amount period versus payment frequency. The pairing check runs on the `unitwage` card with the approved `wage_no_compen`; the `wage_no_compen` card gets the D6 review line. Build B2 (2026-10-01): on the `unitwage` card, `wage_unit_pair` has the metric `wage_by_unit`: the count, mean, median, min, max and sample SD of `wage_no_compen` for each `unitwage` code ("the summary statistics, per pay period in unitwage", CARD-RULES.md section 4). Build B4b (2026-10-01, item 17): the operation `band_midpoint` gives `wage_no_compen` from earnings bands (the midpoint of each closed band, the lower bound of the open top band, 0 for approved `empstat` 2). The executor reads the approved `empstat`, which the run gives as an approved column (`schema_catalog.OPERATION_INPUTS`); the run has no mapping replay since 2026-10-02. B4b simulation fix F1 (2026-10-01): when a condition of the proposal names `empstat`, `empstat` is a declared dependency, and the executor reads the declared column that the runtime pins in `actual_dependency_revisions`. The donor review `wage_imputation` runs only for an imputation with no operation |
+| ISIC/ISCO | Original zero preservation, full-code and per-digit matches against a revision-specific reference, independent candidate inventory and crosswalk result. Build B2 (2026-10-01, spec S7): the run gives `industrycat_isic` and `occup_isco` the context `classification_reference` (the declared `target_revision` and its bundled list, `classifications.code_lists`) and `classification_candidate_columns` (the saved find shortlist of the variable, decision B2-D19), so `classification_reference` and `classification_inventory` run in place of "blocked". `classification_matches` has the metrics `unmatched` (the output codes outside the list, with rows, at most 20) and `unmatched_codes` (their count) for the short classification card. For a derived `industrycat10` or `occup` the executor runs its operation with the approved detailed column (the checker replays the operation only for an **outside executor**, since 2026-10-02), and `provided_comparison` compares it with the broad column through the model's map (the context `comparison_maps`) |
+| Weights | Finite weights that are not below 0 (`weight_positive` counts a value below 0 or a value that is not a finite number; a review with its count since 2026-10-02, and `type_domain` fails the value that is not finite), a review line for each zero weight (`weight_zero`; the weight contract: "Review nonpositive weights"), the weight sum and, when the context `period_keys` names one key with two or more values, the sum of each period (`weight_summary`, at most 12 periods; more give the period count only), and the weight rule (`weight_rule`). Build B2 (2026-10-01): spec S5, "below 0 flagged as impossible" and "A blank weight is not an error by itself". Build B4b (2026-10-01, item 16): `weight_rule` replaces the documented benchmark line `weight_population_total`. It reads the context `weight_rule` (code_built.weight_facts): "annual" passes a copy of the source for weight and fails any weight_q; "period" passes `divide_by_periods` of the source with the period column for weight and a copy for weight_q; "other", "no_population" and no context give a review. The metrics hold the verdict, the source, the population, k, the period column, the 10% limit and the ratios |
 | Identifiers/panel | Missingness and unique documented person/person-period keys. In the run, the key checks of `wave` get `person_keys` (the confirmed unique key of the master dataset in `unique-id-findings.json`, when each key is an assembled column) and `period_keys` (the shared period column of the assembly plan when it is in that key). With no file the check stays blocked. Build B2 (2026-10-01), for `hhid` and `pid` that code builds from the confirmed key: `identifier_blank` fails a blank value (with `household_keys` in the context); `hhid_household` fails when one household (the tuple of `household_keys`) has two `hhid` values or two households share one `hhid`; `pid_unique` fails a repeated `pid` (with `unique_pid` in the context). Spec S2: "pid is unique; hhid is never blank; the members of one household share one hhid" |
-| Geography | A count against a trusted code lookup when the context supplies one; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it. The owner removed the two review lines "geography codes" and "geography representativeness" on 2026-09-30: "Yes, remove that its useless" |
+| Geography | A count against a trusted code lookup when the context supplies one; every stored source code of a `subnatid1` or `urban` recode has a mapping (`geography_code_coverage`, a declared missing code excepted). The trusted in-process executor of the run applies the household fill, and the checker does not replay it (2026-10-02, lighter checks). For an **outside executor** the mapping replay includes the household fill. The owner deferred `subnatidsurvey` on 2026-09-30, so the deferred rule checks it (every value missing); its design check stays in the code but the run does not use it. The owner removed the two review lines "geography codes" and "geography representativeness" on 2026-09-30: "Yes, remove that its useless" |
 | Survey metadata | Trusted values, classification revisions, interview month and survey-constant checks |
-| Job count | Nonnegative integers, proposal-declared questionnaire maximum, current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review. The owner deferred `njobs` on 2026-09-30 ("can we remove t_hours_total and t_hours-others here and njobs?"), so the deferred rule checks it. The handler stays for the day the owner restores it |
+| Job count | Nonnegative integers and the proposal-declared questionnaire maximum (reviews with their counts since 2026-10-02), current counts require at least one for employed people and missing values outside confirmed employment; historical periods remain review. The owner deferred `njobs` on 2026-09-30 ("can we remove t_hours_total and t_hours-others here and njobs?"), so the deferred rule checks it. The handler stays for the day the owner restores it |
 
 ### Labor-status review limit
 
@@ -294,10 +394,11 @@ review item. It never approves or rejects a result.
 
 Eligible rows are the in-scope rows. When approved `age` and `minlaborage`
 columns exist, rows below the labor age are not eligible. The percent limit is a
-default that the owner can change. The `route_states` finding counts the rows
-that no route classifies. The `provided_comparison` finding compares the result
-with the provided classifications, and it fails above 10 disagreements in a
-group. The limit of 10 comes from the lstatus contract.
+default that the owner can change. The route counts of `result.json` count the
+rows that no route classifies. The `provided_comparison` finding compares the
+result with the provided classifications, and it is a review above 10
+disagreements in a group (CHANGED 2026-10-02, lighter checks). The limit of 10
+comes from the lstatus contract.
 
 The owner removed the all-missing flag, the ambiguous-row limit, the route limit,
 the supplied-status groups, the route-overlap line, the fixed semantic line and

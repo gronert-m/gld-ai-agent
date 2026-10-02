@@ -171,7 +171,15 @@ class VariableCardTests(unittest.TestCase):
         text = "\n".join(self.card(self.attempt(geo.subnatid1_recode())))
         self.assertRegex(text, r'1 "Alpha"\s+-> "1 - Alpha"')
         self.assertRegex(text, r'3 "Gamma"\s+-> "3 - Gamma"')
-        self.assertRegex(text, r"otherwise\s+-> missing")
+        # CHANGED (2026-10-02, every category in LOGIC): the observed code 99
+        # that the recode does not map has its own row with the target
+        # missing, and no "otherwise" line shows, because the table lists
+        # every observed code. Owner, 2026-10-02: "all the source variable
+        # categories should be shown and mapped to missing rather than
+        # hiding them in 'otherwise'. Also, if you have nothing to code to
+        # missing, no need to show otherwise --> missing".
+        self.assertRegex(text, r'99 "Other"\s+-> missing')
+        self.assertNotIn("otherwise", text)
         urban = "\n".join(self.card(self.attempt(geo.urban_recode())))
         self.assertIn("Binary - Individual in urban area (GLD: 0 Rural, 1 Urban)",
                       urban)
