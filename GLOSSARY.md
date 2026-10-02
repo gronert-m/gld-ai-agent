@@ -1393,7 +1393,9 @@ used? PLease ensure no duplicate questionnaire to avoid token waste", and
 name, the variable label, the storage type, the count of distinct values
 and whether the column has value labels. It holds no data value, and no
 mean, minimum or maximum. The **find session** reads it in place of the
-full column profiles.
+full column profiles. From 2026-10-01 the first message of the labor-status
+session (and of the general variable session) holds it too, in place of the
+full column list. That agent reads a full profile with its profile tool.
 
 **Shortlist.** The answer of the **find session** for one variable: up to
 5 candidate columns, best first, and the related question ids, or

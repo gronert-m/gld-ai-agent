@@ -1662,6 +1662,15 @@ class VariableAgentSession:
         # Compatibility for callers that already inspect or patch the library.
         self.questionnaires = questionnaire_tools.library
         self.profiles = ColumnProfileStore(columns, categorical_profiles)
+        # CHANGED (2026-10-01, column index): the opening holds the column
+        # index of the find in place of the full column list. Owner,
+        # 2026-10-01: "ahh so i mean by columns, i was referring to the
+        # fields.. yes, i think we should do that". The agent reads a full
+        # profile with read_column_profiles. The payload files do not change.
+        import questionnaire_extract  # noqa: PLC0415 - it imports this module
+
+        self.column_index = questionnaire_extract.column_index(
+            self.shared_payload, categorical_profiles)
         # CHANGED (2026-10-01, B4b item 14): the find or extract whose page
         # texts count for a quote of the recode label rule. A fill sets it
         # to its find after its slots exist; the rule reads it at call time.
@@ -1823,11 +1832,23 @@ class VariableAgentSession:
         the extract come first, and the prior attempt and the feedback come
         last. A revision then starts with the same text as the first
         attempt, so the gateway can reuse its prompt cache.
+
+        CHANGED (2026-10-01, column index): the shared payload part holds
+        ``column_index`` (questionnaire_extract.column_index: name, label,
+        storage, distinct, value_labels, and ``columns_total``) in place of
+        the full ``columns`` list. Owner, 2026-10-01: "ahh so i mean by
+        columns, i was referring to the fields.. yes, i think we should do
+        that". Every other key of the shared payload stays. The part order
+        does not change, and the index does not change between a first
+        attempt and its revision, so the prompt cache rule still holds.
         """
+        shared = {key: value for key, value in self.shared_payload.items()
+                  if key != "columns"}
+        shared["column_index"] = self.column_index
         parts: list[tuple[str, Any]] = [
             ("message_type", "harmonization_specialist_task"),
             ("agent", self.agent_name),
-            ("shared_payload", self.shared_payload),
+            ("shared_payload", shared),
             ("variable_task", self.task_payload),
         ]
         if self.questionnaire_extract is not None:

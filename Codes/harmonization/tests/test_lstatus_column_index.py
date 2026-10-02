@@ -1,0 +1,290 @@
+"""The column index in the opening of the lstatus session.
+
+Added (2026-10-01, column index). Owner, 2026-10-01: "ahh so i mean by
+columns, i was referring to the fields.. yes, i think we should do that".
+The opening of the lstatus session (and of its automatic revision, and of
+the generic variable session, which use the same class) holds the column
+index of the find (questionnaire_extract.column_index) in place of the full
+"columns" list of the shared payload. The agent reads a full profile and
+the codes with read_column_profiles. The payload files, the fill opening
+and the find opening do not change.
+
+Each check runs in both directions: it passes the correct opening, and it
+finds the fault that it looks for. The file golden/openings-fill-find.txt
+holds the fill opening and the find opening that the code of commit 13cc3b6
+(before this change) made from the same fixtures. Every survey, column,
+label and value is invented. No model call and no network call happen.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import geo_fixtures as geo  # noqa: E402
+import questionnaire_extract as qx  # noqa: E402
+import section_session  # noqa: E402
+import test_section_session as session_tests  # noqa: E402
+
+GOLDEN = HERE / "golden" / "openings-fill-find.txt"
+PROMPTS = HERE.parent / "prompts"
+# The keys of a full column entry that the index never holds.
+FULL_KEYS = ("min", "max", "mean", "classification_reason")
+INDEX_FIELDS = ["name", "label", "storage", "distinct", "value_labels"]
+
+
+def full_keys(value) -> set[str]:
+    """The keys of FULL_KEYS that occur anywhere in ``value``."""
+    found: set[str] = set()
+    if isinstance(value, dict):
+        found.update(key for key in value if key in FULL_KEYS)
+        for item in value.values():
+            found |= full_keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            found |= full_keys(item)
+    return found
+
+
+class IndexCase(unittest.TestCase):
+    """The lstatus fixture of test_section_session with the six invented GEO
+    columns, whose entries hold min, max, mean and classification_reason."""
+
+    def setUp(self):
+        session_tests.SectionSessionCase.setUp(self)
+        self.shared["columns"] = geo.geo_columns()
+        self.categories = geo.geo_categories()
+        self.shared["categorical_profiles"]["sha256"] = \
+            session_tests._shared_sha(self.categories)
+        self.task["shared_payload"]["sha256"] = \
+            session_tests._shared_sha(self.shared)
+
+    def make_session(self, action=lambda _dispatch: None, **options):
+        return session_tests.SectionSessionCase.make_session(
+            self, action, **options)
+
+
+class TheOpeningTests(IndexCase):
+    def test_the_opening_holds_the_index_and_no_full_column_entry(self):
+        built, _holder, _draft = self.make_session()
+        text = built._initial_text
+        opening = json.loads(text)
+        self.assertEqual(["message_type", "agent", "shared_payload",
+                          "variable_task"], list(opening))
+        shared = opening["shared_payload"]
+        self.assertNotIn("columns", shared)
+        index = shared["column_index"]
+        self.assertEqual(qx.column_index(self.shared, self.categories), index)
+        self.assertEqual(6, index["columns_total"])
+        self.assertEqual(INDEX_FIELDS, index["fields"])
+        rows = {row[0]: row for row in index["rows"]}
+        self.assertEqual(["hhid", "pid", "Region", "Urban_Rural",
+                          "district_name", "income"], list(rows))
+        self.assertEqual(["Region", "Region (reviewed)", "byte", 3, True],
+                         rows["Region"])
+        self.assertEqual(["income", "Monthly income", "double", 90, False],
+                         rows["income"])
+        # Every other key of the shared payload stays, with its value.
+        self.assertEqual({key: value for key, value in self.shared.items()
+                          if key != "columns"},
+                         {key: value for key, value in shared.items()
+                          if key != "column_index"})
+        self.assertEqual(set(), full_keys(shared))
+        for word in (str(geo.MEAN_SENTINEL), geo.CATEGORY_SENTINEL, "20000"):
+            self.assertNotIn(word, text)
+        self.assertEqual(self.task, opening["variable_task"])
+
+    def test_the_key_check_finds_a_full_column_entry(self):
+        # The other direction: the shared payload with its full column list,
+        # which the opening sent before, holds every key of FULL_KEYS.
+        self.assertEqual(set(FULL_KEYS), full_keys(self.shared))
+        self.assertEqual({"mean"}, full_keys({"column_index": {
+            "rows": [["income", {"mean": 1}]]}}))
+
+    def test_the_revision_opening_keeps_the_index_and_the_order(self):
+        first, _holder, _draft = self.make_session()
+        revision, _holder, _draft = self.make_session(
+            review_feedback="Check the search route.")
+        revision_text = revision._initial_text
+        # The prompt cache rule of 2026-09-29: a revision starts with the
+        # same text as the first attempt.
+        self.assertTrue(revision_text.startswith(first._initial_text[:-1]))
+        self.assertEqual(json.loads(first._initial_text)["shared_payload"],
+                         json.loads(revision_text)["shared_payload"])
+
+    def test_the_automatic_revision_with_a_prior_attempt_gets_the_index(self):
+        built = section_session.LstatusSession(
+            shared_payload=self.shared, task_payload=self.task,
+            questionnaire_paths={"labor-form": self.pdf},
+            categorical_profiles=self.categories,
+            proposal_path=self.root / "Work" / "harmonization" / "p.json",
+            request_log_path=self.root / "Work" / "harmonization" / "r.jsonl",
+            attempt_id="attempt-2",
+            runner_factory=lambda *_a, **_k: session_tests.ScriptedRunner(
+                None, None, lambda _dispatch: None),
+            output_root=self.root / "Work" / "harmonization",
+            prior_attempt={"proposal": {"status": "partial"}},
+        )
+        opening = json.loads(built._initial_text)
+        self.assertEqual(["message_type", "agent", "shared_payload",
+                          "variable_task", "prior_attempt"], list(opening))
+        self.assertNotIn("columns", opening["shared_payload"])
+        self.assertEqual(6, opening["shared_payload"]["column_index"][
+            "columns_total"])
+        self.assertEqual(set(), full_keys(opening["shared_payload"]))
+
+    def test_the_generic_variable_session_gets_the_index_too(self):
+        shared = json.loads(json.dumps(self.shared))
+        shared["section"] = "DEM"
+        shared["assigned_variables"] = ["age"]
+        task = json.loads(json.dumps(self.task))
+        task["section"] = "DEM"
+        task["variable"] = "age"
+        task["shared_payload"]["sha256"] = session_tests._shared_sha(shared)
+        built = section_session.VariableAgentSession(
+            shared_payload=shared, task_payload=task,
+            questionnaire_paths={"labor-form": self.pdf},
+            categorical_profiles=self.categories,
+            proposal_path=self.root / "Work" / "harmonization" / "age.json",
+            request_log_path=self.root / "Work" / "harmonization" / "a.jsonl",
+            attempt_id="age-attempt",
+            runner_factory=lambda *_a, **_k: session_tests.ScriptedRunner(
+                None, None, lambda _dispatch: None),
+            proposal_session_factory=lambda **_kwargs: session_tests.FakeDraft(),
+            output_root=self.root / "Work" / "harmonization",
+        )
+        opening = json.loads(built._initial_text)
+        self.assertEqual("variable-specialist", opening["agent"])
+        self.assertNotIn("columns", opening["shared_payload"])
+        self.assertEqual(qx.column_index(shared, self.categories),
+                         opening["shared_payload"]["column_index"])
+
+
+class TheProfileToolTests(IndexCase):
+    def test_the_tool_returns_the_full_entry_and_the_codes(self):
+        replies = []
+        proposal = {"variable": "lstatus", "survey_id": "GEO_2024_LFS"}
+
+        def action(dispatch):
+            replies.append(json.loads(dispatch(
+                "read_column_profiles", {"columns": ["Region", "income"]})))
+            dispatch("submit_variable_proposal",
+                     {"variable": "lstatus", "proposal": proposal})
+
+        built, holder, _draft = self.make_session(action)
+        offered = next(tool for tool in holder["tools"]
+                       if tool["name"] == "read_column_profiles")
+        self.assertEqual(50, offered["input_schema"]["properties"]["columns"][
+            "maxItems"])
+        built.run()
+        columns = {row["variable"]: row for row in self.shared["columns"]}
+        reply = replies[0]
+        # The full entry, with the keys that the index leaves out.
+        self.assertEqual([columns["Region"], columns["income"]],
+                         reply["columns"])
+        self.assertEqual(set(FULL_KEYS), full_keys(reply["columns"]))
+        self.assertEqual(geo.MEAN_SENTINEL, reply["columns"][1]["mean"])
+        # The codes of a categorical column, with their labels.
+        region = next(row for row in self.categories["columns"]
+                      if row["variable"] == "Region")
+        self.assertEqual({"Region": region}, reply["categories"])
+        self.assertEqual(["1", "2", "3"],
+                         [value["raw_value"]
+                          for value in reply["categories"]["Region"]["values"]])
+
+    def test_the_tool_refuses_an_unknown_column_and_too_many_columns(self):
+        built, _holder, _draft = self.make_session()
+        with self.assertRaisesRegex(section_session.SectionSessionError,
+                                    "unknown assembled column"):
+            built.profiles.read(["no_such_column"])
+        with self.assertRaisesRegex(section_session.SectionSessionError,
+                                    "1-50 distinct"):
+            built.profiles.read([f"c{number}" for number in range(51)])
+
+
+class ThePromptTests(unittest.TestCase):
+    def test_both_prompts_name_the_index_and_the_profile_tool(self):
+        for name, step in (("lstatus-specialist.md", "routes"),
+                           ("variable-specialist.md", "proposal")):
+            with self.subTest(prompt=name):
+                text = " ".join((PROMPTS / name).read_text(
+                    encoding="utf-8").split())
+                self.assertIn("The shared payload in the first message holds "
+                              "`column_index`. It is a short index of every "
+                              "column of the approved assembled dataset.", text)
+                self.assertIn("The index does not hold the full profiles.",
+                              text)
+                self.assertIn(f"Before you build the {step}, read the full "
+                              "profile and the codes of each column that you "
+                              "use with `read_column_profiles`. One call "
+                              "reads up to 50 columns.", text)
+                self.assertNotIn("to inspect likely source columns", text)
+                self.assertNotIn("\u2014", text)
+
+
+def build_openings() -> str:
+    """The fill opening and the find opening of the GEO fixtures."""
+    case = unittest.TestCase()
+    session_tests.SectionSessionCase.setUp(case)
+    try:
+        fill_runners: list = []
+        build = geo.write_geo_payload(case, variables=geo.BATCH)
+        section_session.run_section_fill(
+            case.root, build, section="GEO", variables=list(geo.BATCH),
+            find=geo.batch_find(), batch_id="b1",
+            runner_factory=geo.factory(fill_runners, [[
+                geo.call("subnatid1", geo.subnatid1_recode()),
+                geo.call("survey", geo.survey_unresolved()),
+                geo.call("urban", geo.urban_recode())]]))
+        find_runners: list = []
+        qx.find_or_load(case.root, geo.write_geo_payload(case),
+                        section="GEO",
+                        runner_factory=geo.factory(
+                            find_runners, [[(qx.FIND_TOOL, geo.good_find())]]))
+        texts = {"fill opening": fill_runners[0].texts[0],
+                 "find opening": find_runners[0].texts[0]}
+        for text in texts.values():
+            if str(case.root) in text or str(case.root.resolve()) in text:
+                raise AssertionError("an opening holds the temporary path")
+        return "".join(f"== {title} ==\n{text}\n"
+                       for title, text in texts.items())
+    finally:
+        case.doCleanups()
+
+
+class TheOtherOpeningsTests(unittest.TestCase):
+    def test_the_fill_and_find_openings_keep_their_bytes(self):
+        self.assertEqual(GOLDEN.read_text(encoding="utf-8"), build_openings())
+
+    def test_the_byte_check_finds_a_changed_fill_opening(self):
+        # The other direction: a fill opening that also sent the column
+        # index differs from the golden file.
+        parts = section_session.SectionFillSession._opening_parts
+
+        def with_index(self):
+            changed = parts(self)
+            return [(key, {**value, "column_index": {}})
+                    if key == "shared_payload" else (key, value)
+                    for key, value in changed]
+
+        with mock.patch.object(section_session.SectionFillSession,
+                               "_opening_parts", with_index):
+            text = build_openings()
+        self.assertNotEqual(GOLDEN.read_text(encoding="utf-8"), text)
+        self.assertIn('"column_index":{}', text)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--write-golden"]:
+        # Run this only with the code of the commit before a change, to
+        # record the openings that the change must keep.
+        GOLDEN.write_text(build_openings(), encoding="utf-8")
+    else:
+        unittest.main()

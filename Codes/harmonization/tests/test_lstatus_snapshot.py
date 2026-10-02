@@ -87,6 +87,20 @@ lstatus-pilot-plan-only (plain and styled) and lstatus-front-door-plain and
 -say: "at most 8 requests" becomes "at most 10 requests" (one line each).
 The diff of the old and the new files holds only these lines.
 
+CHANGED (2026-10-01, column index): lstatus-session.txt and
+lstatus-front-door-say.txt were made again once from build_texts(). Owner,
+2026-10-01: "ahh so i mean by columns, i was referring to the fields.. yes,
+i think we should do that". The opening of the lstatus session and of its
+automatic revision sends the column index ("column_index": name, label,
+storage, distinct, value_labels and columns_total) in place of the full
+"columns" list of the shared payload. The system prompt replaces two lines
+with seven lines that name the index and read_column_profiles. In each file
+the diff holds only two prompt passages and two opening lines: in
+lstatus-session.txt the full-PDF variant and the extract variant, in
+lstatus-front-door-say.txt sessions 2 and 3 (the session and its automatic
+revision). A check of each opening line found every other part and every
+other shared key equal, and the part order equal. No other golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

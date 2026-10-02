@@ -388,7 +388,22 @@ class SectionSessionCase(unittest.TestCase):
         self.assertEqual(result.validation, acceptance["validation"])
         sent = holder["runner"].turns[0][0]
         opening = json.loads(sent)
-        self.assertEqual(self.shared, opening["shared_payload"])
+        # CHANGED (2026-10-01, column index): the old assertion was
+        # assertEqual(self.shared, opening["shared_payload"]). Owner,
+        # 2026-10-01: "ahh so i mean by columns, i was referring to the
+        # fields.. yes, i think we should do that". The opening now holds
+        # the column index in place of the full "columns" list. Every other
+        # key must still be equal, so the check stays exact.
+        expected = {key: value for key, value in self.shared.items()
+                    if key != "columns"}
+        expected["column_index"] = {
+            "columns_total": 2,
+            "fields": ["name", "label", "storage", "distinct", "value_labels"],
+            "rows": [["worked", "Worked last week", "byte", None, False],
+                     ["searched", "Looked for work", "byte", None, False]],
+        }
+        self.assertEqual(expected, opening["shared_payload"])
+        self.assertNotIn('"nonmissing"', sent)
         self.assertEqual(self.task, opening["variable_task"])
         # Model text/proposal contents never enter the value-free request log.
         log = (self.root / "Work" / "harmonization" / "requests.jsonl").read_text()

@@ -17,6 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-01: the column index in the labor-status opening (hash: pending)
+
+What changed: the first message of the labor-status session sends the
+**column index** in place of the full profile of every column. The index
+gives one line per column: the name, the label, the storage type, the count
+of distinct values, and whether the column has value labels. The agent
+reads the full profile and the codes of the columns that it uses with its
+profile tool, up to 50 columns in one call. The automatic revision of the
+labor-status session gets the same index. The general variable session
+uses the same code, so it gets the index too, but no step of the run
+starts that session now. The prompts of the two sessions say this.
+
+Why: every request of the session sends the first message again. On the
+GEO survey the full column list took 103,996 characters of a first
+message of 163,916 characters. The find session already used the index. The
+owner said: "ahh so i mean by columns, i was referring to the fields.. yes,
+i think we should do that".
+
+What you will see differently: the first message of the labor-status
+session on GEO is 71,889 characters in place of 163,916. The index takes
+11,969 characters in place of 103,996. The payload files, the saved work,
+the replay, the fill session and the find session do not change. The
+labor-status proposal of the GEO test run passes the same checks as
+before.
+
+---
+
 ## 2026-10-01: one readiness rule, and the chat's copy_file (hash: pending)
 
 What changed: the readiness chat, harmonization-prep and the closing of

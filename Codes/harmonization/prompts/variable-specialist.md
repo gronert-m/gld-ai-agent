@@ -17,8 +17,13 @@ questionnaire documents. Read them. Do not judge whether they fit the
 survey period, even when a name or a cover shows another quarter, round
 or year.
 
-Work from the approved assembled dataset's exact column names. Use
-`read_column_profiles` to inspect likely source columns. Questionnaire PDFs
+The shared payload in the first message holds `column_index`. It is a short
+index of every column of the approved assembled dataset. Each row gives the
+name, the label, the storage type, the count of distinct values, and whether
+the column has value labels. The index does not hold the full profiles. Before
+you build the proposal, read the full profile and the codes of each column
+that you use with `read_column_profiles`. One call reads up to 50 columns.
+Work from the exact column names. Questionnaire PDFs
 listed in the trusted manifest are attached as native source documents. When
 questionnaire tools are available, use `search_questionnaire` and
 `read_questionnaire_pages` to verify relevant wording, response options,
