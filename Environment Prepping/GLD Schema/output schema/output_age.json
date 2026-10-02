@@ -1981,7 +1981,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_age.json",
-    "source_sha256": "5e68bc0611d3bd45a5a89d539933e25742c77bf1b44180f03c85c6816dd2e87c",
+    "source_sha256": "c7f702ee105bf7bd418a5b4133c80d45a012c535b1be9cff3667a49115bf1a09",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }

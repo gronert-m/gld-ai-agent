@@ -111,9 +111,14 @@ class ContractOutputAuditTests(unittest.TestCase):
         # and the VAR page change together." Item 25: "lets use ICLS-13 by
         # default". The wage_no_compen pin moves from 3e7c3da to the landing
         # commit. The loop below checks each pinned contract.
+        # CHANGED (2026-10-02, landing of the follow-ups build): the set
+        # holds eleven names. The age page changed with the age cap and is
+        # pinned to its landing commit, so the page and the contract say the
+        # same. Owner, 2026-10-02: "Dont restrict the age!! Use 200 as the
+        # age cap".
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
-                     'weight', 'weight_q', 'unitwage'}
+                     'weight', 'weight_q', 'unitwage', 'age'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its
@@ -131,8 +136,8 @@ class ContractOutputAuditTests(unittest.TestCase):
                                    f'contract_{variable}.json').read_text())
             self.assertEqual(contract['x-gld']['source']['commit'],
                              sources['source_overrides'][variable]['commit'])
-        age = json.loads((catalog.ROOT / 'contract schema' / 'contract_age.json').read_text())
-        self.assertEqual(age['x-gld']['source']['commit'], sources['source_commit'])
+        # CHANGED (2026-10-02, landing of the follow-ups build): age is now
+        # one of the pinned pages, so the loop above checks its commit.
 
     def test_corrected_literal_contracts(self):
         # CHANGED (2026-10-02, domain flag): the age cap is 200, so 200 is

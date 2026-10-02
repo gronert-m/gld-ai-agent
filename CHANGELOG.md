@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-02: the checks run again after an agent change, a courtesy check in prep, the questionnaire flags, a note tool for every agent, the [s] conversation follow-ups, the domain flag and the age cap of 200 (hash: pending)
+## 2026-10-02: the checks run again after an agent change, a courtesy check in prep, the questionnaire flags, a note tool for every agent, the [s] conversation follow-ups, the domain flag and the age cap of 200 (hash: 0eee460)
 
 What changed: four follow-ups to the agents of **harmonization-readiness**
 and **harmonization-prep**, five changes to the `[s]` card conversation
