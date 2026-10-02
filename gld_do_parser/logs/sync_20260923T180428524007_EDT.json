@@ -1,0 +1,28 @@
+{
+  "run_id": "sync_20260923T180428524007_EDT",
+  "timestamp_utc": "2026-09-23T22:04:28.524007+00:00",
+  "phase": "sync",
+  "status": "completed",
+  "inputs": {
+    "mode": "audit",
+    "commit": "3cdccbde3f2e5c9962a68d786cd5758dcdd06541"
+  },
+  "outputs": [
+    "data\\runs\\sync_20260923T180026016194_EDT"
+  ],
+  "metrics": {
+    "run_id": "sync_20260923T180026016194_EDT",
+    "mode": "audit",
+    "repository_commit": "3cdccbde3f2e5c9962a68d786cd5758dcdd06541",
+    "catalog_files": 2131,
+    "eligible_files": 1945,
+    "selected_files": 1945,
+    "parsed_files": 1945,
+    "segments": 352647,
+    "issues": 0,
+    "automatic_events": 6577,
+    "download_failures": 0,
+    "random_seed": null,
+    "sample_size": null
+  }
+}

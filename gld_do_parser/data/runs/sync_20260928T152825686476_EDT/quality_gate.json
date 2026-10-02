@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "run_id": "sync_20260928T152825686476_EDT",
+  "files_checked": 2064,
+  "segments": 374368,
+  "issues": 0,
+  "automatic_events": 6634,
+  "issue_patterns": {},
+  "recovery_patterns": {
+    "documentation_note_relaxed_close": 2131,
+    "implicit_close_before_next_tag": 701,
+    "tag_inside_block_comment": 316,
+    "mismatched_closing_tag": 542,
+    "opening_tag_missing_leading_underscore": 164,
+    "missing_opening_marker": 72,
+    "implicit_assembly_section": 36,
+    "reversed_closing_as_opening": 95,
+    "duplicate_closing_tag": 8,
+    "documentation_note_missing_leading_asterisk": 1698,
+    "documentation_note_star_marker": 156,
+    "documentation_note_implicit_close_before_parent": 26,
+    "missing_close_angle_bracket": 112,
+    "malformed_opening_with_mismatched_close": 1,
+    "documentation_note_missing_close_underscore": 561,
+    "opening_tag_missing_final_underscore": 9,
+    "generic_nested_documentation_note": 6
+  },
+  "thresholds": {
+    "max_issues": 0,
+    "min_segments_per_file": 1
+  },
+  "failures": []
+}

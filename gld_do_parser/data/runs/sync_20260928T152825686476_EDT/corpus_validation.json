@@ -1,0 +1,8 @@
+{
+  "status": "passed",
+  "records_checked": 374368,
+  "catalog_files": 2132,
+  "unique_segment_ids": true,
+  "failures": 0,
+  "failure_counts": {}
+}

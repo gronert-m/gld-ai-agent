@@ -1,0 +1,7 @@
+﻿{
+  "repository": "worldbank/gld",
+  "source_directory": "GLD",
+  "file_suffix": "_A_GLD_ALL.do",
+  "source_of_truth": "GitHub",
+  "retain_source_do_files": false
+}

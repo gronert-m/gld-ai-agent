@@ -1,0 +1,15 @@
+{
+  "run_id": "sync_20260923T180026016194_EDT",
+  "mode": "audit",
+  "repository_commit": "3cdccbde3f2e5c9962a68d786cd5758dcdd06541",
+  "catalog_files": 2131,
+  "eligible_files": 1945,
+  "selected_files": 1945,
+  "parsed_files": 1945,
+  "segments": 352647,
+  "issues": 0,
+  "automatic_events": 6577,
+  "download_failures": 0,
+  "random_seed": null,
+  "sample_size": null
+}
