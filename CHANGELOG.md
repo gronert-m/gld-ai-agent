@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-02: start a harmonization run from scratch with --fresh (hash: pending)
+## 2026-10-02: start a harmonization run from scratch with --fresh (hash: 1d684d5)
 
 What changed: harmonization can set its **saved run** aside and start a
 **fresh run**.
@@ -62,7 +62,7 @@ scratch.` The code is `Codes/harmonization/fresh_run.py` (new),
 
 ---
 
-## 2026-10-02: archives in Data/Original and Data/Stata, optional labels in prep, the stored-as-text note, file and assembly tools for the planning agent, and flags in write_readme (hash: pending)
+## 2026-10-02: archives in Data/Original and Data/Stata, optional labels in prep, the stored-as-text note, file and assembly tools for the planning agent, and flags in write_readme (hash: 9596fd4)
 
 What changed: five items of the owner's list of 2 October. Two change what
 the chat and data-check accept, one removes a stop from harmonization-prep,

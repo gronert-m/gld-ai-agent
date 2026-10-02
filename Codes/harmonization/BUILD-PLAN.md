@@ -326,6 +326,8 @@ CARD-RULES.md sections 3 and 4:
 | G. The gateway sign-in | Landed (b41d385) | App or Desktop at every launch, with the network warning; credentials in ~/.gld-readiness/credentials.env; the model stays gpt-5.6-sol |
 | F. Prep's label fill on every document | Landed (9d3434c) | variable labels only; .pdf, .xls, .xlsx, .csv, .txt and .docx in Doc/Questionnaires and Doc/Technical, fetched on demand; the read log questionnaire-reads.jsonl; exact labels first; a data-export table asks once; labelled codes only; the bulk rule; a failed batch keeps the others |
 | U. The agent follow-ups | Landed (0eee460) | the checks run again after an agent change; prep's courtesy check; no questionnaire and a scanned questionnaire are flags; write_readme for every agent; the [s] colors, rendered reply, one-message stop and direct instructions; short text results tabulated; a value outside the GLD domain is a flag; the age cap of 200 (VAR-age.md pinned) |
+| I. The readiness items of 2 October | Landed (9596fd4) | Data/Original/Archive and Data/Stata/Archive; optional label proposals (15 names, then a question); the stored-as-text note; the planning agent's file and assembly tools in its first tier; write_readme warnings in place of refusals |
+| H. harmonization --fresh | Landed (1d684d5) | set the saved run aside to Work/harmonization/archive/<date-time>/ after a typed yes; --section <AGENT> --fresh; the "start fresh" answer at the resume prompt |
 | D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
@@ -534,6 +536,9 @@ and 10 landed in B4b (e5c90ee). Item 5 is not in B4.
    for a fixed value.
 
 ### D, the harder constructions
+
+Owner decisions of 2026-10-02 on the later builds: the construction of educat7 from two questions is scrapped from build D ("Scrap the educat7 in build D"); the exam set for a learning loop is scrapped ("exam set as well... scrap"); the do-file of the whole survey and its Stata run stay on the later list ("the do file is important but lets not do that yet").
+
 
 1. Routes for nlfreason (the reason for no availability first, then the
    reason for no job search), potential_lf and underemployment.
