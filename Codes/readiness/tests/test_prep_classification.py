@@ -220,8 +220,8 @@ class TestTheRun(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             # --no-profile (2026-09-19): the profile question comes
             # before this step, and these tests are about the
-            # classification. The fixture's datasets carry their labels,
-            # so the label gate lets the run through.
+            # classification. --no-profile answers the label question no,
+            # so it asks nothing.
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-profile",
                               "--no-chat", "--no-install", "--no-short-paths",

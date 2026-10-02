@@ -91,6 +91,42 @@ STATUS_STRING_CODED = "string_coded"
 # answers and interviewer names must not be flagged for encoding.
 STRING_CODE_MAX_CHARS = 24
 
+# The two kinds of a variable stored as text (text_kind). The owner,
+# 2026-10-02, asked why the label check said the labels of some variables
+# were text when they are numeric: "Maybe it just means there is no
+# label?". It means the values are stored as text. It is a note about the
+# storage, not a missing label, and the remedy depends on the values.
+TEXT_KIND_NUMBERS = "numbers_as_text"
+TEXT_KIND_CODES = "text_codes"
+TEXT_KIND_NOTES = {
+    TEXT_KIND_NUMBERS: "stored as text, the values look like numbers: destring",
+    TEXT_KIND_CODES: "stored as text codes such as M/F: encode",
+}
+TEXT_NOTE = "This is a note, not a missing label."
+# One value that looks like a number: digits, an optional sign and an
+# optional decimal point. A leading zero ("01") still looks like a number.
+_NUMBER_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+
+
+def text_kind(values) -> str:
+    """TEXT_KIND_NUMBERS when every non-blank value looks like a number.
+
+    Otherwise TEXT_KIND_CODES, and also for no value at all. The values
+    are the observed distinct values of one variable stored as text.
+    """
+    texts = [str(value).strip() for value in values
+             if str(value).strip() != ""]
+    if texts and all(_NUMBER_TEXT.fullmatch(text) for text in texts):
+        return TEXT_KIND_NUMBERS
+    return TEXT_KIND_CODES
+
+
+def kind_of(entry: dict) -> str:
+    """The text kind of one serialised record. A summary written before
+    2026-10-02 has no text_kind, so its observed values decide."""
+    return (entry.get("text_kind")
+            or text_kind(entry.get("observed_values") or []))
+
 # Stata rejects a variable label longer than 80 characters.
 STATA_VAR_LABEL_MAX = 80
 
@@ -124,6 +160,9 @@ class VariableRecord:
     # WITH when an exact source states one ("M" means Male). Display
     # and report material only; nothing here writes an encode.
     needs_encoding: bool = False
+    # TEXT_KIND_NUMBERS (destring) or TEXT_KIND_CODES (encode) when
+    # needs_encoding is set, else None.
+    text_kind: str | None = None
     string_value_labels: dict = field(default_factory=dict)
     string_labels_source: str | None = None
     has_value_labels: bool = False
@@ -281,8 +320,9 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
     for name in list(frame.columns):
         series = frame[name]
         label = (var_labels.get(name) or "").strip() or None
-        # A label that only repeats the name is no label. The label gate
-        # counts it as no label, so the label check must ask for one too.
+        # A label that only repeats the name is no label. The label list
+        # of prep counts it as no label, so the label check must ask for
+        # one too.
         repeats_name = None
         if label is not None and category_labels.is_name_as_label(name, label):
             label, repeats_name = None, label
@@ -326,6 +366,7 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
 
         is_constant = bool(nonmissing and distinct == 1)
         needs_encoding = False
+        kind = None
         string_map: dict = {}
         string_source = None
         if not numeric and nonmissing and not is_constant \
@@ -337,6 +378,7 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
                     and all(len(v) <= STRING_CODE_MAX_CHARS
                             and "\n" not in v for v in values)):
                 needs_encoding = True
+                kind = text_kind(values)
                 observed = sorted(values)
                 # The dataset itself may carry the mapping: a .sav's
                 # string-keyed value labels survive into the meta.
@@ -358,6 +400,7 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
             is_categorical=categorical,
             is_constant=is_constant,
             needs_encoding=needs_encoding,
+            text_kind=kind,
             string_value_labels=string_map,
             string_labels_source=string_source,
             distinct_values=distinct,
@@ -939,6 +982,11 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
     written["csv"] = csv_path
 
     counts = summary["counts"]
+    # The string_coded count split by its kind: destring or encode.
+    stored_as_text = {TEXT_KIND_NUMBERS: 0, TEXT_KIND_CODES: 0}
+    for record in summary["variables"]:
+        if record.get("status") == STATUS_STRING_CODED:
+            stored_as_text[kind_of(record)] += 1
     lines = [
         "# Variable profile completeness",
         "",
@@ -960,7 +1008,10 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         f"| {counts['labelled_in_dataset']} |",
         f"| No variable label | {counts['no_variable_label']} |",
         f"| Categorical with no value labels | {counts['no_value_labels']} |",
-        f"| Text codes (review storage and mapping) | {counts.get('string_coded', 0)} |",
+        f"| Stored as text, the values look like numbers (destring; a "
+        f"note, not a missing label) | {stored_as_text[TEXT_KIND_NUMBERS]} |",
+        f"| Stored as text codes such as M/F (encode; a note, not a "
+        f"missing label) | {stored_as_text[TEXT_KIND_CODES]} |",
         f"| Categorical with some values unlabelled | {counts['partial_value_labels']} |",
         f"| Closed fully from an exact source | {counts['closed_by_exact_source']} |",
         f"| Partially recovered, still open | {counts['partially_recovered']} |",
@@ -1005,8 +1056,11 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
                 missing += ("; the file's label only repeats the variable "
                             f"name ({text})")
             if record["status"] == STATUS_STRING_CODED:
-                missing = ("stored as text: review the mapping; preserve the original "
-                           "codes, including leading zeroes")
+                kind = kind_of(record)
+                missing = f"{TEXT_KIND_NOTES[kind]}. {TEXT_NOTE}"
+                missing += (" Check for leading zeroes first: destring drops "
+                            "them." if kind == TEXT_KIND_NUMBERS else
+                            " Preserve the original codes.")
                 mapping = record.get("string_value_labels") or {}
                 if mapping:
                     pairs = "; ".join(f"{k} = {v}" for k, v in

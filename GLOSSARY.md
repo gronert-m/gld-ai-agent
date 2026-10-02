@@ -57,7 +57,7 @@ A variable can carry two kinds of description:
 report, a codebook. The document check names and files these.
 
 **Archive folder.** A folder that keeps files taken out of use. A
-survey can have two. No check reads the files in either one, and the
+survey can have four. No check reads the files in any of them, and the
 pipeline deletes nothing in them.
 
 - **`Doc/Archive`.** The originals of upgraded documents (see
@@ -67,15 +67,26 @@ pipeline deletes nothing in them.
   any type, such as an earlier delivery, last year's `.dta` or a helper
   table the survey does not need. A person creates the folder and puts
   the files there; `move_file` takes every file type into it. It sits
-  directly inside `Data` of the master folder, and it is the only data
-  archive. The data check counts its files on a line of its own.
+  directly inside `Data` of the master folder. The data check counts its
+  files on a line of its own.
+- **`Data/Original/Archive` and `Data/Stata/Archive`.** The same, for
+  the retired files of one of those two folders (the owner, 2026-10-02:
+  "In creating an archive, it should be possible to create for
+  Data/Original/Archive and Data/Stata/Archive"). Each one sits directly
+  inside its folder of the master folder. The chat creates it with
+  `create_folder`, and `move_file` and `copy_file` put files into it.
+  The data check counts its files on a line of its own and does not list
+  it as a skipped folder. The GFFS contract names only `Data/Archive`;
+  this pipeline accepts the other two as well.
 
 A folder with the same name in other capitals, such as `archive`, is
 the same folder. The check adds a note that asks for a rename, and
 the note never puts the survey in REVIEW.
 
 **Misplaced archive.** A folder named `archive`, in any capitals,
-inside `Data/Original` or `Data/Stata`, at any depth. It is not an
+deeper inside `Data/Original` or `Data/Stata`, such as
+`Data/Stata/2022/archive`. `Data/Original/Archive` and `Data/Stata/Archive`
+themselves are archive folders (2026-10-02). A misplaced archive is not an
 archive folder, so do not create one. The data check does not look in
 it, and its line tells the person to move the files to `Data/Archive`.
 The chat refuses to put a file or a folder into it with
@@ -87,7 +98,8 @@ Stata run puts a file there. Until the files move, it is an ordinary
 folder for the label steps, and they can read its files. One exception
 applies. The label steps skip a `Data/Archive` inside a survey copy
 below those folders, because their skip rule matches any `Archive`
-folder directly inside a folder named `Data`.
+folder directly inside a folder named `Data`, `Doc`, `Data/Original` or
+`Data/Stata`.
 
 **Possible alternate representation.** A dataset that may hold the same
 records as another file of the survey, stored in another way. Examples
@@ -471,9 +483,10 @@ runs its lines. A write replaces the file.
 categories profile: "Run the variable and categories profile and the
 labels?". One yes covers the profile, the label check and the label
 proposals. `--profile` answers yes, `--no-profile` answers no, and a run
-with no person at the keyboard takes no. The question and the label gate
-say what the label proposals send: for each variable that needs a label,
-the name, the current label and up to 40 distinct **observed values**.
+with no person at the keyboard takes no. The question and the label
+question say what the label proposals send: for each variable that needs
+a label, the name, the current label and up to 40 distinct **observed
+values**.
 
 **Observed values.** The distinct values that one variable holds in the
 data, the smallest first: the values of a numeric column whose values are
@@ -482,13 +495,27 @@ short texts. They are data values. The label proposals send up to 40
 distinct observed values of each variable that needs a label. The owner
 keeps this (2026-09-19), and `SECURITY.md` lists it.
 
-**Label gate.** The count prep makes before the classification when the
-profile did not run. A dataset is **unlabelled** when more than 50
-percent of its variables have no real label: an empty label, a label of
-spaces, or a label that only repeats the variable name. An unlabelled
-dataset stops the run before the classification until a person confirms
-the profile. The label check uses the same rule, so the label proposals
-are asked for every variable the gate counts as having no label.
+**Label question.** The question prep asks before the classification when
+the profile did not run and variables have no real variable label: an
+empty label, a label of spaces, or a label that only repeats the variable
+name. Prep lists their names, at most 15 and then "and N more", says what
+the label proposals send, and asks "Do you want to add labels? (y/n)". A
+yes runs the profile and the label proposals. A no, `--no-profile`,
+`--no-labels` or no person at the keyboard goes on, and the classification
+reads the names and the labels that the files have. Labels are optional
+(the owner, 2026-10-02: "don't make labels mandatory in the data label
+proposal stage"). It replaced the **label gate**.
+
+**Label gate.** The old name of the step before the label question. Until
+2026-10-02 a dataset with more than 50 percent of its variables without a
+real label stopped prep before the classification, until a person
+confirmed the profile. It is gone.
+
+**Stored as text.** A variable whose values are stored as text in the
+dataset. The label check counts it in its Text column. It is a note about
+the storage, not a missing label. Text that looks like numbers ("1", "02")
+needs `destring`. Text codes such as M/F need `encode`. The label summary
+and `variable_completeness.md` name the kind of each such variable.
 
 **Proposed label.** A variable label the file does not carry, supplied by
 the label proposals. The classification and the key agent see it marked
@@ -591,7 +618,10 @@ the `[s]` card conversation. It writes a **note file**, by default
 at the end, and `edit` replaces the text and keeps the old version at the
 end of the **note history** next to it. The panel shows the exact text (the
 changed lines for an edit), a folder in `Data` or `Doc` is flagged, and the
-write waits for a typed yes and is recorded like `move_file`. It never
+write waits for a typed yes and is recorded like `move_file`. A name that
+does not end in `.txt` and an existing file larger than 1 MB are flagged
+too, with "Are you sure you want to proceed?"; they were refused until
+2026-10-02. The panel of a large file shows no changed lines. It never
 writes the provenance ReadMe. Notes hold decisions, files and steps, never
 values from the data.
 
@@ -888,10 +918,14 @@ GLD Schema pages each time it shows. It makes no model call and writes no file.
 **Planning agent.** The planning agent answers any typed text other
 than yes on the **plan page**. It is the prep agent's program
 (`readiness_chat.py`) with the stage "plan". It has the same tools as
-the prep agent, the code-change tools too. It loads 7 of them in full,
+the prep agent, the code-change tools too. It loads 14 of them in full,
 and the others are on the **tool menu**. Its prompt is the prep
 prompt, then a short note on its role, then the tool menu. It helps you confirm the plan
-and the assembled dataset, and it changes the assembly when you ask. It runs
+and the assembled dataset, and it changes the assembly when you ask. It also
+changes a questionnaire file or the assembled data when you ask (the owner,
+2026-10-02), with move_file, copy_file, rename_file and the four assembly
+tools. A change to the assembled data needs a new Stata run, and the agents
+that used the old data run again, so it says so before the typed yes. It runs
 on the **bank gateway** and is billable, and some of its answers send
 data values, as in prep.
 
@@ -902,9 +936,11 @@ separate plan agent of milestone 1 (`plan_agent.py`) and its plan
 choices are gone.
 
 **Tool menu.** The tool menu is the list of tools at the end of the
-**planning agent**'s prompt (2026-09-28). The agent loads 7 tools in
+**planning agent**'s prompt (2026-09-28). The agent loads 14 tools in
 full: read_assembly_plan, read_classification, describe_datasets,
-describe_dataset, measure_key, list_problems and read_report. The menu
+describe_dataset, measure_key, list_problems, read_report, and since
+2026-10-02 move_file, copy_file, rename_file, set_assembly_step,
+set_merge_keep, write_assembly_do and run_assembly_do. The menu
 names each other tool, in groups, with one short line per tool. The
 agent reads a menu tool with describe_tool and runs it with call_tool.
 call_tool checks the arguments first. Then it runs the tool the same
@@ -2079,7 +2115,9 @@ source only fills what is still empty.
 - `partial_value_labels` — some observed codes have no meaning.
 - `no_value_labels` — it looks like a category and no code has a
   meaning.
-- `string_coded` — the codes are text ("M"/"F"); the fix is to encode.
+- `string_coded`: the values are **stored as text**. A note, not a
+  missing label. When they look like numbers the fix is to destring; for
+  text codes such as "M"/"F" the fix is to encode.
 
 ## Remote runs
 

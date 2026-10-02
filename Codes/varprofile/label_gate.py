@@ -1,19 +1,21 @@
-"""The label gate: whether each dataset carries its variable labels.
+"""The label list: the variables of each dataset that have no label.
 
 harmonization-prep runs this check before the dataset classification when
-the variable and categories profile did not run. The classification reads
-the variable labels to say what a dataset is. A dataset whose variables
-mostly have no label gives the model names only, and the owner does not
-want a classification built on names only.
+the variable and categories profile did not run. It lists the variables
+with no real variable label and asks whether to add labels. The labels are
+optional. The owner, 2026-10-02: "don't make labels mandatory in the data
+label proposal stage, it should list down, these are the variables without
+a label, truncated only until 15... do you want to add labels? It should
+ask that". So nothing here stops a run. Until 2026-10-02 this module was
+the label gate: a dataset with more than half of its variables unlabelled
+stopped the classification.
 
-A dataset is UNLABELLED when more than UNLABELLED_SHARE of its variables
-have no real variable label. The same share holds for every file, small
-files included. A label is not real when it is empty, when it holds only
-spaces, or when it only repeats the variable name
-(category_labels.is_real_variable_label).
+A label is not real when it is empty, when it holds only spaces, or when
+it only repeats the variable name (category_labels.is_real_variable_label).
 
 The check reads the file header only: the variable names and the
-variable labels. It reads no data value, and it returns counts.
+variable labels. It reads no data value, and it returns counts and
+variable names.
 """
 from __future__ import annotations
 
@@ -29,9 +31,9 @@ if str(HERE) not in sys.path:
 # its imports.
 import category_labels  # noqa: E402
 
-# More than this share of the variables without a real label makes a
-# dataset unlabelled. The owner's rule: "same just 50", for every file.
-UNLABELLED_SHARE = 0.5
+# The most variable names that the list shows. The rest is "and N more".
+# The owner: "truncated only until 15".
+LIST_LIMIT = 15
 
 # The encoding tried when a file's own declaration is wrong, as in
 # python_profiles.
@@ -55,24 +57,49 @@ def read_labels(path: Path | str) -> dict[str, str]:
 
 
 def count(path: Path | str) -> dict:
-    """{"file", "variables", "without_label"} for one .dta. Counts only."""
+    """{"file", "variables", "without_label", "names"} for one .dta.
+
+    ``names`` holds the variables with no real label, in file order. It
+    holds names only, never a data value.
+    """
     labels = read_labels(path)
-    without = sum(not category_labels.is_real_variable_label(name, label)
-                  for name, label in labels.items())
+    names = [name for name, label in labels.items()
+             if not category_labels.is_real_variable_label(name, label)]
     return {"file": Path(path).name, "variables": len(labels),
-            "without_label": without}
+            "without_label": len(names), "names": names}
 
 
-def is_unlabelled(counts: dict) -> bool:
-    """More than UNLABELLED_SHARE of the variables have no real label."""
-    variables = int(counts.get("variables") or 0)
-    without = int(counts.get("without_label") or 0)
-    return variables > 0 and without > UNLABELLED_SHARE * variables
+def has_unlabelled(counts: dict) -> bool:
+    """At least one variable of the dataset has no real label."""
+    return int(counts.get("without_label") or 0) > 0
+
+
+def listing(unlabelled: Iterable[dict], limit: int = LIST_LIMIT) -> list[str]:
+    """The lines that list the variables with no label.
+
+    One line per dataset, "hh.dta: v2, v3", with at most ``limit`` names
+    over all the lines. When more variables have no label, a last line says
+    "and N more." A dataset whose names are all past the limit gets no
+    line of its own; it counts in N.
+    """
+    lines: list[str] = []
+    shown = 0
+    hidden = 0
+    for counts in unlabelled:
+        names = [str(name) for name in counts.get("names") or []]
+        room = max(limit - shown, 0)
+        if room and names:
+            lines.append(f"{counts['file']}: " + ", ".join(names[:room]))
+        shown += min(room, len(names))
+        hidden += max(len(names) - room, 0)
+    if hidden:
+        lines.append(f"and {hidden:,} more.")
+    return lines
 
 
 def line(counts: dict) -> str:
-    """One dataset as the gate says it: "hh.dta: 180 of 200 variables have
-    no label"."""
+    """One dataset as a count: "hh.dta: 180 of 200 variables have no
+    label"."""
     variables = int(counts.get("variables") or 0)
     noun = "variable has" if variables == 1 else "variables have"
     return (f"{counts['file']}: {int(counts.get('without_label') or 0)} of "
@@ -80,11 +107,12 @@ def line(counts: dict) -> str:
 
 
 def check(paths: Iterable[Path | str]) -> dict:
-    """The gate over every dataset.
+    """The label list over every dataset.
 
     Returns {"datasets": [counts, ...], "unlabelled": [counts, ...],
-    "unreadable": [{"file", "error"}, ...]}. A file whose header cannot be
-    read is named and does not count as unlabelled: only a count blocks.
+    "unreadable": [{"file", "error"}, ...]}. "unlabelled" holds each
+    dataset with at least one variable with no real label. A file whose
+    header cannot be read is named, and its variables are not listed.
     """
     out: dict = {"datasets": [], "unlabelled": [], "unreadable": []}
     for path in paths:
@@ -95,6 +123,6 @@ def check(paths: Iterable[Path | str]) -> dict:
                                       "error": type(exc).__name__})
             continue
         out["datasets"].append(counts)
-        if is_unlabelled(counts):
+        if has_unlabelled(counts):
             out["unlabelled"].append(counts)
     return out

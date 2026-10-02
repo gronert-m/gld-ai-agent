@@ -17,6 +17,91 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: archives in Data/Original and Data/Stata, optional labels in prep, the stored-as-text note, file and assembly tools for the planning agent, and flags in write_readme (hash: pending)
+
+What changed: five items of the owner's list of 2 October. Two change what
+the chat and data-check accept, one removes a stop from harmonization-prep,
+one changes the words of the label check, and two give an agent more
+reach.
+
+1. **Data/Original/Archive and Data/Stata/Archive are archives.** The
+   data archives are `Data/Archive`, `Data/Original/Archive` and
+   `Data/Stata/Archive`, each directly inside its folder, with Archive in
+   any capitals. The chat creates the two new ones with `create_folder`
+   (in the master folder only), and `move_file` and `copy_file` put files
+   of any type into them. A copy into one of them gets no data-check
+   flag. `convert_document` keeps the original of a file directly in
+   `Data/Original` or `Data/Stata` in the archive there. data-check never
+   reads an archive. It counts the files of each one on a line of its own
+   ("Data/Stata/Archive holds 5 archived file(s). This check does not read
+   them.") and does not list it as a skipped or misplaced folder.
+   `data_check.json` has the new list `folder_archives`. The label steps
+   and the choice of the Data/Stata folder skip the new archives too. A
+   folder named archive deeper inside `Data/Original` or `Data/Stata`,
+   such as `Data/Stata/2022/archive`, is still a misplaced archive, and
+   its handling is the same as before. The rule sentence is now "An
+   archive folder belongs directly in Data, Data/Original or Data/Stata."
+   The GFFS standard in `Environment Prepping` is not changed: it names
+   only `Data/Archive`, and the chat says so when it quotes the contract.
+   Why: "In creating an archive, it should be possible to create for
+   Data/Original/Archive and Data/Stata/Archive".
+2. **The label proposals are optional.** The label gate is gone. When the
+   profile did not run, prep lists the variables with no variable label
+   (at most 15 names, then "and N more"), says what the proposals send,
+   and asks. The screen says: "A yes builds the profile workbook, checks the labels and asks the model to propose missing variable labels from the survey's questionnaires and codebooks, which is billable. For each variable that needs a label, the model gets the name, the current label and up to 40 distinct observed values from the data. When the survey has questionnaires or codebooks, the model gets a list of them and reads only the pages and rows that it asks for. No document is attached in full." and then "Do you want to add labels? (y/n)".
+   A yes runs the profile and the label proposals as before. A no,
+   `--no-profile`, `--no-labels` or no person at the keyboard goes on with
+   no proposals, and the dataset classification reads the variable names
+   and the labels that the files have. Before, a dataset with more than
+   half of its variables unlabelled stopped the classification and every
+   later step. `--profile` and `--no-profile` work as before. Why: "don't
+   make labels mandatory in the data label proposal stage, it should list
+   down, these are the variables without a label, truncated only until
+   15... do you want to add labels? It should ask that".
+3. **"Text" in the label check is a note about storage.** The Text column
+   counts the variables stored as text. The screen now says "Text =
+   variables stored as text. It is a note, not a missing label." and "Text
+   that looks like numbers: destring it. Text codes such as M/F: encode
+   them." `label-summary.md` lists the variables of each kind, and
+   `variable_completeness.md` names the kind on the row of each one
+   (`text_kind`: `numbers_as_text` or `text_codes`). The short form names
+   the column "stored as text". Why: the owner asked "why during
+   harmonization-prep, it was showing that labels of some variables are
+   text, when they are numeric? ... Maybe it just means there is no
+   label?". It means the values are stored as text.
+4. **The planning agent changes files and the assembled data on request.**
+   The planning agent of the plan page now has `move_file`, `copy_file`,
+   `rename_file`, `set_assembly_step`, `set_merge_keep`,
+   `write_assembly_do` and `run_assembly_do` in its tool list (tier 1),
+   not on the tool menu, so it calls them directly. Each one still asks
+   for its typed yes. Its note says that a change to the assembled data
+   goes through the assembly plan and a new Stata run, that the agents
+   that used the old data run again, and to say so before the typed yes.
+   Why: "Can the harmonization agent (the one in the beginning) be given
+   authority to change the questionnaire or the assembled data when i ask
+   it to do it?"
+5. **`write_readme` flags instead of refusing.** A name that does not end
+   in `.txt` gets the flag "This is not a .txt note." An existing file
+   larger than 1 MB gets "This file is large and may be a dataset; the old
+   version is kept in the history file." (for an add: the old text stays,
+   and the entry goes at the end). Both ask "Are you sure you want to
+   proceed?", and a typed yes writes. The panel of a large file shows no
+   changed lines. The provenance ReadMe stays refused. Why: the owner
+   prefers a flag to a refusal ("flag a risk and ask, never refuse by file
+   type or folder; keep only the guards against loss").
+
+Where: `Codes/readiness/survey_tools.py` (the archive rule, `copy_file`,
+`create_folder`, `convert_document`, `write_readme`), `readiness_chat.py`
+(the prompt, the pack refusal, `PLAN_TIER_ONE`, `PLAN_STAGE_NOTE`),
+`survey_paths.py` and `Codes/varprofile/label_sources.py`
+(`is_archived`), `Codes/datacheck/data_check.py` (`folder_archives`,
+`skipped_subdirectories`), `run_harmonization_prep.py` (the label
+question), `Codes/varprofile/label_gate.py` (the label list),
+`prep_screen.py`, `Codes/varprofile/completeness.py` (`text_kind`),
+`label_summary.py`, the READMEs, `SECURITY.md` and `GLOSSARY.md`.
+
+---
+
 ## 2026-10-02: the checks run again after an agent change, a courtesy check in prep, the questionnaire flags, a note tool for every agent, the [s] conversation follow-ups, the domain flag and the age cap of 200 (hash: 0eee460)
 
 What changed: four follow-ups to the agents of **harmonization-readiness**

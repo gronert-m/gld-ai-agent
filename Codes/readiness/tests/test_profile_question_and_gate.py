@@ -7,12 +7,19 @@ The owner's rules, 2026-09-19:
     label check and the label proposals. --profile answers yes and
     --no-profile answers no. A run with no person at the keyboard takes
     no. The labels never run without the profile.
-  * When the profile did not run, the label gate counts the variable
-    labels of each dataset before the classification. A dataset is
-    unlabelled when more than 50 percent of its variables have no real
-    label: empty, only spaces, or only the variable name again. The same
-    50 percent holds for every file. An unlabelled dataset stops the run
-    before the classification and prep asks to run the profile.
+  * When the profile did not run, the label question lists the variables
+    with no real label before the classification: empty, only spaces, or
+    only the variable name again. It shows at most 15 names, then "and N
+    more", and asks "Do you want to add labels? (y/n)". A yes runs the
+    profile and the labels. A no, or no person at the keyboard, goes on,
+    and the classification runs on what the files have.
+    CHANGED (2026-10-02, the ready-items build): this was the label gate.
+    A dataset with more than 50 percent of its variables unlabelled stopped
+    the run before the classification, and prep asked to run the profile.
+    The owner: "don't make labels mandatory in the data label proposal
+    stage, it should list down, these are the variables without a label,
+    truncated only until 15... do you want to add labels? It should ask
+    that".
   * When the profile and the labels ran, the classification's one model
     call and the key agent's view show each proposed label, marked
     "proposed from the questionnaire, not in the file", and the category
@@ -453,7 +460,16 @@ class TestTheQuestion(SurveyCase):
 
 
 class TestTheGateCounts(unittest.TestCase):
-    """label_gate itself, on small real files. Counts only."""
+    """label_gate itself, on small real files. Counts and names only.
+
+    CHANGED (2026-10-02, the ready-items build): the share rule
+    (UNLABELLED_SHARE, is_unlabelled) is gone with the gate. The owner:
+    "don't make labels mandatory in the data label proposal stage, it
+    should list down, these are the variables without a label, truncated
+    only until 15". The tests of the share are replaced by tests of the
+    list: any variable with no label is listed, and the list shows at most
+    15 names.
+    """
 
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
@@ -466,22 +482,38 @@ class TestTheGateCounts(unittest.TestCase):
                              str(path), column_labels=labels)
         return path
 
-    def test_one_unlabelled_variable_of_two_is_not_unlabelled(self):
+    def test_one_unlabelled_variable_of_two_is_listed(self):
         path = self.write("small.dta", {"b": "Bee count"}, ["a", "b"])
         counts = label_gate.count(path)
         self.assertEqual({"file": "small.dta", "variables": 2,
-                          "without_label": 1}, counts)
-        self.assertFalse(label_gate.is_unlabelled(counts))
+                          "without_label": 1, "names": ["a"]}, counts)
+        self.assertTrue(label_gate.has_unlabelled(counts))
 
-    def test_more_than_half_is_unlabelled_for_a_small_file_too(self):
-        for name, labels, columns, expected in (
-                ("tiny.dta", {}, ["a"], True),
-                ("three.dta", {"a": "Age"}, ["a", "b", "c"], True),
-                ("four.dta", {"a": "Age", "b": "Bee"}, ["a", "b", "c", "d"],
-                 False)):
-            with self.subTest(name=name):
-                counts = label_gate.count(self.write(name, labels, columns))
-                self.assertEqual(expected, label_gate.is_unlabelled(counts))
+    def test_a_fully_labelled_file_is_not_listed(self):
+        path = self.write("full.dta", {"a": "Age", "b": "Bee count"},
+                          ["a", "b"])
+        counts = label_gate.count(path)
+        self.assertEqual([], counts["names"])
+        self.assertFalse(label_gate.has_unlabelled(counts))
+        result = label_gate.check([path])
+        self.assertEqual([], result["unlabelled"])
+        self.assertEqual([], label_gate.listing(result["unlabelled"]))
+
+    def test_the_list_shows_at_most_fifteen_names_then_and_n_more(self):
+        self.assertEqual(15, label_gate.LIST_LIMIT)
+        first = {"file": "a.dta", "names": [f"a{n}" for n in range(10)]}
+        second = {"file": "b.dta", "names": [f"b{n}" for n in range(8)]}
+        third = {"file": "c.dta", "names": ["c0"]}
+        lines = label_gate.listing([first, second, third])
+        self.assertEqual(["a.dta: " + ", ".join(f"a{n}" for n in range(10)),
+                          "b.dta: " + ", ".join(f"b{n}" for n in range(5)),
+                          "and 4 more."], lines)
+        shown = sum(len(line.split(": ", 1)[1].split(", "))
+                    for line in lines[:-1])
+        self.assertEqual(15, shown)
+        # Fifteen names exactly: no "and N more".
+        exact = {"file": "x.dta", "names": [f"x{n}" for n in range(15)]}
+        self.assertEqual(1, len(label_gate.listing([exact])))
 
     def test_a_label_that_repeats_the_name_or_holds_spaces_is_no_label(self):
         path = self.write("names.dta", {"q1_03": "Q1.03", "sex": "Sex",
@@ -489,12 +521,13 @@ class TestTheGateCounts(unittest.TestCase):
                           ["q1_03", "sex", "age", "hh"])
         self.assertEqual(3, label_gate.count(path)["without_label"])
 
-    def test_the_threshold_is_one_named_constant(self):
-        self.assertEqual(0.5, label_gate.UNLABELLED_SHARE)
-        counts = {"file": "a.dta", "variables": 4, "without_label": 1}
-        self.assertFalse(label_gate.is_unlabelled(counts))
-        with mock.patch.object(label_gate, "UNLABELLED_SHARE", 0.2):
-            self.assertTrue(label_gate.is_unlabelled(counts))
+    def test_the_share_rule_is_gone(self):
+        self.assertFalse(hasattr(label_gate, "UNLABELLED_SHARE"))
+        self.assertFalse(hasattr(label_gate, "is_unlabelled"))
+        with mock.patch.object(label_gate, "LIST_LIMIT", 2):
+            self.assertEqual(["a.dta: a, b", "and 1 more."], label_gate.listing(
+                [{"file": "a.dta", "names": ["a", "b", "c"]}],
+                label_gate.LIST_LIMIT))
 
     def test_the_line_says_the_counts(self):
         self.assertEqual("hh.dta: 180 of 200 variables have no label",
@@ -502,103 +535,204 @@ class TestTheGateCounts(unittest.TestCase):
                                           "without_label": 180}))
 
     def test_the_gate_answers_counts_and_names_only(self):
+        # CHANGED (2026-10-02, the ready-items build): each entry gains
+        # "names", the variables with no label, for the owner's "it should
+        # list down, these are the variables without a label".
         path = self.write("x.dta", {}, ["a", "b"])
         result = label_gate.check([path, self.folder / "missing.dta"])
-        self.assertEqual({"file", "variables", "without_label"},
+        self.assertEqual({"file", "variables", "without_label", "names"},
                          set(result["datasets"][0]))
+        self.assertEqual(["a", "b"], result["datasets"][0]["names"])
         self.assertEqual(["missing.dta"],
                          [gone["file"] for gone in result["unreadable"]])
 
 
 class TestTheGateInThePrepRun(SurveyCase):
+    """The label question in the prep run. hh.dta has 2 of 3 variables
+    with no real label, and persons.dta has 2 of 8.
+
+    CHANGED (2026-10-02, the ready-items build): each test of this class
+    asserted the label gate: an unlabelled dataset stopped the run, and a
+    no ran no classification and opened no agent. The owner: "don't make
+    labels mandatory in the data label proposal stage, it should list
+    down, these are the variables without a label, truncated only until
+    15... do you want to add labels? It should ask that". The tests now
+    assert the list, the question, a yes that runs the labels, and a no,
+    a flag or no person that goes on to the classification.
+    """
     with_unlabelled = True
 
-    def test_an_unlabelled_dataset_stops_and_asks(self):
+    def test_the_variables_are_listed_and_the_question_is_asked(self):
         run = run_prep(self.survey, answers=["n", "n"])
         text = folded(run["screen"])
-        self.assertIn(prep.GATE_HEAD, text)
-        self.assertIn("hh.dta: 2 of 3 variables have no label", text)
-        self.assertNotIn("persons.dta: ", text)
-        self.assertIn(prep.GATE_QUESTION, text)
+        self.assertIn(prep.LABELS_HEAD, text)
+        self.assertIn("hh.dta: v2, v3", text)
+        self.assertIn("persons.dta: q1_03, wage", text)
+        self.assertIn(prep.LABELS_OPTIONAL, text)
+        self.assertIn(prep.LABELS_CONSENT, text)
+        self.assertIn(prep.LABELS_QUESTION, text)
         self.assertEqual(2, sum("y or n" in p for p in run["prompts"]))
+        self.assertNotIn("hhid", text.split(prep.LABELS_HEAD, 1)[1]
+                         .split(prep.LABELS_OPTIONAL, 1)[0])
 
-    def test_no_at_the_gate_runs_no_classification_and_says_why(self):
+    def test_no_runs_the_classification_without_labels(self):
         stale = prep_folder(self.survey) / dc.JSON_NAME
         stale.parent.mkdir(parents=True)
         stale.write_text("{}", encoding="utf-8")
         run = run_prep(self.survey, answers=["n", "n"], assemble=True)
         self.assertEqual(0, run["code"], run["screen"])
-        self.assertEqual([], run["adapter"].packets)
-        self.assertEqual([], run["recorder"].runners)
-        self.assertFalse(stale.exists(), "the old table reads as today's")
-        self.assertEqual("review", run["board"]["label gate"][0])
-        self.assertIn("not confirmed", run["board"]["label gate"][2])
-        self.assertEqual(("skip", f"not run: {prep.GATE_BLOCKED}"),
-                         run["board"]["dataset classification"][:3:2])
+        self.assertEqual(1, len(run["adapter"].packets))
+        self.assertEqual(0, run["proposal_calls"])
+        self.assertFalse(workbook_of(self.survey).exists())
+        self.assertNotEqual("{}", stale.read_text(encoding="utf-8"))
+        self.assertEqual("skip", run["board"]["missing labels"][0])
+        self.assertIn("4 variable(s) in 2 of 2 dataset(s) have no label; "
+                      "no labels added", run["board"]["missing labels"][2])
+        self.assertNotIn("not run", run["board"]["dataset classification"][2])
         text = folded(run["screen"])
-        self.assertIn("The dataset classification and the steps after it do "
-                      "not run", text)
-        self.assertIn("Preparation stopped before the dataset "
-                      "classification", text)
+        self.assertIn(prep.LABELS_NO, text)
+        self.assertIn("Preparation checks completed.", text)
+        self.assertNotIn("Preparation stopped before", text)
+        persons = columns_of(run["adapter"].payload(), "persons.dta")
+        self.assertEqual("", persons["wage"]["label"])
+        self.assertNotIn("label_mark", persons["wage"])
 
-    def test_the_agent_does_not_open_after_the_gate_stops(self):
-        with mock.patch.object(prep.subprocess, "run",
-                               side_effect=AssertionError("no agent")), \
+    def test_the_agent_opens_after_a_no(self):
+        started: list = []
+
+        def fake_run(command, *args, **kwargs):
+            started.append(command)
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(prep.subprocess, "run", side_effect=fake_run), \
                 mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "detect_model_backend",
                                   return_value="company"), \
+                mock.patch.object(prep, "settle_sign_in", return_value=True), \
+                mock.patch.object(dc, "build_adapter",
+                                  side_effect=lambda which: ClassificationFake()), \
+                mock.patch.object(propose_from_documents, "run",
+                                  side_effect=AssertionError("no proposals")), \
+                mock.patch.object(key_agent, "build_runner",
+                                  side_effect=Recorder().build), \
+                mock.patch.object(stata_exec, "find_stata_exe",
+                                  return_value=None), \
                 mock.patch.object(prep.ui, "ask", side_effect=EOFError), \
                 contextlib.redirect_stdout(io.StringIO()) as screen:
             code = prep.main([str(self.survey), "--force", "--no-install",
-                              "--no-short-paths"])
-        self.assertEqual(0, code)
-        self.assertIn("not opened: the dataset classification did not run",
-                      folded(screen.getvalue()))
+                              "--no-short-paths", "--classify-live",
+                              "--no-assemble"])
+        self.assertEqual(0, code, screen.getvalue())
+        self.assertNotIn("not opened", folded(screen.getvalue()))
+        self.assertEqual(1, len(started))
+        self.assertIn("readiness_chat.py", " ".join(map(str, started[0])))
 
     def test_yes_at_the_gate_runs_the_profile_the_labels_and_the_classification(self):
         run = run_prep(self.survey, answers=["n", "y", "all", "yes"])
         self.assertEqual(0, run["code"], run["screen"])
         self.assertTrue(workbook_of(self.survey).is_file())
         # One proposal call per dataset with a label gap: persons.dta and
-        # hh.dta. The yes at the gate covered both; nothing more was asked.
+        # hh.dta. The yes at the question covered both; nothing more was
+        # asked.
         self.assertEqual(2, run["proposal_calls"])
-        self.assertEqual("ok", run["board"]["label gate"][0])
+        self.assertEqual("ok", run["board"]["missing labels"][0])
+        self.assertIn("labels were requested", run["board"]["missing labels"][2])
         self.assertEqual(1, len(run["adapter"].packets))
         persons = columns_of(run["adapter"].payload(), "persons.dta")
         self.assertEqual(MARK, persons["wage"]["label_mark"])
 
     def test_the_profile_flag_answers_the_gate_before_it_is_needed(self):
         run = run_prep(self.survey, ["--profile"])
-        self.assertNotIn(prep.GATE_HEAD, folded(run["screen"]))
-        self.assertNotIn("label gate", run["board"])
+        self.assertNotIn(prep.LABELS_HEAD, folded(run["screen"]))
+        self.assertNotIn(prep.LABELS_QUESTION, folded(run["screen"]))
+        self.assertNotIn("missing labels", run["board"])
         self.assertEqual(1, len(run["adapter"].packets))
 
-    def test_the_no_profile_flag_stops_at_the_gate_without_a_question(self):
+    def test_the_no_profile_flag_lists_and_answers_no_without_a_question(self):
         run = run_prep(self.survey, ["--no-profile"])
-        self.assertIn(prep.GATE_HEAD, folded(run["screen"]))
-        self.assertEqual([], run["prompts"])
-        self.assertEqual([], run["adapter"].packets)
-        self.assertIn("--no-profile", run["board"]["label gate"][2])
-
-    def test_a_run_with_no_person_stops_with_the_same_sentences(self):
-        run = run_prep(self.survey)
         text = folded(run["screen"])
-        for sentence in (prep.GATE_HEAD, prep.GATE_QUESTION,
-                         "hh.dta: 2 of 3 variables have no label"):
+        self.assertIn(prep.LABELS_HEAD, text)
+        self.assertIn("hh.dta: v2, v3", text)
+        self.assertIn("no: --no-profile was given.", text)
+        self.assertEqual([], run["prompts"])
+        self.assertEqual(1, len(run["adapter"].packets))
+        self.assertEqual(0, run["proposal_calls"])
+        self.assertIn("--no-profile", run["board"]["missing labels"][2])
+
+    def test_the_no_labels_flag_answers_the_question_no(self):
+        run = run_prep(self.survey, ["--no-labels"], answers=["n"])
+        self.assertIn("no: --no-labels was given.", folded(run["screen"]))
+        self.assertEqual(1, sum("y or n" in p for p in run["prompts"]))
+        self.assertEqual(1, len(run["adapter"].packets))
+        self.assertEqual(0, run["proposal_calls"])
+
+    def test_a_run_with_no_person_goes_on_without_labels(self):
+        run = run_prep(self.survey)
+        self.assertEqual(0, run["code"], run["screen"])
+        text = folded(run["screen"])
+        for sentence in (prep.LABELS_HEAD, prep.LABELS_QUESTION,
+                         "hh.dta: v2, v3", prep.LABELS_NO,
+                         "no: no person at the keyboard."):
             self.assertIn(sentence, text)
-        self.assertEqual([], run["adapter"].packets)
+        self.assertEqual(1, len(run["adapter"].packets))
         self.assertFalse(workbook_of(self.survey).exists())
+        self.assertIn("(no person at the keyboard)",
+                      run["board"]["missing labels"][2])
+
+    def test_a_typed_no_is_in_the_prep_log(self):
+        run_prep(self.survey, answers=["n", "n"])
+        log = prep_folder(self.survey) / "prep_log.jsonl"
+        consent = [json.loads(line) for line in log.read_text().splitlines()
+                   if json.loads(line).get("kind") == "consent"]
+        self.assertEqual(["no", "no"], [entry["answer"] for entry in consent])
+        self.assertEqual(prep.LABELS_QUESTION, consent[1]["question"])
+
+    def test_fifteen_names_at_most_then_and_n_more(self):
+        stata = stata_dir(self.survey)
+        pyreadstat.write_dta(
+            pd.DataFrame({f"w{n:02d}": [1, 2] for n in range(20)}),
+            str(stata / "wide.dta"))
+        run = run_prep(self.survey, ["--no-profile"])
+        text = folded(run["screen"])
+        # hh.dta (2) and persons.dta (2) come before wide.dta (20).
+        self.assertIn("wide.dta: " + ", ".join(f"w{n:02d}" for n in range(11)),
+                      text)
+        self.assertNotIn("w11", text)
+        self.assertIn("and 9 more.", text)
 
 
 class TestTheGateLetsALabelledSurveyThrough(SurveyCase):
     def test_one_unlabelled_variable_continues(self):
         """persons.dta has 2 of 8 variables with no real label."""
+        # CHANGED (2026-10-02, the ready-items build): the board row was
+        # ("ok", "1 dataset(s); none unlabelled"), because 2 of 8 is under
+        # the old 50 percent share. The share is gone: the owner wants the
+        # variables "without a label" listed, and asked "do you want to add
+        # labels?". The two are listed, --no-profile answers no, and the
+        # classification runs as before.
         run = run_prep(self.survey, ["--no-profile"])
         self.assertEqual(0, run["code"], run["screen"])
-        self.assertEqual(("ok", "1 dataset(s); none unlabelled"),
-                         run["board"]["label gate"][:3:2])
+        self.assertEqual(("skip", "2 variable(s) in 1 of 1 dataset(s) have no "
+                          "label; no labels added (--no-profile was given)"),
+                         run["board"]["missing labels"][:3:2])
         self.assertEqual(1, len(run["adapter"].packets))
-        self.assertNotIn(prep.GATE_HEAD, folded(run["screen"]))
+        self.assertIn("persons.dta: q1_03, wage", folded(run["screen"]))
+
+    def test_a_fully_labelled_survey_is_not_asked(self):
+        stata = stata_dir(self.survey)
+        (stata / "persons.dta").unlink()
+        pyreadstat.write_dta(
+            pd.DataFrame({"hhid": [1, 2], "sex": [1, 2]}),
+            str(stata / "persons.dta"),
+            column_labels={"hhid": "Household identifier",
+                           "sex": "Sex of the person"})
+        run = run_prep(self.survey, answers=["n"])
+        self.assertEqual(0, run["code"], run["screen"])
+        self.assertEqual(("ok", "1 dataset(s); every variable has a label"),
+                         run["board"]["missing labels"][:3:2])
+        self.assertNotIn(prep.LABELS_QUESTION, folded(run["screen"]))
+        self.assertEqual(1, sum("y or n" in p for p in run["prompts"]))
+        self.assertEqual(1, len(run["adapter"].packets))
 
 
 def workbook_rows(survey: Path) -> dict[tuple[str, str], dict]:
@@ -639,11 +773,19 @@ class TestNameOnlyLabelsAreFixedAfterTheGate(SurveyCase):
         return run, asked
 
     def test_the_gate_stops_for_labels_that_only_repeat_the_names(self):
+        # CHANGED (2026-10-02, the ready-items build): the gate stopped the
+        # run here, with the line "hh.dta: 4 of 4 variables have no label"
+        # and no classification. The owner: "don't make labels mandatory
+        # ... it should list down, these are the variables without a
+        # label". The list names the four variables and the two of
+        # persons.dta, and a no goes on to the classification.
         run = run_prep(self.survey, answers=["n", "n"])
         text = folded(run["screen"])
-        self.assertIn("hh.dta: 4 of 4 variables have no label", text)
-        self.assertNotIn("persons.dta: ", text)
-        self.assertEqual([], run["adapter"].packets)
+        self.assertIn("hh.dta: hhid, urban, wt, hsize", text)
+        self.assertIn("persons.dta: q1_03, wage", text)
+        self.assertEqual(1, len(run["adapter"].packets))
+        hh = columns_of(run["adapter"].payload(), "hh.dta")
+        self.assertNotIn("label_mark", hh["urban"])
 
     def test_the_label_check_sends_them_and_only_them_to_the_proposals(self):
         _, asked = self.run_through_the_gate()
@@ -935,6 +1077,20 @@ def consent_entry() -> str:
     raise AssertionError("no CHANGELOG entry quotes the profile question")
 
 
+def labels_entry() -> str:
+    """The newest CHANGELOG entry that quotes the label question.
+
+    Added (2026-10-02, the ready-items build), for the owner's "do you
+    want to add labels? It should ask that"."""
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    entries = [part.split("\n---", 1)[0]
+               for part in text.split("\n## ")[1:]]
+    for entry in entries:
+        if "Do you want to add labels? (y/n)" in folded(entry):
+            return folded(entry)
+    raise AssertionError("no CHANGELOG entry quotes the label question")
+
+
 def security_rows() -> list[str]:
     text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     return [line for line in text.splitlines() if line.startswith("| ")]
@@ -1000,7 +1156,11 @@ class TestTheLabelProposalsSendObservedValues(unittest.TestCase):
         self.assertEqual(list(range(1, 41)), values["seq"])
 
     def test_the_question_and_the_gate_name_the_values(self):
-        for name in ("PROFILE_QUESTION", "GATE_QUESTION"):
+        # CHANGED (2026-10-02, the ready-items build): GATE_QUESTION became
+        # LABELS_CONSENT, the consent text before "Do you want to add
+        # labels? (y/n)". The owner: "do you want to add labels? It should
+        # ask that". The same words are asserted.
+        for name in ("PROFILE_QUESTION", "LABELS_CONSENT"):
             with self.subTest(text=name):
                 text = getattr(prep, name)
                 self.assertIn(values_phrase(), text)
@@ -1051,9 +1211,17 @@ class TestTheLabelProposalsSendObservedValues(unittest.TestCase):
         # text (spec 13: the full PDFs are no longer attached; owner,
         # 2026-10-01: "it shouldnt be part of the payload"), and a history
         # entry must not be rewritten. The two assertions are the same.
-        for text in (readme, consent_entry()):
-            self.assertIn(prep.PROFILE_QUESTION, text)
-            self.assertIn(prep.GATE_QUESTION, text)
+        # CHANGED (2026-10-02, the ready-items build): the gate question is
+        # gone. The owner: "don't make labels mandatory ... do you want to
+        # add labels? It should ask that". The README quotes the profile
+        # question, the consent text and "Do you want to add labels?". The
+        # profile question keeps its newest CHANGELOG quote, and the newest
+        # entry that quotes the label question quotes its consent too.
+        self.assertIn(prep.PROFILE_QUESTION, consent_entry())
+        self.assertIn(prep.PROFILE_QUESTION, readme)
+        for text in (readme, labels_entry()):
+            self.assertIn(prep.LABELS_CONSENT, text)
+            self.assertIn(prep.LABELS_QUESTION, text)
 
 
 # ---------------------------------------------------------------------------

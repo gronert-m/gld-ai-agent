@@ -34,13 +34,17 @@ job, so no file is nominated as the reference in the output and no verdict is
 graded. The review table has one row per dataset NAME and says which formats
 are present and which of them agree with each other.
 
-DATA/ARCHIVE IS COUNTED AND NEVER READ. GFFS keeps data files retired from the
+AN ARCHIVE IS COUNTED AND NEVER READ. GFFS keeps data files retired from the
 current delivery in Data/Archive, beside Data/Original and Data/Stata. The
-report gives its file count on one line, and nothing in it is inventoried,
-profiled or compared. See archived_data. A folder named archive at any depth
-inside Data/Original or Data/Stata is misplaced. It stays skipped and counted
-like any subfolder, and its line tells the person to move the files to
-Data/Archive. See skipped_pointer.
+owner added two more on 2026-10-02: "In creating an archive, it should be
+possible to create for Data/Original/Archive and Data/Stata/Archive". The
+report gives the file count of each archive on one line, and nothing in an
+archive is inventoried, profiled or compared. See archived_data and
+folder_archives. An archive directly inside Data/Original or Data/Stata is
+not a skipped folder. A folder named archive deeper inside Data/Original or
+Data/Stata is misplaced. It stays skipped and counted like any subfolder,
+and its line tells the person to move the files to an archive. See
+skipped_pointer.
 
 ONE DATASET STORED IN TWO WAYS IS A FINDING. Two .dta files in Data/Stata
 under different names can hold one dataset, for example raw codes in one and
@@ -383,6 +387,10 @@ def list_top_level(folder: Path) -> list[Path]:
 def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
     """The subfolders list_top_level walked past, with a file count each.
 
+    An archive folder directly inside ``folder`` (Data/Original/Archive or
+    Data/Stata/Archive, in any capitals) is not walked past: it is a valid
+    archive, so it is left out here and folder_archives counts it.
+
     Not recursing is right, for the archive/ reason above. Saying nothing about
     what was walked past is not. A `Data/Original/2024_delivery/` folder holding
     the real datasets is invisible to the inventory, and the report reads clean
@@ -403,7 +411,8 @@ def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
     if not folder.exists():
         return []
     skipped: list[dict[str, Any]] = []
-    for sub in sorted(p for p in folder.iterdir() if p.is_dir()):
+    for sub in sorted(p for p in folder.iterdir()
+                      if p.is_dir() and not looks_like_archive(p.name)):
         n_files = 0
         inside: list[str] = []
         for p in sub.rglob("*"):
@@ -427,14 +436,21 @@ def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
 # into it, and this check never reads it. It only counts the files.
 DATA_ARCHIVE_DIRNAME = "Archive"
 
+# The two folders of Data that may hold an archive directly inside them, such
+# as the GEO_2023_LFS Data/Stata/archive described in list_top_level. The
+# owner, 2026-10-02: "In creating an archive, it should be possible to create
+# for Data/Original/Archive and Data/Stata/Archive".
+FOLDER_ARCHIVE_PARENTS = ("Original", "Stata")
+
 # Added to the line of a skipped subfolder of Data/Original or Data/Stata that
-# is named archive in any capitals, such as the GEO_2023_LFS Data/Stata/archive
-# described in list_top_level. The only data archive is Data/Archive, directly
-# inside Data. A folder named archive at any depth below Data/Original or
-# Data/Stata is misplaced, so the line tells the person to move its files. It
-# is not a finding: the folder stays skipped and counted, and the status does
-# not change.
-ARCHIVE_RULE = "Archive folders belong directly in Data."
+# holds a folder named archive in any capitals below it, such as
+# Data/Stata/2022/archive. The data archives are Data/Archive,
+# Data/Original/Archive and Data/Stata/Archive. A folder named archive deeper
+# below Data/Original or Data/Stata is misplaced, so the line tells the person
+# to move its files. It is not a finding: the folder stays skipped and
+# counted, and the status does not change.
+ARCHIVE_RULE = ("An archive folder belongs directly in Data, Data/Original "
+                "or Data/Stata.")
 ARCHIVE_POINTER = f"{ARCHIVE_RULE} Move these files to Data/Archive."
 # The sentence the Markdown table adds to its introduction when a row carries
 # one of the archive instructions. The introduction says "move them up a
@@ -491,19 +507,48 @@ def archived_data(raw_folder: Path) -> dict[str, Any] | None:
     return {"folder": archive.relative_to(raw_folder).as_posix(), "files": files}
 
 
-def archived_data_line(archived: dict[str, Any] | None) -> str:
-    """The one report line about Data/Archive, or "" when there is no folder.
+def folder_archives(raw_folder: Path) -> list[dict[str, Any]]:
+    """The archives directly inside Data/Original and Data/Stata, counted.
 
-    A folder with other capitals gets a note that asks for a rename. The note
-    is part of the same line and is not a finding.
+    One entry per folder named archive in any capitals, in the shape of
+    archived_data: {"folder": the name on disk relative to the master
+    folder, "files": every file underneath, of any type}. Nothing in them
+    is opened, and they never change the status or the counts. [] when
+    there is none.
+    """
+    found: list[dict[str, Any]] = []
+    for parent in FOLDER_ARCHIVE_PARENTS:
+        folder = raw_folder / "Data" / parent
+        try:
+            children = sorted(child for child in folder.iterdir()
+                              if child.is_dir() and looks_like_archive(child.name))
+        except OSError:
+            continue
+        for archive in children:
+            files = sum(1 for p in archive.rglob("*") if p.is_file())
+            found.append({"folder": archive.relative_to(raw_folder).as_posix(),
+                          "files": files})
+    return found
+
+
+def archived_data_line(archived: dict[str, Any] | None) -> str:
+    """The one report line about one archive, or "" when there is no folder.
+
+    The archive is Data/Archive (archived_data), or Data/Original/Archive or
+    Data/Stata/Archive (folder_archives). A folder with other capitals gets
+    a note that asks for a rename. The note is part of the same line and is
+    not a finding.
     """
     if not archived:
         return ""
-    line = (f"Data/{DATA_ARCHIVE_DIRNAME} holds {archived.get('files', 0)} "
+    folder = str(archived.get("folder", "")).replace("\\", "/")
+    parent, _, name = folder.rpartition("/")
+    # The path below the master folder: Data, Data/Original or Data/Stata.
+    parent = parent if parent.split("/", 1)[0].casefold() == "data" else "Data"
+    line = (f"{parent}/{DATA_ARCHIVE_DIRNAME} holds {archived.get('files', 0)} "
             "archived file(s). This check does not read them.")
-    name = str(archived.get("folder", "")).replace("\\", "/").rsplit("/", 1)[-1]
     if name and name != DATA_ARCHIVE_DIRNAME:
-        line += (f" Data/{name} should be named Data/{DATA_ARCHIVE_DIRNAME}. "
+        line += (f" {parent}/{name} should be named {parent}/{DATA_ARCHIVE_DIRNAME}. "
                  "Rename the folder when convenient.")
     return line
 
@@ -1923,6 +1968,8 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
         # Data/Original and Data/Stata, so nothing below can reach this
         # folder, and it is not part of the counts or the status.
         "archived_data": archived_data(raw_folder),
+        # Data/Original/Archive and Data/Stata/Archive, counted the same way.
+        "folder_archives": folder_archives(raw_folder),
     }
 
     decision = gate(original_dir, stata_dir)
@@ -2137,14 +2184,15 @@ def situation_text(summary: dict[str, Any]) -> str:
 
 
 def skipped_pointer(entry: dict[str, Any]) -> str:
-    """". Archive folders belong ..." for a skipped folder named archive.
+    """". An archive folder belongs ..." for a misplaced archive.
 
-    Such a folder inside Data/Original or Data/Stata is a misplaced archive.
-    The instruction tells the person to move its files to Data/Archive. A
-    skipped folder with another name that holds a folder named archive at
-    any depth gets an instruction that names those folders. The folder
-    stays skipped and counted, and the status does not change. Any other
-    folder gets "".
+    A skipped folder with another name that holds a folder named archive at
+    any depth gets an instruction that names those folders, and the person
+    moves their files to Data/Archive. The folder stays skipped and counted,
+    and the status does not change. Any other folder gets "". Since
+    2026-10-02 an archive folder directly inside Data/Original or Data/Stata
+    is a valid archive and skipped_subdirectories leaves it out, so only an
+    entry written before that date can carry the name archive itself.
     """
     if looks_like_archive(str(entry.get("name", ""))):
         return f". {ARCHIVE_POINTER}"
@@ -2218,11 +2266,14 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
         "",
     ]
 
-    # One line, and only when the folder exists, so a survey without one gets
-    # the same report as before Data/Archive was part of the convention.
-    archive_line = archived_data_line(summary.get("archived_data"))
-    if archive_line:
-        lines.extend([archive_line, ""])
+    # One line per archive, and only when the folder exists, so a survey
+    # without one gets the same report as before the archives were part of
+    # the convention.
+    for archived in [summary.get("archived_data"),
+                     *(summary.get("folder_archives") or [])]:
+        archive_line = archived_data_line(archived)
+        if archive_line:
+            lines.extend([archive_line, ""])
 
     skipped = summary.get("skipped_subdirectories", []) or []
     if skipped:
@@ -2873,9 +2924,11 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path,
     for entry in summary.get("skipped_subdirectories", []) or []:
         print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)"
               f"{skipped_pointer(entry)}")
-    archive_line = archived_data_line(summary.get("archived_data"))
-    if archive_line:
-        print(archive_line)
+    for archived in [summary.get("archived_data"),
+                     *(summary.get("folder_archives") or [])]:
+        archive_line = archived_data_line(archived)
+        if archive_line:
+            print(archive_line)
 
     earlier = history_lines(metadata_dir, survey_dir)
     if earlier:

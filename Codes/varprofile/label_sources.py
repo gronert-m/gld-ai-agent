@@ -41,8 +41,12 @@ MAX_SOURCE_BYTES = 4_000_000
 # GFFS keeps retired files in Data/Archive and originals of converted
 # documents in Doc/Archive. Neither folder describes the current delivery,
 # so no source is ever taken from them. Names are compared in any capitals.
+# The owner, 2026-10-02: "In creating an archive, it should be possible to
+# create for Data/Original/Archive and Data/Stata/Archive". An archive
+# folder directly inside Data/Original or Data/Stata is an archive too.
 ARCHIVE_DIRNAME = "archive"
 ARCHIVE_PARENTS = ("data", "doc")
+ARCHIVE_DATA_SUBFOLDERS = ("original", "stata")
 
 # harmonization-prep writes its outputs into Work/harmonization-prep: the
 # labels a person accepted (model proposals among them) in
@@ -111,13 +115,16 @@ def is_harmonized_output(root: Path | str, path: Path | str) -> bool:
 
 
 def is_archived(root: Path | str, path: Path | str) -> bool:
-    """True when ``path`` lies inside a Data/Archive or Doc/Archive folder.
+    """True when ``path`` lies inside an archive folder.
 
-    A folder below ``root`` counts when it is named archive in any capitals
-    and its parent is named Data or Doc in any capitals. The parent can be
-    ``root`` itself. Every part of ``path`` below ``root`` is tested, the
-    last part too, so a caller can pass a folder or a file. A path outside
-    ``root`` is never archived.
+    The archive folders are Data/Archive, Doc/Archive,
+    Data/Original/Archive and Data/Stata/Archive. A folder below ``root``
+    counts when it is named archive in any capitals and its parent is named
+    Data or Doc in any capitals, or its parent is named Original or Stata
+    and the parent of that is named Data. The parents can be ``root``
+    itself. Every part of ``path`` below ``root`` is tested, the last part
+    too, so a caller can pass a folder or a file. A path outside ``root``
+    is never archived.
 
     This is a deliberate copy of is_archived in readiness/survey_paths.py,
     kept here because the varprofile modules import nothing from readiness.
@@ -133,7 +140,10 @@ def is_archived(root: Path | str, path: Path | str) -> bool:
         return False
     names = [root.name, *rel.parts]
     return any(names[i].casefold() == ARCHIVE_DIRNAME
-               and names[i - 1].casefold() in ARCHIVE_PARENTS
+               and (names[i - 1].casefold() in ARCHIVE_PARENTS
+                    or (i >= 2
+                        and names[i - 1].casefold() in ARCHIVE_DATA_SUBFOLDERS
+                        and names[i - 2].casefold() == "data"))
                for i in range(1, len(names)))
 
 

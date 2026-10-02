@@ -118,8 +118,8 @@ the labels a person accepted. A second run therefore does not turn an
 accepted model proposal into an exact recovery.
 
 A variable label that only repeats the variable name (`Q1.03` for `q1_03`) is
-no label, by the rule of `category_labels.is_name_as_label`. The label gate
-counts it as no label, so the check does the same: the variable needs a label,
+no label, by the rule of `category_labels.is_name_as_label`. The label list
+of prep counts it as no label, so the check does the same: the variable needs a label,
 the label proposals are asked for it, and the report names the file's text in
 `label_repeats_name`. A source label that only repeats the name closes nothing.
 
@@ -162,7 +162,7 @@ the label-loss recovery that motivates the whole check.
 
 `questionnaire_label_session.py` runs the current label path. It proposes
 variable labels only. It is billable, and harmonization-prep runs it only
-after the yes to the profile question or at the label gate, or with
+after the yes to the profile question or at the label question, or with
 `--profile` or `--labels-live`. Each batch covers at most 20 source variables.
 For each one the model receives the exact dataset and variable identity,
 current label, storage and profile type, the labelled category codes for
@@ -237,7 +237,7 @@ occur, because cardinality alone cannot distinguish codes from free text. A
 variable whose label only repeats its name still needs a label.
 
 The owner decided on 2026-09-19 to keep the values in the call and to say
-so. The profile question, the label gate, the `--profile` and
+so. The profile question, the label question, the `--profile` and
 `--labels-live` help, the mailbox consent `--allow-billable labels` and
 `SECURITY.md` name them. `Codes/readiness/tests/test_profile_question_and_gate.py`
 checks that the packet holds the values and that each of these texts names
@@ -377,8 +377,8 @@ cell is marked `reviewed`.
 `build_profiles.py` builds profiles in Python. Both the default and `auto`
 select Python, including on machines with Stata installed. Prep does not retry
 failed profiles in Stata. Prep builds the profile after the yes to its one
-question, "Run the variable and categories profile and the labels?", or when
-the label gate finds an unlabelled dataset and a person confirms.
+question, "Run the variable and categories profile and the labels?", or after
+a yes to the label question, "Do you want to add labels? (y/n)".
 `harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
 the workbook, without a model call, a label write or the chat.
 
@@ -488,18 +488,31 @@ holds a double quote, backticks and dollar signs removed, and the
   approved variable labels to emit, prep removes an older `variable_labels.do`
   so a stale script cannot look current beside an empty reviewed-label artifact.
 
-## The label gate
+## The label list
 
-`label_gate.py` counts the variable labels of each dataset, from the file
-header only, and returns counts. harmonization-prep runs it before the dataset
-classification when the profile did not run. A dataset is unlabelled when more
-than `UNLABELLED_SHARE` (0.5, the owner's "same just 50") of its variables have
-no real label. The same share holds for every file, small files included. A
-label is not real when it is empty, when it holds only spaces, or when it only
-repeats the variable name: `category_labels.is_name_as_label` compares the two
-after case folding and after removing every character that is not a letter or
-a digit, so `Q1.03` repeats `q1_03`. An unlabelled dataset stops the run
-before the classification, and prep asks to run the profile.
+`label_gate.py` reads the variable labels of each dataset, from the file
+header only, and returns counts and the names of the variables with no real
+label. harmonization-prep runs it before the dataset classification when the
+profile did not run. It lists at most `LIST_LIMIT` (15) names, then "and N
+more", and asks "Do you want to add labels? (y/n)". Labels are optional (the
+owner, 2026-10-02: "don't make labels mandatory in the data label proposal
+stage"), so a no goes on to the classification. A label is not real when it
+is empty, when it holds only spaces, or when it only repeats the variable
+name: `category_labels.is_name_as_label` compares the two after case folding
+and after removing every character that is not a letter or a digit, so
+`Q1.03` repeats `q1_03`. Until 2026-10-02 this was the label gate: a dataset
+with more than half of its variables unlabelled stopped the run.
+
+## Variables stored as text
+
+The label check (`completeness.py`) marks a variable whose values are stored
+as text with the status `string_coded` and the field `text_kind`. It is a
+note about the storage, not a missing label. `numbers_as_text` means the
+values look like numbers ("1", "02"): destring it, and check for leading
+zeroes first. `text_codes` means codes such as M/F: encode it, after a review
+of the mapping. `variable_completeness.md` says the kind on the row of each
+such variable, and prep's `label-summary.md` lists the variables of each
+kind.
 
 The classification payload and the key agent's view apply the same name rule
 and the value rule of `category_labels.is_value_as_label`, so a label that

@@ -45,9 +45,20 @@ import survey_tools  # noqa: E402
 
 # The owner's list of 2026-09-28, written out here a second time, so a
 # change to the constants in readiness_chat.py fails this test.
+# CHANGED (2026-10-02, the ready-items build): tier 1 gains the three file
+# verbs and the four assembly tools, so it holds 14 tools, the plan stage
+# sends 16, and the menu holds 49. The owner: "Can the harmonization agent
+# (the one in the beginning) be given authority to change the
+# questionnaire or the assembled data when i ask it to do it?" The
+# "Change the assembly" group is gone from the menu, and "Documents and
+# files" loses rename_file, move_file and copy_file. The plan stage still
+# mounts the same 63 tools; none is removed.
+MOVED_TO_TIER_ONE = {"move_file", "copy_file", "rename_file",
+                     "set_assembly_step", "set_merge_keep",
+                     "write_assembly_do", "run_assembly_do"}
 OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
                   "describe_datasets", "describe_dataset", "measure_key",
-                  "list_problems", "read_report"}
+                  "list_problems", "read_report"} | MOVED_TO_TIER_ONE
 # CHANGED (2026-10-01, copy_file): the "Documents and files" group gains
 # copy_file after move_file, so the menu holds 55 tools and the plan stage
 # mounts 62. The owner approved the tool: "yes" to "Shall I build the prep
@@ -59,8 +70,6 @@ OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
 # readme.txt just to document things? i meant that for all agents". Each
 # count assertion rises by one tool; none is removed.
 OWNER_MENU = {
-    "Change the assembly": ["set_assembly_step", "set_merge_keep",
-                            "write_assembly_do", "run_assembly_do"],
     "Keys and duplicates": ["explain_duplicates", "compare_columns",
                             "measure_link", "read_duplicate_rules",
                             "set_duplicate_rules"],
@@ -69,7 +78,6 @@ OWNER_MENU = {
                          "preview_rows", "variable_profile"],
     "Documents and files": ["list_files", "read_document",
                             "search_document", "inspect_file", "file_hash",
-                            "rename_file", "move_file", "copy_file",
                             "write_readme", "create_folder",
                             "split_pdf", "merge_pdfs", "convert_document",
                             "promote_doc", "apply_proposed_action",
@@ -275,12 +283,12 @@ class TierTests(_Plan):
 
     def test_the_constants_hold_the_owners_list(self):
         self.assertEqual(OWNER_TIER_ONE, set(rc.PLAN_TIER_ONE))
-        self.assertEqual(7, len(rc.PLAN_TIER_ONE))
+        self.assertEqual(14, len(rc.PLAN_TIER_ONE))
         self.assertEqual({name: group for group, names in OWNER_MENU.items()
                           for name in names}, rc.PLAN_MENU_GROUPS)
         self.assertEqual(list(OWNER_MENU), list(dict.fromkeys(
             rc.PLAN_MENU_GROUPS.values())))
-        self.assertEqual(56, len(rc.PLAN_MENU_GROUPS))
+        self.assertEqual(49, len(rc.PLAN_MENU_GROUPS))
         self.assertFalse(OWNER_TIER_ONE & set(rc.PLAN_MENU_GROUPS))
 
     def test_the_plan_stage_sends_exactly_nine_tools(self):
@@ -288,10 +296,10 @@ class TierTests(_Plan):
         self.assertEqual(63, len(tools))
         self.assertEqual(OWNER_TIER_ONE | set(OWNER_MENU_NAMES),
                          {tool["name"] for tool in tools})
-        self.assertEqual(9, len(sent))
+        self.assertEqual(16, len(sent))
         self.assertEqual([tool for tool in tools
-                          if tool["name"] in OWNER_TIER_ONE], sent[:7])
-        self.assertEqual([rc.DESCRIBE_TOOL, rc.CALL_TOOL], sent[7:])
+                          if tool["name"] in OWNER_TIER_ONE], sent[:14])
+        self.assertEqual([rc.DESCRIBE_TOOL, rc.CALL_TOOL], sent[14:])
 
     def test_every_sent_schema_has_an_object_root(self):
         _, _, sent, _, _ = self.mount()
@@ -318,7 +326,7 @@ class TierTests(_Plan):
         self.assertEqual(rc.MENU_HEADING, lines[0])
         listed = [line[2:].split(":", 1)[0] for line in lines
                   if line.startswith("- ")]
-        self.assertEqual(56, len(listed))
+        self.assertEqual(49, len(listed))
         self.assertEqual(collections.Counter(OWNER_MENU_NAMES),
                          collections.Counter(listed))
         groups = [line[:-1] for line in lines[1:] if not line.startswith("- ")]
@@ -385,6 +393,21 @@ class TierTests(_Plan):
         self.assertIn("Read a menu tool with describe_tool before you run "
                       "it with call_tool.", note)
 
+    def test_the_plan_note_says_how_to_change_the_files_and_the_data(self):
+        """The owner, 2026-10-02, asked that the planning agent change the
+        questionnaire or the assembled data when the person asks."""
+        note = " ".join(rc.PLAN_STAGE_NOTE.split())
+        self.assertIn("To change a questionnaire file or the assembled "
+                      "data, use move_file, copy_file, rename_file, "
+                      "set_assembly_step, set_merge_keep, write_assembly_do "
+                      "or run_assembly_do. The assembly plan and a new Stata "
+                      "run make the new data, and the agents that used the "
+                      "old data run again. Say so before the typed yes.", note)
+        for name in MOVED_TO_TIER_ONE:
+            with self.subTest(tool=name):
+                self.assertIn(name, rc.PLAN_TIER_ONE)
+                self.assertNotIn(name, rc.PLAN_MENU_GROUPS)
+
 
 # ---------------------------------------------------------------------------
 # describe_tool
@@ -438,7 +461,10 @@ class CallTests(_Plan):
         """The check has teeth only if the good arguments pass it."""
         tools, _, _, _, _ = self.mount()
         by_name = {tool["name"]: tool for tool in tools}
-        self.assertEqual(set(OWNER_MENU_NAMES), set(ARGUMENTS))
+        # CHANGED (2026-10-02, the ready-items build): ARGUMENTS keeps the
+        # seven tools that moved to tier 1, for the direct-call test below.
+        self.assertEqual(set(OWNER_MENU_NAMES) | MOVED_TO_TIER_ONE,
+                         set(ARGUMENTS))
         for name, arguments in ARGUMENTS.items():
             with self.subTest(tool=name):
                 self.assertEqual([], rc._argument_problems(
@@ -465,6 +491,25 @@ class CallTests(_Plan):
         # The fake git answered each code-change call twice, the same way.
         self.assertTrue(self.git_calls)
         self.assertEqual(self.git_calls[0::2], self.git_calls[1::2])
+
+    def test_each_moved_tool_is_called_directly_with_the_same_answer(self):
+        """The seven tools that moved to tier 1 reach the dispatch by their
+        own name, with the answer of the stage's dispatch. Every question
+        gets a no, so no gated tool changes a file between the two calls."""
+        _, dispatch, sent, tiered, _ = self.mount()
+        self.assertLessEqual(MOVED_TO_TIER_ONE,
+                             {tool["name"] for tool in sent})
+        with ExitStack() as stack:
+            keyboard = self.fakes(stack)
+            for name in sorted(MOVED_TO_TIER_ONE):
+                arguments = ARGUMENTS[name]
+                with self.subTest(tool=name):
+                    direct = dispatch(name, json.loads(json.dumps(arguments)))
+                    through = tiered(name, json.loads(json.dumps(arguments)))
+                    self.assertEqual(direct, through)
+                    self.assertNotIn(f"unknown tool: {name}", str(through))
+        # Each gated one asked its typed yes twice and got a no.
+        self.assertTrue(keyboard.questions)
 
     def test_call_tool_hands_the_name_and_arguments_on_unchanged(self):
         tools, _, _, _, _ = self.mount()
@@ -509,8 +554,14 @@ class CallTests(_Plan):
         cases = (
             ("tabulate_column", {"path": DTA},
              "'column' is a required property"),
-            ("set_merge_keep", {"step": "one", "keep": "3"},
-             "step: 'one' is not of type 'integer'"),
+            # CHANGED (2026-10-02, the ready-items build): the case was
+            # set_merge_keep with step "one". set_merge_keep is in tier 1
+            # now (the owner: "Can the harmonization agent ... be given
+            # authority to change the questionnaire or the assembled
+            # data"), so call_tool refuses it by name. A menu tool with a
+            # wrong type takes its place.
+            ("variable_profile", {"path": DTA, "variables": "sex"},
+             "variables: 'sex' is not of type 'array'"),
             ("file_hash", {"path": DOC, "algorithm": "crc32"},
              "algorithm: 'crc32' is not one of"),
             ("audit_gld_variable_coding", {"variable": "age", "extra": 1},
@@ -588,11 +639,14 @@ class GateTests(_Plan):
         _, _, _, tiered, _ = self.mount()
         plan = self.prep_dir / "assembly-plan.json"
         before = plan.read_bytes()
+        # CHANGED (2026-10-02, the ready-items build): set_merge_keep went
+        # through call_tool. It is in tier 1 now (the owner: "Can the
+        # harmonization agent ... be given authority to change the
+        # questionnaire or the assembled data"), so the model calls it by
+        # name. The typed yes and the no are the same.
         with ExitStack() as stack:
             keyboard = self.fakes(stack, "no")
-            answer = tiered("call_tool", {"name": "set_merge_keep",
-                                          "arguments": {"step": 1,
-                                                        "keep": "3"}})
+            answer = tiered("set_merge_keep", {"step": 1, "keep": "3"})
         self.assertEqual(["  Type yes to set the keep rule of step 1: "],
                          keyboard.questions)
         self.assertIn("did not confirm", answer)

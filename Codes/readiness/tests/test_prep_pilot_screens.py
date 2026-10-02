@@ -204,8 +204,13 @@ class TestTheRunOfPartOne(ThaCase):
 
     def test_the_label_check_prints_its_table(self):
         shown = visible(self.run_it()["screen"])
+        # CHANGED (2026-10-02, the ready-items build): the last column was
+        # "text codes". The owner read it as a label problem: "Maybe it
+        # just means there is no label?". It is "stored as text" now, and
+        # the note under the table says it is not a missing label.
         self.assertRegex(shown, r"dataset\s+no label\s+no value labels\s+"
-                                r"text codes")
+                                r"stored as text")
+        self.assertIn("is a note, not a missing label", " ".join(shown.split()))
         self.assertRegex(shown, r"lfs461\s+4\s+3\s+0")
         self.assertIn("Details: " + str(Path("Work/harmonization-prep/"
                                              "label-summary.md")), shown)
@@ -298,28 +303,49 @@ class TestTheStopsOfPartOne(ThaCase):
         self.assertFalse(self.stop_file().exists(),
                          "the pilot names this cause from the reports")
 
-    def test_a_no_at_the_label_gate_is_in_the_log_for_the_pilot(self):
+    # CHANGED (2026-10-02, the ready-items build): the next two tests were
+    # test_a_no_at_the_label_gate_is_in_the_log_for_the_pilot and
+    # test_no_answer_at_the_label_gate_writes_the_stop_reason. They
+    # asserted the gate: the flag "label gate: 1 of 2 datasets has no
+    # variable labels", the question "The dataset classification needs the
+    # profile", the log words "profile is necessary", and a stop reason
+    # when no person answered. The owner: "don't make labels mandatory in
+    # the data label proposal stage, it should list down, these are the
+    # variables without a label, truncated only until 15... do you want to
+    # add labels? It should ask that". So the tests assert the list, the
+    # question, the no in the log, and that the run goes on to the
+    # classification box with no stop reason of its own.
+    def test_a_no_at_the_label_question_is_in_the_log_and_the_run_goes_on(self):
         ran = self.run_it(["n", "n"])
         shown = visible(ran["screen"])
-        self.assertIn("⚑ label gate: 1 of 2 datasets has no variable labels",
+        self.assertIn("⚑ 6 variables have no variable label", shown)
+        self.assertIn("changwad_subnatid2_prev.dta: subnatid2, subnatid2_prev",
                       shown)
-        self.assertIn("changwad_subnatid2_prev.dta   2 of 2 variables have "
-                      "no label", shown)
-        self.assertIn("The dataset classification needs the profile. Build "
-                      "the profile workbook now?", shown)
+        self.assertIn("lfs461.dta: sex, age, weight, remark", shown)
+        self.assertIn("Do you want to add labels?", shown)
+        self.assertIn(prep.LABELS_NO, " ".join(shown.split()))
+        self.assertIn("billable step: describe the 2 datasets", shown)
         rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
                 .read_text(encoding="utf-8").splitlines() if line.strip()]
         declined = [row for row in rows if row.get("kind") == "consent"
                     and row.get("outcome") == "declined"]
-        # pilot.prep_gate_declined finds the no by these words.
-        self.assertTrue(any("profile is necessary" in row["question"]
-                            for row in declined))
+        self.assertEqual([prep_screen.PROFILE_QUESTION, prep.LABELS_QUESTION],
+                         [row["question"] for row in declined])
+        self.assertFalse(any("profile is necessary" in row["question"]
+                             for row in rows if row.get("question")))
 
-    def test_no_answer_at_the_label_gate_writes_the_stop_reason(self):
-        self.run_it(["n"])
-        held = json.loads(self.stop_file().read_text(encoding="utf-8"))
-        self.assertIn("the run got no answer to the profile question",
-                      held["lines"][0])
+    def test_no_answer_at_the_label_question_writes_no_stop_reason(self):
+        ran = self.run_it(["n"])
+        shown = visible(ran["screen"])
+        self.assertIn("Do you want to add labels?", shown)
+        self.assertIn("billable step: describe the 2 datasets", shown)
+        self.assertFalse(self.stop_file().exists())
+
+    def test_a_yes_at_the_label_question_builds_the_workbook(self):
+        ran = self.run_it(["n", "y"])
+        shown = visible(ran["screen"])
+        self.assertIn("Do you want to add labels?", shown)
+        self.assertIn("profile workbook: 2 datasets", shown)
 
     def test_an_enter_at_the_stata_check_run_skips_it(self):
         ran = self.run_it(["y", "no", "yes", "yes", ""])

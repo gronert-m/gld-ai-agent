@@ -1023,8 +1023,17 @@ class CommandTests(_Survey):
         # tool list and is on the tool menu of the system text, by the
         # owner's ruling of 2026-09-28. call_tool runs it. Before, the
         # test found set_assembly_step in the tool list.
-        self.assertNotIn("set_assembly_step", turns[0]["tools"])
-        self.assertIn("\n- set_assembly_step: ", turns[0]["system_text"])
+        # CHANGED (2026-10-02, the ready-items build): set_assembly_step is
+        # back in the tool list (tier 1), with the other three assembly
+        # tools and the three file verbs. The owner: "Can the harmonization
+        # agent (the one in the beginning) be given authority to change the
+        # questionnaire or the assembled data when i ask it to do it?" A
+        # tool that stays on the menu, explain_duplicates, keeps the menu
+        # check.
+        self.assertIn("set_assembly_step", turns[0]["tools"])
+        self.assertNotIn("\n- set_assembly_step: ", turns[0]["system_text"])
+        self.assertNotIn("explain_duplicates", turns[0]["tools"])
+        self.assertIn("\n- explain_duplicates: ", turns[0]["system_text"])
         self.assertIn("call_tool", turns[0]["tools"])
         self.assertIn("describe_tool", turns[0]["tools"])
         self.assertIn("read_assembly_plan", turns[0]["tools"])

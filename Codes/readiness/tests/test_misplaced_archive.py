@@ -1,22 +1,29 @@
 """Tests for the misplaced data archive rule in the chat.
 
-Angelo's rule: the only data archive is Data/Archive, directly inside Data
-of the master folder. A folder named archive, in any capitals, inside
-Data/Original or Data/Stata is misplaced, at any depth. The steps do not
-skip it, so a file that the chat puts there stays in the run. The person
-must move such files to Data/Archive.
+Angelo's rule: the data archives are Data/Archive, Data/Original/Archive
+and Data/Stata/Archive, each directly inside its folder, in any capitals.
+CHANGED (2026-10-02, the ready-items build): the rule said "the only data
+archive is Data/Archive", and an archive directly inside Data/Original or
+Data/Stata was misplaced. The owner: "In creating an archive, it should be
+possible to create for Data/Original/Archive and Data/Stata/Archive". A
+folder named archive deeper inside Data/Original or Data/Stata, such as
+Data/Stata/2022/archive, is still misplaced. The steps do not skip it, so
+a file that the chat puts there stays in the run. The person must move
+such files to an archive.
 
 Four things are tested here, each in both directions:
 
 1. The rule itself, in _misplaced_data_archive. It matches archive in any
-   capitals at any depth below Data/Original or Data/Stata, in the master
-   and the harmonized folder. A Data/Archive below Data/Original or
-   Data/Stata is misplaced too. It does not match Archive_2022, archives,
-   Data/Archive, or a place below a Data/Archive that comes first.
+   capitals at any depth below a subfolder of Data/Original or
+   Data/Stata, in the master and the harmonized folder. A Data/Archive
+   below such a subfolder is misplaced too. It does not match
+   Data/Original/Archive, Data/Stata/Archive, Archive_2022, archives,
+   Data/Archive, or a place below a valid archive that comes first.
 2. move_file and rename_file refuse a destination inside a misplaced
    archive. The refusal names the file and the convention place. It asks
    no question, and nothing changes on disk or in the records. A move into
-   Data/Archive, and a move out of a misplaced archive, still work.
+   any of the three archives, and a move out of a misplaced archive, still
+   work.
 3. The other tools that write under Data: create_folder, convert_document,
    split_pdf, merge_pdfs, and convert_nesstar_to_dta through the chat
    dispatch refuse the same places. create_folder also refuses a master
@@ -33,6 +40,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -47,11 +55,17 @@ from survey_tools import SurveyTools  # noqa: E402
 
 MASTER = "GEO_2024_LFS_V01_M"
 HARMONIZED = "GEO_2024_LFS_V01_M_V01_A_GLD"
-RULE = ("Archive folders belong directly in Data. The convention place is "
+# CHANGED (2026-10-02, the ready-items build): the first sentence was
+# "Archive folders belong directly in Data." The owner: "In creating an
+# archive, it should be possible to create for Data/Original/Archive and
+# Data/Stata/Archive", so the sentence names the three places now.
+RULE_SENTENCE = ("An archive folder belongs directly in Data, Data/Original "
+                 "or Data/Stata.")
+RULE = (f"{RULE_SENTENCE} The convention place is "
         f"{MASTER}/Data/Archive. Nothing changed.")
 # convert_document cannot put the original into Data/Archive, so its
 # refusal for the original tells the person to do the work by hand.
-CONVERT_RULE = ("Archive folders belong directly in Data. This tool cannot keep "
+CONVERT_RULE = (f"{RULE_SENTENCE} This tool cannot keep "
                 "the original there. Save a readable copy by hand, and move the "
                 f"original to {MASTER}/Data/Archive. Nothing changed.")
 
@@ -88,26 +102,49 @@ class TestTheRule(unittest.TestCase):
         found = survey_tools._misplaced_data_archive(self.ROOT, self.ROOT / rel)
         return found.relative_to(self.ROOT).as_posix() if found else None
 
-    def test_an_archive_below_original_or_stata_is_misplaced(self) -> None:
+    def test_an_archive_deeper_in_original_or_stata_is_misplaced(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): this test was
+        # test_an_archive_below_original_or_stata_is_misplaced, and its
+        # list held Data/Stata/archive, Data/Original/Archive and the places
+        # below them. The owner: "In creating an archive, it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive". Those cases moved to
+        # test_an_archive_directly_in_original_or_stata_is_valid. The
+        # deeper cases stay misplaced, and two harmonized cases replace the
+        # harmonized Data/Stata/archive.
         for rel, expected in (
-                (f"{MASTER}/Data/Stata/archive", f"{MASTER}/Data/Stata/archive"),
-                (f"{MASTER}/Data/Original/Archive", f"{MASTER}/Data/Original/Archive"),
-                (f"{MASTER}/Data/Stata/ARCHIVE/2022", f"{MASTER}/Data/Stata/ARCHIVE"),
-                (f"{MASTER}/Data/Stata/archive/2022/q1", f"{MASTER}/Data/Stata/archive"),
-                (f"{HARMONIZED}/Data/Stata/archive", f"{HARMONIZED}/Data/Stata/archive"),
-                (f"{MASTER}/data/stata/Archive", f"{MASTER}/data/stata/Archive"),
                 # At any depth. This case was in the other list until the
                 # rule covered every depth.
                 (f"{MASTER}/Data/Stata/2022/archive", f"{MASTER}/Data/Stata/2022/archive"),
                 (f"{MASTER}/Data/Stata/2022/archive/q1", f"{MASTER}/Data/Stata/2022/archive"),
+                (f"{MASTER}/data/stata/2022/Archive", f"{MASTER}/data/stata/2022/Archive"),
                 (f"{MASTER}/Data/Original/2024_delivery/Archive",
                  f"{MASTER}/Data/Original/2024_delivery/Archive"),
                 (f"{MASTER}/Data/Stata/Archive_2022/Archive",
                  f"{MASTER}/Data/Stata/Archive_2022/Archive"),
-                (f"{MASTER}/Data/Stata/archive/old/Archive", f"{MASTER}/Data/Stata/archive"),
-                (f"{HARMONIZED}/Data/Stata/ARCHIVE/2022", f"{HARMONIZED}/Data/Stata/ARCHIVE")):
+                (f"{HARMONIZED}/Data/Stata/2022/archive",
+                 f"{HARMONIZED}/Data/Stata/2022/archive"),
+                (f"{HARMONIZED}/Data/Original/x/ARCHIVE/2022",
+                 f"{HARMONIZED}/Data/Original/x/ARCHIVE")):
             with self.subTest(rel=rel):
                 self.assertEqual(expected, self.misplaced(rel))
+
+    def test_an_archive_directly_in_original_or_stata_is_valid(self) -> None:
+        """The owner, 2026-10-02: "In creating an archive, it should be
+        possible to create for Data/Original/Archive and Data/Stata/Archive".
+        Each one is valid in any capitals, and a place below one is never
+        misplaced."""
+        for rel in (f"{MASTER}/Data/Stata/archive",
+                    f"{MASTER}/Data/Original/Archive",
+                    f"{MASTER}/Data/Stata/ARCHIVE/2022",
+                    f"{MASTER}/Data/Stata/archive/2022/q1",
+                    f"{HARMONIZED}/Data/Stata/archive",
+                    f"{MASTER}/data/stata/Archive",
+                    f"{MASTER}/Data/Stata/archive/old/Archive",
+                    f"{MASTER}/Data/Original/Archive/{MASTER}/Data/Stata/archive",
+                    f"{HARMONIZED}/Data/Stata/ARCHIVE/2022"):
+            with self.subTest(rel=rel):
+                self.assertIsNone(self.misplaced(rel))
 
     def test_a_data_archive_below_original_or_stata_is_misplaced(self) -> None:
         """The Data/Archive exemption holds only when it comes first."""
@@ -139,9 +176,15 @@ class TestTheRule(unittest.TestCase):
                 self.assertEqual(f"{MASTER}/Data/Archive",
                                  survey_tools._data_archive_home(*found))
         data = self.ROOT / MASTER / "Data"
-        self.assertEqual((data / "Stata" / "archive", data),
+        # CHANGED (2026-10-02, the ready-items build): the case was
+        # data/Stata/archive, which is a valid archive now (the owner: "it
+        # should be possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). A deeper archive keeps the check.
+        self.assertEqual((data / "Stata" / "2022" / "archive", data),
                          survey_tools._find_misplaced_archive(
-                             data, data / "Stata" / "archive"))
+                             data, data / "Stata" / "2022" / "archive"))
+        self.assertIsNone(survey_tools._find_misplaced_archive(
+            data, data / "Stata" / "archive"))
         self.assertIsNone(survey_tools._find_misplaced_archive(
             self.ROOT, self.ROOT / MASTER / "Data" / "Stata" / "2022"))
 
@@ -165,14 +208,23 @@ class TestTheRule(unittest.TestCase):
                 self.assertIsNone(self.misplaced(rel))
 
     def test_the_root_can_be_the_master_or_the_data_folder(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the two cases were
+        # Data/Stata/archive/2022 and Data/Original/Archive, which are valid
+        # archives now (the owner: "it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive"). Each root keeps a
+        # misplaced case, and the valid ones answer None from it.
         master = self.ROOT / MASTER
         found = survey_tools._misplaced_data_archive(
-            master, master / "Data" / "Stata" / "archive" / "2022")
-        self.assertEqual(master / "Data" / "Stata" / "archive", found)
+            master, master / "Data" / "Stata" / "2022" / "archive" / "q1")
+        self.assertEqual(master / "Data" / "Stata" / "2022" / "archive", found)
+        self.assertIsNone(survey_tools._misplaced_data_archive(
+            master, master / "Data" / "Stata" / "archive" / "2022"))
         data = master / "Data"
         found = survey_tools._misplaced_data_archive(
-            data, data / "Original" / "Archive")
-        self.assertEqual(data / "Original" / "Archive", found)
+            data, data / "Original" / "x" / "Archive")
+        self.assertEqual(data / "Original" / "x" / "Archive", found)
+        self.assertIsNone(survey_tools._misplaced_data_archive(
+            data, data / "Original" / "Archive"))
 
     def test_a_place_outside_the_root_is_not_judged(self) -> None:
         self.assertIsNone(survey_tools._misplaced_data_archive(
@@ -201,14 +253,22 @@ class SurveyCase(unittest.TestCase):
         self.master = self.container / MASTER
         self.harmonized = self.container / HARMONIZED
         self.data = self.master / "Data"
+        # CHANGED (2026-10-02, the ready-items build): Stata/archive and
+        # Original/Archive are valid archives now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). The fixture adds the misplaced archive
+        # Stata/2022/archive (with LFS_2021.dta), and the harmonized
+        # Data/Stata/2022/archive, for the refusals.
         for folder in ("Original", "Stata", "Stata/archive", "Stata/Archive_2022",
                        "Stata/archives", "Original/Archive", "Stata/archive/2022",
-                       "Archive"):
+                       "Archive", "Stata/2022/archive/q1"):
             (self.data / folder).mkdir(parents=True, exist_ok=True)
         (self.harmonized / "Data" / "Stata" / "archive").mkdir(parents=True)
+        (self.harmonized / "Data" / "Stata" / "2022" / "archive").mkdir(parents=True)
         (self.master / "Doc").mkdir()
         (self.data / "Stata" / "hh.dta").write_bytes(b"delivered")
         (self.data / "Stata" / "archive" / "LFS_2022.dta").write_bytes(b"retired")
+        (self.data / "Stata" / "2022" / "archive" / "LFS_2021.dta").write_bytes(b"older")
         self.meta = base / "meta"
         self.meta.mkdir()
         self.tools = SurveyTools(self.container, metadata_dir=self.meta)
@@ -240,35 +300,58 @@ class SurveyCase(unittest.TestCase):
 class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
 
     def test_each_misplaced_destination_is_refused(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the destinations were
+        # Data/Stata/archive, Data/Original/Archive, Data/Stata/archive/2022
+        # and the harmonized Data/Stata/archive, which are valid archives
+        # now (the owner: "it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive"). The misplaced
+        # archives one level deeper take their place, and
+        # TestMovesThatStillWork moves into the valid ones.
+        (self.data / "Original" / "2024_delivery" / "Archive").mkdir(parents=True)
         source = f"{MASTER}/Data/Stata/hh.dta"
         for destination, where in (
-                (f"{MASTER}/Data/Stata/archive", f"{MASTER}/Data/Stata/archive"),
-                (f"{MASTER}/Data/Original/Archive", f"{MASTER}/Data/Original/Archive"),
-                (f"{MASTER}/Data/Stata/archive/2022", f"{MASTER}/Data/Stata/archive"),
-                (f"{HARMONIZED}/Data/Stata/archive", f"{HARMONIZED}/Data/Stata/archive")):
+                (f"{MASTER}/Data/Stata/2022/archive", f"{MASTER}/Data/Stata/2022/archive"),
+                (f"{MASTER}/Data/Original/2024_delivery/Archive",
+                 f"{MASTER}/Data/Original/2024_delivery/Archive"),
+                (f"{MASTER}/Data/Stata/2022/archive/q1", f"{MASTER}/Data/Stata/2022/archive"),
+                (f"{HARMONIZED}/Data/Stata/2022/archive",
+                 f"{HARMONIZED}/Data/Stata/2022/archive")):
             with self.subTest(destination=destination):
                 before = tree(self.container)
                 out = self.tools.move_file(source, destination, confirm=self.yes)
                 self.assert_refused(out, source, where, before)
 
     def test_capitals_in_the_folder_name_are_refused(self) -> None:
-        (self.data / "Stata" / "archive").rename(self.data / "Stata" / "ARCHIVE")
+        # CHANGED (2026-10-02, the ready-items build): the case renamed
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). It renames the misplaced
+        # Data/Stata/2022/archive instead.
+        (self.data / "Stata" / "2022" / "archive").rename(
+            self.data / "Stata" / "2022" / "ARCHIVE")
         before = tree(self.container)
         out = self.tools.move_file(f"{MASTER}/Data/Stata/hh.dta",
-                                   f"{MASTER}/Data/Stata/ARCHIVE/2022",
+                                   f"{MASTER}/Data/Stata/2022/ARCHIVE/q1",
                                    confirm=self.yes)
         self.assert_refused(out, f"{MASTER}/Data/Stata/hh.dta",
-                            f"{MASTER}/Data/Stata/ARCHIVE", before)
+                            f"{MASTER}/Data/Stata/2022/ARCHIVE", before)
 
     def test_a_chat_rooted_at_the_master_folder_is_refused_too(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the destination was
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive").
         tools = SurveyTools(self.master, metadata_dir=self.meta)
         before = tree(self.container)
-        out = tools.move_file("Data/Stata/hh.dta", "Data/Stata/archive",
+        out = tools.move_file("Data/Stata/hh.dta", "Data/Stata/2022/archive",
                               confirm=self.yes)
-        self.assert_refused(out, "Data/Stata/hh.dta", "Data/Stata/archive", before)
+        self.assert_refused(out, "Data/Stata/hh.dta", "Data/Stata/2022/archive",
+                            before)
 
     def test_an_archive_deeper_down_is_refused(self) -> None:
-        (self.data / "Stata" / "2022" / "archive").mkdir(parents=True)
+        # CHANGED (2026-10-02, the ready-items build): exist_ok, because the
+        # fixture makes Data/Stata/2022/archive now. The cases are the same.
+        (self.data / "Stata" / "2022" / "archive").mkdir(parents=True, exist_ok=True)
         (self.data / "Original" / "2024_delivery" / "old" / "ARCHIVE").mkdir(parents=True)
         source = f"{MASTER}/Data/Stata/hh.dta"
         for destination in (f"{MASTER}/Data/Stata/2022/archive",
@@ -305,10 +388,33 @@ class TestMovesThatStillWork(SurveyCase):
         self.assertFalse((self.data / "Stata" / "hh.dta").exists())
 
     def test_a_move_out_of_a_misplaced_archive_into_data_archive_works(self) -> None:
-        self.moved(f"{MASTER}/Data/Stata/archive/LFS_2022.dta", f"{MASTER}/Data/Archive")
-        self.assertEqual(b"retired",
-                         (self.data / "Archive" / "LFS_2022.dta").read_bytes())
-        self.assertFalse((self.data / "Stata" / "archive" / "LFS_2022.dta").exists())
+        # CHANGED (2026-10-02, the ready-items build): the source was in
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). The source is in the misplaced
+        # Data/Stata/2022/archive.
+        self.moved(f"{MASTER}/Data/Stata/2022/archive/LFS_2021.dta",
+                   f"{MASTER}/Data/Archive")
+        self.assertEqual(b"older",
+                         (self.data / "Archive" / "LFS_2021.dta").read_bytes())
+        self.assertFalse(
+            (self.data / "Stata" / "2022" / "archive" / "LFS_2021.dta").exists())
+
+    def test_a_move_into_original_or_stata_archive_works(self) -> None:
+        """The owner, 2026-10-02: "In creating an archive, it should be
+        possible to create for Data/Original/Archive and Data/Stata/Archive".
+        A move into each one works, in any capitals and from either root."""
+        self.moved(f"{MASTER}/Data/Stata/hh.dta", f"{MASTER}/Data/Stata/archive")
+        self.assertEqual(b"delivered",
+                         (self.data / "Stata" / "archive" / "hh.dta").read_bytes())
+        self.moved(f"{MASTER}/Data/Stata/archive/hh.dta",
+                   f"{MASTER}/Data/Original/Archive")
+        self.assertTrue((self.data / "Original" / "Archive" / "hh.dta").is_file())
+        tools = SurveyTools(self.master, metadata_dir=self.meta)
+        out = tools.move_file("Data/Original/Archive/hh.dta",
+                              "Data/Stata/archive/2022", confirm=self.yes)
+        self.assertTrue(out.startswith("moved:"), out)
+        self.assertTrue((self.data / "Stata" / "archive" / "2022" / "hh.dta").is_file())
 
     def test_similar_names_are_not_misplaced_archives(self) -> None:
         self.moved(f"{MASTER}/Data/Stata/hh.dta", f"{MASTER}/Data/Stata/Archive_2022")
@@ -321,11 +427,22 @@ class TestMovesThatStillWork(SurveyCase):
 class TestRenameInsideAMisplacedArchive(SurveyCase):
 
     def test_a_rename_inside_a_misplaced_archive_is_refused(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the file was in
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). test_a_rename_inside_stata_archive_works
+        # renames that one.
         before = tree(self.container)
-        source = f"{MASTER}/Data/Stata/archive/LFS_2022.dta"
-        out = self.tools.rename_file(source, "LFS_2022_old.dta", confirm=self.yes)
-        self.assert_refused(out, f"{source}, renamed to LFS_2022_old.dta,",
-                            f"{MASTER}/Data/Stata/archive", before)
+        source = f"{MASTER}/Data/Stata/2022/archive/LFS_2021.dta"
+        out = self.tools.rename_file(source, "LFS_2021_old.dta", confirm=self.yes)
+        self.assert_refused(out, f"{source}, renamed to LFS_2021_old.dta,",
+                            f"{MASTER}/Data/Stata/2022/archive", before)
+
+    def test_a_rename_inside_stata_archive_works(self) -> None:
+        out = self.tools.rename_file(f"{MASTER}/Data/Stata/archive/LFS_2022.dta",
+                                     "LFS_2022_old.dta", confirm=self.yes)
+        self.assertTrue(out.startswith("renamed:"), out)
+        self.assertTrue((self.data / "Stata" / "archive" / "LFS_2022_old.dta").exists())
 
     def test_a_rename_beside_the_folder_works(self) -> None:
         out = self.tools.rename_file(f"{MASTER}/Data/Stata/hh.dta", "hh_2024.dta",
@@ -362,21 +479,74 @@ class TestRenameInsideAMisplacedArchive(SurveyCase):
 class TestCreateFolder(SurveyCase):
 
     def test_a_misplaced_archive_is_refused_with_the_rule(self) -> None:
-        (self.data / "Original" / "Archive").rmdir()
+        # CHANGED (2026-10-02, the ready-items build): the folder was
+        # Data/Original/Archive, a valid archive now (the owner: "In
+        # creating an archive, it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive").
+        # test_original_and_stata_archives_are_created creates it.
         before = tree(self.container)
+        path = f"{MASTER}/Data/Original/2024_delivery/Archive"
+        out = self.tools.create_folder(path, confirm=self.yes)
+        self.assert_refused(out, f"the folder {path}", path, before)
+
+    def test_original_and_stata_archives_are_created(self) -> None:
+        """The owner, 2026-10-02: "In creating an archive, it should be
+        possible to create for Data/Original/Archive and Data/Stata/Archive"."""
+        (self.data / "Original" / "Archive").rmdir()
         out = self.tools.create_folder(f"{MASTER}/Data/Original/Archive",
                                        confirm=self.yes)
-        self.assert_refused(out, f"the folder {MASTER}/Data/Original/Archive",
-                            f"{MASTER}/Data/Original/Archive", before)
+        self.assertTrue(out.startswith("created:"), out)
+        self.assertTrue((self.data / "Original" / "Archive").is_dir())
+        # Data/Stata holds a lowercase archive, and on a case-sensitive disk
+        # a second folder would sit beside it. The existing one answers.
+        out = self.tools.create_folder(f"{MASTER}/Data/Stata/Archive",
+                                       confirm=self.yes)
+        self.assertEqual(f"'{MASTER}/Data/Stata/archive' already exists; "
+                         "nothing to do.", out)
+        shutil.rmtree(self.data / "Stata" / "archive")
+        tools = SurveyTools(self.master, metadata_dir=self.meta)
+        out = tools.create_folder("Data/Stata/Archive", confirm=self.yes)
+        self.assertTrue(out.startswith("created:"), out)
+        self.assertTrue((self.data / "Stata" / "Archive").is_dir())
+        # Two typed yes: the existing folder asks nothing.
+        self.assertEqual(2, len(self.asked))
+
+    def test_the_new_archives_belong_in_the_master_folder_only(self) -> None:
+        for inner in ("Data/Original/Archive", "Data/Stata/Archive"):
+            with self.subTest(inner=inner):
+                before = tree(self.container)
+                out = self.tools.create_folder(f"{HARMONIZED}/{inner}",
+                                               confirm=self.yes)
+                self.assertEqual(
+                    f"refusing: {inner} belongs in the master folder only, "
+                    "because the harmonized folder's Data holds outputs, not "
+                    f"deliveries. The convention place is {MASTER}/{inner}.",
+                    out)
+                self.assertEqual([], self.asked)
+                self.assertEqual(before, tree(self.container))
 
     def test_a_contract_path_below_a_misplaced_archive_is_refused(self) -> None:
         """Rooted at the master folder, the contract check alone reads the
         last Data/Archive in this path and allows it."""
+        # CHANGED (2026-10-02, the ready-items build): the path went through
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). The path goes through the misplaced
+        # Data/Stata/2022/archive. Below the valid archive, the nested
+        # master folder is still refused.
         tools = SurveyTools(self.master, metadata_dir=self.meta)
         before = tree(self.container)
+        path = f"Data/Stata/2022/archive/{MASTER}/Data/Archive"
+        out = tools.create_folder(path, confirm=self.yes)
+        self.assert_refused(out, f"the folder {path}", "Data/Stata/2022/archive",
+                            before)
         path = f"Data/Stata/archive/{MASTER}/Data/Archive"
         out = tools.create_folder(path, confirm=self.yes)
-        self.assert_refused(out, f"the folder {path}", "Data/Stata/archive", before)
+        self.assertEqual(
+            f"refusing: the folder {path} puts {MASTER} inside a Data folder. "
+            "A master or harmonized folder never sits inside Data or Doc. "
+            "Nothing changed.", out)
+        self.assertEqual(before, tree(self.container))
 
     def test_data_archive_is_still_created(self) -> None:
         (self.data / "Archive").rmdir()
@@ -456,16 +626,23 @@ def stubbed_converter():
 
 class TestConvertDocument(SurveyCase):
 
-    def test_a_data_spreadsheet_would_make_a_misplaced_archive(self) -> None:
+    def test_a_data_spreadsheet_keeps_its_original_in_original_archive(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): this test was
+        # test_a_data_spreadsheet_would_make_a_misplaced_archive, and it
+        # expected a refusal, because Data/Original/Archive was misplaced.
+        # The owner: "In creating an archive, it should be possible to
+        # create for Data/Original/Archive and Data/Stata/Archive". So the
+        # conversion runs and the original goes there.
         (self.data / "Original" / "Archive").rmdir()
         (self.data / "Original" / "survey.xls").write_bytes(b"corrupted")
-        before = tree(self.container)
         with stubbed_converter():
             out = self.tools.convert_document(f"{MASTER}/Data/Original/survey.xls",
                                               confirm=self.yes)
-        self.assert_refused(out, f"the original {MASTER}/Data/Original/survey.xls",
-                            f"{MASTER}/Data/Original/Archive", before,
-                            rule=CONVERT_RULE)
+        self.assertTrue(out.startswith("converted:"), out)
+        self.assertTrue((self.data / "Original" / "survey.xlsx").exists())
+        self.assertEqual(b"corrupted",
+                         (self.data / "Original" / "Archive" / "survey.xls").read_bytes())
+        self.assertFalse((self.data / "Original" / "survey.xls").exists())
 
     def test_a_spreadsheet_at_any_depth_below_original_or_stata_is_refused(self) -> None:
         """The tool made <subfolder>/Archive below Data/Original before."""
@@ -488,13 +665,18 @@ class TestConvertDocument(SurveyCase):
         self.assertFalse((self.data / "Stata" / "Archive_2022" / "Archive").exists())
 
     def test_a_document_inside_a_misplaced_archive_is_refused(self) -> None:
-        (self.data / "Stata" / "archive" / "notes.doc").write_bytes(b"old notes")
+        # CHANGED (2026-10-02, the ready-items build): the document was in
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). It is in the misplaced
+        # Data/Stata/2022/archive.
+        (self.data / "Stata" / "2022" / "archive" / "notes.doc").write_bytes(b"old notes")
         before = tree(self.container)
         with stubbed_converter():
             out = self.tools.convert_document(
-                f"{MASTER}/Data/Stata/archive/notes.doc", confirm=self.yes)
-        self.assert_refused(out, f"{MASTER}/Data/Stata/archive/notes.docx",
-                            f"{MASTER}/Data/Stata/archive", before)
+                f"{MASTER}/Data/Stata/2022/archive/notes.doc", confirm=self.yes)
+        self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/notes.docx",
+                            f"{MASTER}/Data/Stata/2022/archive", before)
 
     def test_a_document_in_a_retired_delivery_in_data_archive_still_converts(self) -> None:
         """Below a Data/Archive that comes first, nothing is misplaced."""
@@ -527,33 +709,46 @@ class TestPdfTools(SurveyCase):
             import pypdf  # noqa: F401, PLC0415
         except ImportError:  # pragma: no cover - depends on the machine
             self.skipTest("pypdf is needed to write the PDFs")
-        self.archive = self.data / "Stata" / "archive"
+        # CHANGED (2026-10-02, the ready-items build): the PDFs were in
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). They are in the misplaced
+        # Data/Stata/2022/archive, and test_split_inside_stata_archive_works
+        # writes into the valid one.
+        self.archive = self.data / "Stata" / "2022" / "archive"
         blank_pdf(self.archive / "a.pdf")
         blank_pdf(self.archive / "b.pdf")
+        blank_pdf(self.data / "Stata" / "archive" / "c.pdf")
         blank_pdf(self.master / "Doc" / "a.pdf")
         blank_pdf(self.master / "Doc" / "b.pdf")
 
     def test_a_split_inside_a_misplaced_archive_is_refused(self) -> None:
         before = tree(self.container)
-        out = self.tools.split_pdf(f"{MASTER}/Data/Stata/archive/a.pdf", "1",
+        out = self.tools.split_pdf(f"{MASTER}/Data/Stata/2022/archive/a.pdf", "1",
                                    "a_page1.pdf", confirm=self.yes)
-        self.assert_refused(out, f"{MASTER}/Data/Stata/archive/a_page1.pdf",
-                            f"{MASTER}/Data/Stata/archive", before)
+        self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/a_page1.pdf",
+                            f"{MASTER}/Data/Stata/2022/archive", before)
 
     def test_a_merge_inside_a_misplaced_archive_is_refused(self) -> None:
         before = tree(self.container)
-        out = self.tools.merge_pdfs([f"{MASTER}/Data/Stata/archive/a.pdf",
+        out = self.tools.merge_pdfs([f"{MASTER}/Data/Stata/2022/archive/a.pdf",
                                      f"{MASTER}/Doc/b.pdf"], "ab.pdf",
                                     confirm=self.yes)
-        self.assert_refused(out, f"{MASTER}/Data/Stata/archive/ab.pdf",
-                            f"{MASTER}/Data/Stata/archive", before)
+        self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/ab.pdf",
+                            f"{MASTER}/Data/Stata/2022/archive", before)
+
+    def test_split_inside_stata_archive_works(self) -> None:
+        out = self.tools.split_pdf(f"{MASTER}/Data/Stata/archive/c.pdf", "1",
+                                   "c_page1.pdf", confirm=self.yes)
+        self.assertTrue(out.startswith("wrote "), out)
+        self.assertTrue((self.data / "Stata" / "archive" / "c_page1.pdf").exists())
 
     def test_split_and_merge_in_doc_still_work(self) -> None:
         out = self.tools.split_pdf(f"{MASTER}/Doc/a.pdf", "1", "a_page1.pdf",
                                    confirm=self.yes)
         self.assertTrue(out.startswith("wrote "), out)
         out = self.tools.merge_pdfs([f"{MASTER}/Doc/a.pdf",
-                                     f"{MASTER}/Data/Stata/archive/b.pdf"],
+                                     f"{MASTER}/Data/Stata/2022/archive/b.pdf"],
                                     "ab.pdf", confirm=self.yes)
         self.assertTrue(out.startswith("wrote "), out)
         self.assertTrue((self.master / "Doc" / "ab.pdf").exists())
@@ -600,16 +795,24 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
             "input_path": f"{MASTER}/Data/Original/survey.Nesstar", **extra})
 
     def test_an_output_folder_in_a_misplaced_archive_is_refused(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the outputs
+        # Data/Original/Archive and the harmonized Data/Stata/ARCHIVE/2022
+        # are in valid archives now (the owner: "it should be possible to
+        # create for Data/Original/Archive and Data/Stata/Archive"). Two
+        # misplaced outputs one level deeper take their place, and the rule
+        # sentence names the three archives.
         for output, where in (
-                (f"{MASTER}/Data/Original/Archive", f"{MASTER}/Data/Original/Archive"),
-                (f"{HARMONIZED}/Data/Stata/ARCHIVE/2022", f"{HARMONIZED}/Data/Stata/ARCHIVE"),
+                (f"{MASTER}/Data/Original/2024_delivery/Archive",
+                 f"{MASTER}/Data/Original/2024_delivery/Archive"),
+                (f"{HARMONIZED}/Data/Stata/2022/ARCHIVE/q1",
+                 f"{HARMONIZED}/Data/Stata/2022/ARCHIVE"),
                 (f"{MASTER}/Data/Stata/2022/archive", f"{MASTER}/Data/Stata/2022/archive")):
             with self.subTest(output=output):
                 before = tree(self.container)
                 out = self.convert(output_directory=output)
                 self.assertEqual(
                     f"refusing: the .dta files of convert_nesstar_to_dta would "
-                    f"land in {where}. Archive folders belong directly in Data. "
+                    f"land in {where}. {RULE_SENTENCE} "
                     "Converted files of the current delivery belong in "
                     "Data/Stata. Retired data files belong in "
                     f"{MASTER}/Data/Archive. Nothing changed.", out)
@@ -617,7 +820,19 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
                 self.assertEqual([], self.panels)
                 self.assertEqual(before, tree(self.container))
                 self.assertEqual([], self.records())
-        self.assertFalse((self.data / "Original" / "Archive").exists())
+        self.assertFalse(
+            (self.harmonized / "Data" / "Stata" / "2022" / "ARCHIVE" / "q1").exists())
+        self.assertFalse((self.data / "Original" / "2024_delivery").exists())
+
+    def test_an_output_folder_in_a_valid_archive_reaches_the_parser(self) -> None:
+        for output in (f"{MASTER}/Data/Original/Archive",
+                       f"{MASTER}/Data/Stata/archive/2022"):
+            with self.subTest(output=output):
+                asked = len(self.asked)
+                out = json.loads(self.convert(output_directory=output))
+                self.assertFalse(out["ok"])
+                self.assertIn("the stub parser stops here", out["error"])
+                self.assertEqual(asked + 1, len(self.asked))
 
     def test_the_default_and_data_stata_still_pass_resolution(self) -> None:
         for extra in ({}, {"output_directory": f"{MASTER}/Data/Stata"},
@@ -641,9 +856,16 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
         return (folder / "old.Nesstar").relative_to(self.container).as_posix()
 
     def test_the_default_output_in_a_misplaced_archive_is_refused(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): the survey copies were
+        # below Data/Original/archive and Data/Stata/archive, which are
+        # valid archives now (the owner: "it should be possible to create
+        # for Data/Original/Archive and Data/Stata/Archive"). They are one
+        # level deeper, and test_a_default_output_below_a_folder_archive_
+        # reaches_the_parser keeps the old places in the other direction.
         for parts, where in (
-                (("Original", "archive"), f"{MASTER}/Data/Original/archive"),
-                (("Stata", "archive", "old"), f"{MASTER}/Data/Stata/archive")):
+                (("Original", "2024_delivery", "archive"),
+                 f"{MASTER}/Data/Original/2024_delivery/archive"),
+                (("Stata", "2022", "archive", "old"), f"{MASTER}/Data/Stata/2022/archive")):
             with self.subTest(parts=parts):
                 source = self.nested_source(*parts)
                 before = tree(self.container)
@@ -651,7 +873,7 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
                                     {"input_path": source})
                 self.assertEqual(
                     f"refusing: the .dta files of convert_nesstar_to_dta would "
-                    f"land in {where}. Archive folders belong directly in Data. "
+                    f"land in {where}. {RULE_SENTENCE} "
                     "Converted files of the current delivery belong in "
                     "Data/Stata. Retired data files belong in "
                     f"{MASTER}/Data/Archive. Nothing changed.", out)
@@ -667,6 +889,17 @@ class TestNesstarOutputInAMisplacedArchive(SurveyCase):
         self.assertFalse(out["ok"])
         self.assertIn("the stub parser stops here", out["error"])
         self.assertEqual(1, len(self.asked))
+
+    def test_a_default_output_below_a_folder_archive_reaches_the_parser(self) -> None:
+        for parts in (("Original", "archive"), ("Stata", "archive", "old")):
+            with self.subTest(parts=parts):
+                asked = len(self.asked)
+                source = self.nested_source(*parts)
+                out = json.loads(self.dispatch("convert_nesstar_to_dta",
+                                               {"input_path": source}))
+                self.assertFalse(out["ok"])
+                self.assertIn("the stub parser stops here", out["error"])
+                self.assertEqual(asked + 1, len(self.asked))
 
 
 
@@ -688,30 +921,63 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
         self.assertIn("move_file accepts every file type for Data/Archive.",
                       text)
         self.assertNotIn("It holds data files retired", text)
-        self.assertIn("An archive folder inside Data/Original or Data/Stata is "
-                      "misplaced: tell the person to move its files to "
-                      "Data/Archive, and never propose creating an archive "
-                      "folder for data anywhere else.", text)
+        # CHANGED (2026-10-02, the ready-items build): the rule said "An
+        # archive folder inside Data/Original or Data/Stata is misplaced:
+        # tell the person to move its files to Data/Archive". The owner: "In
+        # creating an archive, it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive". The prompt names the
+        # two new archives, says that the contract names only Data/Archive,
+        # and keeps the misplaced rule for a deeper folder. The old
+        # sentence must be gone.
+        self.assertIn("This pipeline also takes Data/Original/Archive and "
+                      "Data/Stata/Archive as archives (the owner's rule of "
+                      "2026-10-02), with Archive in any capitals, and no step "
+                      "reads them either. The contract names only "
+                      "Data/Archive, so say so when you quote it.", text)
+        self.assertIn("create_folder makes all three archives, and move_file "
+                      "and copy_file put files into them.", text)
+        self.assertIn("An archive folder deeper inside Data/Original or "
+                      "Data/Stata, such as Data/Stata/2022/archive, is "
+                      "misplaced: tell the person to move its files to one of "
+                      "the three archives, and never propose creating an "
+                      "archive folder for data anywhere else.", text)
+        self.assertNotIn("An archive folder inside Data/Original or "
+                         "Data/Stata is misplaced", text)
 
     def test_the_survey_tools_say_they_refuse(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): each sentence said
+        # "an archive folder in Data/Original or Data/Stata", and
+        # convert_document refused "a file at any depth below Data/Original
+        # or Data/Stata". The owner: "it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive". The sentences say
+        # "a misplaced archive folder" and name the two valid archives.
         text = " ".join(rc.SURVEY_ADDENDUM.split())
-        self.assertIn("refuse to put a file or a folder inside an archive "
-                      "folder in Data/Original or Data/Stata", text)
-        self.assertIn("inside an archive folder in Data/Original or Data/Stata, "
-                      "at any depth.", text)
-        self.assertIn("It refuses an output_directory inside an archive folder "
-                      "in Data/Original or Data/Stata, with no question asked.",
-                      text)
-        self.assertIn("convert_document refuses a file at any depth below "
-                      "Data/Original or Data/Stata. A person converts that file "
-                      "by hand and moves the original to Data/Archive.", text)
+        self.assertIn("refuse to put a file or a folder inside a misplaced "
+                      "archive folder in Data/Original or Data/Stata: any "
+                      "folder named archive there, at any depth, except "
+                      "Data/Original/Archive and Data/Stata/Archive "
+                      "themselves.", text)
+        self.assertIn("It refuses an output_directory inside a misplaced "
+                      "archive folder in Data/Original or Data/Stata, with no "
+                      "question asked.", text)
+        self.assertIn("a file directly in Data/Original or Data/Stata keeps "
+                      "it in Data/Original/Archive or Data/Stata/Archive. "
+                      "convert_document refuses a file in a subfolder of "
+                      "Data/Original or Data/Stata, because its Archive "
+                      "folder would be misplaced. A person converts that file "
+                      "by hand and moves the original to an archive.", text)
+        self.assertNotIn("convert_document refuses a file at any depth", text)
         system = " ".join(rc.SYSTEM.split())
-        self.assertIn("never inside an archive folder in Data/Original or "
-                      "Data/Stata", system)
+        self.assertIn("never inside a misplaced archive folder in "
+                      "Data/Original or Data/Stata", system)
         schemas = {tool["name"]: tool for tool in survey_tools.tool_schemas()}
         for name in ("move_file", "rename_file"):
-            self.assertIn("archive folders belong directly in Data",
+            self.assertIn("an archive folder belongs directly in Data, "
+                          "Data/Original or Data/Stata",
                           schemas[name]["description"])
+        self.assertIn("Data/Archive, Data/Original/Archive and "
+                      "Data/Stata/Archive take any file",
+                      schemas["move_file"]["description"])
 
 
 if __name__ == "__main__":

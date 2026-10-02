@@ -28,7 +28,9 @@ import readiness_chat as rc  # noqa: E402
 import runlog  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import (CHANGES_FILENAME, PROTECTED_FILENAME,  # noqa: E402
-                          README_DATA_FLAG, README_DOC_FLAG, SurveyTools)
+                          README_DATA_FLAG, README_DOC_FLAG,
+                          README_LARGE_ADD_FLAG, README_LARGE_FLAG,
+                          README_NOT_TXT_FLAG, README_PROCEED, SurveyTools)
 
 SID = "ZZZ_2025_LFS"
 MASTER = f"{SID}_V01_M"
@@ -249,18 +251,89 @@ class TestTheGuards(ReadmeCase):
         self.assertIn("outside the survey folder", out)
         self.assertFalse((outside / "readme.txt").exists())
 
-    def test_a_name_that_is_not_a_txt_note_is_refused(self):
+    # CHANGED (2026-10-02, the ready-items build): the next two tests
+    # asserted refusals: test_a_name_that_is_not_a_txt_note_is_refused and
+    # test_a_large_file_is_not_a_note. The owner prefers flags to refusals:
+    # "flag a risk and ask, never refuse by file type or folder; keep only
+    # the guards against loss". Each one now asserts the flag, the question
+    # "Are you sure you want to proceed?", a write after a yes, and no
+    # write after a no. The old version of an edited large file is kept in
+    # the history file.
+    def test_a_name_that_is_not_a_txt_note_is_flagged_and_asks(self):
         out = self.tools.write_readme("x", "create", name="assembly.do",
-                                      confirm=self.boom)
-        self.assertIn("ends in .txt", out)
+                                      confirm=self.no)
+        self.assertIn("did not confirm; nothing changed", out)
+        self.assertFalse((self.work / "assembly.do").exists())
+        text = self.panel_text()
+        self.assertIn(README_NOT_TXT_FLAG, text)
+        self.assertEqual(README_PROCEED, self.panels[-1][-1])
+        out = self.tools.write_readme("x", "create", name="assembly.do",
+                                      confirm=self.yes)
+        self.assertIn(f"wrote {HARMONIZED}/Work/assembly.do (create)", out)
+        self.assertEqual("x\n", (self.work / "assembly.do").read_text())
+        self.assertEqual("this is not a .txt note.",
+                         README_NOT_TXT_FLAG.lower())
 
-    def test_a_large_file_is_not_a_note(self):
+    def test_a_txt_note_gets_no_name_flag(self):
+        self.tools.write_readme("x", "create", name="notes.TXT",
+                                confirm=self.yes)
+        self.assertNotIn(README_NOT_TXT_FLAG, self.panel_text())
+        self.assertNotIn(README_PROCEED, self.panel_text())
+
+    def test_a_large_file_is_flagged_and_its_old_version_is_kept(self):
         big = self.master / "Data" / "Stata" / "readme.txt"
-        big.write_bytes(b"1,2\n" * 300_000)
+        old = b"1,2\n" * 300_000
+        big.write_bytes(old)
         out = self.tools.write_readme("x", "edit",
                                       folder=f"{MASTER}/Data/Stata",
-                                      confirm=self.boom)
-        self.assertIn("it can be a dataset", out)
+                                      confirm=self.no)
+        self.assertIn("did not confirm; nothing changed", out)
+        self.assertEqual(old, big.read_bytes())
+        text = self.panel_text()
+        self.assertIn(README_LARGE_FLAG, text)
+        self.assertIn(README_DATA_FLAG, text)
+        self.assertEqual(README_PROCEED, self.panels[-1][-1])
+        # The panel shows no line of the old file: it can be a dataset.
+        self.assertNotIn("1,2", text)
+        self.assertIn("does not show the changed lines", text)
+        out = self.tools.write_readme("x", "edit",
+                                      folder=f"{MASTER}/Data/Stata",
+                                      confirm=self.yes)
+        self.assertIn("The old version is in", out)
+        self.assertEqual("x\n", big.read_text())
+        history = (self.master / "Data" / "Stata" / "readme.history.txt").read_bytes()
+        self.assertIn(old, history)
+
+    def test_a_large_file_add_is_flagged_and_keeps_the_old_text(self):
+        big = self.work / "readme.txt"
+        old = b"a" * (survey_tools.README_MAX_BYTES + 1)
+        big.write_bytes(old)
+        out = self.tools.write_readme("entry", "add", confirm=self.yes)
+        self.assertIn("wrote", out)
+        self.assertIn(README_LARGE_ADD_FLAG, self.panel_text())
+        self.assertEqual(README_PROCEED, self.panels[-1][-1])
+        self.assertTrue(big.read_bytes().startswith(old))
+        self.assertTrue(big.read_text().rstrip().endswith("entry"))
+
+    def test_a_file_at_the_limit_gets_no_size_flag(self):
+        note = self.work / "readme.txt"
+        note.write_bytes(b"a" * survey_tools.README_MAX_BYTES)
+        self.tools.write_readme("entry", "add", confirm=self.yes)
+        self.assertNotIn(README_LARGE_ADD_FLAG, self.panel_text())
+        self.assertNotIn(README_PROCEED, self.panel_text())
+
+    def test_a_name_that_is_a_folder_is_still_refused(self):
+        for name in ("..", ".txt"):
+            with self.subTest(name=name):
+                out = self.tools.write_readme("x", "create", name=name,
+                                              confirm=self.boom)
+                self.assertIn("give a file name for the note", out)
+
+    def test_the_provenance_readme_stays_refused_with_any_flag(self):
+        out = self.tools.write_readme(
+            "x", "edit", folder=f"{MASTER}/Doc/Technical",
+            name=PROTECTED_FILENAME, confirm=self.boom)
+        self.assertIn("never writes the provenance ReadMe", out)
 
     def test_a_file_that_changed_while_the_panel_waited_is_not_touched(self):
         note = self.work / "readme.txt"

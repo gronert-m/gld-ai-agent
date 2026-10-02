@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timezone
 import shutil
 import sys
@@ -15,6 +16,36 @@ from short_paths import durable_text
 
 # The screen shows this much of an error. The summary file keeps all of it.
 SCREEN_ERROR_LIMIT = 200
+
+# The two kinds of a variable stored as text, as completeness.text_kind
+# names them. This module imports nothing from varprofile, so the words
+# and the number rule are copied here. Change the two together. The owner,
+# 2026-10-02, asked why the label check said some variables were "text"
+# when they are numeric: "Maybe it just means there is no label?". It is a
+# note about the storage, not a missing label.
+TEXT_KIND_NUMBERS = "numbers_as_text"
+TEXT_KIND_CODES = "text_codes"
+TEXT_LINE = "Text = variables stored as text. It is a note, not a missing label."
+TEXT_KINDS_LINE = ("Text that looks like numbers: destring it. Text codes "
+                   "such as M/F: encode them.")
+_NUMBER_TEXT = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+
+
+def text_kind(record: dict) -> str:
+    """The kind of one text-stored variable: numbers_as_text or text_codes.
+
+    The record's own text_kind decides. A record without one (a summary
+    from before 2026-10-02) is judged by its observed values, as
+    completeness.text_kind judges them.
+    """
+    kind = record.get("text_kind")
+    if kind in (TEXT_KIND_NUMBERS, TEXT_KIND_CODES):
+        return kind
+    texts = [str(value).strip() for value in record.get("observed_values") or []
+             if str(value).strip() != ""]
+    if texts and all(_NUMBER_TEXT.fullmatch(text) for text in texts):
+        return TEXT_KIND_NUMBERS
+    return TEXT_KIND_CODES
 
 
 def _text(value: object) -> str:
@@ -120,7 +151,8 @@ class LabelSummary:
         _table(["ID", "Dataset", "Var", "Cat", "Text", "State"],
                [self._check_row(entry) for entry in self.entries.values()])
         _say("Var = missing variable labels; Cat = variables missing numeric category labels.")
-        _say("Text = variables stored as text codes; review their mapping, retain raw values.")
+        _say(TEXT_LINE)
+        _say(TEXT_KINDS_LINE)
         _say("Counts are variables; columns can overlap. '-' means not checked.")
         _say("This check precedes proposals and label writes; it is not a final gap count.")
         self._save()
@@ -202,8 +234,10 @@ class LabelSummary:
                  "labels/variable_labels.do, after one typed yes. The agent's "
                  "apply_label_proposals writes accepted labels into the same do-file.", "",
                  "Var and Cat count variables with missing variable and numeric category labels. "
-                 "Text counts variables stored as text codes. Columns can overlap; text codes "
-                 "need a mapping review, not automatic conversion. Original values are retained.", "",
+                 "Text counts variables stored as text. It is a note, not a missing label. "
+                 "Text that looks like numbers needs destring; text codes such as M/F need "
+                 "encode, after a review of their mapping. Columns can overlap. Original "
+                 "values are retained.", "",
                  "| ID | Dataset | Var | Cat | Text | State |", "|---|---|---:|---:|---:|---|"]
         for entry in self.entries.values():
             row = self._check_row(entry)
@@ -230,9 +264,17 @@ class LabelSummary:
                 lines += ["Proposed recovery script (not run by this check): " +
                           self._link(Path(entry["recovery_file"])), ""]
             for label, key in (("Missing variable labels", "variable_gaps"),
-                               ("Missing numeric category labels", "category_gaps"),
-                               ("Text codes to review", "text_codes")):
+                               ("Missing numeric category labels", "category_gaps")):
                 records = entry.get(key, [])
+                if records:
+                    lines += [f"{label}: " + ", ".join(_md(r.get("variable", "")) for r in records), ""]
+            # The text-stored variables, by kind (a note, not a missing label).
+            for label, kind in (("Stored as text, the values look like numbers "
+                                 "(destring; a note, not a missing label)",
+                                 TEXT_KIND_NUMBERS),
+                                ("Stored as text codes such as M/F (encode; a note, "
+                                 "not a missing label)", TEXT_KIND_CODES)):
+                records = [r for r in entry.get("text_codes", []) if text_kind(r) == kind]
                 if records:
                     lines += [f"{label}: " + ", ".join(_md(r.get("variable", "")) for r in records), ""]
             if "proposal_error" in entry:

@@ -48,10 +48,44 @@ class TestLabelSummary(unittest.TestCase):
         self.assertIn("metadata/label-summary.md", output)
         row = next(line for line in output.splitlines() if line.strip().startswith("D01"))
         self.assertEqual(["2", "1", "2", "review"], row.split()[-4:])
-        self.assertNotIn("encode", output)
+        # CHANGED (2026-10-02, the ready-items build): the screen said no
+        # word "encode". The owner asked why "labels of some variables are
+        # text, when they are numeric ... Maybe it just means there is no
+        # label?". The approved words split the note: "destring" for text
+        # that looks like numbers, and "encode" for text codes such as M/F.
+        # The screen must say it is a note, not a missing label, and it
+        # must not tell the person to encode by itself, without the kind.
+        self.assertIn(label_summary.TEXT_LINE, output)
+        self.assertIn(label_summary.TEXT_KINDS_LINE, output)
+        self.assertIn("It is a note, not a missing label.", output)
+        self.assertNotIn("text codes;", output)
         report = self.report.read_text()
         self.assertIn("text\\_id", report)
         self.assertIn("legacy\\_text", report)
+
+    def test_the_report_names_the_kind_of_each_text_variable(self):
+        self.checked(records=[
+            {"variable": "age_txt", "status": "string_coded",
+             "needs_encoding": True, "text_kind": "numbers_as_text",
+             "observed_values": ["15", "16"]},
+            {"variable": "sex", "status": "string_coded",
+             "needs_encoding": True, "text_kind": "text_codes",
+             "observed_values": ["F", "M"]},
+            # A summary written before 2026-10-02 has no text_kind: its
+            # observed values decide.
+            {"variable": "old_code", "status": "string_coded",
+             "observed_values": ["01", "02"]},
+            {"variable": "old_text", "status": "string_coded",
+             "observed_values": ["A", "1"]},
+        ])
+        self.render(self.screen.show_checks)
+        report = self.report.read_text()
+        self.assertIn("Stored as text, the values look like numbers (destring; "
+                      "a note, not a missing label): age\\_txt, old\\_code", report)
+        self.assertIn("Stored as text codes such as M/F (encode; a note, not a "
+                      "missing label): sex, old\\_text", report)
+        self.assertNotIn("Text codes to review", report)
+        self.assertIn("It is a note, not a missing label.", report)
 
     def test_zero_and_failed_check_are_distinct(self):
         self.checked()

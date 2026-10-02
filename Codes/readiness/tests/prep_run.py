@@ -167,9 +167,10 @@ def run_prep(survey: Path, *, exe: str, answers=("1 3",), yes: bool = True,
                           side_effect=lambda prompt: next(replies, "")),
     ]
     # --profile (2026-09-19): the profile and the label check run only
-    # after a yes, and without them the label gate stops the THA fixture,
-    # whose crosswalk file carries no variable label. --no-labels keeps
-    # the label proposals, a model call, out of the run.
+    # after a yes. Without them the label question (the label gate until
+    # 2026-10-02) lists the THA crosswalk file, which carries no variable
+    # label. --no-labels keeps the label proposals, a model call, out of
+    # the run.
     command = [str(survey), "--profile", "--no-labels", "--no-chat",
                "--no-install", "--classify-live", "--assemble-live", *flags]
     if alias_mapping is not None:

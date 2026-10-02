@@ -457,7 +457,16 @@ class TestHarvestFolder(unittest.TestCase):
             '  int orig %2f "from layout.dct"\n', encoding="utf-8")
         # Named archive, but not below Data or Doc: the rule does not apply.
         self.command(root / "Programs" / archive, "prog.do", "programs_archive")
+        # CHANGED (2026-10-02, the ready-items build): Data/Stata/archive was
+        # read as a current folder. The owner: "In creating an archive, it
+        # should be possible to create for Data/Original/Archive and
+        # Data/Stata/Archive". It is an archive now and is not read. A
+        # deeper archive folder below Data/Stata is still read.
         self.command(root / data / "Stata" / archive, "stata.do", "stata_archive")
+        self.command(root / data / "Original" / archive, "orig_old.do",
+                     "original_archive")
+        self.command(root / data / "Stata" / "2022" / archive, "deep_stata.do",
+                     "stata_deeper_archive")
         # Named like archive, but not archive: the rule does not apply.
         self.command(root / data / "Archives", "plural.do", "plural")
         return root
@@ -473,17 +482,20 @@ class TestHarvestFolder(unittest.TestCase):
                 self.assertEqual(sorted([
                     f"{data}/Archives/plural.do",
                     f"{data}/Original/layout.dct",
-                    f"{data}/Stata/{archive}/stata.do",
+                    f"{data}/Stata/2022/{archive}/deep_stata.do",
                     f"{doc}/Technical/tech.do",
                     f"Programs/{archive}/prog.do",
                 ]), sorted(Path(p).as_posix() for p in read))
                 for variable in ("tech", "orig", "programs_archive",
-                                 "stata_archive", "plural"):
+                                 "stata_deeper_archive", "plural"):
                     self.assertIn(variable, harvest.variable_labels)
-                for variable in ("retired_data", "retired_deep", "retired_doc"):
+                for variable in ("retired_data", "retired_deep", "retired_doc",
+                                 "stata_archive", "original_archive"):
                     self.assertNotIn(variable, harvest.variable_labels)
                 self.assertEqual(NOTHING, recorder.touched(
-                    [root / data / archive, root / doc / archive]))
+                    [root / data / archive, root / doc / archive,
+                     root / data / "Stata" / archive,
+                     root / data / "Original" / archive]))
 
     def test_the_order_matches_a_sorted_rglob_without_the_archives(self) -> None:
         root = self.build("Data", "Doc", "Archive")
@@ -505,15 +517,26 @@ class TestTheRule(unittest.TestCase):
                     f"{MASTER}/DOC/ARCHIVE/x.pdf",
                     f"{HARMONIZED}/Doc/Archive/x.pdf",
                     f"{MASTER}/Data/Archive/old/Data/Stata/ind.dta",
-                    "Data/Archive/x.do"):
+                    "Data/Archive/x.do",
+                    # The owner, 2026-10-02: "it should be possible to
+                    # create for Data/Original/Archive and Data/Stata/Archive".
+                    f"{MASTER}/Data/Stata/archive/x.dta",
+                    f"{MASTER}/Data/Original/ARCHIVE/x.sps",
+                    "Data/Stata/Archive/x.do"):
             with self.subTest(rel=rel):
                 self.assertTrue(label_sources.is_archived(self.ROOT, self.ROOT / rel))
 
     def test_current_paths(self) -> None:
+        # CHANGED (2026-10-02, the ready-items build): Data/Stata/archive/x.dta
+        # was a current path. It is archived now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"), so test_archived_paths holds it. A deeper
+        # archive folder and a Stata/Archive outside Data stay current.
         for rel in (f"{MASTER}/Data/Stata/ind.dta",
                     f"{MASTER}/Data/Archives/x.dta",
                     f"{MASTER}/Data/old_archive/x.dta",
-                    f"{MASTER}/Data/Stata/archive/x.dta",
+                    f"{MASTER}/Data/Stata/2022/archive/x.dta",
+                    f"{MASTER}/Work/Stata/Archive/x.do",
                     f"{MASTER}/Programs/archive/x.do",
                     f"{MASTER}/Work/Data/archived/x.do",
                     f"{MASTER}/Archive/x.do",

@@ -172,7 +172,18 @@ class TestTheTwoCopiesOfTheRuleAgree(unittest.TestCase):
             f"{HARMONIZED}/Doc/archive/x.pdf": True,
             "Data/Archive": True,
             f"{MASTER}/Data/Stata": False,
-            f"{MASTER}/Data/Stata/archive": False,
+            # CHANGED (2026-10-02, the ready-items build): Data/Stata/archive
+            # was False. The owner: "In creating an archive, it should be
+            # possible to create for Data/Original/Archive and
+            # Data/Stata/Archive". It is an archive now, and a deeper
+            # archive folder is still not one.
+            f"{MASTER}/Data/Stata/archive": True,
+            f"{MASTER}/Data/Original/ARCHIVE/old.sps": True,
+            "Data/Stata/Archive": True,
+            f"{MASTER}/Data/Stata/2022/archive": False,
+            f"{MASTER}/Data/Original/x/Archive/old.sps": False,
+            f"{MASTER}/Doc/Stata/Archive": False,
+            f"{MASTER}/Stata/Archive": False,
             f"{MASTER}/Data/Archives": False,
             f"{MASTER}/Programs/Archive": False,
             f"{MASTER}/Archive/Data/Stata": False,
@@ -183,6 +194,19 @@ class TestTheTwoCopiesOfTheRuleAgree(unittest.TestCase):
                 self.assertIs(expected, label_sources.is_archived(root, root / rel))
         self.assertEqual(survey_paths.ARCHIVE_DIRNAME, label_sources.ARCHIVE_DIRNAME)
         self.assertEqual(survey_paths.ARCHIVE_PARENTS, label_sources.ARCHIVE_PARENTS)
+        self.assertEqual(survey_paths.ARCHIVE_DATA_SUBFOLDERS,
+                         label_sources.ARCHIVE_DATA_SUBFOLDERS)
+
+    def test_a_dataset_folder_below_a_folder_archive_is_never_chosen(self) -> None:
+        """A survey copy kept in Data/Stata/Archive is retired data."""
+        with tempfile.TemporaryDirectory() as tmp:
+            master = Path(tmp) / MASTER
+            copy = master / "Data" / "Stata" / "Archive" / MASTER / "Data" / "Stata"
+            copy.mkdir(parents=True)
+            (copy / "old.dta").write_bytes(b"old")
+            self.assertIsNone(find_stata_dir(master))
+            (master / "Data" / "Stata" / "now.dta").write_bytes(b"now")
+            self.assertEqual(master / "Data" / "Stata", find_stata_dir(master))
 
 
 if __name__ == "__main__":

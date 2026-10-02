@@ -60,8 +60,8 @@ CODES = HERE.parent
 NO_KEYBOARD = "no person at the keyboard"
 
 # The questions the prep log keeps for the two profile questions of the
-# pilot. The question of the label gate keeps its old words, because
-# the pilot finds a no at the gate by the words "profile is necessary".
+# pilot. The label question keeps the words of
+# run_harmonization_prep.LABELS_QUESTION.
 PROFILE_QUESTION = "Build the variable profile workbook? It is free."
 PROPOSALS_QUESTION = "Propose the missing labels? It is billable."
 
@@ -539,51 +539,24 @@ class PilotView:
             self.dim(reason, 4)
         self.dim("The earlier workbook, if any, stays as it is.", 4)
 
-    # -- the label gate ------------------------------------------------
+    # -- the label list ------------------------------------------------
+    # The label gate went on 2026-10-02 (the owner: "don't make labels
+    # mandatory"). The list and its question are in
+    # run_harmonization_prep._pilot_labels_decision.
 
     def gate_passed(self, datasets: int) -> None:
         if datasets == 1:
-            self.done("label gate: the dataset carries its variable labels")
+            self.done("labels: the dataset carries its variable labels")
         else:
-            self.done(f"label gate: the {datasets:,} datasets carry their "
+            self.done(f"labels: the {datasets:,} datasets carry their "
                       "variable labels")
 
     def gate_unreadable(self, name: str, error: str) -> None:
-        self.flag(f"label gate: the labels of {name} cannot be read "
+        self.flag(f"labels: the labels of {name} cannot be read "
                   f"({error}).")
 
     def gate_error(self, error: str) -> None:
-        self.flag(f"label gate: the check cannot run: {error}.")
-
-    def gate_question(self, unlabelled: list[dict], counted: int
-                      ) -> tuple[bool, str]:
-        """The gate's flag, one line per dataset, and the question."""
-        self.gate_question_lines(unlabelled, counted)
-        self.question("The dataset classification needs the profile. "
-                      "Build the profile workbook now?",
-                      ["It is free. A no stops the data preparation before "
-                       "the classification."], blank=False)
-        return self.yes_no()
-
-    def gate_question_lines(self, unlabelled: list[dict],
-                            counted: int) -> None:
-        """The gate's flag and one line per dataset with no labels."""
-        verb = "has" if len(unlabelled) == 1 else "have"
-        self.flag(f"label gate: {len(unlabelled)} of "
-                  f"{self.count(counted, 'dataset')} {verb} no variable "
-                  "labels")
-        rows = []
-        for item in unlabelled:
-            without = int(item.get("without_label") or 0)
-            rows.append([str(item.get("file")),
-                         f"{without:,} of "
-                         + self.count(int(item.get("variables") or 0),
-                                      "variable")
-                         + (" has no label" if without == 1
-                            else " have no label")])
-        width = max(len(row[0]) for row in rows)
-        for name, said in rows:
-            self.line(name.ljust(width) + "   " + said, 7)
+        self.flag(f"labels: the label list cannot run: {error}.")
 
     # -- the label check -----------------------------------------------
 
@@ -611,12 +584,17 @@ class PilotView:
             rows.append([entry["dataset"]] + [f"{n:,}" for n in counts])
             colors.append([None] + ["y" if n else None for n in counts])
         if open_ or failed:
+            # The owner, 2026-10-02, read "text codes" as a label problem:
+            # "Maybe it just means there is no label?". The column says
+            # where the values are stored, and the note says what to do.
             self.table(["dataset", "no label", "no value labels",
-                        "text codes"], rows,
-                       right={"no label", "no value labels", "text codes"},
+                        "stored as text"], rows,
+                       right={"no label", "no value labels", "stored as text"},
                        colors=colors)
-            self.dim("A variable can count in two columns. Text codes need "
-                     "a review of their code mapping.", 4)
+            self.dim("A variable can count in two columns. Stored as text "
+                     "is a note, not a missing label: destring the values "
+                     "that look like numbers, and encode text codes such as "
+                     "M/F.", 4)
         if failed:
             self.flag(f"The label check failed on "
                       f"{self.count(failed, 'dataset')}. A dash marks "

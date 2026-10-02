@@ -68,9 +68,10 @@ the unresolved labels across the dataset files. Only VARIABLE labels are
 proposed. A category with no label is counted and reported, never proposed.
 
 `--arg=--no-labels` skips the label proposals without paid permission.
-`--arg=--no-profile` answers no to the profile question, as a run with no
-keyboard does anyway; then the label gate stops the classification when a
-dataset is unlabelled. `--arg=--profiles-only` rebuilds the profiles and the
+`--arg=--no-profile` answers no to the profile question and to the label
+question, as a run with no keyboard does anyway; the classification then runs
+on the variable names and the labels that the files have.
+`--arg=--profiles-only` rebuilds the profiles and the
 workbook and stops.
 
 Fresh mode rereads the existing raw datasets and rebuilds the profiles and

@@ -169,6 +169,27 @@ class TestTheCopyRuns(CopyCase):
         self.assertTrue((archive / CODEBOOK).is_file())
         self.assertNotIn(COPY_DATA_FLAG, self.panels[0])
 
+    def test_a_copy_into_original_or_stata_archive_has_no_review_flag(self):
+        """The owner, 2026-10-02: "In creating an archive, it should be
+        possible to create for Data/Original/Archive and Data/Stata/Archive".
+        A copy into either one is a copy into an archive, so the panel has
+        no data-check flag. A copy into a folder with a similar name keeps
+        the flag."""
+        for folder in ("Original/Archive", "Stata/archive", "Stata/archive/2022"):
+            (self.master / "Data" / folder).mkdir(parents=True, exist_ok=True)
+        (self.stata / "Archive_2022").mkdir()
+        for destination, flagged in (("Original/Archive", False),
+                                     ("Stata/archive", False),
+                                     ("Stata/archive/2022", False),
+                                     ("Stata/Archive_2022", True)):
+            with self.subTest(destination=destination):
+                self.panels.clear()
+                out = self.tools.copy_file(f"{MASTER}/Data/Stata/hh.dta",
+                                           f"{MASTER}/Data/{destination}",
+                                           confirm=self.yes)
+                self.assertIn("copied:", out)
+                self.assertEqual(flagged, COPY_DATA_FLAG in self.panels[0])
+
     def test_a_name_that_exists_takes_a_free_name(self):
         source = f"{MASTER}/Doc/Technical/{CODEBOOK}"
         first = self.tools.copy_file(source, f"{MASTER}/Doc/Technical",
@@ -213,14 +234,25 @@ class TestTheCopyRuns(CopyCase):
                           f"{SID}_Codebook-Copy.pdf"),
                          tool.call_args.args[1:])
         self.assertIn("copy_file", rc.GATED_TOOLS)
-        self.assertEqual("Documents and files", rc.PLAN_MENU_GROUPS["copy_file"])
+        # CHANGED (2026-10-02, the ready-items build): copy_file was on the
+        # plan menu in "Documents and files". It is in tier 1 now. The
+        # owner: "Can the harmonization agent (the one in the beginning) be
+        # given authority to change the questionnaire or the assembled data
+        # when i ask it to do it?"
+        self.assertIn("copy_file", rc.PLAN_TIER_ONE)
+        self.assertNotIn("copy_file", rc.PLAN_MENU_GROUPS)
 
 
 class TestTheCopyRefuses(CopyCase):
     """Stop: each guard against loss refuses before the question."""
 
     def test_each_refusal_asks_nothing_and_changes_nothing(self):
-        (self.stata / "archive").mkdir()
+        # CHANGED (2026-10-02, the ready-items build): the misplaced archive
+        # was Data/Stata/archive, a valid archive now (the owner: "In
+        # creating an archive, it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive"). The case uses the
+        # misplaced Data/Stata/2022/archive and the new rule sentence.
+        (self.stata / "2022" / "archive").mkdir(parents=True)
         no_meta = SurveyTools(self.survey, metadata_dir=None)
         cases = {
             "the ReadMe is the source": (
@@ -236,8 +268,8 @@ class TestTheCopyRefuses(CopyCase):
                 "never renamed, moved or copied"),
             "a misplaced archive": (
                 self.tools, f"{MASTER}/Data/Stata/hh.dta",
-                f"{MASTER}/Data/Stata/archive", "", "Archive folders belong "
-                "directly in Data"),
+                f"{MASTER}/Data/Stata/2022/archive", "", "An archive folder "
+                "belongs directly in Data, Data/Original or Data/Stata"),
             "a destination that is not a folder": (
                 self.tools, f"{MASTER}/Data/Stata/hh.dta",
                 f"{MASTER}/Data/Nowhere", "", "is not a folder in this survey"),
@@ -354,20 +386,39 @@ class TestDataArchiveTakesAnyFile(CopyCase):
 
     def test_the_tool_and_the_prompt_say_any_type(self):
         schemas = {tool["name"]: tool for tool in survey_tools.tool_schemas()}
-        self.assertIn("Data/Archive takes any file retired from the current "
-                      "delivery, of any type.",
+        # CHANGED (2026-10-02, the ready-items build): the sentence was
+        # "Data/Archive takes any file retired from the current delivery, of
+        # any type." The owner: "it should be possible to create for
+        # Data/Original/Archive and Data/Stata/Archive", so it names the
+        # three archives.
+        self.assertIn("Data/Archive, Data/Original/Archive and "
+                      "Data/Stata/Archive take any file retired from the "
+                      "current delivery, of any type.",
                       schemas["move_file"]["description"])
         self.assertNotIn("retired data files", schemas["move_file"]["description"])
         self.assertIn("copy_file", schemas)
 
     def test_a_misplaced_archive_still_refuses(self):
         # The other direction: the one archive rule that stays.
+        # CHANGED (2026-10-02, the ready-items build): the destination was
+        # Data/Stata/archive, a valid archive now (the owner: "it should be
+        # possible to create for Data/Original/Archive and
+        # Data/Stata/Archive"). A deeper archive folder is misplaced.
+        (self.stata / "2022" / "archive").mkdir(parents=True)
+        out = self.tools.move_file(f"{MASTER}/Data/Original/extra.csv",
+                                   f"{MASTER}/Data/Stata/2022/archive",
+                                   confirm=self.yes)
+        self.assertIn("An archive folder belongs directly in Data, "
+                      "Data/Original or Data/Stata", out)
+        self.assertEqual([], self.asked)
+
+    def test_any_file_type_moves_into_a_folder_archive(self):
         (self.stata / "archive").mkdir()
         out = self.tools.move_file(f"{MASTER}/Data/Original/extra.csv",
                                    f"{MASTER}/Data/Stata/archive",
                                    confirm=self.yes)
-        self.assertIn("Archive folders belong directly in Data", out)
-        self.assertEqual([], self.asked)
+        self.assertIn("moved:", out)
+        self.assertTrue((self.stata / "archive" / "extra.csv").is_file())
 
 
 if __name__ == "__main__":

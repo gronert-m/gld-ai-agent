@@ -980,6 +980,63 @@ class TestStringCodedCategoricals(unittest.TestCase):
         self.assertFalse(record.needs_value_labels,
                          "the remedy is encode, not label")
 
+    def test_each_text_variable_carries_its_kind(self):
+        """The owner, 2026-10-02, asked why the label check called some
+        numeric variables "text": "Maybe it just means there is no
+        label?". Text that looks like numbers is destring, text codes
+        such as M/F are encode, and a variable not stored as text has no
+        kind."""
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({
+            "age_txt": ["15", "16", "017"] * 20,
+            "sex": ["M", "F", "M"] * 20,
+            "mixed": ["1", "2", "X"] * 20,
+            "age": [15, 16, 17] * 20}))
+        self.assertEqual(completeness.TEXT_KIND_NUMBERS,
+                         records["age_txt"].text_kind)
+        self.assertEqual(completeness.TEXT_KIND_CODES, records["sex"].text_kind)
+        self.assertEqual(completeness.TEXT_KIND_CODES, records["mixed"].text_kind)
+        self.assertIsNone(records["age"].text_kind)
+        self.assertFalse(records["age"].needs_encoding)
+
+    def test_the_report_says_destring_or_encode_and_not_a_missing_label(self):
+        import tempfile
+        from pathlib import Path
+
+        summary = {"survey": "S", "dataset": "d.dta", "complete": False,
+                   "counts": {key: 0 for key in (
+                       "variables", "complete", "labelled_in_dataset",
+                       "no_variable_label", "no_value_labels",
+                       "partial_value_labels", "closed_by_exact_source",
+                       "partially_recovered", "recovered_from_source_file",
+                       "unresolved")} | {"string_coded": 3},
+                   "variables": []}
+        for name, kind, values in (
+                ("age_txt", completeness.TEXT_KIND_NUMBERS, ["15", "16"]),
+                ("sex", completeness.TEXT_KIND_CODES, ["F", "M"]),
+                ("old", None, ["01", "02"])):
+            summary["variables"].append({
+                "variable": name, "status": completeness.STATUS_STRING_CODED,
+                "text_kind": kind, "observed_values": values,
+                "unlabelled_values": [], "unlabelled_count": 0})
+        with tempfile.TemporaryDirectory() as tmp:
+            written = completeness.write_reports(summary, Path(tmp))
+            text = written["md"].read_text(encoding="utf-8")
+        self.assertIn("| `age_txt` | stored as text, the values look like "
+                      "numbers: destring. This is a note, not a missing "
+                      "label. Check for leading zeroes first", text)
+        self.assertIn("| `sex` | stored as text codes such as M/F: encode. "
+                      "This is a note, not a missing label. Preserve the "
+                      "original codes.", text)
+        self.assertIn("| `old` | stored as text, the values look like "
+                      "numbers: destring.", text)
+        self.assertIn("| Stored as text, the values look like numbers "
+                      "(destring; a note, not a missing label) | 2 |", text)
+        self.assertIn("| Stored as text codes such as M/F (encode; a note, "
+                      "not a missing label) | 1 |", text)
+        self.assertNotIn("Text codes (review storage and mapping)", text)
+
     def test_free_text_is_left_alone(self):
         import pandas as pd
 

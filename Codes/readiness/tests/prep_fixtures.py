@@ -44,6 +44,11 @@ MASTER_NAME = "TST_2026_LFS_V01_M"
 # exact fields because they run the real checker; the constants let a
 # test assert that without reading git. label_repeats_name came with the
 # name-as-label rule of 2026-09-19 and is not in that artifact.
+# CHANGED (2026-10-02, the ready-items build): text_kind joins the
+# variable fields, after needs_encoding. It says whether a variable stored
+# as text needs destring or encode. The owner asked why the label check
+# called some numeric variables "text": "Maybe it just means there is no
+# label?".
 REAL_TOP_KEYS = (
     "source_file_checked", "ddi_files_read", "ddi_files_skipped",
     "sps_files_read", "sps_statements_skipped", "label_conflicts",
@@ -58,7 +63,7 @@ REAL_VARIABLE_KEYS = (
     "variable", "variable_label", "is_categorical", "distinct_values",
     "observed_values", "unlabelled_values", "value_labels",
     "non_integer_label_keys", "status", "needs_variable_label",
-    "needs_value_labels", "is_constant", "needs_encoding",
+    "needs_value_labels", "is_constant", "needs_encoding", "text_kind",
     "string_value_labels", "string_labels_source", "has_value_labels",
     "resolved_from", "variable_label_source", "value_labels_source",
     "resolution_kind", "closed_by_source", "proposed_variable_label",

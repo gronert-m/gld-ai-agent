@@ -60,12 +60,15 @@ The steps, in order:
      labels are also listed in labels/variable_labels.do. Rejected text and
      deferred proposals do not become labels. The raw data are never opened
      for writing.
-  7. On no, THE LABEL GATE counts the variable labels of each dataset
-     before the classification. A dataset is unlabelled when more than
-     half of its variables have no real label (label_gate.py). An
-     unlabelled dataset stops the run before the classification, and
-     prep asks to run the profile. On yes it runs the profile and the
-     labels. On no the classification and the steps after it do not run.
+  7. On no, THE LABEL QUESTION lists the variables with no real variable
+     label before the classification (label_gate.py), at most 15 names and
+     then "and N more", and asks "Do you want to add labels? (y/n)" after
+     the consent text of what the proposals send. On yes it runs the
+     profile and the labels. A no, --no-profile, --no-labels or no person
+     at the keyboard goes on with no proposals, and the classification
+     reads the names and the labels that the files have. Labels are
+     optional (the owner, 2026-10-02). Until then this step was the label
+     gate, and a no stopped the classification.
   8. A billable model call says what each dataset is and whether it is
      relevant to GLD. It asks first. When the profile and the labels ran,
      the call reviews each variable with its proposed label and each
@@ -109,7 +112,7 @@ question with no box for each free step, the profile as two questions
 (the free workbook, then the billable label proposals), the label check
 table, one result line per step and the "part 1 done" block. The board,
 the reports path and the long text of the agent stay off the screen.
-The prep log keeps the same answers, and the gate question keeps its
+The prep log keeps the same answers, and the label question keeps its
 words there. A run by hand keeps the screens above.
 
 --profiles-only builds the profile workbook alone. --fresh-workbook
@@ -208,10 +211,11 @@ def print_board() -> None:
 
 
 # ---------------------------------------------------------------------------
-# the question, the profile and the label gate
+# the question, the profile and the label question
 # ---------------------------------------------------------------------------
 
-# What a yes to the profile starts, said by the question and by the gate.
+# What a yes to the profile starts, said by the question and by the label
+# question.
 PROFILE_WORK = ("builds the profile workbook, checks the labels and asks "
                 "the model to propose missing variable labels from the "
                 "survey's questionnaires and codebooks, which is billable.")
@@ -226,13 +230,21 @@ PROPOSALS_SEND = ("For each variable that needs a label, the model gets "
 # label check and the label proposals; the proposals ask nothing more.
 PROFILE_QUESTION = ("Run the variable and categories profile and the "
                     f"labels? This {PROFILE_WORK} {PROPOSALS_SEND} (y/n)")
-# The label gate's sentences, said when a dataset is unlabelled.
-GATE_HEAD = ("The dataset classification cannot be done because the "
-             "variables are unlabelled:")
-GATE_QUESTION = ("The variable and categories profile is necessary. "
-                 f"A yes {PROFILE_WORK} {PROPOSALS_SEND} Confirm (y/n)")
-GATE_BLOCKED = ("the variables are unlabelled, and the variable and "
-                "categories profile was not confirmed")
+# The label question's sentences, said when the profile did not run and
+# variables have no variable label. The owner, 2026-10-02: "don't make
+# labels mandatory in the data label proposal stage, it should list down,
+# these are the variables without a label, truncated only until 15... do
+# you want to add labels? It should ask that". Until then this was the
+# label gate, and a no stopped the classification.
+LABELS_HEAD = "These variables have no variable label:"
+LABELS_OPTIONAL = ("Labels are optional. Without them, the dataset "
+                   "classification reads the variable names and the labels "
+                   "that the files have.")
+LABELS_CONSENT = f"A yes {PROFILE_WORK} {PROPOSALS_SEND}"
+LABELS_QUESTION = "Do you want to add labels? (y/n)"
+LABELS_NO = ("The run goes on without new labels. The dataset "
+             "classification reads the variable names and the labels that "
+             "the files have.")
 NO_KEYBOARD = "no person at the keyboard"
 
 
@@ -291,12 +303,21 @@ def profile_decision(args: argparse.Namespace) -> tuple[bool, str]:
     return (True, "confirmed") if answer else (False, "not confirmed")
 
 
-def gate_decision(args: argparse.Namespace) -> tuple[bool, str]:
-    """The answer to the gate's question: (run the profile, why)."""
-    print(f"   {GATE_QUESTION}")
+def labels_decision(args: argparse.Namespace) -> tuple[bool, str]:
+    """The answer to the label question: (add labels, why).
+
+    A yes runs the profile and the label proposals, as a yes to the profile
+    question does. --no-profile and --no-labels answer no. A run with no
+    person at the keyboard takes no. A no never stops the run.
+    """
+    print(f"   {LABELS_CONSENT}")
+    print(f"   {LABELS_QUESTION}")
     if getattr(args, "profile_live", None) is False:
         print("   no: --no-profile was given.")
         return False, "--no-profile was given"
+    if getattr(args, "labels_live", None) is False:
+        print("   no: --no-labels was given.")
+        return False, "--no-labels was given"
     answer = read_yes_no("Type y or n:")
     if answer is None:
         print(f"   no: {NO_KEYBOARD}.")
@@ -305,10 +326,11 @@ def gate_decision(args: argparse.Namespace) -> tuple[bool, str]:
 
 
 def run_label_gate(datasets: list[Path]) -> dict:
-    """Count the variable labels of every dataset. Counts only.
+    """List the variables with no variable label. Counts and names only.
 
-    Returns label_gate.check's answer, or {"error": text} when the check
-    itself will not import.
+    Returns label_gate.check's answer with "lines", the list of at most
+    label_gate.LIST_LIMIT names and "and N more", or {"error": text} when
+    the check itself will not import.
     """
     varprofile = str(CODES / "varprofile")
     added = varprofile not in sys.path
@@ -322,8 +344,9 @@ def run_label_gate(datasets: list[Path]) -> dict:
         if added and varprofile in sys.path:
             sys.path.remove(varprofile)
     result = label_gate.check(datasets)
-    result["lines"] = [label_gate.line(counts)
-                       for counts in result["unlabelled"]]
+    result["lines"] = label_gate.listing(result["unlabelled"])
+    result["total"] = sum(int(counts.get("without_label") or 0)
+                          for counts in result["unlabelled"])
     return result
 
 
@@ -1494,8 +1517,9 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
     GLD. The master is chosen by a rule in the code among the relevant
     datasets, so two runs on one survey give the same answer.
 
-    ``blocked`` is why the step may not run: the label gate stopped the
-    run. The old table still goes, and nothing is asked or sent.
+    ``blocked`` is why the step may not run. The old table still goes, and
+    nothing is asked or sent. The prep run passes no reason since the label
+    gate went (2026-10-02); the parameter stays for a direct caller.
     ``proposed`` and ``categories`` reach the payload when the profile
     and the labels ran.
 
@@ -2301,9 +2325,10 @@ def main(argv: list[str] | None = None) -> int:
                              "consent")
     parser.add_argument("--no-profile", dest="profile_live",
                         action="store_false",
-                        help="answer no: skip the profile and the labels. The "
-                             "label gate still stops the classification when "
-                             "a dataset is unlabelled")
+                        help="answer no: skip the profile and the labels, and "
+                             "answer no to the label question. The "
+                             "classification runs on the variable names and "
+                             "the labels that the files have")
     parser.add_argument("--profiles-only", action="store_true",
                         help="build only the Python variable and category profiles; "
                              "skip the readiness gate, the model calls and the chat")
@@ -3054,16 +3079,28 @@ def _pilot_profile_decision(args: argparse.Namespace, view, datasets: int
     return view.profile_question(datasets)
 
 
-def _pilot_gate_decision(args: argparse.Namespace, view,
-                         unlabelled: list[dict], counted: int
-                         ) -> tuple[bool, str]:
-    """The label gate's question in the pilot (the mock, 4.3)."""
+def _pilot_labels_decision(args: argparse.Namespace, view,
+                           listed: dict) -> tuple[bool, str]:
+    """The label question in the short form: the flag, the list of names,
+    and the question. A yes builds the free profile workbook, and the label
+    proposals then ask their own typed yes. A no never stops the run."""
+    view.flag(f"{view.count(listed['total'], 'variable')} "
+              f"{'has' if listed['total'] == 1 else 'have'} no variable "
+              "label")
+    for line in listed["lines"]:
+        view.line(line, 7)
+    view.dim(LABELS_OPTIONAL, 4)
     if getattr(args, "profile_live", None) is False:
-        view.gate_question_lines(unlabelled, counted)
-        view.dim("You gave --no-profile, so the run does not build the "
-                 "profile workbook.")
+        view.dim("You gave --no-profile, so the run adds no labels.")
         return False, "--no-profile was given"
-    return view.gate_question(unlabelled, counted)
+    if getattr(args, "labels_live", None) is False:
+        view.dim("You gave --no-labels, so the run adds no labels.")
+        return False, "--no-labels was given"
+    view.question("Do you want to add labels?",
+                  ["A yes builds the profile workbook, which is free. The "
+                   "label proposals then ask their own typed yes."],
+                  blank=False)
+    return view.yes_no()
 
 
 def _pilot_end(args: argparse.Namespace, view, survey: Path,
@@ -3280,8 +3317,8 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
             print("   The profile and the labels are skipped.")
     skipped_rows: list[tuple] = []
     if not profiled:
-        # Said where the question was answered. The label gate can still
-        # run the profile, and then these two rows go.
+        # Said where the question was answered. The label question can
+        # still run the profile, and then these two rows go.
         skipped_rows = [
             ("skip", "variable and categories profile", why, ""),
             ("skip", "labels", "--no-labels was given"
@@ -3289,73 +3326,70 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
              else "the labels run only after the profile", "")]
         _PREP_BOARD.extend(skipped_rows)
 
-    # -- the label gate, when the profile did not run -----------------------
-    blocked = ""
+    # -- the label question, when the profile did not run -------------------
+    # The owner, 2026-10-02: "don't make labels mandatory in the data label
+    # proposal stage, it should list down, these are the variables without
+    # a label, truncated only until 15... do you want to add labels? It
+    # should ask that". The list and the question stop nothing: a no, or no
+    # person at the keyboard, goes on to the classification.
     classifies = (getattr(args, "classify_live", None) is not False
                   and backend is not None and bool(datasets))
     if not profiled and classifies:
         if view is None:
-            ui.step("label gate")
-        gate = run_label_gate(datasets)
-        if gate.get("error"):
+            ui.step("missing labels")
+        listed = run_label_gate(datasets)
+        if listed.get("error"):
             if view is not None:
-                view.gate_error(gate["error"])
+                view.gate_error(listed["error"])
             else:
-                print(f"   the label gate could not run: {gate['error']}")
-            board_row("FAIL", "label gate", "could not run: "
-                      + gate["error"].split(":")[0])
+                print(f"   the label list could not run: {listed['error']}")
+            board_row("FAIL", "missing labels", "could not run: "
+                      + listed["error"].split(":")[0])
         else:
-            for gone in gate["unreadable"]:
+            for gone in listed["unreadable"]:
                 if view is not None:
                     view.gate_unreadable(gone["file"], gone["error"])
                 else:
                     print(f"   {gone['file']}: the labels could not be read "
                           f"({gone['error']}).")
-            counted = len(gate["datasets"])
-            if not gate["unlabelled"]:
+            counted = len(listed["datasets"])
+            if not listed["unlabelled"]:
                 if view is not None:
                     view.gate_passed(counted)
                 else:
                     print(f"   {counted} dataset(s) carry their variable labels. "
                           "The classification reads them.")
-                board_row("ok", "label gate",
-                          f"{counted} dataset(s); none unlabelled")
+                board_row("ok", "missing labels",
+                          f"{counted} dataset(s); every variable has a label")
             else:
                 if view is not None:
-                    confirmed, gate_how = _pilot_gate_decision(
-                        args, view, gate["unlabelled"], counted)
+                    added, labels_how = _pilot_labels_decision(args, view,
+                                                               listed)
                 else:
-                    print(f"   {GATE_HEAD}")
-                    for line in gate["lines"]:
+                    print(f"   {LABELS_HEAD}")
+                    for line in listed["lines"]:
                         print(f"     {line}")
-                    confirmed, gate_how = gate_decision(args)
-                # The log keeps the gate question in its old words: the
-                # pilot finds a no at the gate by "profile is necessary".
-                _record_answer(log, GATE_QUESTION, confirmed, gate_how)
-                share = f"{len(gate['unlabelled'])} of {counted} dataset(s) unlabelled"
-                if confirmed:
+                    print(f"   {LABELS_OPTIONAL}")
+                    added, labels_how = labels_decision(args)
+                _record_answer(log, LABELS_QUESTION, added, labels_how)
+                share = (f"{listed['total']} variable(s) in "
+                         f"{len(listed['unlabelled'])} of {counted} "
+                         "dataset(s) have no label")
+                if added:
                     for row in skipped_rows:
                         _PREP_BOARD.remove(row)
-                    board_row("ok", "label gate",
-                              f"{share}; the profile was confirmed")
-                    profiled, why = True, "confirmed at the label gate"
+                    board_row("ok", "missing labels",
+                              f"{share}; labels were requested")
+                    profiled, why = True, "confirmed at the label question"
                 else:
-                    if view is not None and gate_how == NO_KEYBOARD:
-                        # No log entry for no person, so the pilot needs
-                        # the cause from this child.
-                        view.stop(["A dataset has no variable labels, and "
-                                   "the run got no answer to the profile "
-                                   "question.",
-                                   "The dataset classification and every "
-                                   "later step need the profile."])
-                    elif view is None:
-                        print(f"   The dataset classification and the steps after "
-                              f"it do not run: {GATE_BLOCKED}.")
-                    board_row("review", "label gate",
-                              f"{share}; the profile was not confirmed"
-                              + ("" if gate_how == "not confirmed"
-                                 else f" ({gate_how})"))
-                    blocked = GATE_BLOCKED
+                    if view is not None:
+                        view.dim(LABELS_NO, 4)
+                    else:
+                        print(f"   {LABELS_NO}")
+                    board_row("skip", "missing labels",
+                              f"{share}; no labels added"
+                              + ("" if labels_how == "not confirmed"
+                                 else f" ({labels_how})"))
 
     if profiled:
         profile = build_the_profiles(survey, out_root, durable_out_root,
@@ -3368,13 +3402,12 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
     # -- dataset classification (billable) ----------------------------------
     proposed = proposed_label_map(prep_dir) if profiled else None
     classification = classify_the_datasets(
-        survey, stata_dir, prep_dir, backend, args, blocked=blocked,
+        survey, stata_dir, prep_dir, backend, args,
         proposed=proposed, categories=profiled, view=view)
 
     # -- assembly: the keys, the plan, the run (billable) -------------------
     assemble_the_datasets(survey, stata_dir, prep_dir, backend, args,
-                          classification, blocked=blocked, proposed=proposed,
-                          view=view)
+                          classification, proposed=proposed, view=view)
 
     failed = {row[1] for row in _PREP_BOARD if row[0] == "FAIL"}
     review = sum(row[0] == "review" for row in _PREP_BOARD)
@@ -3391,9 +3424,6 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
     if failed:
         ending = (f"Preparation finished with {len(failed)} failed step(s): "
                   + ", ".join(sorted(failed)) + ".")
-    elif blocked:
-        ending = ("Preparation stopped before the dataset classification: "
-                  f"{blocked}.")
     else:
         ending = "Preparation checks completed."
     ui.styled(f"\n{ending} {review} step(s) need review; {skipped} skipped. "
@@ -3401,10 +3431,6 @@ def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
     if args.no_chat:
         return status
     print("\n=== harmonization-prep agent ===")
-    if blocked:
-        print("   not opened: the dataset classification did not run, "
-              f"because {blocked}.")
-        return status
     if backend is None:
         print(f"   not opened: {NO_TEAM_SENTENCE}")
         return status

@@ -210,9 +210,12 @@ after its removal on 2026-09-18.
 2. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset. Short dataset IDs remain the same in
    the proposal table. The counts are variables, not individual category
-   codes, and describe the check before label application. Text-coded
-   variables are listed separately for review; this does not require
-   converting them or changing their original codes.
+   codes, and describe the check before label application. The Text column
+   counts the variables stored as text. It is a note, not a missing label:
+   text that looks like numbers needs `destring`, and text codes such as M/F
+   need `encode`. `label-summary.md` and `variable_completeness.md` name the
+   kind of each such variable. The check converts nothing and keeps the
+   original codes.
 3. **label proposals** run under the yes of the one question.
    `--labels-live` is the older spelling of `--profile`, and `--no-labels`
    skips the proposals while the profile and the label check still run. The
@@ -277,33 +280,37 @@ after its removal on 2026-09-18.
    `apply_label_proposals` writes a chosen set into the same do-file after a
    typed yes. When the workbook has no approved variable label to emit, prep
    removes an older `variable_labels.do` rather than leaving a stale script.
-5. **the label gate** runs when the profile did not run. It counts the
-   variable labels of each dataset, from the file header only. A dataset
-   is unlabelled when more than 50 percent of its variables have no real
-   label: an empty label, a label of spaces, or a label that only repeats
-   the variable name (`Q1.03` for `q1_03`). The same 50 percent holds for
-   every file. An unlabelled dataset stops the run before the
-   classification:
+5. **the label question** runs when the profile did not run. Labels are
+   optional (the owner, 2026-10-02: "don't make labels mandatory in the
+   data label proposal stage"). It reads the variable labels of each
+   dataset, from the file header only, and lists the variables with no
+   real label: an empty label, a label of spaces, or a label that only
+   repeats the variable name (`Q1.03` for `q1_03`). It shows at most 15
+   names, then "and N more" (`label_gate.LIST_LIMIT` in
+   `Codes/varprofile/label_gate.py`), and asks:
 
    ```
-   The dataset classification cannot be done because the variables are unlabelled:
-     hh.dta: 180 of 200 variables have no label
-   The variable and categories profile is necessary. A yes builds the
-   profile workbook, checks the labels and asks the model to propose missing
-   variable labels from the survey's questionnaires and codebooks, which is
-   billable. For each variable that needs a label, the model gets the name,
-   the current label and up to 40 distinct observed values from the data.
-   When the survey has questionnaires or codebooks, the model gets a list of
-   them and reads only the pages and rows that it asks for. No document is
-   attached in full. Confirm (y/n)
+   These variables have no variable label:
+     hh.dta: v2, v3
+     persons.dta: q1_03, wage
+   Labels are optional. Without them, the dataset classification reads the variable names and the labels that the files have.
+   A yes builds the profile workbook, checks the labels and asks the model to
+   propose missing variable labels from the survey's questionnaires and
+   codebooks, which is billable. For each variable that needs a label, the
+   model gets the name, the current label and up to 40 distinct observed
+   values from the data. When the survey has questionnaires or codebooks, the
+   model gets a list of them and reads only the pages and rows that it asks
+   for. No document is attached in full.
+   Do you want to add labels? (y/n)
    ```
 
    On yes prep runs the profile, the labels and then the classification.
-   On no the classification and the steps after it do not run, and the
-   board and the screen say why. `--profile` answers yes before the gate is
-   needed; `--no-profile` and a run with no person stop with the same
-   sentences. The share is one named constant,
-   `label_gate.UNLABELLED_SHARE` in `Codes/varprofile/label_gate.py`.
+   On no, `--no-profile`, `--no-labels` or no person at the keyboard, the
+   run goes on with no label proposals, and the classification reads the
+   variable names and the labels that the files have. `--profile`
+   answers yes before the question is needed. Until 2026-10-02 this step
+   was the label gate: a dataset with more than half of its variables
+   unlabelled stopped the classification.
 6. **dataset classification** asks whether to spend, then makes ONE model
    call for the whole survey and prints a table: dataset, classification,
    position, note. The classification says what the dataset is in at most 20
@@ -461,7 +468,7 @@ The survey's `Work/harmonization-prep/` contains:
 | `labels/questionnaire-label-review-*.json` | Immutable receipts for confirmed questionnaire reviews: proposal and workbook revisions, approved decisions, explicitly unapproved deferred candidates, and sanitized unresolved/conflict facts |
 | `labels/variable_labels.do` | The approved variable labels, one `label variable` line each; rewritten after the workbook review or by `apply_label_proposals`, and removed when there are zero approved variable labels |
 | `labels/reviewed-labels.json` | Accepted variable and category labels plus text-free rejection tombstones from the workbook, keyed to their exact source dataset, variable and typed code with provenance; harmonization overlays them through the approved assembly lineage |
-| `prep_log.jsonl` and `prep_log.md` | The prep log: the answers to the profile question and the label gate, the label writes, the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
+| `prep_log.jsonl` and `prep_log.md` | The prep log: the answers to the profile question and the label question, the label writes, the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
 
 The readiness outputs stay in `Work/harmonization-readiness/`. Prep reads
 them there for its gate and writes nothing there.
@@ -525,10 +532,12 @@ the chat, so a document reported unreadable **because of its format** can be
 fixed without leaving. The original is kept and moved into `Doc/Archive`.
 Nothing is deleted, nothing is overwritten, and a target or archive name
 already taken is refused rather than resolved by guessing. A file outside
-`Doc` keeps its original in an `Archive` folder beside it. So the tool refuses
-a file at any depth below `Data/Original` or `Data/Stata`, because archive
-folders belong directly in `Data`. A person converts that file by hand and
-moves the original to `Data/Archive`.
+`Doc` keeps its original in an `Archive` folder beside it, so a file directly
+in `Data/Original` or `Data/Stata` keeps it in `Data/Original/Archive` or
+`Data/Stata/Archive`. The tool refuses a file in a subfolder of
+`Data/Original` or `Data/Stata`, because an archive folder belongs directly in
+`Data`, `Data/Original` or `Data/Stata`. A person converts that file by hand
+and moves the original to an archive.
 
 `file_hash` gives the checksum of one file, the same answer PowerShell's
 `Get-FileHash` gives, so you can check it by hand. Use it to decide whether
@@ -552,9 +561,13 @@ every session: documents are filed into `Doc/Questionnaires` or `Doc/Technical`
 and nowhere else; `Doc/Archive` is a real folder that holds the originals of
 converted documents and is never a filing destination; the provenance ReadMe
 has one fixed name and is never renamed or prefixed; `Data/Archive` sits
-directly inside `Data` of the master folder and is the only data archive, so
-the agent tells a person to move the files of an archive folder inside
-`Data/Original` or `Data/Stata`, at any depth, to `Data/Archive`.
+directly inside `Data` of the master folder. Since 2026-10-02 the pipeline
+also takes `Data/Original/Archive` and `Data/Stata/Archive` as archives (the
+owner: "it should be possible to create for Data/Original/Archive and
+Data/Stata/Archive"), and the agent says that the GFFS contract names only
+`Data/Archive`. The agent tells a person to move the files of an archive
+folder deeper inside `Data/Original` or `Data/Stata`, such as
+`Data/Stata/2022/archive`, to one of the three archives.
 
 ## The chat
 
@@ -610,9 +623,11 @@ confined to the survey folder and size-capped:
   Each one prints exactly what will happen and waits for a typed yes; nothing
   is ever overwritten or deleted, the provenance ReadMe can never be touched,
   and every change lands in `chat_changes.json`. All three refuse a destination
-  inside an archive folder in `Data/Original` or `Data/Stata`, at any depth,
-  with no question asked, because archive folders belong directly in `Data`.
-  `Data/Archive` itself takes any file type. `copy_file` copies any file,
+  inside a misplaced archive folder in `Data/Original` or `Data/Stata`, such as
+  `Data/Stata/2022/archive`, with no question asked, because an archive folder
+  belongs directly in `Data`, `Data/Original` or `Data/Stata`. `Data/Archive`,
+  `Data/Original/Archive` and `Data/Stata/Archive` take any file type, and
+  `create_folder` makes each of them. `copy_file` copies any file,
   data files included. Its panel flags a copy into `Doc` (the doc check can
   see an exact copy as a duplicate, and classifies an unfiled copy again)
   and a copy into `Data` (a second copy of a dataset can make data-check say
@@ -630,7 +645,11 @@ confined to the survey folder and size-capped:
   `readme.history.txt` next to it. Another existing folder of the survey
   works on request. A folder in `Data` or `Doc` is flagged ("data-check
   will report this file", "the doc check will try to file it") with "Are
-  you sure you want to proceed?". The panel shows the exact text, the
+  you sure you want to proceed?". So is a name that does not end in `.txt`
+  ("This is not a .txt note.") and an existing file larger than 1 MB ("This
+  file is large and may be a dataset; the old version is kept in the
+  history file."); until 2026-10-02 these two were refused. The panel of a
+  large file shows no changed lines. The panel shows the exact text, the
   write waits for a typed yes, and it is recorded like `move_file`. It
   never writes the provenance ReadMe, and says why. The agents write notes
   about decisions, files and steps, never values from the data. Every

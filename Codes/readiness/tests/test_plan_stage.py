@@ -304,7 +304,12 @@ class RequestTests(_Chat):
         self.assertEqual(tier_one, plan["tools"][:-2])
         self.assertEqual(["describe_tool", "call_tool"],
                          [tool["name"] for tool in plan["tools"][-2:]])
-        self.assertEqual(9, len(plan["tools"]))
+        # CHANGED (2026-10-02, the ready-items build): 9 became 16. Tier 1
+        # gains the three file verbs and the four assembly tools. The
+        # owner: "Can the harmonization agent (the one in the beginning) be
+        # given authority to change the questionnaire or the assembled data
+        # when i ask it to do it?"
+        self.assertEqual(16, len(plan["tools"]))
         menu = rc.plan_menu([tool for tool in prep["tools"]
                              if tool["name"] not in rc.PLAN_TIER_ONE])
         self.assertTrue(menu)
