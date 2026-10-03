@@ -1229,7 +1229,7 @@ Since 2026-10-02 the question is cyan, and the reply comes under the dim
 label "agent": a markdown panel on the styled screen, as in the readiness
 and prep chats, and the bar "│ " before each line on the plain screen. A
 message offers the search and read tools only when it is a **look-up
-request**. A Ctrl-C while the agent works is a **cut message**. The card
+request**. An Escape while the agent works is a **cut message**. The card
 of a revised proposal shows "set by you in the conversation: " and the
 message in NOTES.
 
@@ -1244,14 +1244,21 @@ revised proposal in one request. The person's message counts as the
 questionnaire evidence of that proposal (`person_basis`). Owner,
 2026-10-02: "it should just do what i told it to do".
 
-**Cut message.** A message of a **card conversation** that a Ctrl-C
-stopped while the agent worked. The conversation goes back to its state
+**Cut message.** A message of a **card conversation** that the Escape
+key stopped while the agent worked. The help line of the conversation
+says "Esc stops this message." The conversation goes back to its state
 before that message: the runner rewinds its chain, and the submission
 state of the card comes back. The screen says "Stopped. That message was
 not answered. The gateway may still bill the request that was cut." and
 asks again. Each cut request gets a request-log row with the status
-`interrupted`. A second Ctrl-C at the question, or within 2 seconds, stops
-the run, and the completed work is kept.
+`interrupted`. A reply that comes after the cut is discarded and changes
+nothing. When the next message comes before the cut request ends, the
+screen says "The stopped request still runs. This message waits until it
+ends." Ctrl-C stops the run, at the question and while the agent works,
+and the completed work is kept (on Windows, Ctrl-C copies text, and
+Ctrl-Break stops the run). Since 2026-10-02 (owner: "can we not use
+control C to stop one message can we use escape?"); before, a Ctrl-C cut
+the message, and a second Ctrl-C within 2 seconds stopped the run.
 
 **Short text table.** The NUMBERS rows of a text result with at most 12
 distinct values, each of at most 30 characters (for example `wave`): one

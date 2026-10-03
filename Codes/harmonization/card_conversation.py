@@ -43,11 +43,26 @@ removes the markers ** and backticks.
 
 CHANGED (2026-10-02, stop one message). Owner, 2026-10-02: "how do i
 escape when a run is onoing? lets say i have a question then i sent it to
-the agent, and i dont like it to check it". A Ctrl-C while the agent works
-on a message cancels that message only. The conversation goes back to its
+the agent, and i dont like it to check it". A cut while the agent works on
+a message cancels that message only. The conversation goes back to its
 state before the message (the runner rewinds its chain), and the question
-comes again. A second Ctrl-C at the question, or within
-DOUBLE_CUT_SECONDS of the first, stops the run as before.
+comes again.
+
+CHANGED (2026-10-02, Escape stops one message). Owner, 2026-10-02: "can we
+not use control C to stop one message can we use escape?". Escape makes
+the cut, and Ctrl-C stops the run, at the question and while the agent
+works (on Windows, Ctrl-C copies text and Ctrl-Break stops the run). The
+rule of a second Ctrl-C within 2 seconds goes. The turn runs in a worker
+thread, and the main thread watches the keys (escape_keys.py), so Escape
+acts at once. A tool that runs at the Escape ends first, because a tool
+can save a proposal. A tool that runs at a Ctrl-C also ends first, so that
+each request gets its log row before the run stops. A second Ctrl-C stops
+the run at once. After the cut, the worker cannot change the session,
+the slots, the saved proposal or the request audit (the fence). A reply
+that comes after the cut is discarded. The next message waits until the
+request of the cut message ends, with one dim line (WAIT_LINE), and the
+runner then rewinds its chain. With no terminal, the turn runs in the main
+thread, and Ctrl-C stops the run.
 
 CHANGED (2026-10-02, direct instruction). Owner, 2026-10-02: "it should
 just do what i told it to do". A message offers the document tools only
@@ -57,6 +72,7 @@ questionnaire rule (ProposalDraftSession.person_basis).
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 from datetime import datetime, timezone
 import io
@@ -64,8 +80,8 @@ from pathlib import Path
 import re
 import sys
 import textwrap
-import time
-from typing import Any, Callable, Mapping
+import threading
+from typing import Any, Callable, Iterator, Mapping
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -73,6 +89,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import escape_keys  # noqa: E402
 import proposal_review  # noqa: E402
 import readiness_chat  # noqa: E402
 import section_session  # noqa: E402
@@ -111,7 +128,7 @@ LOOKUP_WORDS = ("look", "search", "find", "check", "questionnaire",
 _LOOKUP = re.compile(r"\b(?:" + "|".join(LOOKUP_WORDS) + ")", re.IGNORECASE)
 DOCUMENT_TOOLS = section_session.QuestionnaireToolProvider.TOOL_NAMES
 TALK_HELP = ("The agent reads the documents only when your message asks it "
-             "to (" + ", ".join(LOOKUP_WORDS) + "). Ctrl-C stops one "
+             "to (" + ", ".join(LOOKUP_WORDS) + "). Esc stops this "
              "message.")
 NOT_ASKED = ("The person did not ask you to look in the documents in this "
              "message. Answer from the card facts and the evidence of the "
@@ -120,8 +137,11 @@ NOT_ASKED = ("The person did not ask you to look in the documents in this "
 # CHANGED (2026-10-02, stop one message).
 CUT_LINE = ("Stopped. That message was not answered. The gateway may still "
             "bill the request that was cut.")
-DOUBLE_CUT_SECONDS = 2.0
-CLOCK = time.monotonic
+# CHANGED (2026-10-02, Escape stops one message): the dim line while the
+# next message waits for the request of a cut message, and the key source
+# of each message (None when stdin is not a terminal).
+WAIT_LINE = "The stopped request still runs. This message waits until it ends."
+KEYS: Callable[[], Any] = escape_keys.terminal_keys
 # The state of a slot that a cut message gives back, and the draft fields.
 _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
                 "last_check_message", "no_valid_path_remaining",
@@ -136,7 +156,7 @@ def asks_lookup(message: Any) -> bool:
 
 
 class MessageCut(Exception):
-    """A Ctrl-C cut the agent's work on one message. The conversation is
+    """An Escape cut the agent's work on one message. The conversation is
     back at its state before the message (CardConversation.ask)."""
 
 
@@ -173,6 +193,15 @@ class CardConversation(section_session.SectionFillSession):
         # ``readme`` runs the gated write_readme (readme_tool); None offers
         # no note tool.
         self._readme = readme
+        # CHANGED (2026-10-02, Escape stops one message): the lock and the
+        # fence of the worker thread. They exist before the fill __init__,
+        # because the slots get _tell there. ``_pending`` holds the worker
+        # and the chain mark of a cut message until settle(). ``_calls``
+        # runs write_readme in the main thread during a watched turn.
+        self._lock = threading.RLock()
+        self._fenced = False
+        self._pending: tuple[threading.Thread, Any] | None = None
+        self._calls: escape_keys.MainCalls | None = None
         self.card_facts = dict(card_facts)
         self.card_attempt = str(card_attempt)
         self.message = _message_text(message)
@@ -193,7 +222,7 @@ class CardConversation(section_session.SectionFillSession):
         for slot in self.slots.values():
             slot.draft.person_basis = True
         # CHANGED (2026-10-02, stop one message): True after a cut that the
-        # runner could not rewind; talk() then starts a new conversation.
+        # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
 
     def _prompt_text(self) -> str:
@@ -211,24 +240,66 @@ class CardConversation(section_session.SectionFillSession):
         """write_readme goes to the gated note tool; the rest to the fill.
 
         CHANGED (2026-10-02, direct instruction): a document tool that the
-        message did not offer is refused, with no read."""
-        if name in DOCUMENT_TOOLS and not self._lookup:
-            if self.should_stop():
-                return self._stopped_reply()
-            return self._refused(NOT_ASKED)
+        message did not offer is refused, with no read.
+
+        CHANGED (2026-10-02, Escape stops one message): a tool runs under
+        the lock of the session, and after a cut (the fence) it does
+        nothing. write_readme runs in the main thread (MainCalls), because
+        it asks the person for a typed yes; it does not hold the lock."""
         if name == README_TOOL and self._readme is not None:
-            if self.should_stop():
-                return self._stopped_reply()
+            with self._lock:
+                if self.should_stop():
+                    return self._stopped_reply()
+            note = arguments if isinstance(arguments, Mapping) else {}
             try:
-                result = str(self._readme(
-                    arguments if isinstance(arguments, Mapping) else {}))
+                result = str(self._main_call(lambda: self._readme(note)))
+            except escape_keys.CallCancelled:
+                return self._stopped_reply()
             except Exception as error:  # noqa: BLE001 - said, the card stays
                 result = (f"write_readme failed: {type(error).__name__}: "
                           f"{error}")
             # Every tool of the session answers in JSON.
             return section_session._canonical_json(
                 {"tool": README_TOOL, "result": result})
-        return super().dispatch(name, arguments)
+        with self._lock:
+            if self._fenced:
+                return self._stopped_reply()
+            if name in DOCUMENT_TOOLS and not self._lookup:
+                if self.should_stop():
+                    return self._stopped_reply()
+                return self._refused(NOT_ASKED)
+            return super().dispatch(name, arguments)
+
+    def _main_call(self, function: Callable[[], Any]) -> Any:
+        """Run ``function`` in the main thread during a watched turn, else
+        at once. A worker thread after the end of its turn gets
+        CallCancelled, so it never asks the person."""
+        calls = self._calls
+        if calls is None:
+            if threading.current_thread() is not threading.main_thread():
+                raise escape_keys.CallCancelled()
+            return function()
+        return calls.run(function, cancelled=lambda: self._fenced)
+
+    def _observe_request(self, record: Mapping[str, Any]) -> None:
+        """The audit row of one request. After a cut, the row of the cut
+        request exists (_log_cut_requests), so a late record is dropped.
+        Added (2026-10-02, Escape stops one message)."""
+        with self._lock:
+            if self._fenced:
+                return
+            super()._observe_request(record)
+
+    def _tell(self, **fields: Any) -> None:
+        """The live line and the request count of the run. After a cut,
+        the worker does not change them. The rows of the cut requests
+        (_log_cut_requests in the main thread) still count, as before.
+        Added (2026-10-02, Escape stops one message)."""
+        with self._lock:
+            if self._fenced \
+                    and threading.current_thread() is not threading.main_thread():
+                return
+            super()._tell(**fields)
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         parts = [(key, "card_conversation_task" if key == "message_type" else value)
@@ -253,9 +324,11 @@ class CardConversation(section_session.SectionFillSession):
 
     def should_stop(self) -> bool:
         """Stop at the audit failure, at acceptance, after three stalled
-        requests, or at the limit of the message."""
+        requests, at the limit of the message, or after a cut (the fence,
+        added 2026-10-02, Escape stops one message)."""
         return (
-            self.request_audit_failed
+            self._fenced
+            or self.request_audit_failed
             or any(slot.accepted_persisted or slot.proposal_persisted
                    for slot in self.slots.values())
             or self.stalled
@@ -264,11 +337,18 @@ class CardConversation(section_session.SectionFillSession):
 
     def _rehydrate(self) -> str:
         """The fill rule (an invalid draft held in memory stops it), else
-        the opening with the current message."""
-        text = super()._rehydrate()
-        if self.accepted:
-            return text
-        return self._opening_text()
+        the opening with the current message.
+
+        CHANGED (2026-10-02, Escape stops one message): after a cut, the
+        worker gets the opening and the session forgets no read, because
+        the fence sends no request."""
+        with self._lock:
+            if self._fenced:
+                return self._opening_text()
+            text = super()._rehydrate()
+            if self.accepted:
+                return text
+            return self._opening_text()
 
     def _requests(self) -> int:
         try:
@@ -276,7 +356,8 @@ class CardConversation(section_session.SectionFillSession):
         except (TypeError, ValueError):
             return -1
 
-    def ask(self, message: str) -> str:
+    def ask(self, message: str, *, keys: Any = None,
+            waiting: Callable[[], None] | None = None) -> str:
         """Send one message of the person and return the agent's reply.
 
         The first call sends the opening, which holds the first message. A
@@ -286,12 +367,22 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-02, direct instruction): the message offers the
         document tools only when it asks for a look-up (asks_lookup).
 
-        CHANGED (2026-10-02, stop one message): a Ctrl-C during the turn
+        CHANGED (2026-10-02, stop one message): a cut during the turn
         raises MessageCut. Each cut request gets one value-free log row,
-        the runner rewinds its chain, and the session and its slots go
-        back to their state before the message, unless the runtime already
-        accepted the proposal. A second Ctrl-C during that work goes up as
-        a KeyboardInterrupt."""
+        and the session and its slots go back to their state before the
+        message, unless the runtime already accepted the proposal.
+
+        CHANGED (2026-10-02, Escape stops one message): ``keys`` is the key
+        source (escape_keys). With a key source, the turn runs in a worker
+        thread, and Escape makes the cut at once. With None, the turn runs
+        in this thread. A Ctrl-C goes up as a KeyboardInterrupt in both
+        cases, and the session then does nothing more. A tool that runs
+        at the Ctrl-C ends first, and each request gets its log row before
+        the KeyboardInterrupt goes up (_stop_run). An error of the turn
+        goes up in the same way (verifier round 2). The request of a cut
+        message ends before the next message (settle, which calls
+        ``waiting`` once when it must wait)."""
+        self.settle(waiting)
         self.message = _message_text(message)
         self._lookup = asks_lookup(self.message)
         self.tools[:] = [tool for tool in self._all_tools
@@ -316,14 +407,21 @@ class CardConversation(section_session.SectionFillSession):
         saved = self._saved_state()
         self._asked = True
         try:
-            reply = self.runner.run_turn(text, retry_text=self._rehydrate)
-        except KeyboardInterrupt:
-            self._log_cut_requests()
-            if not self.accepted:
-                self._asked = asked
-                self._restore(saved)
-                self.chain_lost = not _chain_rewind(self.runner, mark)
-            raise MessageCut() from None
+            try:
+                reply = self._turn(text, keys)
+            except escape_keys.Escaped as escaped:
+                self._cut(escaped.worker, asked, saved, mark)
+                raise MessageCut() from None
+        except MessageCut:
+            raise
+        except BaseException:
+            # A Ctrl-C during the turn, or during the wait of a cut for a
+            # tool. CHANGED (2026-10-02, verifier round 2): also an error
+            # of the turn, for example a key read that fails. The worker can
+            # still run then, so the fence stops it too, and the error goes
+            # up as before.
+            self._stop_run()
+            raise
         requests = self._requests()
         if requests - before > MAX_TALK_REQUESTS:
             raise section_session.SectionSessionError(
@@ -334,6 +432,99 @@ class CardConversation(section_session.SectionFillSession):
             raise section_session.SectionSessionError(
                 "The value-free request audit is incomplete.")
         return "" if reply is None else str(reply)
+
+    def _turn(self, text: str, keys: Any) -> Any:
+        """The reply of one turn: in this thread with no key source, else
+        in a worker thread that escape_keys.watch watches."""
+        if keys is None:
+            return self.runner.run_turn(text, retry_text=self._rehydrate)
+        self._calls = escape_keys.MainCalls()
+        try:
+            return escape_keys.watch(lambda: self._work(text), keys,
+                                     calls=self._calls)
+        finally:
+            self._calls = None
+
+    def _work(self, text: str) -> Any:
+        """The turn in the worker thread. After a cut or a stop, each
+        request that the log did not get gets its row when the turn ends."""
+        try:
+            return self.runner.run_turn(text, retry_text=self._rehydrate)
+        finally:
+            if self._fenced:
+                with self._lock:
+                    self._log_cut_requests()
+
+    @contextlib.contextmanager
+    def _held(self) -> Iterator[None]:
+        """The lock of the session. The wait for it stops at a Ctrl-C."""
+        while not self._lock.acquire(timeout=escape_keys.POLL_SECONDS):
+            pass
+        try:
+            yield
+        finally:
+            self._lock.release()
+
+    def _cut(self, worker: threading.Thread, asked: bool,
+             saved: Mapping[str, Any], mark: Any) -> None:
+        """An Escape cut the turn. The fence stops the worker at once: it
+        starts no tool and no request. A tool that runs ends first (the
+        lock). Then each cut request gets its row, and the state before the
+        message comes back, unless the runtime accepted the proposal.
+        settle() rewinds the chain after the worker ends, so a late reply
+        cannot change the chain after the rewind. A Ctrl-C during the wait
+        for the tool stops the run (ask calls _stop_run), and the fence
+        stays."""
+        self._fenced = True
+        with self._held():
+            self._log_cut_requests()
+            accepted = self.accepted
+            if not accepted:
+                self._asked = asked
+                self._restore(saved)
+        rewind = not accepted and _can_rewind(self.runner, mark)
+        self._pending = (worker, mark if rewind else None)
+        self.chain_lost = not accepted and not rewind
+
+    def _stop_run(self) -> None:
+        """A Ctrl-C stopped the run. The fence acts at once: the worker
+        starts no tool and no request. A tool that runs ends first (the
+        lock), because the program ends after the stop, and the worker
+        thread ends with it. Then each request that the log did not get
+        gets its row. A second Ctrl-C during the wait for the tool goes up
+        at once, and the request of that tool then gets no row.
+
+        CHANGED (2026-10-02, verifier round 1): the stop waits for the
+        lock. Before, it logged the rows only when the lock was free, so
+        the request of a tool that ran at the Ctrl-C got no row.
+
+        CHANGED (2026-10-02, verifier round 2): an error of the turn also
+        stops the worker here. Before, a failed key read left the worker
+        free, and its late reply saved a second attempt."""
+        self._fenced = True
+        with self._held():
+            self._log_cut_requests()
+
+    def settle(self, waiting: Callable[[], None] | None = None) -> None:
+        """The end of a cut message: wait until its request ends (with one
+        call of ``waiting`` when it must wait), give each cut request its
+        row, rewind the chain to the mark, and lift the fence. A Ctrl-C
+        during the wait goes up. Added (2026-10-02, Escape stops one
+        message)."""
+        if self._pending is None:
+            return
+        worker, mark = self._pending
+        if worker.is_alive():
+            if waiting is not None:
+                waiting()
+            while worker.is_alive():
+                worker.join(escape_keys.POLL_SECONDS)
+        with self._held():
+            self._log_cut_requests()
+            if mark is not None:
+                _chain_rewind(self.runner, mark)
+            self._pending = None
+            self._fenced = False
 
     def _saved_state(self) -> dict[str, Any]:
         """The state that a cut message gives back: the evidence reads of
@@ -365,13 +556,13 @@ class CardConversation(section_session.SectionFillSession):
     def _log_cut_requests(self) -> None:
         """One value-free log row, status "interrupted", for each request
         that the runner counted and the log did not get (a request that a
-        Ctrl-C cut before its reply). The next message then passes the
-        request audit."""
+        cut stopped before its reply). The next message then passes the
+        request audit. The row goes past the fence."""
         requests = self._requests()
         names = frozenset(tool.get("name") for tool in self._all_tools)
         while requests > self.request_logger.records \
                 and not self.request_audit_failed:
-            self._observe_request(readiness_chat.request_record(
+            super()._observe_request(readiness_chat.request_record(
                 request_no=self.request_logger.records + 1,
                 status="interrupted", tool_names=names))
 
@@ -386,6 +577,11 @@ def _chain_rewind(runner: Any, mark: Any) -> bool:
     """Rewind the runner to ``mark``. False when it cannot."""
     rewind = getattr(runner, "rewind", None)
     return bool(rewind(mark)) if callable(rewind) and mark is not None else False
+
+
+def _can_rewind(runner: Any, mark: Any) -> bool:
+    """True when the runner can rewind to ``mark``."""
+    return mark is not None and callable(getattr(runner, "rewind", None))
 
 
 def readme_schema() -> dict[str, Any]:
@@ -540,7 +736,6 @@ def talk(
     before_turn: Callable[[], None] | None = None,
     after_turn: Callable[[], None] | None = None,
     readme: Callable[[Mapping[str, Any]], str] | None = None,
-    clock: Callable[[], float] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -548,20 +743,23 @@ def talk(
 
     An empty line or the end of input ends it. A message of more than 4,000
     characters gets one line and no request. A Ctrl-C at the question goes
-    up. CHANGED (2026-10-02, stop one message): a Ctrl-C while the agent
-    works on a message cancels that message only (CUT_LINE), and the
-    question comes again. A second cut within DOUBLE_CUT_SECONDS goes up
-    as a KeyboardInterrupt. ``clock`` gives the seconds (CLOCK by
-    default). Another error
-    ends the conversation with one line, and nothing is saved. ``readme``
-    is the gated note tool (readme_tool), or None."""
+    up. CHANGED (2026-10-02, stop one message): a cut while the agent works
+    on a message cancels that message only (CUT_LINE), and the question
+    comes again. CHANGED (2026-10-02, Escape stops one message): Escape
+    makes the cut (KEYS gives the key source of each message). A Ctrl-C
+    while the agent works goes up as a KeyboardInterrupt, and the rule of
+    a second Ctrl-C goes. The next message waits until the request of the
+    cut message ends, with the dim line WAIT_LINE. Another error ends the
+    conversation with one line, and nothing is saved. ``readme`` is the
+    gated note tool (readme_tool), or None."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
     card_root = Path(card_attempt)
     session: CardConversation | None = None
     held: dict[str, Any] = {}
-    cut_at: float | None = None
+    # The session of a cut message whose request can still run.
+    pending: CardConversation | None = None
     screen.dim(TALK_HELP)
     while True:
         answer = screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
@@ -575,29 +773,26 @@ def talk(
             screen.mark("flag", TOO_LONG, whole=True)
             continue
         try:
+            if pending is not None:
+                pending.settle(lambda: screen.dim(WAIT_LINE))
+                pending = None
             if session is None:
-                try:
-                    session = _start(survey, payload, variable=variable,
-                                     card_root=card_root, section=section,
-                                     find=find, message=message,
-                                     column_loader=column_loader,
-                                     runner_factory=runner_factory,
-                                     status=status,
-                                     labor_universe=labor_universe, held=held,
-                                     readme=readme)
-                except KeyboardInterrupt:
-                    raise MessageCut() from None
+                session = _start(survey, payload, variable=variable,
+                                 card_root=card_root, section=section,
+                                 find=find, message=message,
+                                 column_loader=column_loader,
+                                 runner_factory=runner_factory,
+                                 status=status,
+                                 labor_universe=labor_universe, held=held,
+                                 readme=readme)
             if before_turn is not None:
                 before_turn()
-            reply = session.ask(message)
+            reply = session.ask(message, keys=KEYS())
         except MessageCut:
             if session is None or not session.accepted:
                 if after_turn is not None:
                     after_turn()
-                now = (clock or CLOCK)()
-                if cut_at is not None and now - cut_at <= DOUBLE_CUT_SECONDS:
-                    raise KeyboardInterrupt from None
-                cut_at = now
+                pending = session
                 if session is not None and session.chain_lost:
                     session = None
                 screen.mark("flag", CUT_LINE, whole=True)

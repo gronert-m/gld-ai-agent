@@ -19,10 +19,20 @@ other golden file changed. Write them again with
 change of the screen.
 
 The GEO tests use the section fixture of test_section_run.py. A scripted
-runner answers each turn, so no model call and no network call happen. The
-stop tests send a real SIGINT to this process while the fake runner blocks.
+runner answers each turn, so no model call and no network call happen.
 Every message, reply and value is invented. Each rule is tested in both
 directions.
+
+CHANGED (2026-10-02, Escape stops one message). Owner, 2026-10-02: "can we
+not use control C to stop one message can we use escape?". The stop tests
+press Escape on a fake key source (FakeKeys) or on a real pseudo-terminal
+while the fake runner blocks in the worker thread. A Ctrl-C is a real
+SIGINT to this process, and it stops the run. The rule of a second Ctrl-C
+within 2 seconds goes, so its two tests go: two cuts in a row now cut two
+messages. The help line of the golden screens says "Esc stops this
+message." The fake runner of a blocked turn now gives the row of the
+blocked request when it is released (a late reply), so a turn that nobody
+cut passes the request audit.
 """
 from __future__ import annotations
 
@@ -30,9 +40,12 @@ import json
 import os
 from pathlib import Path
 import re
+import pty
 import signal
 import sys
+import termios
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -43,6 +56,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import card_conversation  # noqa: E402
+import escape_keys  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
@@ -63,8 +77,12 @@ TALK = "card_conversation_task"
 RULES = "This session is a conversation with the person"
 ASK = card_conversation.TALK_QUESTION
 CUT = card_conversation.CUT_LINE
-# A message with this word blocks in the fake runner until a Ctrl-C.
+WAIT = card_conversation.WAIT_LINE
+# A message with this word blocks in the fake runner until the test
+# releases it (CutRunner).
 BLOCK = "WAIT"
+# The reply of a blocked turn after its release.
+WAITED_REPLY = "An invented reply after a wait."
 # The answer that stands for a Ctrl-C at the question.
 CTRL_C = object()
 QUESTION = "Which column gives the region?"
@@ -105,33 +123,46 @@ def screen_for(form: str, *answers):
 
 class FakeSession:
     """The stand-in of a CardConversation for the screen of talk(): the
-    first message gets the markdown reply, the second one is cut."""
+    first message gets the markdown reply, the second one is cut.
+
+    CHANGED (2026-10-02, Escape stops one message): ask() takes the key
+    options of talk(), and settle() does nothing. Owner: "can we not use
+    control C to stop one message can we use escape?"."""
 
     accepted = stalled = limit_reached = chain_lost = False
 
     def __init__(self):
         self.messages: list[str] = []
 
-    def ask(self, message):
+    def ask(self, message, **_options):
         self.messages.append(message)
         if len(self.messages) == 2:
             raise card_conversation.MessageCut()
         return MARKDOWN
 
+    def settle(self, waiting=None):
+        return None
+
 
 def talk_screen(form: str) -> str:
     """The screen of one conversation: the help line, a question with its
-    reply, a cut message, and the empty line that ends it."""
+    reply, a cut message, and the empty line that ends it.
+
+    CHANGED (2026-10-02, Escape stops one message): talk() has no clock
+    argument, because the rule of a second Ctrl-C within 2 seconds goes.
+    Owner: "can we not use control C to stop one message can we use
+    escape?"."""
     screen, stream = screen_for(form, QUESTION, "Read the codebook too.", "")
     session = FakeSession()
     with mock.patch.dict(os.environ, theme_env(), clear=True), \
             mock.patch.object(card_conversation, "_start",
-                              lambda *_args, **_kwargs: session):
+                              lambda *_args, **_kwargs: session), \
+            mock.patch.object(card_conversation, "KEYS", lambda: None):
         ended = card_conversation.talk(
             "invented-survey", None, variable="subnatid1",
             card_attempt="invented-attempt", section="GEO", find={},
             column_loader=None, runner_factory=None, screen=screen,
-            status=None, clock=lambda: 100.0)
+            status=None)
     assert ended is False
     return stream.getvalue()
 
@@ -271,14 +302,51 @@ class TheQuestionAndReplyScreenTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class FakeKeys:
+    """A key source with no terminal, for escape_keys.watch. press() stands
+    for the Escape key. It counts its starts and its stops, so a test sees
+    that the key source stopped (the terminal mode came back)."""
+
+    def __init__(self):
+        self._pressed = threading.Event()
+        self.active = False
+        self.starts = self.stops = 0
+
+    def press(self):
+        self._pressed.set()
+
+    def start(self):
+        self.starts += 1
+        self.active = True
+
+    def stop(self):
+        if self.active:
+            self.stops += 1
+        self.active = False
+
+    def escape(self, timeout):
+        if self._pressed.wait(timeout):
+            self._pressed.clear()
+            return True
+        return False
+
+
 class CutRunner(run_tests.ScriptedRunner):
     """The conversation runner of the GEO script, with a chain.
 
     It records the tools that each turn offers and the person messages of
     the chain at each turn. A turn whose message holds BLOCK makes the calls
-    of ``script.cut_calls`` in one request, counts one more request (the
-    one that a Ctrl-C cuts before its reply, so the observer never gets
-    it), sends SIGINT to this process and blocks until the interrupt."""
+    of ``script.cut_calls`` in one request and counts one more request.
+    Then it calls ``script.press`` (Escape on the fake key source by
+    default) and waits for ``script.release``. After the release, the
+    blocked request gets its record (a late reply when a cut came first),
+    ``script.late`` runs, and the turn returns WAITED_REPLY.
+    ``script.fail_with`` makes a BLOCK turn fail at once.
+
+    CHANGED (2026-10-02, Escape stops one message): the turn waits for a
+    release and not for a SIGINT, and the blocked request gets its record
+    after the release. Owner: "can we not use control C to stop one
+    message can we use escape?"."""
 
     def __init__(self, script, dispatch, observer, tools):
         super().__init__(script, dispatch, observer)
@@ -297,6 +365,7 @@ class CutRunner(run_tests.ScriptedRunner):
     def run_turn(self, text, *, retry_text=None):
         opening = json.loads(text)
         message = opening.get("person_message") or opening.get("text")
+        self.script.events.append(f"turn {message}")
         self.chain.append(message)
         self.record["chains"].append(list(self.chain))
         self.record["offered"].append(sorted(tool["name"] for tool in self.tools))
@@ -306,24 +375,32 @@ class CutRunner(run_tests.ScriptedRunner):
         if self.record["opening"] is None:
             self.record["opening"] = opening
             self.record["kind"] = opening["message_type"]
+        if self.script.fail_with is not None:
+            raise self.script.fail_with
         calls = self.script.cut_calls(opening)
         if calls:
             self.record["requests"] += 1
             for name, arguments in calls:
                 self.record["replies"].append(
                     json.loads(str(self.dispatch(name, arguments))))
-            self.observer({"request_no": self.record["requests"],
-                           "status": "completed", "input_tokens": 1000,
-                           "output_tokens": 200,
-                           "tool_calls": [name for name, _ in calls],
-                           "outcomes": ["dispatched"] * len(calls),
-                           "empty_reply": False, "elapsed_seconds": 0.1})
+            self.observer(self.row(calls))
         self.record["requests"] += 1
-        self.script.cuts += 1
-        timer = threading.Timer(0.05, os.kill, (os.getpid(), signal.SIGINT))
-        timer.start()
-        threading.Event().wait(30)
-        raise AssertionError("no Ctrl-C reached the blocked turn")
+        self.script.blocked += 1
+        self.script.press()
+        if not self.script.release.wait(30):
+            raise AssertionError("the blocked turn was not released")
+        self.observer(self.row([]))
+        if self.script.late is not None:
+            self.script.late(self, opening)
+        self.script.events.append("late reply")
+        return WAITED_REPLY
+
+    def row(self, calls):
+        return {"request_no": self.record["requests"], "status": "completed",
+                "input_tokens": 1000, "output_tokens": 200,
+                "tool_calls": [name for name, _ in calls],
+                "outcomes": ["dispatched"] * len(calls),
+                "empty_reply": False, "elapsed_seconds": 0.1}
 
 
 class CutScript(run_tests.Script):
@@ -331,9 +408,15 @@ class CutScript(run_tests.Script):
 
     def __init__(self):
         super().__init__()
-        self.cuts = 0
+        self.blocked = 0
         self.cut_calls = lambda opening: []
         self.runners: list[CutRunner] = []
+        self.keys = FakeKeys()
+        self.press = self.keys.press
+        self.release = threading.Event()
+        self.late = None
+        self.fail_with = None
+        self.events: list[str] = []
 
     def factory(self, provider, system, tools, dispatch, *, observer=None):
         if RULES not in system:
@@ -342,6 +425,38 @@ class CutScript(run_tests.Script):
         runner = CutRunner(self, dispatch, observer, tools)
         self.runners.append(runner)
         return runner
+
+
+def release(script):
+    """The answer marker that releases the blocked turn, and waits until
+    its worker thread ends."""
+    def marker(_prompt):
+        script.release.set()
+        for thread in threading.enumerate():
+            if thread.name == "card-conversation-turn":
+                thread.join(10)
+    return marker
+
+
+def release_later(script, seconds=1.0):
+    """The answer marker that releases the blocked turn after ``seconds``,
+    so the next message waits for it."""
+    def marker(_prompt):
+        timer = threading.Timer(seconds, script.release.set)
+        timer.daemon = True
+        timer.start()
+    return marker
+
+
+def late_changes(runner, opening):
+    """The late reply of a cut turn tries to change each part: it submits
+    the proposal, changes the chain, and makes one more request that the
+    log does not get."""
+    runner.record["late"] = json.loads(str(runner.dispatch(
+        "submit_variable_proposal",
+        {"variable": "subnatid1", "proposal": geo.subnatid1_recode()})))
+    runner.chain.append("late")
+    runner.record["requests"] += 1
 
 
 def submit_on_set(opening, first):
@@ -362,6 +477,53 @@ def invalid_submission(opening):
              {"variable": "subnatid1", "proposal": proposal})]
 
 
+# Added (2026-10-02, verifier round 2): the helpers of the fence tests.
+
+
+def late_submits(runner, opening):
+    """The reply of a blocked turn submits the proposal of the card, and
+    makes no other request."""
+    runner.record["late"] = json.loads(str(runner.dispatch(
+        "submit_variable_proposal",
+        {"variable": "subnatid1", "proposal": geo.subnatid1_recode()})))
+
+
+def late_asks_again(runner, opening):
+    """The worker after the blocked request asks should_stop before its
+    next request, as the real runner does
+    (transport_control.RequestControl.begin_request). It sends the request
+    only when the session does not stop."""
+    if runner.should_stop():
+        runner.record["next_request"] = "refused"
+        return
+    runner.record["next_request"] = "sent"
+    runner.record["requests"] += 1
+    runner.observer(runner.row([]))
+
+
+def read_region(opening, first):
+    """A talk turn that reads the column profile of Region (one evidence
+    read of the session)."""
+    return [("read_column_profiles", {"columns": ["Region"]})]
+
+
+REGION_READ = {("read_column_profiles", "Region")}
+
+
+class BrokenKeys(FakeKeys):
+    """A key source whose read fails (an invented terminal read error)
+    while the turn of the script blocks."""
+
+    def __init__(self, script):
+        super().__init__()
+        self.script = script
+
+    def escape(self, timeout):
+        if self.script.blocked:
+            raise OSError(5, "an invented read error")
+        return super().escape(timeout)
+
+
 class GeoTalkCase(unittest.TestCase):
     def setUp(self):
         self.case = run_tests.SectionRunTests(
@@ -373,15 +535,29 @@ class GeoTalkCase(unittest.TestCase):
         signal.signal(signal.SIGINT, signal.default_int_handler)
         self.addCleanup(signal.signal, signal.SIGINT, held)
         self.case.answers = self.answers
+        # CHANGED (2026-10-02, Escape stops one message): no key source
+        # unless a test gives one, also when pytest runs on a terminal.
+        self.keys = None
+
+    def new_script(self):
+        """A CutScript whose blocked turn ends when the test ends."""
+        script = CutScript()
+        self.addCleanup(script.release.set)
+        return script
 
     def answers(self, *answers):
         """The answers of test_section_run, where CTRL_C raises
-        KeyboardInterrupt at its question."""
+        KeyboardInterrupt at its question. CHANGED (2026-10-02, Escape
+        stops one message): a function in the answers is a marker. It runs
+        at the question, and the next answer answers it."""
         lines: list[str] = []
         held = list(answers)
 
         def ask(prompt):
             answer = held.pop(0) if held else None
+            while callable(answer):
+                answer(prompt)
+                answer = held.pop(0) if held else None
             if answer is CTRL_C:
                 lines.append(prompt)
                 raise KeyboardInterrupt
@@ -390,8 +566,11 @@ class GeoTalkCase(unittest.TestCase):
 
         return ask, lines
 
-    def run_geo(self, script, *answers):
-        code, lines = self.case.front_door(script, *answers)
+    def run_geo(self, script, *answers, keys=None):
+        """The GEO front door. ``keys`` is the key source of each message
+        (None: no key source)."""
+        with mock.patch.object(card_conversation, "KEYS", lambda: keys):
+            code, lines = self.case.front_door(script, *answers)
         return code, lines, "\n".join(lines)
 
     def talks(self, script):
@@ -564,22 +743,33 @@ class TheDirectInstructionTests(GeoTalkCase):
 
 
 class TheStopOneMessageTests(GeoTalkCase):
-    """Item 6: a Ctrl-C while the agent works stops one message."""
+    """Item 6: a cut while the agent works stops one message.
 
-    def test_a_ctrl_c_cancels_one_message_and_the_talk_goes_on(self):
-        script = CutScript()
+    CHANGED (2026-10-02, Escape stops one message): Escape makes the cut,
+    and Ctrl-C stops the run. Owner, 2026-10-02: "can we not use control C
+    to stop one message can we use escape?". The tests below press Escape
+    on FakeKeys or on a real pseudo-terminal in place of a SIGINT. Their
+    assertions on the cut line, the chain, the restore and the log rows
+    are as before. The two tests of a second Ctrl-C within 2 seconds go
+    with the rule; test_two_escapes_cut_two_messages replaces them."""
+
+    def test_an_escape_cancels_one_message_and_the_talk_goes_on(self):
+        script = self.new_script()
         script.talk_with = lambda opening, first: []
         script.talk_reply = "The column Region gives the region."
         code, lines, text = self.run_geo(
-            script, "yes", "s", f"{BLOCK} on this one.", QUESTION, "", "a", "a")
+            script, "yes", "s", f"{BLOCK} on this one.", release(script),
+            QUESTION, "", "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
-        self.assertEqual(1, script.cuts)
+        self.assertEqual(1, script.blocked)
         self.assertIn("flag  " + CUT, lines)
         # The question comes again after the cut line, and the next message
         # gets its reply.
         after = lines[lines.index("flag  " + CUT) + 1]
         self.assertEqual(ASK + QUESTION, after)
         self.assertIn("  │ The column Region gives the region.", lines)
+        # The reply that came after the cut is not shown.
+        self.assertNotIn(WAITED_REPLY, text)
         # The card stays: one attempt, approved, and the run goes on.
         self.assertEqual(1, len(self.attempts("subnatid1")))
         self.assertIn("subnatid1 approved", text)
@@ -592,17 +782,41 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual(TALK, talk["openings"][-1]["message_type"])
         self.assertEqual(QUESTION, talk["openings"][-1]["person_message"])
         # The cut request has a value-free log row, and the next message
-        # passed the request audit.
+        # passed the request audit. The late record of the cut request got
+        # no second row.
         rows = self.log_rows()
         self.assertEqual(["interrupted", "completed"],
                          [row["status"] for row in rows])
+        # The run counts the cut request: the find, the fill, the cut
+        # request and the next message are 4 requests.
+        self.assertIn("4 requests", text)
+        # The key source stopped after each message (the reply and the cut).
+        self.assertEqual((2, 2, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
+
+    def test_no_escape_gives_the_reply_of_the_blocked_turn(self):
+        # The other direction: with no Escape, the blocked turn ends with
+        # its reply, and nothing is cut.
+        script = self.new_script()
+        script.press = lambda: threading.Timer(0.2, script.release.set).start()
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} and answer.", "", "a", "a",
+            keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("  │ " + WAITED_REPLY, lines)
+        self.assertEqual(["completed"],
+                         [row["status"] for row in self.log_rows()])
+        self.assertEqual((1, 1, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
 
     def test_the_submission_of_a_cut_message_comes_back(self):
-        script = CutScript()
+        script = self.new_script()
         script.talk_with = submit_on_set
         script.cut_calls = invalid_submission
         code, lines, text = self.run_geo(
-            script, "yes", "s", QUESTION, f"{BLOCK} and submit.", SET, "a", "a")
+            script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
+            release(script), SET, "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
         talk = self.talks(script)[0]
         # The cut message used the one submission (a repair was required).
@@ -618,54 +832,626 @@ class TheStopOneMessageTests(GeoTalkCase):
         # The other direction of the test above: with no restore of the
         # slot, the next submission is refused. This proves that the test
         # above sees the restore.
-        script = CutScript()
+        script = self.new_script()
         script.talk_with = submit_on_set
         script.cut_calls = invalid_submission
         with mock.patch.object(card_conversation.CardConversation, "_restore",
                                lambda self, saved: None):
             code, lines, text = self.run_geo(
-                script, "yes", "s", QUESTION, f"{BLOCK} and submit.", SET, "",
-                "a", "a")
+                script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
+                release(script), SET, "", "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
         talk = self.talks(script)[0]
         self.assertEqual("refused", talk["replies"][-1]["status"])
         self.assertNotIn("Revised subnatid1 proposal received", text)
 
-    def test_a_second_ctrl_c_within_2_seconds_stops_the_run(self):
-        script = CutScript()
+    def test_a_late_reply_changes_nothing_after_the_cut(self):
+        # The late reply submits the proposal, changes the chain and makes
+        # one more request. The fence refuses the submission, the rewind
+        # after the late reply puts back the chain, and each request has
+        # one row.
+        script = self.new_script()
+        script.talk_with = submit_on_set
+        script.late = late_changes
         code, lines, text = self.run_geo(
-            script, "yes", "s", f"{BLOCK} one.", f"{BLOCK} two.", "a", "a")
-        self.assertEqual(130, code, text)
-        self.assertEqual(2, script.cuts)
+            script, "yes", "s", f"{BLOCK} and stop.", release(script), SET,
+            "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        talk = self.talks(script)[0]
+        self.assertEqual("stopped", talk["late"]["status"])
+        # The slots are as they were: the next message submits, and the
+        # runtime accepts it. The late submission saved no attempt.
+        self.assertEqual("accepted", talk["replies"][-1]["status"])
+        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertEqual(2, len(self.attempts("subnatid1")))
+        # The chain: the next turn has the new message only.
+        self.assertEqual([[f"{BLOCK} and stop."], [SET]], talk["chains"])
+        # The audit: the cut request and the late request are interrupted,
+        # and the next message passed the audit.
+        self.assertEqual(["interrupted", "interrupted", "completed"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_without_the_fence_the_late_reply_changes_the_card(self):
+        # The other direction of the test above: with no fence, the late
+        # submission is accepted, so the test above sees the fence.
+        script = self.new_script()
+        script.talk_with = submit_on_set
+        script.late = late_changes
+        real = card_conversation.CardConversation._cut
+
+        def cut_with_no_fence(conversation, *args):
+            real(conversation, *args)
+            conversation._fenced = False
+
+        with mock.patch.object(card_conversation.CardConversation, "_cut",
+                               cut_with_no_fence):
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and stop.", release(script),
+                SET, "a", "a", keys=script.keys)
+        self.assertEqual("accepted", self.talks(script)[0]["late"]["status"])
+
+    def test_without_the_rewind_the_late_reply_stays_in_the_chain(self):
+        # The other direction of the chain assertion: with no rewind after
+        # the late reply, the next turn holds the cut turn and the late part.
+        script = self.new_script()
+        script.talk_with = submit_on_set
+        script.late = late_changes
+        with mock.patch.object(card_conversation, "_chain_rewind",
+                               lambda runner, mark: True):
+            self.run_geo(script, "yes", "s", f"{BLOCK} and stop.",
+                         release(script), SET, "a", "a", keys=script.keys)
+        self.assertEqual([f"{BLOCK} and stop.", "late", SET],
+                         self.talks(script)[0]["chains"][-1])
+
+    def test_the_next_message_waits_for_the_cut_request(self):
+        script = self.new_script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "The column Region gives the region."
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} on this one.", release_later(script),
+            QUESTION, "", "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        # One dim line while the next message waits, after its question and
+        # before its reply.
+        self.assertEqual(1, lines.count(WAIT))
+        self.assertLess(lines.index(ASK + QUESTION), lines.index(WAIT))
+        self.assertLess(lines.index(WAIT),
+                        lines.index("  │ The column Region gives the region."))
+        # The next turn starts after the late reply ended.
+        self.assertLess(script.events.index("late reply"),
+                        script.events.index(f"turn {QUESTION}"))
+        self.assertEqual(["interrupted", "completed"],
+                         [row["status"] for row in self.log_rows()])
+        # The other direction: a request that already ended gives no wait
+        # line (the first test releases the turn before the next message).
+        script = self.new_script()
+        script.talk_with = lambda opening, first: []
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} on this one.", release(script),
+            QUESTION, "", "a", "a", keys=script.keys)
+        self.assertNotIn(WAIT, lines)
+
+    def slow_tool(self, script, during, seconds=0.4):
+        """The first submission tool of the conversation runs ``seconds``
+        more after its work (0.4 s by default). ``during`` runs in that
+        time (the person presses a key while the tool runs). The tools of
+        the fill are as before."""
+        real = section_session.SectionFillSession.dispatch
+
+        def dispatch(conversation, name, arguments):
+            if (not isinstance(conversation, card_conversation.CardConversation)
+                    or name != "submit_variable_proposal"
+                    or "tool start" in script.events):
+                return real(conversation, name, arguments)
+            script.events.append("tool start")
+            try:
+                result = real(conversation, name, arguments)
+                during()
+                threading.Event().wait(seconds)
+                return result
+            finally:
+                script.events.append("tool end")
+
+        return mock.patch.object(section_session.SectionFillSession,
+                                 "dispatch", dispatch)
+
+    def test_a_tool_that_runs_at_the_escape_ends_first(self):
+        script = self.new_script()
+        script.talk_with = submit_on_set
+        script.cut_calls = invalid_submission
+        script.press = lambda: None
+        real_restore = card_conversation.CardConversation._restore
+
+        def restore(conversation, saved):
+            script.events.append("restore")
+            real_restore(conversation, saved)
+
+        with self.slow_tool(script, script.keys.press), \
+                mock.patch.object(card_conversation.CardConversation,
+                                  "_restore", restore):
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and submit.", release(script),
+                SET, "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
         self.assertEqual(1, text.count(CUT))
+        # The cut waited for the tool, then gave the submission back.
+        self.assertEqual(["tool start", "tool end", "restore"],
+                         [event for event in script.events
+                          if not event.startswith(("turn", "late"))])
+        talk = self.talks(script)[0]
+        self.assertEqual("repair_required", talk["replies"][0]["status"])
+        self.assertEqual("accepted", talk["replies"][-1]["status"])
+        self.assertEqual(["interrupted", "interrupted", "completed"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_a_ctrl_c_while_the_cut_waits_for_a_tool_stops_the_run(self):
+        script = self.new_script()
+        script.cut_calls = invalid_submission
+        script.press = lambda: None
+        script.late = late_changes
+
+        def escape_then_ctrl_c():
+            script.keys.press()
+            timer = threading.Timer(0.15, os.kill, (os.getpid(), signal.SIGINT))
+            timer.start()
+
+        with self.slow_tool(script, escape_then_ctrl_c):
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and submit.", QUESTION, "a", "a",
+                keys=script.keys)
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
         self.assertIn("The GEO run was interrupted. Its completed work was kept.",
                       text)
+        # The fence stays: the late reply after the stop changes nothing.
+        release(script)(None)
+        self.assertEqual("stopped", self.talks(script)[0]["late"]["status"])
         self.assertEqual(1, len(self.attempts("subnatid1")))
 
-    def test_a_second_ctrl_c_after_2_seconds_cancels_one_more_message(self):
-        script = CutScript()
-        script.talk_with = lambda opening, first: []
-        times = iter([100.0, 102.5])
-        with mock.patch.object(card_conversation, "CLOCK", lambda: next(times)):
+    # CHANGED (2026-10-02, Escape stops one message, verifier round 1).
+    # Owner, 2026-10-02: "can we not use control C to stop one message can
+    # we use escape?". The brief keeps the request audit complete: every
+    # request gets its value-free log row. The program ends at the return
+    # of a stopped run, and the worker thread ends with it. So the three
+    # tests below look at the log rows at the return of the run. The turn
+    # of QUESTION makes one invalid submission in one request, and that
+    # request gets its row only after its tool ends.
+
+    def stopped_in_a_tool(self, script, during, seconds=0.4):
+        """The GEO run whose first message makes one invalid submission.
+        ``during`` runs while its tool runs. Returns the code, the text,
+        and the log rows, the counted requests and the tool end at the
+        return of the run."""
+        script.talk_with = lambda opening, first: invalid_submission(opening)
+        with self.slow_tool(script, during, seconds):
             code, lines, text = self.run_geo(
-                script, "yes", "s", f"{BLOCK} one.", f"{BLOCK} two.", "",
-                "a", "a")
+                script, "yes", "s", QUESTION, "a", "a", keys=script.keys)
+            at_return = ([row["status"] for row in self.log_rows()],
+                         self.talks(script)[0]["requests"],
+                         "tool end" in script.events)
+        return code, text, at_return
+
+    def test_a_ctrl_c_while_a_tool_runs_logs_its_request_first(self):
+        script = self.new_script()
+
+        def ctrl_c():
+            threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGINT)).start()
+
+        code, text, at_return = self.stopped_in_a_tool(script, ctrl_c)
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("The GEO run was interrupted. Its completed work was kept.",
+                      text)
+        # The tool ended first, then the request got its row.
+        self.assertEqual((["interrupted"], 1, True), at_return)
+        self.assertEqual((1, 1, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
+        # The worker ends after the stop. It adds no second row.
+        release(script)(None)
+        talk = self.talks(script)[0]
+        self.assertEqual("repair_required", talk["replies"][0]["status"])
+        self.assertEqual(["interrupted"],
+                         [row["status"] for row in self.log_rows()])
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+
+    def test_a_ctrl_c_while_the_cut_waits_for_a_tool_logs_its_request(self):
+        script = self.new_script()
+
+        def escape_then_ctrl_c():
+            script.keys.press()
+            threading.Timer(0.15, os.kill, (os.getpid(), signal.SIGINT)).start()
+
+        code, text, at_return = self.stopped_in_a_tool(script, escape_then_ctrl_c)
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertEqual((["interrupted"], 1, True), at_return)
+        release(script)(None)
+        self.assertEqual(["interrupted"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_a_second_ctrl_c_stops_the_wait_for_a_tool_at_once(self):
+        # The other direction: the wait for the tool does not hold the run.
+        # A second Ctrl-C stops the run at once, while the tool still runs.
+        script = self.new_script()
+        seen = {}
+
+        def two_ctrl_c():
+            seen["start"] = time.monotonic()
+            for seconds in (0.1, 0.4):
+                threading.Timer(seconds, os.kill,
+                                (os.getpid(), signal.SIGINT)).start()
+
+        code, text, at_return = self.stopped_in_a_tool(
+            script, two_ctrl_c, seconds=3.0)
+        waited = time.monotonic() - seen["start"]
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        # The run returned before the tool ended.
+        self.assertFalse(at_return[2])
+        self.assertLess(waited, 2.0)
+        # The fence stays: the worker ends and saves nothing.
+        release(script)(None)
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+
+    def test_two_escapes_cut_two_messages(self):
+        # The rule of a second Ctrl-C within 2 seconds goes: two cuts in a
+        # row cut two messages, and the run goes on.
+        script = self.new_script()
+        script.talk_with = lambda opening, first: []
+
+        def next_block(_prompt):
+            script.release.set()
+            release(script)(_prompt)
+            script.release.clear()
+
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", next_block, f"{BLOCK} two.",
+            release(script), "", "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, script.cuts)
+        self.assertEqual(2, script.blocked)
         self.assertEqual(2, text.count(CUT))
         self.assertNotIn("interrupted", text)
         self.assertIn("subnatid1 approved", text)
 
+    def test_a_ctrl_c_while_the_agent_works_stops_the_run(self):
+        script = self.new_script()
+        script.late = late_changes
+        script.press = lambda: os.kill(os.getpid(), signal.SIGINT)
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", QUESTION, "a", "a",
+            keys=script.keys)
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("The GEO run was interrupted. Its completed work was kept.",
+                      text)
+        # The question did not come again.
+        self.assertEqual(1, text.count(ASK))
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+        self.assertEqual((1, 1, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
+        self.assertEqual(["interrupted"],
+                         [row["status"] for row in self.log_rows()])
+        # The late reply after the stop changes nothing, and its extra
+        # request gets its row.
+        release(script)(None)
+        self.assertEqual("stopped", self.talks(script)[0]["late"]["status"])
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+        self.assertEqual(["interrupted", "interrupted"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_a_ctrl_c_with_no_key_source_stops_the_run(self):
+        # With no terminal, the turn runs in the main thread, and a Ctrl-C
+        # stops the run too.
+        script = self.new_script()
+        script.press = lambda: os.kill(os.getpid(), signal.SIGINT)
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", QUESTION, "a", "a")
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("The GEO run was interrupted. Its completed work was kept.",
+                      text)
+
     def test_a_ctrl_c_at_the_question_stops_the_run(self):
-        script = CutScript()
-        times = iter([100.0])
-        with mock.patch.object(card_conversation, "CLOCK", lambda: next(times)):
-            code, lines, text = self.run_geo(
-                script, "yes", "s", f"{BLOCK} one.", CTRL_C)
+        script = self.new_script()
+        code, lines, text = self.run_geo(script, "yes", "s", CTRL_C,
+                                         keys=script.keys)
+        self.assertEqual(130, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("The GEO run was interrupted. Its completed work was kept.",
+                      text)
+        # After a cut, a Ctrl-C at the question stops the run too.
+        script = self.new_script()
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", release(script), CTRL_C,
+            keys=script.keys)
         self.assertEqual(130, code, text)
         self.assertEqual(1, text.count(CUT))
         self.assertIn("The GEO run was interrupted. Its completed work was kept.",
                       text)
+
+    def test_an_error_in_the_worker_ends_the_talk_and_stops_the_keys(self):
+        script = self.new_script()
+        script.fail_with = RuntimeError("invented fault")
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertIn(card_conversation.STOPPED.format(reason="RuntimeError"),
+                      text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("subnatid1 approved", text)
+        self.assertEqual((1, 1, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
+
+    def test_write_readme_asks_in_the_main_thread_with_the_keys_stopped(self):
+        script = self.new_script()
+        seen = {}
+
+        def write(arguments):
+            seen["main"] = threading.current_thread() is threading.main_thread()
+            seen["keys"] = script.keys.active
+            return "The invented note was written."
+
+        script.talk_with = lambda opening, first: [
+            (card_conversation.README_TOOL, {"text": "An invented note."})]
+        with mock.patch.object(card_conversation, "readme_tool",
+                               lambda *_args, **_kwargs: write):
+            code, lines, text = self.run_geo(
+                script, "yes", "s", "Write a note.", "", "a", "a",
+                keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertEqual({"main": True, "keys": False}, seen)
+        self.assertEqual({"tool": card_conversation.README_TOOL,
+                          "result": "The invented note was written."},
+                         self.talks(script)[0]["replies"][0])
+        # The key source started again after the answer, and stopped at the
+        # end of the turn.
+        self.assertEqual((2, 2, False), (script.keys.starts,
+                                         script.keys.stops, script.keys.active))
+
+    def test_with_no_key_source_write_readme_runs_in_the_turn(self):
+        # The other direction: with no key source, the note runs at once in
+        # the thread of the turn (the main thread), and no key source starts.
+        script = self.new_script()
+        seen = {}
+
+        def write(arguments):
+            seen["main"] = threading.current_thread() is threading.main_thread()
+            seen["threads"] = [thread.name for thread in threading.enumerate()]
+            return "The invented note was written."
+
+        script.talk_with = lambda opening, first: [
+            (card_conversation.README_TOOL, {"text": "An invented note."})]
+        with mock.patch.object(card_conversation, "readme_tool",
+                               lambda *_args, **_kwargs: write):
+            code, lines, text = self.run_geo(script, "yes", "s",
+                                             "Write a note.", "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertTrue(seen["main"])
+        self.assertNotIn("card-conversation-turn", seen["threads"])
+        self.assertEqual(0, script.keys.starts)
+
+    # Added (2026-10-02, verifier round 2). Owner, 2026-10-02: "can we not
+    # use control C to stop one message can we use escape?". The brief: a
+    # reply after the cut "must never change the chain, the session, the
+    # slots, the saved proposal or the request audit". The tests below
+    # prove each part of the fence that no earlier test saw. Each test has
+    # its other direction. No earlier assertion changed.
+
+    def keep_sessions(self):
+        """The conversations that talk() builds, and the patch of
+        card_conversation._start that keeps them."""
+        sessions: list[card_conversation.CardConversation] = []
+        real = card_conversation._start
+
+        def start(*args, **kwargs):
+            session = real(*args, **kwargs)
+            sessions.append(session)
+            return session
+
+        return sessions, mock.patch.object(card_conversation, "_start", start)
+
+    def test_an_error_in_the_watch_fences_the_late_reply(self):
+        # The key read fails while the worker waits for the gateway. The
+        # error goes up as before: the talk ends with one line, and the run
+        # goes on. The fence stops the worker: its late submission is
+        # refused, no attempt is saved, and each request has its row.
+        script = self.new_script()
+        script.late = late_submits
+        script.press = lambda: None
+        keys = BrokenKeys(script)
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} and stop.", "a", "a", keys=keys)
+        self.assertEqual(0, code, text)
+        self.assertIn(card_conversation.STOPPED.format(reason="OSError"), text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("subnatid1 approved", text)
+        self.assertEqual((1, 1, False), (keys.starts, keys.stops, keys.active))
+        release(script)(None)
+        self.assertEqual("stopped", self.talks(script)[0]["late"]["status"])
+        self.assertEqual(1, len(self.attempts("subnatid1")))
+        self.assertEqual(["interrupted"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_with_no_error_the_reply_of_the_blocked_turn_is_accepted(self):
+        # The other direction: with no error and no Escape, the same reply
+        # submits the proposal, and the runtime accepts it. The fence does
+        # not stop correct work.
+        script = self.new_script()
+        script.late = late_submits
+        script.press = lambda: threading.Timer(0.2, script.release.set).start()
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} and submit.", "a", "a",
+            keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertEqual("accepted", self.talks(script)[0]["late"]["status"])
+        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertEqual(2, len(self.attempts("subnatid1")))
+        self.assertEqual(["completed"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_a_late_worker_sends_no_new_request_after_the_cut(self):
+        # should_stop is true after the cut, so the late worker sends no new
+        # paid request. The cut request has its one row.
+        script = self.new_script()
+        script.late = late_asks_again
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} one.", release(script), "", "a",
+            "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertEqual(1, text.count(CUT))
+        talk = self.talks(script)[0]
+        self.assertEqual("refused", talk["next_request"])
+        self.assertEqual(1, talk["requests"])
+        self.assertEqual(["interrupted"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_without_a_cut_the_worker_sends_its_next_request(self):
+        # The other direction: with no Escape, should_stop is false at the
+        # same point, and the worker sends its next request.
+        script = self.new_script()
+        script.late = late_asks_again
+        script.press = lambda: threading.Timer(0.2, script.release.set).start()
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} and answer.", "", "a", "a",
+            keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertNotIn(CUT, text)
+        talk = self.talks(script)[0]
+        self.assertEqual("sent", talk["next_request"])
+        self.assertEqual(2, talk["requests"])
+        self.assertEqual(["completed", "completed"],
+                         [row["status"] for row in self.log_rows()])
+
+    def test_a_tool_report_after_the_escape_does_not_reach_the_live_line(self):
+        # A tool that runs at the Escape ends first. A report of the tool
+        # after the fence (as the progress report of a questionnaire read)
+        # does not reach the live line. Its report before the Escape does.
+        script = self.new_script()
+        script.cut_calls = invalid_submission
+        script.press = lambda: None
+        told: list[str] = []
+        real_tell = section_session.SectionFillSession._tell
+        real_dispatch = section_session.SectionFillSession.dispatch
+
+        def tell(session, **fields):
+            if isinstance(session, card_conversation.CardConversation) \
+                    and "action" in fields:
+                told.append(fields["action"])
+            real_tell(session, **fields)
+
+        def dispatch(conversation, name, arguments):
+            if (not isinstance(conversation, card_conversation.CardConversation)
+                    or name != "submit_variable_proposal"):
+                return real_dispatch(conversation, name, arguments)
+            conversation._tell(action="before the Escape")
+            result = real_dispatch(conversation, name, arguments)
+            script.keys.press()
+            end = time.monotonic() + 10
+            while not conversation._fenced and time.monotonic() < end:
+                threading.Event().wait(0.01)
+            conversation._tell(action="after the Escape")
+            return result
+
+        with mock.patch.object(section_session.SectionFillSession, "_tell",
+                               tell), \
+                mock.patch.object(section_session.SectionFillSession,
+                                  "dispatch", dispatch):
+            code, lines, text = self.run_geo(
+                script, "yes", "s", f"{BLOCK} and submit.", release(script),
+                "", "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertEqual(1, text.count(CUT))
+        self.assertIn("before the Escape", told)
+        self.assertNotIn("after the Escape", told)
+
+    def test_a_late_retry_after_the_cut_forgets_no_read(self):
+        # The real runner calls retry_text (_rehydrate) after a lost chain.
+        # A late worker that does so after the cut gets the opening, and the
+        # session keeps the read of the message before the cut.
+        script = self.new_script()
+        script.talk_with = read_region
+        sessions, keep = self.keep_sessions()
+
+        def late_retry(runner, opening):
+            runner.record["retried"] = json.loads(
+                sessions[0]._rehydrate())["message_type"]
+
+        script.late = late_retry
+        with keep:
+            code, lines, text = self.run_geo(
+                script, "yes", "s", QUESTION, f"{BLOCK} one.", release(script),
+                "", "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertEqual(1, text.count(CUT))
+        self.assertEqual(TALK, self.talks(script)[0]["retried"])
+        self.assertEqual(REGION_READ, sessions[0]._evidence_reads)
+
+    def test_a_retry_in_a_turn_that_nobody_cut_forgets_the_reads(self):
+        # The other direction: with no cut, the same retry forgets the reads
+        # (the lost chain took them), as the fill rule says.
+        script = self.new_script()
+        script.talk_with = read_region
+        script.press = lambda: threading.Timer(0.2, script.release.set).start()
+        sessions, keep = self.keep_sessions()
+
+        def late_retry(runner, opening):
+            runner.record["reads before"] = set(sessions[0]._evidence_reads)
+            runner.record["retried"] = json.loads(
+                sessions[0]._rehydrate())["message_type"]
+
+        script.late = late_retry
+        with keep:
+            code, lines, text = self.run_geo(
+                script, "yes", "s", QUESTION, f"{BLOCK} and answer.", "",
+                "a", "a", keys=script.keys)
+        self.assertEqual(0, code, text)
+        self.assertNotIn(CUT, text)
+        talk = self.talks(script)[0]
+        self.assertEqual(TALK, talk["retried"])
+        self.assertEqual(REGION_READ, talk["reads before"])
+        self.assertEqual(set(), sessions[0]._evidence_reads)
+
+
+class TheRealTerminalTests(GeoTalkCase):
+    """Escape on a real pseudo-terminal (escape_keys.PosixKeys): a lone
+    Escape cuts, an arrow key and a letter do not, and the terminal mode
+    comes back. Added (2026-10-02, Escape stops one message)."""
+
+    def setUp(self):
+        super().setUp()
+        self.master, self.slave = pty.openpty()
+        self.addCleanup(os.close, self.master)
+        self.addCleanup(os.close, self.slave)
+        self.before = termios.tcgetattr(self.slave)
+
+    def test_a_lone_escape_cuts_and_the_mode_comes_back(self):
+        script = self.new_script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "The column Region gives the region."
+        script.press = lambda: os.write(self.master, b"\x1b")
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} on this one.", release(script),
+            QUESTION, "", "a", "a", keys=escape_keys.PosixKeys(self.slave))
+        self.assertEqual(0, code, text)
+        self.assertEqual(1, text.count(CUT))
+        self.assertIn("  │ The column Region gives the region.", lines)
+        self.assertEqual(self.before, termios.tcgetattr(self.slave))
+
+    def test_an_arrow_key_and_a_letter_do_not_cut(self):
+        script = self.new_script()
+
+        def press():
+            os.write(self.master, b"\x1b[Ax\x1bOP")
+            threading.Timer(0.3, script.release.set).start()
+
+        script.press = press
+        code, lines, text = self.run_geo(
+            script, "yes", "s", f"{BLOCK} and answer.", "", "a", "a",
+            keys=escape_keys.PosixKeys(self.slave))
+        self.assertEqual(0, code, text)
+        self.assertNotIn(CUT, text)
+        self.assertIn("  │ " + WAITED_REPLY, lines)
+        self.assertEqual(self.before, termios.tcgetattr(self.slave))
 
 
 class TheChatRunnerChainTests(unittest.TestCase):

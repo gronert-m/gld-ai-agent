@@ -293,11 +293,18 @@ unless the rule names a card.
      the revised proposal in one request, and its card shows "set by you in
      the conversation: <the message>" in NOTES. Owner, 2026-10-02: "it
      should just do what i told it to do".
-   - A Ctrl-C while the agent works stops that message only: "Stopped. That
+   - Escape while the agent works stops that message only: "Stopped. That
      message was not answered. The gateway may still bill the request that
-     was cut." The conversation keeps its state from before the message,
-     and the question comes again. A second Ctrl-C at the question, or
-     within 2 seconds, stops the run, and the completed work is kept.
+     was cut." The help line says "Esc stops this message." The
+     conversation keeps its state from before the message, and the
+     question comes again. A reply that comes after the cut changes
+     nothing. A next message that comes before the cut request ends waits
+     for it, with one dim line: "The stopped request still runs. This
+     message waits until it ends." Ctrl-C stops the run, at the question
+     and while the agent works, and the completed work is kept. On
+     Windows, Ctrl-C copies text, and Ctrl-Break stops the run. Owner,
+     2026-10-02: "can we not use control C to stop one message can we use
+     escape?".
    - An empty line ends the conversation, and the key row of the same card
      comes back. A message holds at most 4,000 characters.
    - Each message allows 10 requests, and a message stops after 3 requests

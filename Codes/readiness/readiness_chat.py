@@ -2134,7 +2134,9 @@ class ChatRunner:
     ``chain`` is the pair (mark, rewind) of the conversation chain:
     mark() copies the chain, and rewind(copy) puts it back. Added
     (2026-10-02, stop one message): a card conversation rewinds the chain
-    after a Ctrl-C, so the cut turn is not in it.
+    after a cut, so the cut turn is not in it. CHANGED (2026-10-02, Escape
+    stops one message): the Escape key makes the cut, and the rewind comes
+    after the request of the cut turn ends.
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,

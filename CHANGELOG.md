@@ -17,6 +17,53 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: Escape stops one message of the [s] conversation (hash: pending)
+
+What changed: in the `[s]` **card conversation**, the Escape key now stops
+one message, and Ctrl-C stops the run.
+
+1. **Escape stops one message.** Press Escape while the agent works on a
+   message. The message stops at once, and the screen says "Stopped. That
+   message was not answered. The gateway may still bill the request that
+   was cut." When a local tool of the agent runs at that moment (for
+   example the validation of a submitted proposal), the message stops when
+   the tool ends, so that no tool stops halfway. This is a **cut message**,
+   as before: the card stays, the conversation goes back to its state
+   before that message, and the question comes again. The help line now
+   ends "Esc stops this message." The arrow keys, the function keys and
+   the other keys do not stop anything, and the program drops them.
+2. **Ctrl-C stops the run.** Ctrl-C at the question and Ctrl-C while the
+   agent works both stop the run, and the completed work is kept. When a
+   local tool of the agent runs at that moment, the run stops when the
+   tool ends, so that each request gets its row in the request log. If
+   you press Ctrl-C again during that wait, the run stops at once, and
+   the request of that tool gets no row. The rule of a second Ctrl-C
+   within 2 seconds is gone. On Windows, Ctrl-C copies text, and
+   Ctrl-Break stops the run, as before.
+3. **A late reply changes nothing.** The request that you stopped can
+   still get its reply from the gateway. The program discards that reply:
+   it does not change the conversation, the card or the saved proposal,
+   and it adds no second row to the request log. Each request gets one
+   row. If you send the next message before that request ends, the screen
+   says "The stopped request still runs. This message waits until it
+   ends." and the message goes when it ends. The same is true when the
+   conversation stops with an error (for example a failed key read) while
+   a request still runs: the late reply of that request changes nothing.
+4. **A typed yes during a message still works.** When the agent writes a
+   note (`write_readme`) and asks for your typed yes, the program stops
+   watching the keys until you answer.
+
+Why: the owner asked, "can we not use control C to stop one message can we
+use escape?". On Windows, `harmonize.py` keeps Ctrl-C for copying text, so
+Ctrl-C could not stop a message there.
+
+What you will see: on the Windows laptop and on a Mac, Escape stops the
+message that the agent works on, and the question comes again. With no
+keyboard (a pipe or a scheduled run), nothing watches the keys, and
+Ctrl-C still stops the run.
+
+---
+
 ## 2026-10-02: lighter checks, a shorter wait between cards, and every source category in LOGIC (hash: 689ad76)
 
 What changed: the checks of each card of **harmonization** are lighter, and
