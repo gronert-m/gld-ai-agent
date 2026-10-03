@@ -38,6 +38,10 @@ MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
 # request counts against the ceiling of the session above.
+# CHANGED (2026-10-03, hotfix): the retries of each request, in place of one
+# retry for the whole session. Owner's correction, 2026-10-03: "Also give
+# each request its own server retry (one retry per request, inside the
+# request ceiling) in place of one retry per session."
 SERVER_RETRIES = 1
 # CHANGED (2026-10-01, B4a item 11): the soft read budget of one model
 # session, in characters of whole-file text. Owner's item (SPEC.md): "A soft

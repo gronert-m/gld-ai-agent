@@ -74,6 +74,37 @@ class FakeClient:
             message=message, finish_reason="stop")], usage=usage)
 
 
+class ToolClient(FakeClient):
+    """Each step is an error to raise, "call" (one call of the tool
+    "look") or "done" (a reply with no call). Added (2026-10-03, hotfix)."""
+
+    def create(self, **kwargs):
+        self.calls.append(copy.deepcopy(kwargs))
+        step = self.faults.pop(0) if self.faults else "done"
+        if isinstance(step, BaseException):
+            raise step
+        usage = SimpleNamespace(input_tokens=10, output_tokens=2,
+                                prompt_tokens=10, completion_tokens=2)
+        number = len(self.calls)
+        if self.transport == "responses":
+            output = ([SimpleNamespace(type="function_call", name="look",
+                                       arguments="{}", call_id=f"c{number}",
+                                       id=f"f{number}", status="completed")]
+                      if step == "call" else [])
+            return SimpleNamespace(id=f"r{number}", status="completed",
+                                   output=output, output_text="done",
+                                   incomplete_details=None, usage=usage)
+        calls = ([SimpleNamespace(
+            id=f"c{number}", type="function",
+            function=SimpleNamespace(name="look", arguments="{}"),
+            model_dump=lambda: {"id": f"c{number}", "type": "function",
+                                "function": {"name": "look", "arguments": "{}"}})]
+            if step == "call" else None)
+        message = SimpleNamespace(content="done", tool_calls=calls)
+        return SimpleNamespace(choices=[SimpleNamespace(
+            message=message, finish_reason="stop")], usage=usage)
+
+
 class TheGatewayFaultTests(unittest.TestCase):
     """Test 1: which errors are gateway errors."""
 
@@ -155,7 +186,13 @@ class TheRetryTests(unittest.TestCase):
                 self.assertEqual(["error", "completed"],
                                  [record["status"] for record in records])
                 self.assertEqual([1, 2], [record["request_no"] for record in records])
-                self.assertEqual(0, holder["server_retries"])
+                # CHANGED (2026-10-03, hotfix): the holder keeps its count,
+                # because it is the count of each request (it was 0, one
+                # budget for the session). Owner's correction, 2026-10-03:
+                # "Also give each request its own server retry (one retry
+                # per request, inside the request ceiling) in place of one
+                # retry per session."
+                self.assertEqual(1, holder["server_retries"])
 
     def test_a_second_server_error_raises(self) -> None:
         client = FakeClient("responses", [StatusError(500), StatusError(500)])
@@ -163,14 +200,21 @@ class TheRetryTests(unittest.TestCase):
         with self.assertRaises(StatusError):
             self.responses(client, control, {"server_retries": 1}, [])
         self.assertEqual(2, len(client.calls))
-        # The same session has no retry left: the next 500 raises at once.
+        # CHANGED (2026-10-03, hotfix): a later request of the same session
+        # has its own retry. Before, the session had no retry left and the
+        # next 500 raised at once (1 call). Owner's correction, 2026-10-03:
+        # "Also give each request its own server retry (one retry per
+        # request, inside the request ceiling) in place of one retry per
+        # session." Two 500s in a row on one request still raise.
         holder = {"server_retries": 1}
         client = FakeClient("responses", [StatusError(500), StatusError(500)])
         self.assertEqual("done", self.responses(
             FakeClient("responses", [StatusError(500)]), RequestControl(), holder, []))
+        self.assertEqual("done", self.responses(
+            FakeClient("responses", [StatusError(500)]), RequestControl(), holder, []))
         with self.assertRaises(StatusError):
             self.responses(client, RequestControl(), holder, [])
-        self.assertEqual(1, len(client.calls))
+        self.assertEqual(2, len(client.calls))
 
     def test_a_429_and_a_connection_error_get_no_retry(self) -> None:
         for fault in (StatusError(429), APIConnectionError(), APITimeoutError(),
@@ -221,6 +265,85 @@ class TheRetryTests(unittest.TestCase):
         with self.assertRaises(StatusError):
             self.responses(client, control, {"server_retries": 1}, [])
         self.assertEqual(1, len(client.calls))
+
+    def test_each_request_of_one_turn_has_its_own_retry(self) -> None:
+        # Added (2026-10-03, hotfix). A 500 at request 1 and a 500 at
+        # request 2 of one turn: each request goes once more, so the turn
+        # ends with 4 calls. The other direction: two 500s on request 2
+        # raise after 4 calls, as one retry is the count of each request.
+        for transport in ("responses", "chat"):
+            with self.subTest(transport=transport):
+                calls = {"n": 0}
+
+                def dispatch(*_args):
+                    calls["n"] += 1
+                    return "ok"
+
+                tool = {"name": "look", "description": "d",
+                        "input_schema": {"type": "object", "properties": {}}}
+                client = ToolClient(transport, [StatusError(500), "call",
+                                                StatusError(503), "done"])
+                holder = {"server_retries": 1}
+                control = RequestControl()
+                self.assertEqual("done", self.turn(transport, client, control,
+                                                   holder, [tool], dispatch))
+                self.assertEqual(4, len(client.calls))
+                self.assertEqual(4, control.usage["requests"])
+                self.assertEqual(1, calls["n"])
+                client = ToolClient(transport, [StatusError(500), "call",
+                                                StatusError(500), StatusError(500)])
+                with self.assertRaises(StatusError):
+                    self.turn(transport, client, RequestControl(), holder,
+                              [tool], dispatch)
+                self.assertEqual(4, len(client.calls))
+
+    def test_the_error_record_says_when_the_request_goes_once_more(self) -> None:
+        # Added (2026-10-03, hotfix, verifier round 2). The error record of
+        # a request that has a server retry left has "server_retry": True,
+        # so the harmonization sessions do not count it as no progress. The
+        # owner's correction of 2026-10-03: "give each request its own
+        # server retry (one retry per request, inside the request ceiling)".
+        for transport in ("responses", "chat"):
+            with self.subTest(transport=transport):
+                records: list[dict] = []
+                client = FakeClient(transport, [StatusError(500), StatusError(500)])
+                with self.assertRaises(StatusError):
+                    self.observed(transport, client, {"server_retries": 1},
+                                  records)
+                self.assertEqual(["error", "error"],
+                                 [record["status"] for record in records])
+                self.assertEqual([True, None], [record.get("server_retry")
+                                                for record in records])
+                # The other direction: no holder, no retry left, or a status
+                # with no retry gives no "server_retry".
+                for holder, fault in ((None, StatusError(500)),
+                                      ({"server_retries": 0}, StatusError(500)),
+                                      ({"server_retries": 1}, StatusError(429)),
+                                      ({"server_retries": 1}, APITimeoutError())):
+                    records = []
+                    with self.assertRaises(type(fault)):
+                        self.observed(transport, FakeClient(transport, [fault]),
+                                      holder, records)
+                    self.assertEqual([None], [record.get("server_retry")
+                                              for record in records])
+
+    def observed(self, transport, client, holder, records):
+        if transport == "responses":
+            return self.responses(client, RequestControl(), holder, records)
+        return rc.turn_openai(client, "fake",
+                              [{"role": "user", "content": "begin"}], [],
+                              lambda *a: "", control=RequestControl(),
+                              observer=records.append, retries=holder)
+
+    def turn(self, transport, client, control, holder, tools, dispatch):
+        if transport == "responses":
+            state = {"input": [{"role": "user", "content": "begin"}],
+                     "instructions": "rules", "mode": "server"}
+            return rc.turn_responses(client, "fake", state, tools, dispatch,
+                                     control=control, retries=holder)
+        return rc.turn_openai(client, "fake",
+                              [{"role": "user", "content": "begin"}], tools,
+                              dispatch, control=control, retries=holder)
 
     def test_the_chat_transport_retries_too(self) -> None:
         client = FakeClient("chat", [StatusError(503)])

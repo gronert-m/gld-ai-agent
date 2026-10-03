@@ -1558,21 +1558,43 @@ def to_openai_tools(tools) -> list[dict]:
     ]
 
 
-def _create_completion(client, kwargs, control, observer, names):
+def _waiting(control, number: int) -> None:
+    """Tell the wait hook of the request control that request ``number``
+    goes to the gateway, or 0 when its answer or its error came back.
+
+    Added (2026-10-03, hotfix). Owner, 2026-10-03: "its been checking the
+    find result for 10 minutes now.. whsts goin gon". A control with no
+    hook, and a hook that fails, change nothing."""
+    hook = getattr(control, "wait_hook", None)
+    if not callable(hook):
+        return
+    try:
+        hook(int(number or 0))
+    except Exception:  # noqa: BLE001 - the live line is only a display
+        pass
+
+
+def _create_completion(client, kwargs, control, observer, names,
+                       retries=None, spent=0):
     """Send one chat-completions request. A failed request gets an error
     record (Added 2026-10-01, B4a item 2: the body of turn_openai's create,
-    so a server error can be sent once more)."""
+    so a server error can be sent once more).
+
+    CHANGED (2026-10-03, hotfix): the wait hook hears the start and the end
+    of the request (_waiting). The error record of a request that has a
+    server retry left says so (_error_record)."""
     request_client = control.client_for_request(client) if control else client
+    _waiting(control, _request_number(control) or 0)
     started = time.monotonic()
     try:
         return (request_client.chat.completions.create(**kwargs),
                 time.monotonic() - started)
     except Exception as exc:
-        _notify(observer, request_record(
-            request_no=_request_number(control), status="error",
-            elapsed_seconds=time.monotonic() - started,
-            tool_names=names, error_type=type(exc).__name__))
+        _notify(observer, _error_record(
+            control, started, names, exc, retries, spent))
         raise
+    finally:
+        _waiting(control, 0)
 
 
 def turn_openai(client, model, messages, tools, dispatch, *, control=None,
@@ -1593,6 +1615,9 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     that fails with HTTP 500, 502, 503 or 504 goes once more at once, while
     the holder has a retry left and the request ceiling allows it. Without
     a holder the turn behaves exactly as before.
+
+    CHANGED (2026-10-03, hotfix): the holder gives each request its own
+    retries (_take_server_retry), in place of one budget for the session.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
@@ -1606,12 +1631,14 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
         kwargs = dict(model=model, messages=messages, tools=oa_tools)
         try:
             resp, elapsed = _create_completion(
-                client, kwargs, control, observer, names)
+                client, kwargs, control, observer, names, retries)
         except Exception as exc:
-            if not _take_server_retry(retries, exc, control):
-                raise
-            resp, elapsed = _create_completion(
-                client, kwargs, control, observer, names)
+            # CHANGED (2026-10-03, hotfix): the retries of this request
+            # (_send_again).
+            resp, elapsed = _send_again(
+                lambda spent: _create_completion(
+                    client, kwargs, control, observer, names, retries, spent),
+                exc, retries, control)
         choice = resp.choices[0]
         msg = choice.message
         # The reply goes into the history before anything else runs, so an
@@ -1773,19 +1800,25 @@ def _cache_key_refused(exc: Exception) -> bool:
             and getattr(exc, "status_code", 400) in (400, 422))
 
 
-def _create_response(client, kwargs, control, observer, names):
-    """Send one Responses request. A failed request gets an error record."""
+def _create_response(client, kwargs, control, observer, names,
+                     retries=None, spent=0):
+    """Send one Responses request. A failed request gets an error record.
+
+    CHANGED (2026-10-03, hotfix): the wait hook hears the start and the end
+    of the request (_waiting). The error record of a request that has a
+    server retry left says so (_error_record)."""
     request_client = control.client_for_request(client) if control else client
+    _waiting(control, _request_number(control) or 0)
     started = time.monotonic()
     try:
         return (request_client.responses.create(**kwargs),
                 time.monotonic() - started)
     except Exception as exc:
-        _notify(observer, request_record(
-            request_no=_request_number(control), status="error",
-            elapsed_seconds=time.monotonic() - started,
-            tool_names=names, error_type=type(exc).__name__))
+        _notify(observer, _error_record(
+            control, started, names, exc, retries, spent))
         raise
+    finally:
+        _waiting(control, 0)
 
 
 def turn_responses(client, model, state, tools, dispatch, *, control=None,
@@ -1819,6 +1852,9 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     the same body, while the holder has a retry left and the request
     ceiling allows it. The retried request counts as one request. A second
     failure raises. Without a holder the turn behaves exactly as before.
+
+    CHANGED (2026-10-03, hotfix): the holder gives each request its own
+    retries (_take_server_retry), in place of one budget for the session.
     """
     oa_tools = to_responses_tools(tools)
     names = _tool_names(tools)
@@ -1842,7 +1878,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
             kwargs["extra_body"] = {"prompt_cache_key": str(prompt_cache_key)}
         try:
             resp, elapsed = _create_response(
-                client, kwargs, control, observer, names)
+                client, kwargs, control, observer, names, retries)
         except Exception as exc:
             if "extra_body" in kwargs and _cache_key_refused(exc):
                 _PROMPT_CACHE_KEY["refused"] = True
@@ -1851,11 +1887,14 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
                     return "(the session has finished)"
                 resp, elapsed = _create_response(
                     client, kwargs, control, observer, names)
-            elif _take_server_retry(retries, exc, control):
-                resp, elapsed = _create_response(
-                    client, kwargs, control, observer, names)
             else:
-                raise
+                # CHANGED (2026-10-03, hotfix): the retries of this request
+                # (_send_again).
+                resp, elapsed = _send_again(
+                    lambda spent: _create_response(
+                        client, kwargs, control, observer, names, retries,
+                        spent),
+                    exc, retries, control)
         items = list(getattr(resp, "output", None) or [])
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         replay = [] if server_state else _sanitized_replay(items)
@@ -2087,21 +2126,57 @@ def gateway_fault(exc: BaseException) -> str | None:
     return None
 
 
-def _take_server_retry(holder, exc, control) -> bool:
-    """Whether a failed request goes once more: the holder has a server
-    retry left, the status is 500, 502, 503 or 504, and the request
-    ceiling allows one more request (the retry counts against it). It
-    takes one retry from the holder. A spent budget gives False."""
+def _server_retry_left(holder, exc, spent: int = 0) -> bool:
+    """Whether a failed request has a server retry left: the holder gives
+    each request more than ``spent`` retries, and the status is 500, 502,
+    503 or 504. The request ceiling is not read here (_take_server_retry).
+
+    Added (2026-10-03, hotfix, verifier round 2): the error record of the
+    request says so (_error_record), before the session decides to stop."""
     if not isinstance(holder, dict):
         return False
     try:
         left = int(holder.get("server_retries") or 0)
     except (TypeError, ValueError):
         return False
-    if left < 1:
+    if spent >= left:
         return False
     statuses = [_status_code(item) for item in _error_chain(exc)]
-    if not any(status in SERVER_STATUSES for status in statuses):
+    return any(status in SERVER_STATUSES for status in statuses)
+
+
+def _error_record(control, started, names, exc, holder, spent) -> dict:
+    """The value-free record of a failed request.
+
+    Added (2026-10-03, hotfix, verifier round 2). A request that has a
+    server retry left (_server_retry_left) gets "server_retry": True. The
+    harmonization sessions do not count that record as a request with no
+    progress, so their stop for no progress does not refuse the retry. The
+    owner's correction of 2026-10-03: "give each request its own server
+    retry (one retry per request, inside the request ceiling)"."""
+    record = request_record(
+        request_no=_request_number(control), status="error",
+        elapsed_seconds=time.monotonic() - started,
+        tool_names=names, error_type=type(exc).__name__)
+    if _server_retry_left(holder, exc, spent):
+        record["server_retry"] = True
+    return record
+
+
+def _take_server_retry(holder, exc, control, spent: int = 0) -> bool:
+    """Whether a failed request goes once more: the request has a server
+    retry left, the status is 500, 502, 503 or 504, and the request
+    ceiling allows one more request (the retry counts against it).
+
+    CHANGED (2026-10-03, hotfix): ``holder["server_retries"]`` is the count
+    of retries of each request, and ``spent`` is the count that this
+    request used. The holder does not change. Before, the holder was one
+    budget for the whole session, so a second HTTP 500 at a later request
+    of a find ended the find, and every paid request of it was lost. The
+    owner's correction of 2026-10-03: "Also give each request its own
+    server retry (one retry per request, inside the request ceiling) in
+    place of one retry per session"."""
+    if not _server_retry_left(holder, exc, spent):
         return False
     if control is not None:
         try:
@@ -2109,8 +2184,24 @@ def _take_server_retry(holder, exc, control) -> bool:
                 return False
         except BudgetExceeded:
             return False
-    holder["server_retries"] = left - 1
     return True
+
+
+def _send_again(send, exc, holder, control):
+    """Send a failed request again while it has a server retry left
+    (_take_server_retry), and return the answer. A failure with no retry
+    left raises the last error.
+
+    Added (2026-10-03, hotfix): each request gets its own retries.
+    ``send`` takes the count of retries spent (_error_record)."""
+    spent = 0
+    while _take_server_retry(holder, exc, control, spent):
+        spent += 1
+        try:
+            return send(spent)
+        except Exception as again:  # noqa: BLE001 - checked on the next loop
+            exc = again
+    raise exc
 
 
 class ChatRunner:
@@ -2181,13 +2272,30 @@ class ChatRunner:
 
     def set_server_retries(self, count: int) -> bool:
         """Retry a server error (HTTP 500, 502, 503 or 504) at most
-        ``count`` times in this session, inside the request ceiling.
+        ``count`` times for each request of this session, inside the
+        request ceiling.
 
         Added (2026-10-01, B4a item 2). Returns False when this runner has
-        no holder for it (a custom runner); nothing changes then."""
+        no holder for it (a custom runner); nothing changes then.
+        CHANGED (2026-10-03, hotfix): ``count`` is for each request. Before,
+        it was for the whole session."""
         if self._watch is None:
             return False
         self._watch["server_retries"] = max(int(count), 0)
+        return True
+
+    def set_wait_hook(self, hook) -> bool:
+        """Call ``hook(n)`` when request n of this runner goes to the
+        gateway, and ``hook(0)`` when its answer or its error comes back.
+
+        Added (2026-10-03, hotfix). The live line of a harmonization
+        session shows "waiting for the gateway, request N, m:ss" while a
+        request is in flight. None removes the hook. Returns False when
+        this runner has no request control (a custom runner); nothing
+        changes then."""
+        if self._control is None:
+            return False
+        self._control.wait_hook = hook
         return True
 
     def queue_documents(self, documents) -> int:

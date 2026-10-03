@@ -1,4 +1,4 @@
-11:23:45 The agent reads the documents only when your message asks it to (look, search, find, check, questionnaire, codebook, page, document). Esc stops this message.
+11:23:45 The agent reads the documents only when your message asks it to (look, search, questionnaire, codebook, page, document). Esc stops this message.
 Ask the agent a question or ask for a change (an empty line ends the talk): Which column gives the region?
 11:23:45   agent
 11:23:45   │ Region gives the region. It has 3 codes:

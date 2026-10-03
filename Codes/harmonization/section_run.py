@@ -111,7 +111,12 @@ AGENT = "section-run"
 _NEEDED = {
     "no_source": "A column or a question that holds this variable.",
     "fill_failed": "A valid proposal from a new fill ([s] on the card).",
-    "find_failed": "A valid find result. [s] runs the find again.",
+    # CHANGED (2026-10-03, hotfix): [s] no longer runs the find (the text
+    # was "A valid find result. [s] runs the find again."). A rerun runs no
+    # find either: it fills the card only from a saved find (the pre-pass of
+    # run_agent).
+    "find_failed": ("A valid find result. A rerun fills this card when a "
+                    "find is saved."),
     "waits_for": "An approved result of the parent variable.",
     "cannot_run": "The build that runs this construction.",
     "result_changed": "A new approval of the new result.",
@@ -154,6 +159,10 @@ _FAILED_FILL = "The fill gave no valid proposal for this variable."
 # command again to retry it.""
 GATEWAY_STOP = ("The {agent} {step} stopped: the gateway gave {fault}. Run the "
                 "command again to retry it.")
+# CHANGED (2026-10-03, hotfix): the dim line of [s] when no find is held or
+# saved. [s] then runs no find and no read.
+NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
+                 "and your message.")
 GATEWAY_STOP_NO_STEP = ("The run stopped: the gateway gave {fault}. Run the "
                         "command again to retry it.")
 # Decision D4: the error types of a receipt written before B4a that a
@@ -1057,8 +1066,12 @@ def run_agent(
     minlaborage and icls_v, and the lstatus payload of lstatus_pilot, so the
     saved lstatus attempts stay valid. The questionnaire read of lstatus
     runs at most once in the agent, and its extract gives the find of the
-    agent. A failed read is not read again, except by [s] on a card whose
-    find failed.
+    agent. A failed read is not read again. CHANGED (2026-10-03, hotfix):
+    [s] on a card whose find failed no longer reads again; it uses a saved
+    find or extract, or talks with no find. A find_failed card with no
+    decision gets its fill in the pre-pass when the find of the agent is
+    held or its file (for LS, the extract) loads; with none, nothing
+    changes and no request starts.
 
     CHANGED (2026-09-30, B1 run loop): spec R5, approved results feed later
     cards. ``state.approved`` holds the approved columns of the run.
@@ -1280,6 +1293,42 @@ def run_agent(
             state.paid_step = None
         return held["find"]
 
+    def saved_find_of() -> Mapping[str, Any] | None:
+        """The find of [s] with no model request (Added 2026-10-03,
+        hotfix): the held find, else the saved find of the payload, else
+        (for LS) the find that code builds from the saved extract. None
+        when none loads. A saved find or extract that does not validate
+        stops the run, as in found_or_failed. Another error of these free
+        steps gives None, and the conversation says its own line."""
+        if "find" in held:
+            return held["find"]
+        try:
+            if route is None:
+                found = questionnaire_extract.load_saved_find(
+                    survey, payload, section=section)
+            else:
+                extract = held.get("extract")
+                if extract is None:
+                    shared, task = questionnaire_extract._payload_records(
+                        held["route_payload"])
+                    extract = questionnaire_extract.saved_extract(
+                        survey, held["route_payload"], shared, task)
+                if extract is None:
+                    return None
+                found = extract_find(
+                    survey, payload, extract, section=section,
+                    extract_revision=held["route_payload"].revision)
+                held["extract"] = extract
+                held.pop("read_error", None)
+        except (questionnaire_extract.SavedFindError,
+                questionnaire_extract.SavedExtractError):
+            raise
+        except section_session.SectionSessionError:
+            return None
+        if found is not None:
+            held["find"] = found
+        return found
+
     def unresolved(variable: str, origin: str, reason: str | None,
                    **fields: Any) -> None:
         _unresolved_attempt(survey, payload_of(variable), variable,
@@ -1319,14 +1368,28 @@ def run_agent(
             waits(variable, names, attempt)
         return kind
 
-    def find_failed(names: list[str]) -> None:
-        """D5: each variable gets an unresolved card, and the run goes on."""
+    def find_failed(names: list[str], error: BaseException | None = None
+                    ) -> None:
+        """D5: each variable gets an unresolved card, and the run goes on.
+
+        CHANGED (2026-10-03, hotfix): one dim line under the flag gives the
+        reason (questionnaire_extract.failure_reason): the requests, the
+        submissions and the error codes of the last check, with no data
+        value. The unresolved card keeps the same reason in NOTES. Owner,
+        2026-10-03: "So i got this issue sayinh EDM find gave no valid
+        result. Its variables get unresoled cards... Why does that happen"
+        and "I think it didnt even make an effort"."""
         live.close()
+        reason = (questionnaire_extract.failure_reason(error)
+                  if error is not None else None)
         screen.mark("flag", f"The {section} find gave no valid result. Its "
                     "variables get unresolved cards.", whole=True)
+        if reason:
+            screen.dim(f"Reason: {reason}.", 4)
         for name in names:
             unresolved(name, "find_failed",
-                       f"The {section} find gave no valid result.")
+                       f"The {section} find gave no valid result"
+                       + (f": {reason}." if reason else "."))
 
     def found_or_failed(names: list[str]) -> Mapping[str, Any] | None:
         """The find, or None after the unresolved cards of a failed find.
@@ -1347,7 +1410,7 @@ def run_agent(
             if section_session.gateway_fault(error) is not None:
                 raise
             state.paid_step = None
-            find_failed(names)
+            find_failed(names, error)
             return None
 
     def open_without_proposal(variable: str) -> bool:
@@ -1375,14 +1438,19 @@ def run_agent(
         unresolved(variable, "fill_stopped", f"{logic[:1].upper()}{logic[1:]}.",
                    logic=logic)
 
-    def the_fill(names: list[str], note: str | None = None
+    def the_fill(names: list[str], note: str | None = None,
+                 given: Mapping[str, Any] | None = None
                  ) -> tuple[dict[str, str], str | None, dict[str, str]]:
         """Run one fill; return the variables with no proposal and why.
 
         CHANGED (2026-10-01, B4a item 5): it also returns the stop of the
         fill (a key of section_session.FILL_STOPS, or None) and the
-        variables that the stop left open, with their LOGIC text."""
-        found = the_find()
+        variables that the stop left open, with their LOGIC text.
+
+        CHANGED (2026-10-03, hotfix): ``given`` is the find of an [s] fill
+        with a note (saved_find_of, or the card find). With None, the fill
+        uses the_find as before."""
+        found = the_find() if given is None else given
         live.label = section
         live.step("fill", child_screen.WAITING)
         before = {name: state_of(name)[0] for name in names}
@@ -1415,10 +1483,11 @@ def run_agent(
             return ({name: str(error) for name in names
                      if open_without_proposal(name)}, None, {})
 
-    def fill_and_mark(names: list[str], note: str | None = None) -> None:
-        if found_or_failed(names) is None:
+    def fill_and_mark(names: list[str], note: str | None = None,
+                      given: Mapping[str, Any] | None = None) -> None:
+        if given is None and found_or_failed(names) is None:
             return
-        failed, stop, stopped = the_fill(names, note)
+        failed, stop, stopped = the_fill(names, note, given)
         for name, reason in failed.items():
             # CHANGED (2026-10-01, B4a item 5): a variable that the stop left
             # open gets the card fill_stopped ("not looked at" or "not
@@ -1471,15 +1540,20 @@ def run_agent(
             return None
 
         def converse(card: Path) -> bool:
-            # The find is free when it is saved. After a failed find, the
-            # find runs again (for LS, the questionnaire read), as [s] did.
-            if "find" not in held:
-                held.pop("extract", None)
-                held.pop("read_error", None)
-            found = found_or_failed([variable])
+            # CHANGED (2026-10-03, hotfix): [s] never starts a find or a
+            # questionnaire read. Owner, 2026-10-03: "when i spawned an
+            # agent, it just started readin g the questionnaire files and
+            # started doing the find again? Thats wrong". It uses the held
+            # find, else the saved find or extract (free). With none, the
+            # conversation opens with the card facts and the columns only.
+            # Before, a missing find ran the find again (for LS, the read).
+            # The talk question must not wait under a live line that still
+            # ticks (the old [s] left "checking the find result" running
+            # over the question).
+            live.close()
+            found = saved_find_of()
             if found is None:
-                # The find failed again: its find_failed card is current.
-                return True
+                screen.dim(NO_SAVED_FIND.format(agent=section))
             options: dict[str, Any] = {}
             if route is not None:
                 universe = (held.get("extract") or {}).get("labor_universe")
@@ -1629,13 +1703,21 @@ def run_agent(
                 continue
             # [s] with a note (a card that keeps the note, or a retry.json of
             # an earlier build): one small fill for this variable with the
-            # note. The find is free when it is saved. After a failed find,
-            # [s] runs the find again, and for LS it reads the questionnaire
-            # again (billable).
-            if "find" not in held:
-                held.pop("extract", None)
-                held.pop("read_error", None)
-            fill_and_mark([variable], decision.instructions)
+            # note. CHANGED (2026-10-03, hotfix): the fill uses the held or
+            # saved find (saved_find_of). With none, it runs no find and no
+            # read: the fill gets the find of the card (card_find) and the
+            # dim line NO_SAVED_FIND. Before, a missing find ran the find
+            # again (for LS, the read). Owner, 2026-10-03: "when i spawned
+            # an agent, it just started readin g the questionnaire files
+            # and started doing the find again? Thats wrong".
+            given = saved_find_of()
+            if given is None:
+                screen.dim(NO_SAVED_FIND.format(agent=section))
+                shared, _tasks, _categorical, _assigned = _verified_records(
+                    payload, section)
+                given = card_conversation.card_find(
+                    variable, proposal_of(model_attempt_of(attempt)), shared)
+            fill_and_mark([variable], decision.instructions, given)
 
     def code_unresolved(variable: str, problem: str,
                         attempt: Path | None = None) -> None:
@@ -2047,6 +2129,22 @@ def run_agent(
                     open_names.discard(route)
                 continue
             if state_record is not None and state_record.next_action != "proposal":
+                # CHANGED (2026-10-03, hotfix): a find_failed card with no
+                # decision goes back into the fill batch when the find of the
+                # agent is held or its file loads (saved_find_of, free). The
+                # fill is paid as normal. With no saved find, nothing changes
+                # and no request starts. Owner, 2026-10-03: "so its weird
+                # because find worked? and it still didnt save".
+                if _origin(attempt) == "find_failed" \
+                        and state_record.decision is None \
+                        and saved_find_of() is not None:
+                    missing = store.missing(variable, open_names=open_names)
+                    if missing:
+                        waits(variable, missing, attempt)
+                        open_names.discard(variable)
+                    else:
+                        batch.append(variable)
+                    continue
                 if _origin(attempt) in {None, "labor_age_rule"} and store.missing(
                         variable, proposal_of(attempt), open_names=open_names):
                     open_names.discard(variable)

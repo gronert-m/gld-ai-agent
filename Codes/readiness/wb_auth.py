@@ -74,6 +74,12 @@ import gld_settings
 DEFAULT_BASE_URL = "https://azapimdev.worldbank.org/maifactory/openai/"
 DEFAULT_AUTH_ENV = "DEV_DESKTOP"
 DEFAULT_MODEL = "gpt-5.6-sol"
+# CHANGED (2026-10-03, hotfix): the time limit of one gateway request, in
+# seconds. Owner, 2026-10-03: "its been checking the find result for 10
+# minutes now.. whsts goin gon". The openai default is 600 seconds. A
+# request that waits longer fails as a timeout, and the gateway rules of
+# B4a apply: the run stops with "the gateway gave a timeout".
+REQUEST_TIMEOUT_SECONDS = 180
 
 # The sign-in of one launch. A launch command sets it after the sign-in
 # question (gateway_sign_in.py), and every child process inherits it, so a
@@ -480,6 +486,7 @@ def company_client():
     client = OpenAI(
         base_url=base_url,
         api_key=token,
+        timeout=REQUEST_TIMEOUT_SECONDS,
         http_client=DefaultHttpxClient(follow_redirects=False),
         default_headers={
             "x-source-type": "interactive",

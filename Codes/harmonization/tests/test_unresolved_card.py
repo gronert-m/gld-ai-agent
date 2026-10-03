@@ -12,6 +12,7 @@ code and label is invented.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -29,6 +30,7 @@ from unittest import mock  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
+import questionnaire_extract  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_session  # noqa: E402
 import survey_run  # noqa: E402
@@ -58,6 +60,31 @@ CODE_CASES = (
      "needs several questions (build D)"),
     ("result_changed", {}, "the approved result changed"),
 )
+
+
+@contextlib.contextmanager
+def without_saved_find(survey, payload, section, origin):
+    """For the origin find_failed, the saved find of the section is put
+    aside while the block runs, and it comes back after it.
+
+    Added (2026-10-03, hotfix, verifier round 1). A find_failed card with no
+    decision now gets its fill in the next run when the find of its agent
+    is saved (brief item 1b). Owner, 2026-10-03: "so its weird because find
+    worked? and it still didnt save". A real find_failed card has no saved
+    find, so the card test puts the saved find aside. The card and its
+    LOGIC line stay as they were."""
+    path = questionnaire_extract.find_path(
+        questionnaire_extract._harmonization_root(Path(survey).resolve()),
+        section, payload.revision)
+    aside = path.with_name(path.name + ".aside")
+    moved = origin == "find_failed" and path.exists()
+    if moved:
+        path.rename(aside)
+    try:
+        yield
+    finally:
+        if moved:
+            aside.rename(path)
 
 
 def calculation():
@@ -170,7 +197,14 @@ class UnresolvedCardRunTests(unittest.TestCase):
         for origin, fields, line in CODE_CASES:
             with self.subTest(origin=origin, **fields):
                 attempt = self.code_attempt(origin, **fields)
-                code, lines = self.case.run_section(None, "k")
+                # CHANGED (2026-10-03, hotfix, verifier round 1): the
+                # find_failed card runs with no saved find
+                # (without_saved_find). Before, the saved find stayed, and
+                # the card was shown. Now a saved find refills that card
+                # (brief item 1b). The asserted card does not change.
+                with without_saved_find(self.case.survey, self.case.payload(),
+                                        "GEO", origin):
+                    code, lines = self.case.run_section(None, "k")
                 text = "\n".join(lines)
                 self.assertEqual(0, code, text)
                 self.assertEqual(line, logic(lines))
@@ -454,7 +488,13 @@ class SameNameUnresolvedTests(SameNameCase):
                 section_run._unresolved_attempt(
                     self.survey, payload, "weight", section="SUR", origin=origin,
                     reason="Invented reason.", **fields)
-                code, lines = self.section("SUR", "k", runner_factory=rf.refuse)
+                # CHANGED (2026-10-03, hotfix, verifier round 1): the
+                # find_failed card runs with no saved find
+                # (without_saved_find), because a saved find now refills it
+                # (brief item 1b). The asserted card does not change.
+                with without_saved_find(self.survey, payload, "SUR", origin):
+                    code, lines = self.section("SUR", "k",
+                                               runner_factory=rf.refuse)
                 text = "\n".join(lines)
                 self.assertEqual(0, code, text)
                 self.assert_short_card(lines, "weight", line)

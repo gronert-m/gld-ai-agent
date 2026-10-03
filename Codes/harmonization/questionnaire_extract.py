@@ -48,6 +48,23 @@ a document that it did not attach. A session with no new document keeps the
 opening, the tools and the checks of before. Each new find and extract
 record holds a value-free ``reads`` summary, and code appends each accepted
 item to the questionnaire log.
+
+CHANGED (2026-10-03, hotfix): the find and the read save their result at
+acceptance. Owner, 2026-10-03: "so its weird because find worked? and it
+still didnt save". The session calls ``on_accept`` inside the tool call that
+the check accepts, and the stop hook of the runner then sends no other
+request. A later failure (the request audit, a gateway error of a runner
+that sends one more request) keeps the saved result and prints one line.
+A find or a read that fails gives a reason line (failure_reason): the
+requests, the submissions and the error codes of the last check, with no
+data value.
+
+CHANGED (2026-10-03, hotfix, verifier round 1): a find or a read that is
+about to stop for no progress, with no accepted result, first sends one last
+request with the last-request notice (_queue_stall_notice). The check of the
+cited rows and the questionnaire log fold each text once, and a long loop
+shows "checking the find result: item N of M" (or "writing the
+questionnaire log: item N of M") on the live line.
 """
 from __future__ import annotations
 
@@ -55,6 +72,7 @@ import copy
 import json
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -93,6 +111,15 @@ EXTRACT_FIND_AGENT = "lstatus-extract"
 EXTRACT_FIND_SECTION = "LS"
 MAX_FIND_COLUMNS = 5
 MAX_REASON_CHARS = 300
+# CHANGED (2026-10-03, hotfix): the live line of a long loop over the cited
+# items of a find or an extract (the check of the cited rows, and the
+# questionnaire log). It shows first after ITEM_LINE_SECONDS, and then at
+# most once every ITEM_LINE_SECONDS, so a short loop prints nothing new.
+# Owner, 2026-10-03: "its been checking the find result for 10 minutes
+# now.. whsts goin gon".
+ITEM_LINE = "{words}: item {number:,} of {total:,}"
+ITEM_LINE_SECONDS = 1.0
+LOG_WORDS = "writing the questionnaire log"
 
 
 class SavedExtractError(SectionSessionError):
@@ -434,8 +461,14 @@ class QuestionnaireReadSession:
         status: Callable[..., None] | None = None,
         documents: Any = None,
         log_entries: Sequence[Any] | None = None,
+        on_accept: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.status = status
+        # CHANGED (2026-10-03, hotfix): ``on_accept`` saves the accepted
+        # result inside the tool call of the acceptance (_save_accepted).
+        # ``saved`` is True after it returned.
+        self.on_accept = on_accept
+        self.saved = False
         # CHANGED (2026-10-02, document access): the document list, whether
         # it holds a new document, the log entries and the log index.
         self.documents = documents
@@ -472,6 +505,7 @@ class QuestionnaireReadSession:
         self.extract: dict[str, Any] | None = None
         self.submissions = 0
         self._error_counts: list[int] = []
+        self._last_codes: list[str] = []
         self.last_check_message: str | None = None
         self.observed_requests = 0
         self.consecutive_no_progress = 0
@@ -484,6 +518,11 @@ class QuestionnaireReadSession:
         # the page reads and the log reads, and the request of the notice.
         self._read_keys: set[tuple[Any, ...]] = set()
         self._notice_request: int | None = None
+        # CHANGED (2026-10-03, hotfix): the last chance before a stall stop
+        # (_queue_stall_notice): the request that carries the notice, and
+        # the count of submissions before it.
+        self._last_chance: int | None = None
+        self._chance_submissions = 0
         self.request_audit_failed = False
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-01, B2 new constructions, stage 3): L4, the prompt
@@ -500,6 +539,8 @@ class QuestionnaireReadSession:
         # the fill and the lstatus session.
         section_session.set_server_retries(self.runner,
                                            session_limits.SERVER_RETRIES)
+        # CHANGED (2026-10-03, hotfix): the wait line of a request in flight.
+        section_session.set_wait_hook(self.runner, self._tell)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -582,6 +623,18 @@ class QuestionnaireReadSession:
         if not self.new_document or not isinstance(result, Mapping):
             return []
         found: list[str] = []
+        # CHANGED (2026-10-03, hotfix): the live line names the item of a
+        # long check ("checking the find result: item N of M").
+        items: list[tuple[str, Any, tuple[str, ...], str]] = [
+            *((f"/questions/{index}", item, ("printed_id",), "page")
+              for index, item in enumerate(result.get("questions") or [])),
+            *((f"/layout_variables/{index}", item, ("name",), "name")
+              for index, item in enumerate(
+                  result.get("layout_variables") or [])),
+            *((("/labor_universe", result.get("labor_universe"), (), "page"),)
+              if "labor_universe" in result else ()),
+        ]
+        line = self._item_line(self.TEXTS["checking"])
 
         def check(prefix: str, item: Any, names: Sequence[str],
                   row_field: str) -> None:
@@ -605,13 +658,26 @@ class QuestionnaireReadSession:
                                      for value in values):
                 found.append(f"{prefix}/{row_field} (row not read)")
 
-        for index, item in enumerate(result.get("questions") or []):
-            check(f"/questions/{index}", item, ("printed_id",), "page")
-        for index, item in enumerate(result.get("layout_variables") or []):
-            check(f"/layout_variables/{index}", item, ("name",), "name")
-        if "labor_universe" in result:
-            check("/labor_universe", result.get("labor_universe"), (), "page")
+        for number, (prefix, item, names, row_field) in enumerate(items, 1):
+            line(number, len(items))
+            check(prefix, item, names, row_field)
         return found
+
+    def _item_line(self, words: str) -> Callable[[int, int], None]:
+        """The progress of a loop over the cited items: the live line says
+        "<words>: item N of M", first after ITEM_LINE_SECONDS and then at
+        most once every ITEM_LINE_SECONDS (Added 2026-10-03, hotfix)."""
+        last = [time.monotonic()]
+
+        def tell(number: int, total: int) -> None:
+            now = time.monotonic()
+            if now - last[0] < ITEM_LINE_SECONDS:
+                return
+            last[0] = now
+            self._tell(action=ITEM_LINE.format(words=words, number=number,
+                                               total=total))
+
+        return tell
 
     def reads(self) -> dict[str, int]:
         """The value-free reads summary of the session (section 3.8)."""
@@ -649,9 +715,24 @@ class QuestionnaireReadSession:
         return (self.extract is not None
                 or (self.submissions > 0 and not self._submit_allowed())
                 or self.request_audit_failed
-                or self.consecutive_no_progress
-                >= section_session.MAX_CONSECUTIVE_NO_PROGRESS
+                or self._stall_stop()
                 or self.observed_requests >= self.MAX_REQUESTS)
+
+    def _stall_stop(self) -> bool:
+        """The stop for no progress: MAX_CONSECUTIVE_NO_PROGRESS requests in
+        a row with no progress.
+
+        CHANGED (2026-10-03, hotfix): the last chance. While the request of
+        the last chance is still to come, the session does not stop. After
+        it, a session with no new submission stops; a new submission takes
+        the normal check and repair rules."""
+        if self._last_chance is not None:
+            if self.observed_requests < self._last_chance:
+                return False
+            if self.submissions == self._chance_submissions:
+                return True
+        return (self.consecutive_no_progress
+                >= section_session.MAX_CONSECUTIVE_NO_PROGRESS)
 
     def _observe_request(self, record: Mapping[str, Any]) -> None:
         """Log one value-free record and update the no-progress count."""
@@ -663,7 +744,16 @@ class QuestionnaireReadSession:
             record.get("input_tokens"), record.get("output_tokens"))
             if isinstance(value, int) and not isinstance(value, bool)), **extra)
         outcomes = record.get("outcomes")
-        if (record.get("status") == "error"
+        # CHANGED (2026-10-03, hotfix, verifier round 2): a failed request
+        # that goes once more (server_retry, from the transport) is not a
+        # request with no progress, and its retry keeps the last chance.
+        # Before, the third such row made the stall stop true, and the stop
+        # refused the retry. The owner's correction of 2026-10-03: "give
+        # each request its own server retry (one retry per request, inside
+        # the request ceiling)".
+        retried = (record.get("status") == "error"
+                   and record.get("server_retry") is True)
+        if ((record.get("status") == "error" and not retried)
                 or (isinstance(outcomes, Sequence)
                     and not isinstance(outcomes, (str, bytes))
                     and any(item in {"failed", "malformed", "cut_off"}
@@ -676,35 +766,80 @@ class QuestionnaireReadSession:
             self.consecutive_no_progress += 1
         self._progress = self._stalled = False
         entry = dict(record)
+        entry.pop("server_retry", None)
         if self._notice_request is not None \
                 and self.observed_requests == self._notice_request:
             entry["last_request_notice"] = True
+        if retried:
+            # The retry sends the same body, so it carries the same notice.
+            if self._notice_request == self.observed_requests:
+                self._notice_request += 1
+            if self._last_chance == self.observed_requests:
+                self._last_chance += 1
         try:
             self.request_logger(entry)
         except Exception:
             self.request_audit_failed = True
             raise
+        self._queue_stall_notice(record)
         self._queue_last_request_notice(record)
+
+    def _queue_notice(self) -> bool:
+        """Queue the last-request notice for the next request. A runner with
+        no queue_note, or one that refuses, gets none (False)."""
+        queue = getattr(self.runner, "queue_note", None)
+        if not callable(queue):
+            return False
+        try:
+            queued = queue(self.TEXTS["last_request"])
+        except Exception:  # noqa: BLE001 - a runner that refuses gets none
+            queued = False
+        return queued is True
+
+    def _queue_stall_notice(self, record: Mapping[str, Any]) -> None:
+        """The last chance before a stop for no progress (Added
+        2026-10-03, hotfix). Owner, 2026-10-03, on the GHA find that read
+        files for 3 requests and then stopped: "I think it didnt even make
+        an effort". The brief, item 6: "When a find (or the LS read) is
+        about to end for no progress and has no accepted submission, send
+        one last request with the last-request notice".
+
+        When this request makes the stall stop true, no result is accepted,
+        a submission is still allowed and the request limit leaves room,
+        the session queues the notice. Then it sends one more request
+        (_stall_stop). The session gets one last chance at most. A reply
+        with no call ends the turn, so it gets no notice."""
+        if (self._last_chance is not None
+                or self.consecutive_no_progress
+                < section_session.MAX_CONSECUTIVE_NO_PROGRESS
+                or self.extract is not None
+                or not self._submit_allowed()
+                or self.request_audit_failed
+                or self.observed_requests >= self.MAX_REQUESTS
+                or record.get("status") == "error"
+                or not record.get("tool_calls")):
+            return
+        if self._queue_notice():
+            self._last_chance = self.observed_requests + 1
+            self._chance_submissions = self.submissions
+            self._notice_request = self._last_chance
 
     def _queue_last_request_notice(self, record: Mapping[str, Any]) -> None:
         """Queue the notice of the fill for the last allowed request while no
         result is accepted (Added 2026-10-02, document access). A find stops
         at its request limit with nothing saved, so the notice asks for the
-        submission. A runner with no queue_note gets none."""
+        submission. A runner with no queue_note gets none.
+
+        CHANGED (2026-10-03, hotfix): no second notice when the last chance
+        of a stall queued it for the same request."""
         if (self.observed_requests != self.MAX_REQUESTS - 1
                 or record.get("status") == "error"
                 or not record.get("tool_calls")
                 or self.extract is not None
+                or self._notice_request == self.MAX_REQUESTS
                 or self.should_stop()):
             return
-        queue = getattr(self.runner, "queue_note", None)
-        if not callable(queue):
-            return
-        try:
-            queued = queue(self.TEXTS["last_request"])
-        except Exception:  # noqa: BLE001 - a runner that refuses gets none
-            queued = False
-        if queued is True:
+        if self._queue_notice():
             self._notice_request = self.MAX_REQUESTS
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
@@ -798,8 +933,14 @@ class QuestionnaireReadSession:
         if not errors:
             self.extract = copy.deepcopy(dict(arguments))
             self._progress = True
+            # CHANGED (2026-10-03, hotfix): save at acceptance. should_stop
+            # is True from here, so the runner sends no other request.
+            self._save_accepted()
             return section_session._canonical_json({"status": "accepted"})
         self._error_counts.append(len(errors))
+        # CHANGED (2026-10-03, hotfix): the error codes of the last check,
+        # in order, for failure_reason.
+        self._last_codes = _error_codes(errors)
         self.last_check_message = (
             f"{len(errors)} error{'' if len(errors) == 1 else 's'} at "
             + ", ".join(errors[:5]))
@@ -822,6 +963,53 @@ class QuestionnaireReadSession:
             "reason": self.TEXTS["repair_failed"],
             "locations": errors,
         })
+
+    def _save_accepted(self) -> None:
+        """Call ``on_accept`` with a copy of the accepted result, once
+        (Added 2026-10-03, hotfix). A save that fails leaves ``saved``
+        False, and the caller saves again after run()."""
+        if self.on_accept is None or self.saved or self.extract is None:
+            return
+        try:
+            self.on_accept(copy.deepcopy(self.extract))
+        except Exception:  # noqa: BLE001 - the caller saves again
+            return
+        self.saved = True
+
+    def failure_reason(self) -> str:
+        """The reason of a find or a read with no accepted result, with no
+        data value (Added 2026-10-03, hotfix). Owner, 2026-10-03: "So i got
+        this issue sayinh EDM find gave no valid result. Its variables get
+        unresoled cards... Why does that happen" and "I think it didnt even
+        make an effort". It names the requests, the submissions, the error
+        count and the error codes of the last check, and the stop rule that
+        ended the session."""
+        requests = _count(self.observed_requests, "request")
+        # CHANGED (2026-10-03, hotfix): the stop for no progress counts the
+        # requests with no progress, the last chance included. A stalled
+        # session with no submission says "stopped: N requests with no
+        # progress, no submission" (the brief, item 6).
+        stalled = self._stall_stop()
+        idle = max(self.consecutive_no_progress,
+                   section_session.MAX_CONSECUTIVE_NO_PROGRESS)
+        if self.submissions < 1 and stalled:
+            return (f"stopped: {_count(idle, 'request')} with no progress, "
+                    "no submission")
+        if self.submissions < 1:
+            text = f"the agent sent no submission in {requests}"
+        else:
+            text = f"{_count(self.submissions, 'submission')} in {requests}"
+            if self._error_counts:
+                count = self._error_counts[-1]
+                codes = ", ".join(self._last_codes) or "no code"
+                text += (f", the last with {_count(count, 'error')} "
+                         f"({codes})")
+        if stalled:
+            text += (f"; it stopped after {_count(idle, 'request')} "
+                     "with no progress")
+        elif self.observed_requests >= self.MAX_REQUESTS:
+            text += f"; it used its {self.MAX_REQUESTS}-request limit"
+        return text
 
     def _rehydrate(self) -> str:
         if self.extract is not None:
@@ -1183,6 +1371,7 @@ class SectionFindSession(QuestionnaireReadSession):
         status: Callable[..., None] | None = None,
         documents: Any = None,
         log_entries: Sequence[Any] | None = None,
+        on_accept: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.section = str(shared_payload.get("section"))
         self.variables = list(dict.fromkeys(str(item) for item in variables))
@@ -1207,6 +1396,7 @@ class SectionFindSession(QuestionnaireReadSession):
             status=status,
             documents=documents,
             log_entries=log_entries,
+            on_accept=on_accept,
         )
 
     def _result_schema(self, task_payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1285,6 +1475,72 @@ def _cited_ids(result: Any, page_counts: Mapping[str, int]) -> list[str]:
             and item.get("document_id") not in page_counts]
 
 
+def _count(number: int, word: str) -> str:
+    """"1 request", "2 requests"."""
+    return f"{number:,} {word}{'' if number == 1 else 's'}"
+
+
+def _error_codes(errors: Sequence[str]) -> list[str]:
+    """The distinct codes of the error locations, in order: the words in
+    the last parentheses of a location, for example "page not read". A
+    location with none counts as "schema"."""
+    codes: list[str] = []
+    for error in errors:
+        found = re.search(r"\(([^()]*)\)\s*$", str(error))
+        code = found.group(1).strip() if found else "schema"
+        if code and code not in codes:
+            codes.append(code)
+    return codes
+
+
+# CHANGED (2026-10-03, hotfix): the line of a result that is saved when a
+# later step fails. Owner, 2026-10-03: "so its weird because find worked?
+# and it still didnt save".
+SAVED_THEN_FAILED = "The {what} is saved. A later step failed: {problem}"
+
+
+def _problem_words(error: BaseException) -> str:
+    """The value-free words of a later failure: the gateway fault, the text
+    of a session error (it holds no data value), else the error type."""
+    fault = section_session.gateway_fault(error)
+    if fault is not None:
+        return f"the gateway gave {fault}."
+    if isinstance(error, SectionSessionError):
+        return str(error)
+    return f"{section_session._safe_error_type(error)}."
+
+
+def _kept_run(session: "QuestionnaireReadSession", *, what: str,
+              say: Callable[[str], None] | None) -> dict[str, Any]:
+    """Run the session. An accepted result survives a later failure: the
+    run returns it and prints one line (Added 2026-10-03, hotfix). With no
+    accepted result, the error goes up with ``failure_reason`` on it."""
+    try:
+        return session.run()
+    except Exception as error:
+        if session.extract is None:
+            try:
+                error.failure_reason = session.failure_reason()
+            except Exception:  # noqa: BLE001 - the reason is only a note
+                pass
+            raise
+        _say_line(say, SAVED_THEN_FAILED.format(
+            what=what, problem=_problem_words(error)))
+        return copy.deepcopy(session.extract)
+
+
+def failure_reason(error: BaseException) -> str:
+    """The reason line of a failed find or read (Added 2026-10-03, hotfix):
+    the reason of the session when the error has one, the text of a session
+    error, else the error type. It holds no data value."""
+    reason = getattr(error, "failure_reason", None)
+    if isinstance(reason, str) and reason:
+        return reason
+    if isinstance(error, SectionSessionError):
+        return str(error).rstrip(".")
+    return f"the find stopped with {section_session._safe_error_type(error)}"
+
+
 def _say_line(say: Callable[[str], None] | None, text: str) -> None:
     """One line on the screen of the caller, or on stdout."""
     try:
@@ -1316,10 +1572,13 @@ def _log_result(root: Path, result: Mapping[str, Any], documents: Any,
     """Append the accepted items to the questionnaire log. A write that
     fails keeps the saved work and prints one line."""
     try:
+        # CHANGED (2026-10-03, hotfix): the live line of a long log step
+        # ("writing the questionnaire log: item N of M").
         questionnaire_log.append(root, questionnaire_log.lines_for(
             result, documents.manifest, session.provider.page_text,
             source=source, payload_revision=revision,
-            pdf_ids=documents.pdf_ids))
+            pdf_ids=documents.pdf_ids,
+            progress=session._item_line(LOG_WORDS)))
     except Exception as error:  # noqa: BLE001 - the work is saved
         _say_line(say, failed.format(reason=type(error).__name__))
 
@@ -1415,6 +1674,20 @@ def read_or_load(
     documents, entries = _session_documents(survey, shared, root, say)
     if before_read is not None:
         before_read()
+
+    # CHANGED (2026-10-03, hotfix): the session saves the extract at
+    # acceptance, and a later failure keeps it (_kept_run).
+    def save(extract: Mapping[str, Any]) -> None:
+        section_session._atomic_json(path, {
+            "schema_version": "1.0",
+            "variable": VARIABLE,
+            "agent": AGENT_NAME,
+            "payload_revision": payload.revision,
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "extract": extract,
+            "reads": session.reads(),
+        }, root=root)
+
     session = QuestionnaireReadSession(
         shared_payload=shared,
         task_payload=task,
@@ -1427,17 +1700,11 @@ def read_or_load(
         status=status,
         documents=documents,
         log_entries=entries,
+        on_accept=save,
     )
-    extract = session.run()
-    section_session._atomic_json(path, {
-        "schema_version": "1.0",
-        "variable": VARIABLE,
-        "agent": AGENT_NAME,
-        "payload_revision": payload.revision,
-        "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "extract": extract,
-        "reads": session.reads(),
-    }, root=root)
+    extract = _kept_run(session, what="questionnaire extract", say=say)
+    if not session.saved:
+        save(extract)
     _log_result(root, extract, documents, session,
                 source=questionnaire_log.EXTRACT_SOURCE,
                 revision=payload.revision,
@@ -1723,6 +1990,22 @@ def find_or_load(
     section_session._assert_confined_output(path, root)
     section_session._assert_confined_output(log_path, root)
     documents, entries = _session_documents(survey, shared, root, say)
+
+    # CHANGED (2026-10-03, hotfix): the session saves the find at
+    # acceptance, and a later failure keeps it (_kept_run). Owner,
+    # 2026-10-03: "so its weird because find worked? and it still didnt
+    # save".
+    def save(found: Mapping[str, Any]) -> None:
+        section_session._atomic_json(path, {
+            "schema_version": "1.0",
+            "section": section,
+            "agent": FIND_AGENT,
+            "payload_revision": payload.revision,
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "find": found,
+            "reads": session.reads(),
+        }, root=root)
+
     session = SectionFindSession(
         shared_payload=shared,
         task_payloads=tasks,
@@ -1737,19 +2020,13 @@ def find_or_load(
         status=status,
         documents=documents,
         log_entries=entries,
+        on_accept=save,
     )
     if before_find is not None:
         before_find()
-    find = session.run()
-    section_session._atomic_json(path, {
-        "schema_version": "1.0",
-        "section": section,
-        "agent": FIND_AGENT,
-        "payload_revision": payload.revision,
-        "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "find": find,
-        "reads": session.reads(),
-    }, root=root)
+    find = _kept_run(session, what=f"{section} find", say=say)
+    if not session.saved:
+        save(find)
     _log_result(root, find, documents, session,
                 source=questionnaire_log.FIND_SOURCE.format(section=section),
                 revision=payload.revision,

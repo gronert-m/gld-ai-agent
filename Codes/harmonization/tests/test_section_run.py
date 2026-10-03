@@ -484,15 +484,20 @@ class SectionRunTests(unittest.TestCase):
         self.assertIn("the find failed, so no fill ran", text)
         self.assertIn("GEO: 0 approved, 0 skipped, 2 unresolved, 0 open", text)
 
-    def test_s_on_a_find_failed_card_runs_the_find_again(self):
-        # Added (2026-09-30, B1 run loop). The first find fails, and [s] on
-        # the first card runs the find again. The second find is valid, so
-        # one small fill runs for subnatid1 with the note.
+    def test_s_on_a_find_failed_card_runs_no_find_and_talks_from_the_card(self):
+        # Added (2026-09-30, B1 run loop) as
+        # test_s_on_a_find_failed_card_runs_the_find_again. The first find
+        # fails, and [s] on the first card ran the find again.
         # CHANGED (2026-10-01, B4b item 13): after the second find the
         # conversation runs, not a fill: no fill session, one conversation
         # with the note as person_message (the test asserted one fill with
         # the note as human_review_feedback). Owner, 2026-10-01: "lets just
         # do A... then that convesatoin agent can also revise the proposal".
+        # CHANGED (2026-10-03, hotfix): [s] runs no find. The test asserted 2
+        # finds; it asserts 1 find, the dim line of a missing find, and an
+        # opening with no question. Owner, 2026-10-03: "when i spawned an
+        # agent, it just started readin g the questionnaire files and
+        # started doing the find again? Thats wrong".
         script = Script()
         finds = []
 
@@ -507,36 +512,45 @@ class SectionRunTests(unittest.TestCase):
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, len(finds))
+        self.assertEqual(1, len(finds))
+        self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
+            agent="GEO")))
         self.assertEqual([], self.fills(script))
         talks = self.talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
+        self.assertEqual([], talks[0]["opening"]["evidence"]["questions"])
         self.assertIn("subnatid1 approved", text)
         task = json.loads((self.current("urban") / "task.json").read_text())
         self.assertEqual("find_failed", task["origin"])
 
-    def test_a_second_failed_find_gives_a_new_find_failed_card(self):
-        # Added (2026-09-30, B1 run loop): the other direction. [s] runs the
-        # find again, it fails again, and the card is a new find_failed card.
+    def test_s_and_an_empty_line_on_a_find_failed_card_keep_the_card(self):
+        # Added (2026-09-30, B1 run loop) as
+        # test_a_second_failed_find_gives_a_new_find_failed_card: [s] ran the
+        # find again, it failed again, and the card was a new find_failed
+        # card (2 flag lines, 2 attempts).
+        # CHANGED (2026-10-03, hotfix): [s] runs no find, so no second
+        # find_failed card comes. The test asserts 1 find, 1 flag line, the
+        # dim line, no conversation request after the empty line, and 1
+        # attempt. Owner, 2026-10-03: "when i spawned an agent, it just
+        # started readin g the questionnaire files and started doing the
+        # find again? Thats wrong".
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        # CHANGED (2026-10-01, B4b item 13): the answers were ("yes", "s",
-        # NOTE, "k", "k"). The find fails again before the conversation
-        # asks its question, so no note is asked. Owner, 2026-10-01: "lets
-        # just do A... then that convesatoin agent can also revise the
-        # proposal". The assertions do not change.
-        code, lines = self.front_door(script, "yes", "s", "k", "k")
+        code, lines = self.front_door(script, "yes", "s", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, text.count("The GEO find gave no valid result."
+        self.assertEqual(1, text.count("The GEO find gave no valid result."
                                        " Its variables get unresolved cards."))
-        self.assertEqual([], self.fills(script))
+        self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
+            agent="GEO")))
+        kinds = [item.get("kind") for item in script.sessions]
+        self.assertEqual(["section_find_task"], kinds)
         attempts = sorted((self.work / "variables" / "subnatid1" / "attempts")
                           .iterdir())
-        self.assertEqual(2, len(attempts))
+        self.assertEqual(1, len(attempts))
         self.assertTrue(all("find-failed" in path.name for path in attempts))
 
     def test_a_skipped_failure_card_counts_as_a_decision(self):

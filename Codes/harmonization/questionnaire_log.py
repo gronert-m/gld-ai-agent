@@ -572,7 +572,7 @@ def _records(manifest: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 
 
 def grounding(item: Mapping[str, Any], page_text: str | None, *,
-              pdf: bool, kind: str) -> str:
+              pdf: bool, kind: str, folded: str | None = None) -> str:
     """The grounding of one logged item on its page text.
 
     visual_only: the page is a PDF page, and its text has fewer than
@@ -584,11 +584,15 @@ def grounding(item: Mapping[str, Any], page_text: str | None, *,
     or of another file, has one needle: its text_original, or its text_en
     when text_original is not a string or is blank. A layout item has its
     name and its label. A needle that is not a string, or is blank, is left
-    out."""
+    out.
+
+    CHANGED (2026-10-03, hotfix): ``folded`` is the page text after
+    fold_tight, when the caller folded it already (lines_for folds each
+    cited page once)."""
     text = page_text or ""
     if pdf and len(text.strip()) < document_text.IMAGE_TEXT_CHARS:
         return "visual_only"
-    haystack = document_text.fold_tight(text)
+    haystack = document_text.fold_tight(text) if folded is None else folded
     if kind == "layout":
         needles = [item.get("name"), item.get("label")]
     else:
@@ -605,17 +609,29 @@ def grounding(item: Mapping[str, Any], page_text: str | None, *,
 def lines_for(result: Mapping[str, Any], manifest: Mapping[str, Any],
               page_text: Callable[[str, int], str | None], *,
               source: str, payload_revision: str,
-              pdf_ids: Iterable[str]) -> list[dict[str, Any]]:
+              pdf_ids: Iterable[str],
+              progress: Callable[[int, int], None] | None = None
+              ) -> list[dict[str, Any]]:
     """One line for each accepted question and layout item of a find or an
     extract. ``page_text`` gives the text of one cited page (a file gives
-    its whole text as page 1)."""
+    its whole text as page 1).
+
+    CHANGED (2026-10-03, hotfix): each cited page is read and folded once.
+    Before, the whole text of a file was read and folded again for each
+    item, and a codebook find of a few thousand items held the screen on
+    "checking the find result" for minutes. Owner, 2026-10-03: "its been
+    checking the find result for 10 minutes now.. whsts goin gon".
+    ``progress`` hears (item number, item count) before each item."""
     records = _records(manifest)
     pdfs = set(pdf_ids)
     now = datetime.now(timezone.utc).isoformat()
     found = []
     items = [("question", item) for item in result.get("questions") or []]
     items += [("layout", item) for item in result.get("layout_variables") or []]
-    for kind, item in items:
+    pages: dict[tuple[Any, int], tuple[str | None, str]] = {}
+    for number, (kind, item) in enumerate(items, 1):
+        if progress is not None:
+            progress(number, len(items))
         if not isinstance(item, Mapping):
             continue
         document_id = item.get("document_id")
@@ -623,10 +639,14 @@ def lines_for(result: Mapping[str, Any], manifest: Mapping[str, Any],
         page = item.get("page")
         if record is None or not isinstance(page, int):
             continue
-        try:
-            text = page_text(document_id, page)
-        except Exception:  # noqa: BLE001 - an unreadable page grounds nothing
-            text = None
+        if (document_id, page) not in pages:
+            try:
+                text = page_text(document_id, page)
+            except Exception:  # noqa: BLE001 - an unreadable page grounds nothing
+                text = None
+            pages[(document_id, page)] = (text,
+                                          document_text.fold_tight(text or ""))
+        text, folded = pages[(document_id, page)]
         found.append({
             "logged_at": now,
             "document_sha256": record.get("sha256"),
@@ -637,7 +657,7 @@ def lines_for(result: Mapping[str, Any], manifest: Mapping[str, Any],
             "source": source,
             "payload_revision": payload_revision,
             "grounding": grounding(item, text, pdf=document_id in pdfs,
-                                   kind=kind),
+                                   kind=kind, folded=folded),
             "item": {key: value for key, value in item.items()
                      if key != "document_id"},
         })

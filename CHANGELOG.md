@@ -17,6 +17,96 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: the find is saved at once, a saved find fills its cards, [s] starts no find, and the screen says what the run waits for (hash: pending)
+
+What changed: seven fixes in the harmonization run, after a test of the
+owner on harmonization-2 3cc474e.
+
+1. **The find is saved at once.** The find of an agent (and the
+   questionnaire read of LS) writes its result to its file in the same step
+   in which the check accepts it. No other request of the find goes after
+   that. When a later step fails (the request log cannot be written, or a
+   gateway error), the find stays saved, and the screen says so in one
+   line: "The SUR find is saved. A later step failed: ...". A find with no
+   accepted result saves nothing, as before. The request log now tries
+   again for 5 seconds when OneDrive or an antivirus holds its file, as
+   the saved files of the run already did.
+2. **A saved find fills the cards of a failed find.** When the find of an
+   agent failed, its variables got "find failed" cards. When a find of that
+   agent is saved later, the next run gives those cards their fill (the
+   find loads free, the fill is paid as before), and the cards change. A
+   card that you decided ([k]) stays. With no saved find, the run changes
+   nothing and sends no request. Before, the cards kept "the find failed"
+   after a find was saved.
+3. **[s] starts no find.** `[s]` (spawn agent) on a card never runs a find
+   or a questionnaire read. It uses the find of the run, or the saved find
+   (free). When there is none, the screen shows one dim line, "No saved find
+   for SUR: the agent works from the card and your message.", and the
+   conversation starts with the card and the columns of the card. A card
+   that asks for a note in place of a conversation runs its small fill in
+   the same way. A failed find does not run again by itself: a rerun fills
+   its cards only from a saved find (item 2). The words "check" and "find"
+   no longer make the conversation offer the document tools, so "check the
+   codes" asks about the card. "search", "look", "questionnaire",
+   "codebook", "page" and "document" still offer them.
+4. **The screen says when it waits for the gateway.** While a request of a
+   find, a read, a fill or a conversation waits for the answer, the live
+   line says "waiting for the gateway, request 2, 0:41", and the time goes
+   up each second. A request now waits at most 180 seconds (before: 600
+   seconds, the default of the openai package). A request that waits
+   longer stops the run with "the gateway gave a timeout. Run the command
+   again to retry it.", as the B4a rules say. Each request that gets HTTP
+   500, 502, 503 or 504 now goes once more at once. Before, one find had
+   one such retry in total, so a second HTTP 500 at a later request ended
+   the find, and its paid requests were lost. The failed request does not
+   count as a request with no progress, so the retry also goes after
+   requests with no progress and on the last request of item 6.
+5. **A long check says how far it is.** A find that cites a codebook
+   (an Excel, CSV or XML file) of thousands of rows was slow after the
+   last request. For each cited item, the run read the whole text of the
+   file again to check the item and to write it to the questionnaire log.
+   Now it reads each text once. On an invented codebook of 3 workbooks
+   with 5 sheets of 1,200 rows each, a find of 3,300 cited items took 58
+   seconds for the log and 4.5 seconds for the check on the test machine.
+   It now takes 0.8 and 1.0 seconds. When a check or a log step still takes
+   more than a second, the live line says "checking the find result: item
+   1,200 of 3,300" or "writing the questionnaire log: item 1,200 of
+   3,300".
+6. **A stalled find gets one last request.** A find (or the LS read) stops
+   after 3 requests in a row with no progress. Now, when it has no accepted
+   result yet, it first sends one last request with the notice "This is
+   the last request of this find. Submit the find now.", so the agent
+   submits what it has. A submission then gets the normal check and
+   repairs. With no submission, the find ends as before.
+7. **A failed find says why.** Under the line "The EDM find gave no valid
+   result. Its variables get unresolved cards." one dim line gives the
+   reason, for example "Reason: the agent sent no submission in 1
+   request.", "Reason: 2 submissions in 2 requests, the last with 4
+   errors (page not read)." or "Reason: stopped: 4 requests with no
+   progress, no submission." The reason holds counts and error codes only,
+   never a data value. The unresolved card shows the same reason under
+   NOTES. Its "needed" line now says "A valid find result. A rerun fills
+   this card when a find is saved."
+
+Why: the owner tested the run and said: "when i spawned an agent, it just
+started readin g the questionnaire files and started doing the find again?
+Thats wrong", "i got the error: THe SUR find stopped; the gateway gave HTTP
+500", "so its weird because find worked? and it still didnt save", "So i got
+this issue sayinh EDM find gave no valid result. Its variables get unresoled
+cards... Why does that happen", "I think it didnt even make an effort" and
+"so i spawned an agent and it started to the find, and its been checking the
+find result for 10 minutes now.. whsts goin gon".
+
+What you will see: a find that the check accepted is never run again, and a
+later run fills the cards of a failed find from a saved find. `[s]` opens
+the conversation at once, with no find. The live line shows the gateway
+wait and its time, and a hung request stops after 3 minutes, not 10. A
+codebook find ends in seconds, and a long check shows its item count. A
+stalled find gets one last request before it stops. A failed find gives its
+reason on the screen and on its cards.
+
+---
+
 ## 2026-10-03: a code that holds parents and parents-in-law maps to 5 (hash: pending)
 
 What changed: the `relationharm` policy and the contract that the agent

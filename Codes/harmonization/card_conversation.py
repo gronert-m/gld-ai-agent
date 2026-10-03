@@ -69,6 +69,13 @@ just do what i told it to do". A message offers the document tools only
 when it asks for a look-up (asks_lookup). The person's message is the
 basis of a revised proposal, so it counts as the evidence of the
 questionnaire rule (ProposalDraftSession.person_basis).
+
+CHANGED (2026-10-03, hotfix). Owner, 2026-10-03: "when i spawned an agent,
+it just started readin g the questionnaire files and started doing the find
+again? Thats wrong". talk accepts a missing find: with no saved find, the
+conversation opens with the card facts and the columns of the card only
+(card_find), and section_run runs no find and no read for [s]. The look-up
+words lose "check" and "find", so "check the codes" offers no document tool.
 """
 from __future__ import annotations
 
@@ -123,8 +130,11 @@ _BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
 # CHANGED (2026-10-02, direct instruction): the words of a look-up request,
 # in any case, at the start of a word. A message with one of them offers
 # the document tools (DOCUMENT_TOOLS); another message does not.
-LOOKUP_WORDS = ("look", "search", "find", "check", "questionnaire",
-                "codebook", "page", "document")
+# CHANGED (2026-10-03, hotfix): "check" and "find" are not look-up words.
+# A request such as "check the codes" asks about the card, not the
+# documents.
+LOOKUP_WORDS = ("look", "search", "questionnaire", "codebook", "page",
+                "document")
 _LOOKUP = re.compile(r"\b(?:" + "|".join(LOOKUP_WORDS) + ")", re.IGNORECASE)
 DOCUMENT_TOOLS = section_session.QuestionnaireToolProvider.TOOL_NAMES
 TALK_HELP = ("The agent reads the documents only when your message asks it "
@@ -727,7 +737,7 @@ def talk(
     variable: str,
     card_attempt: Path | str,
     section: str,
-    find: Mapping[str, Any],
+    find: Mapping[str, Any] | None,
     column_loader: Callable[[], Mapping[str, Any]] | None,
     runner_factory: Callable[..., Any] | None,
     screen: Any,
@@ -751,7 +761,11 @@ def talk(
     a second Ctrl-C goes. The next message waits until the request of the
     cut message ends, with the dim line WAIT_LINE. Another error ends the
     conversation with one line, and nothing is saved. ``readme`` is the
-    gated note tool (readme_tool), or None."""
+    gated note tool (readme_tool), or None.
+
+    CHANGED (2026-10-03, hotfix): ``find`` None means that no find is held
+    or saved. The conversation then opens with the card facts and the
+    columns of the card only (card_find)."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -827,8 +841,24 @@ def talk(
                         whole=True)
 
 
+def card_find(variable: str, proposal: Any,
+              shared: Mapping[str, Any]) -> dict[str, Any]:
+    """The find of a conversation with no saved find (Added 2026-10-03,
+    hotfix): no question, and the source columns of the card proposal that
+    the assembled dataset holds, in their order. The evidence then shows
+    the profiles of these columns only."""
+    names = {str(item.get("variable")) for item in shared.get("columns") or []
+             if isinstance(item, Mapping)}
+    sources = proposal.get("sources") if isinstance(proposal, Mapping) else None
+    columns = list(dict.fromkeys(
+        str(item.get("id")) for item in sources or []
+        if isinstance(item, Mapping) and str(item.get("id")) in names))
+    return {"questions": [],
+            "shortlist": {variable: {"columns": columns, "question_ids": []}}}
+
+
 def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
-           section: str, find: Mapping[str, Any], message: str,
+           section: str, find: Mapping[str, Any] | None, message: str,
            column_loader: Callable[[], Mapping[str, Any]] | None,
            runner_factory: Callable[..., Any] | None,
            status: Callable[..., None] | None,
@@ -839,13 +869,17 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
     name, the card facts and the session. No folder is made here; the slot
-    makes it at acceptance."""
-    shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
-    if (not isinstance(shortlist, Mapping)
-            or not isinstance(find.get("questions"), list)
-            or not isinstance(shortlist.get(variable), Mapping)):
-        raise section_session.SectionSessionError(
-            "The find has no shortlist entry for the variable of the card")
+    makes it at acceptance.
+
+    CHANGED (2026-10-03, hotfix): with ``find`` None, the find is
+    card_find of the card proposal."""
+    if find is not None:
+        shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
+        if (not isinstance(shortlist, Mapping)
+                or not isinstance(find.get("questions"), list)
+                or not isinstance(shortlist.get(variable), Mapping)):
+            raise section_session.SectionSessionError(
+                "The find has no shortlist entry for the variable of the card")
     batch = (datetime.now(timezone.utc).strftime(
         f"%Y%m%d-%H%M%S-%f-{section}-talk-") + uuid.uuid4().hex[:8])
     # The attempt id is one safe path segment, as in run_section_fill.
@@ -862,6 +896,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
             f"This {variable} attempt id already exists; "
             "no existing result was changed.")
     facts = proposal_review.conversation_facts(card_root)
+    if find is None:
+        find = card_find(variable, facts.get("proposal"), inputs.shared)
     held.update(attempt_root=attempt_root, root=root,
                 started_at=datetime.now(timezone.utc).isoformat())
     return CardConversation(

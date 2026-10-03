@@ -518,7 +518,7 @@ class LaborStatusAgentTests(rf.RunCase):
             task = json.loads((self.work / pointer["task"]["ref"]).read_text())
             self.assertEqual(origin, task["origin"], variable)
 
-    def test_s_on_an_ls_find_failed_card_reads_again_then_talks(self):
+    def test_s_on_an_ls_find_failed_card_talks_with_no_second_read(self):
         # CHANGED (2026-10-01, B4b item 13): the test was
         # test_s_on_an_ls_find_failed_card_reads_again_then_fills, and it
         # asserted one fill of minlaborage with the note. [s] now reads the
@@ -526,6 +526,15 @@ class LaborStatusAgentTests(rf.RunCase):
         # 2 reads, no fill, one conversation with the note as
         # person_message. Owner, 2026-10-01: "lets just do A... then that
         # convesatoin agent can also revise the proposal".
+        # CHANGED (2026-10-03, hotfix): the test was
+        # test_s_on_an_ls_find_failed_card_reads_again_then_talks. [s] reads
+        # nothing: 1 read (the test asserted 2), the dim line of a missing
+        # find, and an opening with no question. The lstatus session then
+        # gets the full questionnaire, as after any failed read (the test
+        # asserted no READ_FAILED_MESSAGE, because the second read of [s]
+        # gave the extract). Owner, 2026-10-03: "when i spawned an agent, it
+        # just started readin g the questionnaire files and started doing
+        # the find again? Thats wrong".
         script = rf.RunScript()
         script.read_fail = True
         reads = []
@@ -544,17 +553,22 @@ class LaborStatusAgentTests(rf.RunCase):
         code, lines, _held = self.run_ls(script, "s", NOTE, "a", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual(2, len(reads))
+        self.assertEqual(1, len(reads))
         self.assertEqual(0, script.kinds().count("section_fill_task"))
+        self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
+            agent="LS")))
         talks = [item for item in script.sessions
                  if item["kind"] == "card_conversation_task"]
         self.assertEqual(1, len(talks))
         self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
         self.assertEqual(["minlaborage"], [
             task["variable"] for task in talks[0]["opening"]["tasks"]["variables"]])
+        self.assertEqual([], talks[0]["opening"]["evidence"]["questions"])
         self.assertIn("minlaborage approved", text)
-        # The lstatus session uses the second, valid read: no third read.
-        self.assertNotIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
+        # The lstatus session gets the full questionnaire: no second read.
+        self.assertIn(lstatus_pilot.READ_FAILED_MESSAGE, text)
+        self.assertEqual(["questionnaire_read_task", "card_conversation_task",
+                          "harmonization_specialist_task"], script.kinds())
 
     def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
         code, _lines, _held = self.run_ls(rf.RunScript(), None)

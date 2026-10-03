@@ -947,6 +947,11 @@ def _revision_message(context: Mapping[str, Any]) -> str:
     return ", and ".join(reasons) + ", " + REVISION_MESSAGE
 
 
+# CHANGED (2026-10-03, hotfix): the words of the live line while a model
+# request is in flight.
+WAITING_GATEWAY = "waiting for the gateway"
+
+
 class _LiveLine:
     """The one live line of the run: step, action, elapsed time, tokens.
 
@@ -975,23 +980,35 @@ class _LiveLine:
         self.printed: tuple[str, str] | None = None
         self.log = not screen.styled and screen.stamp
         self.active = False
+        # CHANGED (2026-10-03, hotfix): the request in flight and the time
+        # it started, or None. Owner, 2026-10-03: "its been checking the
+        # find result for 10 minutes now.. whsts goin gon".
+        self.waiting: tuple[int, float] | None = None
 
     def step(self, name: str, action: str) -> None:
         if not self.active:
             # A new stretch of work after a review counts from zero.
             self.started = time.monotonic()
             self.tokens = self.cached = self.requests = 0
+            self.waiting = None
             self.active = True
         self.step_name = name
         self.checked = self.checked or name == "checking"
         self.tell(action=action)
 
     def tell(self, *, action: str | None = None, tokens: int | None = None,
-             cached: int | None = None) -> None:
+             cached: int | None = None, waiting: int | None = None) -> None:
         """The current action, or the tokens of one model reply.
 
         CHANGED (2026-09-29, prompt cache): ``cached`` is the cached input
         tokens of the reply. The line shows them when the sum is above zero.
+
+        CHANGED (2026-10-03, hotfix): ``waiting`` is the number of the
+        request that went to the gateway, or 0 when its answer or its error
+        came back. While a request is in flight, the action part says
+        "waiting for the gateway, request N, m:ss", and the timer of the
+        styled line updates the time each second. The plain line prints it
+        once, with no time.
         """
         if tokens is not None:
             self.requests += 1
@@ -1000,6 +1017,9 @@ class _LiveLine:
             self.cached += max(int(cached), 0)
         if action:
             self.action = proposal_review._terminal_text(action).strip()
+        if waiting is not None:
+            self.waiting = ((int(waiting), time.monotonic())
+                            if int(waiting) > 0 else None)
         if self.screen.styled:
             if self.block is None:
                 block = progress.LiveBlock(1).start(
@@ -1008,13 +1028,23 @@ class _LiveLine:
                     return
                 self.block = self.screen.block = block
             self.block.update(0, self.text())
-        elif self.log and (self.step_name, self.action) != self.printed:
-            self.printed = (self.step_name, self.action)
-            self.screen.line(", ".join(self.parts()))
+        elif self.log and (self.step_name, self._action_text(False)) != self.printed:
+            self.printed = (self.step_name, self._action_text(False))
+            self.screen.line(", ".join(self.parts(clock=False)))
 
-    def parts(self) -> list[str]:
-        clock = progress.task_clock(time.monotonic() - self.started)
-        return [self.label, self.step_name, self.action, clock,
+    def _action_text(self, clock: bool = True) -> str:
+        """The action, or the wait line of a request in flight."""
+        if self.waiting is None:
+            return self.action
+        number, since = self.waiting
+        words = f"{WAITING_GATEWAY}, request {number}"
+        if not clock:
+            return words
+        return f"{words}, {progress.task_clock(time.monotonic() - since)}"
+
+    def parts(self, clock: bool = True) -> list[str]:
+        total = progress.task_clock(time.monotonic() - self.started)
+        return [self.label, self.step_name, self._action_text(clock), total,
                 *([progress.tokens_text(self.tokens)] if self.tokens else []),
                 *([f"{self.cached:,} cached"] if self.cached > 0 else [])]
 
@@ -1035,6 +1065,7 @@ class _LiveLine:
         self.block = self.screen.block = None
         self.active = False
         self.printed = None
+        self.waiting = None
 
     def done(self) -> None:
         """At the review card: replace the line once with the done line."""

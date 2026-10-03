@@ -846,6 +846,15 @@ class QuestionnaireToolProvider:
         self._page_reads: dict[tuple[str, int, str], int | None] = {}
         self.pages_seen: set[tuple[str, int]] = set()
         self._shown: dict[str, list[str]] = {}
+        # CHANGED (2026-10-03, hotfix): the folded text that the chain was
+        # shown from each file, with the count of the texts it holds, and
+        # the whole text of each file. Before, the check of a cited row
+        # folded all the shown text again for each cited item, and the log
+        # built the whole text of a file again for each item. Owner,
+        # 2026-10-03: "its been checking the find result for 10 minutes
+        # now.. whsts goin gon".
+        self._shown_folded: dict[str, tuple[int, str]] = {}
+        self._file_texts: dict[str, str] = {}
         self.pages_read = 0
         self.pages_read_as_image = 0
         self.empty_searches = 0
@@ -932,11 +941,15 @@ class QuestionnaireToolProvider:
 
     def file_text(self, document_id: str) -> str:
         """The whole text of one listed non-PDF file: one line per row, with
-        no cap. A file that does not read gives the reason."""
-        found = self.rows(document_id)
-        if found.problem is not None:
-            return found.problem
-        return "\n".join(row.line() for row in found.rows)
+        no cap. A file that does not read gives the reason.
+
+        CHANGED (2026-10-03, hotfix): the text is built once per session."""
+        if document_id not in self._file_texts:
+            found = self.rows(document_id)
+            self._file_texts[document_id] = (
+                found.problem if found.problem is not None
+                else "\n".join(row.line() for row in found.rows))
+        return self._file_texts[document_id]
 
     def page_text(self, document_id: str, page: int) -> str | None:
         """Page text of a PDF, or the whole text of a file (its page 1)."""
@@ -981,12 +994,19 @@ class QuestionnaireToolProvider:
 
     def seen_in_file(self, document_id: str, value: Any) -> bool:
         """True when ``value`` (folded, with no spaces) is in the text that
-        this chain was shown from the file by a part read or a search."""
+        this chain was shown from the file by a part read or a search.
+
+        CHANGED (2026-10-03, hotfix): the shown text is folded once, and
+        again only after a new text was shown (_shown_folded)."""
         needle = document_text.fold_tight(value)
         if not needle:
             return False
-        return needle in document_text.fold_tight(
-            "\n".join(self._shown.get(document_id, [])))
+        shown = self._shown.get(document_id, [])
+        held = self._shown_folded.get(document_id)
+        if held is None or held[0] != len(shown):
+            held = (len(shown), document_text.fold_tight("\n".join(shown)))
+            self._shown_folded[document_id] = held
+        return needle in held[1]
 
     def forget_reads(self) -> None:
         """Clear the ledgers of the parts and the pages read, the text shown
@@ -995,6 +1015,7 @@ class QuestionnaireToolProvider:
         self._reads.clear()
         self._page_reads.clear()
         self._shown.clear()
+        self._shown_folded.clear()
         self.pages_seen.clear()
         self.whole_read_chars = 0
 
@@ -1747,8 +1768,12 @@ class ValueFreeRequestLog:
         _assert_confined_output(self.path, self.output_root)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _assert_confined_output(self.path, self.output_root)
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(_canonical_json(entry) + "\n")
+        # CHANGED (2026-10-03, hotfix): the open tries again while the
+        # system holds the file (file_retry.append), as _atomic_json does.
+        # The owner's correction of 2026-10-03: "Retry the request-log
+        # append with the same file retry as _atomic_json (OneDrive
+        # locks)."
+        file_retry.append(self.path, _canonical_json(entry) + "\n")
         self.records += 1
 
 
@@ -1783,6 +1808,19 @@ def set_server_retries(runner: Any, count: int) -> None:
     setter = getattr(runner, "set_server_retries", None)
     if callable(setter):
         setter(count)
+
+
+def set_wait_hook(runner: Any, tell: Callable[..., None]) -> None:
+    """Give the runner a wait hook that tells the live line which request
+    is in flight: ``tell(waiting=n)`` at the start of request n and
+    ``tell(waiting=0)`` at its end. Other runners ignore it.
+
+    Added (2026-10-03, hotfix). Owner, 2026-10-03: "its been checking the
+    find result for 10 minutes now.. whsts goin gon". The live line then
+    says "waiting for the gateway, request N, m:ss"."""
+    setter = getattr(runner, "set_wait_hook", None)
+    if callable(setter):
+        setter(lambda number: tell(waiting=number))
 
 
 def _interruption(error: BaseException) -> dict[str, str]:
@@ -2227,6 +2265,8 @@ class VariableAgentSession:
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, variable))
         # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
         set_server_retries(self.runner, session_limits.SERVER_RETRIES)
+        # CHANGED (2026-10-03, hotfix): the wait line of a request in flight.
+        set_wait_hook(self.runner, self._tell)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(
@@ -2568,7 +2608,15 @@ class VariableAgentSession:
             and any(item in {"failed", "malformed", "cut_off"}
                     for item in outcomes)
         )
-        if (record.get("status") == "error"
+        # CHANGED (2026-10-03, hotfix, verifier round 2): a failed request
+        # that goes once more (server_retry, from the transport) is not a
+        # request with no progress. Before, the third such row stopped the
+        # session, and the stop refused the retry. The owner's correction
+        # of 2026-10-03: "give each request its own server retry (one retry
+        # per request, inside the request ceiling)".
+        retried = (record.get("status") == "error"
+                   and record.get("server_retry") is True)
+        if ((record.get("status") == "error" and not retried)
                 or stalled_outcome
                 or (record.get("status") == "incomplete" and not outcomes)):
             self._request_stalled = True
@@ -2584,6 +2632,7 @@ class VariableAgentSession:
         # IND". CHANGED (2026-10-01, B4b item 28): the line of the request
         # that carried the last-request notice says so.
         entry = {**record, "variables": list(self._request_variables)}
+        entry.pop("server_retry", None)
         if self._notice_request is not None \
                 and self.observed_requests == self._notice_request:
             entry["last_request_notice"] = True
@@ -3306,6 +3355,8 @@ class SectionFillSession(VariableAgentSession):
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
         # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
         set_server_retries(self.runner, session_limits.SERVER_RETRIES)
+        # CHANGED (2026-10-03, hotfix): the wait line of a request in flight.
+        set_wait_hook(self.runner, self._tell)
         configure_limits = getattr(self.runner, "configure_limits", None)
         if not callable(configure_limits):
             raise SectionSessionError(

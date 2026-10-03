@@ -36,6 +36,10 @@ class RequestControl:
         # the tool replies of a reply with calls (the last-request notice
         # of the harmonization sessions).
         self.pending_notes = []
+        # CHANGED (2026-10-03, hotfix): the hook that hears the start (the
+        # request number) and the end (0) of each request. The turn
+        # functions of readiness_chat call it; None calls nothing.
+        self.wait_hook = None
 
     def configure(self, *, max_requests: int | None = None, deadline=None,
                   clock=time.monotonic, should_stop=None):

@@ -52,6 +52,21 @@ def rename(source: Any, target: Any) -> None:
     _retry(lambda: os.rename(source, target), "create", target)
 
 
+def append(path: Any, text: str) -> None:
+    """Append ``text`` to a file. The open tries again after the short
+    waits, as the replace does.
+
+    Added (2026-10-03, hotfix): the request log of a session. The owner's
+    correction of 2026-10-03: "Retry the request-log append with the same
+    file retry as _atomic_json (OneDrive locks)." Only the open tries
+    again, so a line is never written twice."""
+    opened: list[Any] = []
+    _retry(lambda: opened.append(
+        open(path, "a", encoding="utf-8", newline="\n")), "append to", path)
+    with opened[0] as handle:
+        handle.write(text)
+
+
 def remove(path: Any) -> None:
     """Remove a temporary file. A file that the system keeps stays in
     place, because a failed cleanup must never fail the run."""

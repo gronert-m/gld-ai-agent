@@ -316,8 +316,10 @@ unless the rule names a card.
      dim panel). The plain screen puts "│ " before each reply line and
      removes the markers ** and backticks; a bullet stays a bullet.
    - A message offers the search and read tools only when it asks for a
-     look-up: a word that starts with look, search, find, check,
-     questionnaire, codebook, page or document. A direct instruction gives
+     look-up: a word that starts with look, search, questionnaire,
+     codebook, page or document. CHANGED (2026-10-03, hotfix): "find" and
+     "check" are no longer look-up words, so "check the codes" asks about
+     the card. A direct instruction gives
      the revised proposal in one request, and its card shows "set by you in
      the conversation: <the message>" in NOTES. Owner, 2026-10-02: "it
      should just do what i told it to do".
