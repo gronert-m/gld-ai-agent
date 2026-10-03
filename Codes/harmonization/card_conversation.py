@@ -76,6 +76,18 @@ again? Thats wrong". talk accepts a missing find: with no saved find, the
 conversation opens with the card facts and the columns of the card only
 (card_find), and section_run runs no find and no read for [s]. The look-up
 words lose "check" and "find", so "check the codes" offers no document tool.
+
+CHANGED (2026-10-03, compare). Owner, 2026-10-03: "so i can ask it, can you
+compare our estimates with the official report or ILOSTAT?". A message that
+asks to compare or names a source (benchmark_tools.asks_compare: compare,
+benchmark, official report, WDI, ILOSTAT) offers the comparison tools
+(COMPARE_TOOLS), and the document tools too when it names a report and Doc
+lists one. Another message does not offer them. A comparison request (a
+word of compare or benchmark, benchmark_tools.compare_only) offers no submit
+and no repair tool, because a comparison never changes the proposal. The
+session is bound to the card (benchmark_tools.CardBinding), so ours is a
+share of the card's result, and each recorded row goes into comparison.json
+of the card's attempt.
 """
 from __future__ import annotations
 
@@ -130,20 +142,47 @@ _BULLET = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
 # CHANGED (2026-10-02, direct instruction): the words of a look-up request,
 # in any case, at the start of a word. A message with one of them offers
 # the document tools (DOCUMENT_TOOLS); another message does not.
-# CHANGED (2026-10-03, hotfix): "check" and "find" are not look-up words.
-# A request such as "check the codes" asks about the card, not the
-# documents.
-LOOKUP_WORDS = ("look", "search", "questionnaire", "codebook", "page",
-                "document")
-_LOOKUP = re.compile(r"\b(?:" + "|".join(LOOKUP_WORDS) + ")", re.IGNORECASE)
+# CHANGED (2026-10-03, compare): "check" and "find" are gone, because a
+# common word opened the document tools, and "look" is "look up" ("look it
+# up" too). Owner, 2026-10-03: "when i spawned an agent, it just started
+# readin g the questionnaire files and started doing the find again? Thats
+# wrong". They were ("look", "search", "find", "check", "questionnaire",
+# "codebook", "page", "document"). LOOKUP_WORDS also holds the comparison
+# words of benchmark_tools, which open the comparison tools.
+# CHANGED (2026-10-03, landing of hotfix and compare): the hotfix dropped
+# "check" and "find" too and kept "look" for any word that starts with it.
+# The stack keeps the narrower "look up" of the compare build, so "this
+# looks wrong" or "look at the card" offers no document tool.
+DOCUMENT_WORDS = ("look up", "search", "questionnaire", "codebook", "page",
+                  "document")
+_LOOKUP = re.compile(r"\b(?:look(?:\s+(?:it|them|this|that))?\s*up|search|questionnaire"
+                     r"|codebook|page|document)", re.IGNORECASE)
 DOCUMENT_TOOLS = section_session.QuestionnaireToolProvider.TOOL_NAMES
+# CHANGED (2026-10-03, compare): the words of a comparison request, the tools
+# that only such a message gets, and the tools that it does not get.
+COMPARE_WORDS = section_session.benchmark_tools.COMPARE_WORDS
+LOOKUP_WORDS = (*DOCUMENT_WORDS, *COMPARE_WORDS)
+COMPARE_TOOLS = section_session.benchmark_tools.COMPARE_TOOLS
+CHANGE_TOOLS = frozenset({section_session.proposal_transport.TOOL_NAME,
+                          section_session.proposal_transport.REPAIR_TOOL_NAME})
+# CHANGED (2026-10-03, compare): the help line names the comparison words
+# too. It was "The agent reads the documents only when your message asks it
+# to (look, search, find, check, questionnaire, codebook, page, document).
+# Esc stops this message."
 TALK_HELP = ("The agent reads the documents only when your message asks it "
-             "to (" + ", ".join(LOOKUP_WORDS) + "). Esc stops this "
-             "message.")
+             "to (" + ", ".join(DOCUMENT_WORDS) + "), and it compares with "
+             "published figures only when your message asks it to ("
+             + ", ".join(COMPARE_WORDS) + "). Esc stops this message.")
 NOT_ASKED = ("The person did not ask you to look in the documents in this "
              "message. Answer from the card facts and the evidence of the "
              "first message, or say in one line that the answer needs a "
              "document.")
+NOT_ASKED_COMPARE = ("The person did not ask for a comparison in this message. "
+                     "Answer from the card facts, or say in one line that the "
+                     "answer needs a comparison.")
+COMPARE_ONLY = ("This message asks for a comparison, and a comparison never "
+                "changes the proposal. Ask the person to send the change in a "
+                "message of its own.")
 # CHANGED (2026-10-02, stop one message).
 CUT_LINE = ("Stopped. That message was not answered. The gateway may still "
             "bill the request that was cut.")
@@ -159,10 +198,32 @@ _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
 _DRAFT_FIELDS = ("_draft", "_validation", "_revision")
 
 
-def asks_lookup(message: Any) -> bool:
+def asks_documents(message: Any) -> bool:
     """True when the message asks the agent to look in the documents: it
-    holds a word that starts with one of LOOKUP_WORDS, in any case."""
+    holds a word of DOCUMENT_WORDS, in any case. Added (2026-10-03,
+    compare); it was asks_lookup."""
     return bool(_LOOKUP.search(str(message or "")))
+
+
+def asks_lookup(message: Any) -> bool:
+    """True when the message asks for a look-up of either kind: a word of
+    LOOKUP_WORDS (the documents or a comparison), in any case.
+
+    CHANGED (2026-10-03, compare): the comparison words count too. The
+    document tools follow asks_documents."""
+    return asks_documents(message) or asks_compare(message)
+
+
+def asks_compare(message: Any) -> bool:
+    """True when the message asks to compare or names a source (Added
+    2026-10-03, compare)."""
+    return section_session.benchmark_tools.asks_compare(message)
+
+
+def compare_only(message: Any) -> bool:
+    """True when the message is a comparison request (Added 2026-10-03,
+    compare)."""
+    return section_session.benchmark_tools.compare_only(message)
 
 
 class MessageCut(Exception):
@@ -197,6 +258,7 @@ class CardConversation(section_session.SectionFillSession):
     def __init__(self, *, card_facts: Mapping[str, Any], card_attempt: str,
                  message: str,
                  readme: Callable[[Mapping[str, Any]], str] | None = None,
+                 benchmark_card: Any = None,
                  **fill_options: Any) -> None:
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
@@ -217,7 +279,13 @@ class CardConversation(section_session.SectionFillSession):
         self.message = _message_text(message)
         self._message_limit = MAX_TALK_REQUESTS
         self._asked = False
-        self._lookup = asks_lookup(self.message)
+        self._lookup = asks_documents(self.message)
+        # CHANGED (2026-10-03, compare): the card of the comparison tools, a
+        # comparison request and the reads that the message allows.
+        self._card_binding = benchmark_card
+        self._compare = asks_compare(self.message)
+        self._compare_only = compare_only(self.message)
+        self._reading = self._lookup
         super().__init__(review_feedback=None, **fill_options)
         if len(self.variables) != 1:
             raise section_session.SectionSessionError(
@@ -234,6 +302,35 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
+
+    def _benchmark_card(self) -> Any:
+        """The card that the comparison tools read (Added 2026-10-03,
+        compare)."""
+        return self._card_binding
+
+    def _offers(self, name: Any) -> bool:
+        """True when the current message offers the tool (CHANGED
+        2026-10-03, compare: the comparison tools and the change tools)."""
+        if name in DOCUMENT_TOOLS:
+            return self._reading
+        if name in COMPARE_TOOLS:
+            return self._compare
+        if name in CHANGE_TOOLS:
+            return not self._compare_only
+        return True
+
+    def _set_message(self, message: str) -> None:
+        """The message and what it offers: the document tools for a look-up,
+        or for a comparison that names a listed report."""
+        self.message = _message_text(message)
+        self._lookup = asks_documents(self.message)
+        self._compare = asks_compare(self.message)
+        self._compare_only = compare_only(self.message)
+        bench = getattr(self, "benchmark_tools", None)
+        listed = bool(bench is not None and bench.reports)
+        self._reading = self._lookup or (
+            self._compare and listed
+            and section_session.benchmark_tools.asks_report(self.message))
 
     def _prompt_text(self) -> str:
         """The fill rules, a blank line, then the conversation rules."""
@@ -274,10 +371,14 @@ class CardConversation(section_session.SectionFillSession):
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
-            if name in DOCUMENT_TOOLS and not self._lookup:
+            if not self._offers(name):
                 if self.should_stop():
                     return self._stopped_reply()
-                return self._refused(NOT_ASKED)
+                # CHANGED (2026-10-03, compare): the refusal names why.
+                if name in DOCUMENT_TOOLS:
+                    return self._refused(NOT_ASKED)
+                return self._refused(NOT_ASKED_COMPARE if name in COMPARE_TOOLS
+                                     else COMPARE_ONLY)
             return super().dispatch(name, arguments)
 
     def _main_call(self, function: Callable[[], Any]) -> Any:
@@ -393,10 +494,11 @@ class CardConversation(section_session.SectionFillSession):
         message ends before the next message (settle, which calls
         ``waiting`` once when it must wait)."""
         self.settle(waiting)
-        self.message = _message_text(message)
-        self._lookup = asks_lookup(self.message)
+        # CHANGED (2026-10-03, compare): the comparison tools and the change
+        # tools follow the message too (_offers).
+        self._set_message(message)
         self.tools[:] = [tool for tool in self._all_tools
-                         if self._lookup or tool.get("name") not in DOCUMENT_TOOLS]
+                         if self._offers(tool.get("name"))]
         self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
         self.consecutive_no_progress = 0
         try:
@@ -900,9 +1002,16 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         find = card_find(variable, facts.get("proposal"), inputs.shared)
     held.update(attempt_root=attempt_root, root=root,
                 started_at=datetime.now(timezone.utc).isoformat())
+    # CHANGED (2026-10-03, compare): the card of the comparison tools. Its
+    # result column is computed only when a share needs it.
+    bench = section_session.benchmark_tools
+    card = bench.CardBinding(
+        root=card_root, variable=variable,
+        values=bench.card_values(survey, payload, card_root, section=section,
+                                 column_loader=column_loader))
     return CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
-        readme=readme,
+        readme=readme, benchmark_card=card,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

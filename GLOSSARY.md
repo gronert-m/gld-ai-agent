@@ -1454,7 +1454,10 @@ missing or holds no WDI total population (2026-10-02). A yes runs the
 benchmark fetch. A no, no answer and a failed fetch each print one line, and
 the run goes on; the weight card then says that the population is missing.
 The plan page row "benchmark fetch" is done only when the file holds the
-population.
+population. Since 2026-10-03 the question also comes when the last fetch had
+a request that gave no answer (a "no value" answer and an API refusal do not
+count), and `--fresh` of the whole run moves benchmarks.json into the
+archive, so the fresh run asks it.
 
 **Year fallback.** The rule that picks the year of a benchmark value
 (2026-10-02). The value of the survey year comes first. Without it, the
@@ -1468,10 +1471,13 @@ used. The card names the source, the year and the gap, for example "WDI
 published value of a WDI indicator or an ILOSTAT series for the country of
 the survey, with the year fallback, then another series of a short fixed list
 that measures the same thing (for example the ILOSTAT unemployment rate for
-the WDI one). The tool is offered only after a yes to the lookup question of
-the run. Each variable has 3 lookups in a session. Every answer, a missing
+the WDI one). The tool is offered in every run; since 2026-10-03 the run
+asks no lookup question. Each variable has 3 lookups in a session. Every answer, a missing
 one included, is kept in `benchmarks.json`, so a repeat makes no web call.
-"no benchmark available for <what>" ends the search for that value.
+"no benchmark available for <what>" ends the search for that value. Since
+2026-10-03 it also takes any annual ILOSTAT series id, with the filters sex,
+classif1 and classif2 as codes; a breakdown with no filter gives one row for
+each code.
 
 **Official report.** A document of Doc/Technical whose doc-review type is
 annual_report, quarterly_report or monthly_report, or whose name holds
@@ -1489,6 +1495,34 @@ compared, for example educat7 >= 5 for at least upper secondary complete;
 another threshold shows as "not comparable". A gap of more than 10 points is
 a flag with its numbers, never a fail. The card shows the comparison in its
 COMPARE block, with the sources and the years.
+
+**Comparison request.** A message of the `[s]` conversation, or a note on
+the lstatus card, that asks to compare the result of a card with a published
+figure (2026-10-03). It holds the word compare or benchmark. It gives the
+agent the search tools, `compute_shares` of the card's result and
+`record_comparison`, and no submit tool, so it never changes the proposal or
+the approval state. A message that only names a source (official report,
+WDI, ILOSTAT) gets the same tools and keeps the submit tool. The source that
+the person names comes first.
+
+**Comparison row.** One row of the COMPARE block that `record_comparison`
+keeps in `comparison.json` of the card's attempt (2026-10-03): the source
+(report, WDI or ILOSTAT), the id and the filters or the report page with its
+checked quote, the year used, the published value, ours, the gap and the
+pairing in words. Code computes ours from the card's result with the
+approved weight, for a group of at least 30 people, and takes the published
+value and its year from the lookup. The card shows the row on one line, then
+the pairing and the filters.
+
+**Benchmark catalogue.** The ILOSTAT catalogue of series or the WDI list of
+indicators, which `search_ilostat` and `search_wdi` search (2026-10-03). The
+run downloads each one once, with no question, and keeps it in
+`Work/harmonization/benchmark_catalogues.json`. A search makes no web
+call after that, and it does not count against the 3 lookups.
+
+**Year flag.** The flag of a comparison row whose published value is not of
+the survey year, for example "2023, 1 year before the survey" (2026-10-03).
+The year comes from the year fallback.
 
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line

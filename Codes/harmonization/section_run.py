@@ -59,6 +59,19 @@ connection error or a timeout) in a paid step stops the run with one line
 that names the agent, the step and the status: "Run the command again to
 retry it." The receipt of the interrupted fill says "interrupted", so the
 rerun repeats that fill by itself.
+
+CHANGED (2026-10-03, hotfix): [s] never runs a find or a questionnaire
+read. It uses the held or saved find (saved_find_of), and with none the
+conversation works from the card and the message (owner: "Thats wrong"
+about a new find). The compare build had the same rule; the stack keeps
+the hotfix code.
+
+CHANGED (2026-10-03, compare): when the run asked the benchmark questions,
+[s] on the lstatus card with a note that asks to compare runs one
+comparison session (benchmark_compare.compare_card) in place of the retry.
+Owner, 2026-10-03: "so i can ask it, can you compare our estimates with the
+official report or ILOSTAT?". The card keeps its attempt, and it shows again
+with its COMPARE rows. Another note is the retry of before.
 """
 from __future__ import annotations
 
@@ -78,6 +91,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import approved_columns  # noqa: E402
+import benchmark_compare  # noqa: E402
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import child_screen  # noqa: E402
@@ -1952,6 +1966,28 @@ def run_agent(
         return code_cards.automatic_step(survey, child, found,
                                          inputs=automatic_inputs(), screen=screen)
 
+    def compare_route(card: Path, note: str) -> bool:
+        """[s] on the lstatus card with a note that asks to compare: one
+        comparison session in place of the retry (benchmark_compare).
+
+        Added (2026-10-03, compare). Owner, 2026-10-03: "so i can ask it,
+        can you compare our estimates with the official report or
+        ILOSTAT?". The card keeps the note (decision B4b-D8); the session
+        saves no proposal and no decision."""
+        live.label = f"{section} {route}"
+        live.step("comparing", child_screen.WAITING)
+        earlier = state.paid_step
+        state.paid_step = (section, "comparison")
+        try:
+            return benchmark_compare.compare_card(
+                survey, held["route_payload"], card, note,
+                section=payload_builder.POINTER_SECTION,
+                column_loader=held["route_columns"], runner_factory=runner_factory,
+                screen=screen, status=tell, after_turn=live.close)
+        finally:
+            state.paid_step = earlier
+            live.close()
+
     def the_route_step() -> str:
         """lstatus on its route path: its reader, its session and its card.
 
@@ -2022,6 +2058,13 @@ def run_agent(
                 _copied_attempt(survey, held["route_payload"], found)
                 continue
             live.close()
+            # CHANGED (2026-10-03, compare): when the run asked the benchmark
+            # questions, the lstatus card offers the comparison on request
+            # (compare_route). Another run passes nothing new.
+            route_options: dict[str, Any] = {}
+            if benchmark_tools.context_of(survey) is not None:
+                route_options["review_attempt"] = functools.partial(
+                    review_attempt, compare=compare_route)
             # CHANGED (2026-10-01, B4a item 2): the paid step of a gateway stop.
             state.paid_step = (section, "lstatus session")
             try:
@@ -2030,7 +2073,7 @@ def run_agent(
                     build_payload=lambda _survey, **_options: held["route_payload"],
                     runner_factory=runner_factory, confirmation=confirmation,
                     in_run=True, usage=usage, read_questionnaire=read_for_route,
-                    approved=store)
+                    approved=store, **route_options)
                 state.paid_step = None
             except section_session.SectionSessionError:
                 state.paid_step = None

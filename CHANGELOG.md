@@ -17,6 +17,101 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: compare our estimates with the official report, WDI or ILOSTAT on request; no lookup question; [s] runs no new find (hash: pending)
+
+What changed: in the `[s]` conversation of a card, you can ask the agent to
+compare the result of the card with a published figure. The card then shows
+the comparison, and the agent gives the numbers. The run asks no lookup
+question, `[s]` never runs a find or a questionnaire read, and the fetch
+question comes again after a failed fetch and after `--fresh`.
+
+1. **Asking for it.** A message with the word compare or benchmark is a
+   **comparison request**. It gives the agent the comparison tools and no
+   submit tool, so it never changes the proposal, and it saves no decision.
+   A message that only names a source (official report, WDI or ILOSTAT) also
+   gives the comparison tools, and it keeps the submit tool, because a change
+   can name a source ("as the official report does"). Another message does
+   not get the comparison tools. The agent uses the source that you name
+   first, so "compare with ILOSTAT" goes to ILOSTAT, also for education. A
+   message that names a report also lets the agent read the official report,
+   when Doc lists one. On the lstatus card, `[s]` still asks for a note. A
+   note with the word compare or benchmark runs one comparison in place of
+   the retry, and the card keeps its attempt.
+2. **Finding a series.** `search_ilostat` searches the ILOSTAT catalogue
+   (1,204 annual series) and `search_wdi` the WDI indicator list (1,498
+   indicators; 1,434 have an id that a lookup takes). Each hit gives the id
+   and the title, and for ILOSTAT the years and the breakdowns. The run
+   downloads each catalogue once and keeps it in
+   `Work/harmonization/benchmark_catalogues.json`. A search makes no web call
+   after that, and it does not count against the 3 lookups.
+3. **A wider lookup.** `lookup_benchmark` also takes any annual ILOSTAT
+   series id, with the filters sex, classif1 (for example the age band
+   AGE_YTHADULT_YGE25) and classif2 (for example the education level
+   EDU_ISCED11_3). A breakdown with no filter gives one row for each code.
+   The value is of the survey year, else of the nearest year with a value
+   (at most 5 years away), and the answer names the year that it used.
+4. **Ours by code.** `compute_shares` gives the weighted share of chosen
+   codes of the card's result among chosen codes, for an age group and a
+   sex, with the approved weight. A group needs at least 30 people with a
+   weight. `record_comparison` keeps one **comparison row**: the source, the
+   id and the filters (or the report page, with the quote check of before),
+   the year, the published value and the pairing in words, for example
+   "ILOSTAT ISCED 3 to 8 vs ours educat7 >= 5". Code computes ours and the
+   gap. A typed ours is refused, and code takes the published value and its
+   year from the lookup.
+5. **The card.** Every card with comparison rows shows them in its COMPARE
+   block, the lstatus card too. One row is one line (the source, the year,
+   the published value, ours and the gap), then the pairing and the filters.
+   A year that is not the survey year gets a flag, for example "2023, 1 year
+   before the survey". A gap of more than 10 points gets the flag of before.
+   After the conversation, the card shows again with its new rows. The
+   automatic educat7 comparison of the fill does not change.
+6. **No lookup question.** The run no longer asks "The agents may look up
+   WDI and ILOSTAT values for <country>. ... Allow? (y/n)". The lookups, the
+   search tools and the two catalogue downloads need no answer. The fetch
+   question of the population stays. No survey data leaves the machine: a
+   lookup sends the country code, the years, the id and the filter codes.
+7. **`[s]` runs no new find.** This build had the same rule as item 3 of
+   the hotfix entry below. In the landed code, the hotfix version does the
+   work: `[s]` uses the find of the run or the saved find (for LS, the find
+   that code builds from the saved lstatus extract), for free. When none
+   loads, `[s]` runs no find and no questionnaire read: one dim line says
+   "No saved find for <agent>: the agent works from the card and your
+   message.", and the conversation gets the card facts and the columns of
+   the card's proposal. The look-up words that open the document tools are
+   now look up (also "look it up"), search, questionnaire, codebook, page
+   and document. "check" and "find" no longer open them, and "look" alone
+   ("look at the card") does not open them either. The help line of the
+   conversation also names the comparison words.
+8. **The fetch question comes again.** benchmarks.json records the requests
+   of the fetch that gave no answer (an answer with no value and an API
+   refusal do not count). After such a fetch, the next run asks the fetch
+   question again. `--fresh` of the whole run also moves benchmarks.json into
+   the archive folder, and its list names the file, so the fresh run asks the
+   fetch question. `--section <agent> --fresh` keeps the file.
+
+Why: the owner asked, "ok can we have an agent that has a tool to do this?"
+about the ILOSTAT education series, and then "Yes, we need that, not just
+for ILOSTAT, but also for WDI and the official report. so i can ask it, can
+you compare our estimates with the official report or ILOSTAT? If not
+vailable taht year, it uses the nearest year by default but flags it". He
+also said "ok pls remove the part where it asys "agents may look up WDI and
+ILOSTAT values for GHA" we dont care no need for permission", "when i
+spawned an agent, it just started readin g the questionnaire files and
+started doing the find again? Thats wrong", and "when i did the --fresh, the
+question of fetching the bencharm rates and population was not asked".
+
+What you will see: no lookup question, two search tools and a wider lookup
+in the sessions, a COMPARE block with the new rows after a comparison
+request, and a flag on a row of another year. A message that does not ask to
+compare gets the tools of before. `[s]` with no saved find prints one dim
+line and makes no find request, and the fetch question comes after a failed
+fetch and after `--fresh`. The terms **comparison
+request**, **comparison row**, **benchmark catalogue** and **year flag** are
+in GLOSSARY.md.
+
+---
+
 ## 2026-10-03: the find is saved at once, a saved find fills its cards, [s] starts no find, and the screen says what the run waits for (hash: pending)
 
 What changed: seven fixes in the harmonization run, after a test of the
@@ -244,6 +339,8 @@ agents can check a coding against published numbers.
    says "no benchmark found; continue without it". Every answer is kept in
    benchmarks.json, so a repeat makes no web call. A failed call is not kept,
    so a later run asks again. A no leaves the tool out of every session.
+   CHANGED (2026-10-03): the question is gone, and every run allows the
+   lookups (see the entry of 2026-10-03).
 4. **The comparison with published figures (educat7).** The EDU fill and the
    educat7 `[s]` conversation get `compute_shares`, which gives the weighted
    shares of a candidate coding with the approved weight and age, as
@@ -559,7 +656,10 @@ What changed: harmonization can set its **saved run** aside and start a
    moves the folders `payloads`, `sections` and `variables` of
    `Work/harmonization` into `Work/harmonization/archive/<YYYYMMDD-HHMMSS>/`.
    Nothing is deleted. The request log, `benchmarks.json` and `plan.json`
-   stay. The screen names the folder and says how to undo the move: move
+   stay. CHANGED (2026-10-03): `--fresh` of the whole run also moves
+   `benchmarks.json`, so the fresh run asks the fetch question; `--section`
+   keeps it (see the entry of 2026-10-03). The screen names the folder and
+   says how to undo the move: move
    the folders back. Then the run is a first run: the sign-in question, the
    plan page, and every find and fill paid again, with no replay and no
    resume prompt. Any other answer, and the end of input, stop the command

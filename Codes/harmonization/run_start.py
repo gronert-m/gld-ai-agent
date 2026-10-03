@@ -48,6 +48,11 @@ call, which writes benchmarks.json). A no, the end of input and a failed
 fetch print one line, and the run goes on. Then the look-up question comes
 once. Neither question stops the run.
 
+CHANGED (2026-10-03, compare): the look-up question is gone. Owner,
+2026-10-03: "ok pls remove the part where it asys "agents may look up WDI and
+ILOSTAT values for GHA" we dont care no need for permission". The fetch
+question also comes when the last fetch had a failed request.
+
 No model call happens here. The only network call and the only file write
 are the benchmark fetch after its yes.
 """
@@ -202,6 +207,7 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
         return None
     # CHANGED (2026-10-02, benchmarks): the fetch question and the look-up
     # question. They print at most one line each, and the run goes on.
+    # CHANGED (2026-10-03, compare): only the fetch question is left.
     benchmark_tools.start(survey, screen)
     return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
                       scan=scan)

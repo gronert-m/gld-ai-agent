@@ -234,6 +234,11 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (build D1, hash 710b472): NUMBERS of the
   `relationharm` card starts with the counts of the head rule, one count a
   line, and NOTES gives the head rule in one line.
+- Built on harmonization-2 (build compare, hash pending): the COMPARE
+  block on every card whose attempt has comparison rows, the lstatus card
+  included. One row is one line (source, year, published, ours, gap), then
+  the pairing and the filters, a flag for a year that is not the survey
+  year, and the flag of a gap of more than 10 points.
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.
@@ -316,10 +321,13 @@ unless the rule names a card.
      dim panel). The plain screen puts "│ " before each reply line and
      removes the markers ** and backticks; a bullet stays a bullet.
    - A message offers the search and read tools only when it asks for a
-     look-up: a word that starts with look, search, questionnaire,
-     codebook, page or document. CHANGED (2026-10-03, hotfix): "find" and
-     "check" are no longer look-up words, so "check the codes" asks about
-     the card. A direct instruction gives
+     look-up: "look up" (or "look it up"), or a word that starts with
+     search, questionnaire, codebook, page or document. CHANGED
+     (2026-10-03, hotfix): "find" and "check" are no longer look-up words,
+     so "check the codes" asks about the card. CHANGED (2026-10-03,
+     compare): "look" alone is no longer a look-up word, and a comparison
+     word (compare, comparison, benchmark, official report, WDI, ILOSTAT)
+     offers the comparison tools. A direct instruction gives
      the revised proposal in one request, and its card shows "set by you in
      the conversation: <the message>" in NOTES. Owner, 2026-10-02: "it
      should just do what i told it to do".

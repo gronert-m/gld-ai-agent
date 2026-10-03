@@ -7,7 +7,11 @@ somethign like harmoniztaion {file} --override", and his go-ahead: "yes
 in both directions:
 
 1. --fresh moves exactly the saved run and keeps the request log and
-   benchmarks.json. A no moves nothing.
+   benchmarks.json. A no moves nothing. CHANGED (2026-10-03, compare): the
+   whole run also moves benchmarks.json, so the fresh run asks the fetch
+   question; --section keeps it. Owner, 2026-10-03: "when i did the --fresh,
+   the question of fetching the bencharm rates and population was not
+   asked".
 2. --section moves only that agent and names the approved cards of other
    agents that use its results. After its new approvals with other results,
    the dependency rule (decision D4) counts them as stale.
@@ -41,6 +45,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import file_retry  # noqa: E402
 import fresh_run  # noqa: E402
@@ -95,7 +100,9 @@ class FreshCase(rebuild.PausedRunCase):
         return outcome, lines, held
 
     def plant_kept_files(self) -> None:
-        """benchmarks.json and a file of another tool, which stay."""
+        """benchmarks.json and a file of another tool. CHANGED (2026-10-03,
+        compare): the file of another tool stays, and a fresh run of the
+        whole run moves benchmarks.json."""
         (self.work / "benchmarks.json").write_text(
             json.dumps({"invented": True}), encoding="utf-8")
         other = self.work / "question_index"
@@ -160,16 +167,24 @@ class TheMoveTests(FreshCase):
         self.assertEqual(("moved", []), (outcome.status, held))
         archive = self.work / fresh_run.ARCHIVE_FOLDER / STAMP
         self.assertEqual(archive, outcome.archive)
+        # CHANGED (2026-10-03, compare): benchmarks.json moves with the run
+        # folders (fresh_run.FRESH_FILES); the test asserted that it stays.
+        # Owner, 2026-10-03: "when i did the --fresh, the question of
+        # fetching the bencharm rates and population was not asked".
+        # The other files and the request log still stay.
+        movers = (*fresh_run.RUN_FOLDERS, *fresh_run.FRESH_FILES)
         moved = {f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/{name}": digest
                  for name, digest in before.items()
-                 if name.split("/")[0] in fresh_run.RUN_FOLDERS}
+                 if name.split("/")[0] in movers}
         kept = {name: digest for name, digest in before.items()
-                if name.split("/")[0] not in fresh_run.RUN_FOLDERS}
+                if name.split("/")[0] not in movers}
         # Every file is in the archive or in its own place, unchanged:
         # nothing is deleted and nothing else moves.
         self.assertEqual({**kept, **moved}, tree(self.work))
         self.assertTrue(moved)
-        for name in ("benchmarks.json", "plan.json", "question_index/manifest.json"):
+        self.assertIn(f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/benchmarks.json", moved)
+        self.assertFalse((self.work / "benchmarks.json").exists())
+        for name in ("plan.json", "question_index/manifest.json"):
             self.assertIn(name, kept)
         self.assertTrue(any(name.startswith("request-log/") for name in kept))
         for folder in fresh_run.RUN_FOLDERS:
@@ -179,6 +194,37 @@ class TheMoveTests(FreshCase):
         self.assertIn(fresh_run.MOVED, text)
         self.assertIn(str(archive), text)
         self.assertIn(fresh_run.UNDO, " ".join(line.strip() for line in lines))
+        # Added (2026-10-03, compare): the list names the file.
+        joined = " ".join(line.strip() for line in lines)
+        self.assertIn(fresh_run.BENCHMARKS_LINE, joined)
+        self.assertIn(fresh_run.WHERE, joined)
+
+    def test_a_section_keeps_benchmarks_json(self) -> None:
+        # Added (2026-10-03, compare): the other direction. Owner, 2026-10-03: "when i did the --fresh, the question of
+        # fetching the bencharm rates and population was not asked".
+        # A fresh run of one agent keeps benchmarks.json and does not name it.
+        before = (self.work / "benchmarks.json").read_bytes()
+        outcome, lines, _held = self.confirm("yes", section="DEM")
+        self.assertEqual("moved", outcome.status)
+        self.assertEqual(before, (self.work / "benchmarks.json").read_bytes())
+        joined = " ".join(line.strip() for line in lines)
+        self.assertNotIn(fresh_run.BENCHMARKS_LINE, joined)
+        self.assertIn(fresh_run.WHERE_AGENT, joined)
+        self.assertNotIn("benchmarks.json", fresh_run.scan(self.survey,
+                                                           section="SUR").entries)
+
+    def test_after_the_move_the_fetch_question_comes(self) -> None:
+        # Added (2026-10-03, compare). Owner, 2026-10-03: "when i did the
+        # --fresh, the question of fetching the bencharm rates and population
+        # was not asked". (W) A benchmarks.json with the population asks no
+        # fetch question; (C) after the fresh move it does.
+        (self.work / "benchmarks.json").write_text(json.dumps({
+            "year": 2024, "sources": {"wdi": {"values": {"SP.POP.TOTL": 3.0}}}}),
+            encoding="utf-8")
+        self.assertFalse(benchmark_tools.needs_fetch(self.survey))
+        outcome, _lines, _held = self.confirm("yes")
+        self.assertEqual("moved", outcome.status)
+        self.assertTrue(benchmark_tools.needs_fetch(self.survey))
 
     def test_yes_in_any_case_moves(self) -> None:
         outcome, _lines, _held = self.confirm("YES")
@@ -266,7 +312,10 @@ class TheFirstRunTests(FreshCase):
         # questionnaire question (the brief: the lookup question is "asked
         # before the first paid step with the other start questions"). The
         # answers of the cards stay as they were.
-        code, text = self.plain_run("yes", "yes", "no", "no", *first_answers(),
+        # CHANGED (2026-10-03, compare): the lookup question is gone, so its
+        # "no" is gone (owner, 2026-10-03: "we dont care no need for
+        # permission"). This is an input change only.
+        code, text = self.plain_run("yes", "yes", "no", *first_answers(),
                                     script=script)
         self.assertEqual(2, code, text)
         self.assertNotIn("-- the saved run", text)
@@ -288,7 +337,9 @@ class TheFirstRunTests(FreshCase):
         script = rf.RunScript()
         # CHANGED (2026-10-02, benchmarks): "no" to the two benchmark
         # questions (see the test above). The test's answer limit counts them.
-        code, text = self.plain_run("yes", "yes", "no", "no", script=script)
+        # CHANGED (2026-10-03, compare): one benchmark question is left (the
+        # fetch question), so one "no". This is an input change only.
+        code, text = self.plain_run("yes", "yes", "no", script=script)
         self.assertEqual(2, code, text)
         self.assertIn("Continue where you left off at subnatid1?", text)
         self.assertIn("SUR, replaying, free, loading the saved payload", text)

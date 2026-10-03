@@ -129,6 +129,16 @@ routes. Never change a route only to move toward a published rate. Name what
 differs: the age group, the weights or the period. When the answer is "no
 benchmark available" or "no benchmark found", continue without it.
 <!-- end tool -->
+<!-- tool: search_ilostat -->
+
+Use `search_ilostat` or `search_wdi` to find the id of a series that you do
+not know, for example with the words "working-age population education". A
+hit gives the id and the title, and for ILOSTAT the years and the
+breakdowns. Look up an ILOSTAT series with its id and the filters sex,
+classif1 and classif2 as codes, for example SEX_T, AGE_YTHADULT_YGE25 or
+EDU_ISCED11_3. A breakdown with no filter gives one row for each code. A
+search does not count against the 3 lookups.
+<!-- end tool -->
 
 Submit the complete proposal once with `submit_variable_proposal`. The runtime
 fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256` and

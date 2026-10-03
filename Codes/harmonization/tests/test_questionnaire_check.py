@@ -442,8 +442,12 @@ class StartCheckTests(unittest.TestCase):
     # benchmarks.json) and the lookup question. Owner, 2026-10-02: "ok do
     # it"; the brief: the lookup question is "asked before the first paid
     # step with the other start questions". They never stop the run.
-    BENCHMARK_PROMPTS = [benchmark_tools.FETCH_PROMPT,
-                         benchmark_tools.LOOKUP_QUESTION.format(country="GEO") + " "]
+    # CHANGED (2026-10-03, compare): the lookup question is gone, so the one
+    # benchmark question is the fetch question. Owner, 2026-10-03: "ok pls
+    # remove the part where it asys "agents may look up WDI and ILOSTAT values
+    # for GHA" we dont care no need for permission". The list held
+    # LOOKUP_QUESTION too. The tests below still assert the exact prompts.
+    BENCHMARK_PROMPTS = [benchmark_tools.FETCH_PROMPT]
 
     def assert_goes_on(self, result) -> None:
         """CHANGED (2026-10-01, B4a items 1 and 3): stage 2 fills the

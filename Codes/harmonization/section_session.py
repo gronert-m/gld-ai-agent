@@ -41,9 +41,14 @@ and tries again without spaces, and it extracts each page once per
 session. A call of a tool that the session does not offer gets one refusal
 that names the tools of the session.
 
+CHANGED (2026-10-03, compare): a session of one card binds its card for
+the comparison tools (``_benchmark_card``). The search tools and the wider
+lookup come with the lookups; their progress rule is the rule of a lookup.
+The run asks no look-up question, so a run allows the lookups.
+
 CHANGED (2026-10-02, benchmarks): the fill, the lstatus session and the [s]
 conversation can get the benchmark tools of benchmark_tools.py:
-lookup_benchmark (after the yes to the look-up question of the run),
+lookup_benchmark (with no question since 2026-10-03, see above),
 compute_shares and compare_with_report (for a variable of
 benchmark_tools.COMPARISONS). A new lookup, a new share and a new report
 figure each count as progress once. The reads of an official report count
@@ -2233,10 +2238,13 @@ class VariableAgentSession:
         )
         # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
         # asked the benchmark questions (None in a direct call and a slot).
+        # CHANGED (2026-10-03, compare): a session of one card binds its card
+        # (_benchmark_card), so the comparison tools read its result.
         self.benchmark_tools = benchmark_tools.for_session(
             self.output_root, variables=[variable], documents=documents,
             column_loader=column_loader, profiles=self.profiles,
-            questionnaire_tools=questionnaire_tools) if self.BENCHMARKS else None
+            questionnaire_tools=questionnaire_tools,
+            card=self._benchmark_card()) if self.BENCHMARKS else None
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
@@ -2247,6 +2255,10 @@ class VariableAgentSession:
             proposal_transport.tool_schema(variable),
             repair_schema([variable]),
         ]
+        # CHANGED (2026-10-03, compare): a subclass keeps a part of the tools
+        # here, before the prompt is rendered, so the prompt names only the
+        # tools of the session (_session_tools).
+        self.tools = self._session_tools(self.tools)
         readiness_chat.assert_no_gated_tools(self.tools)
         self.request_logger = ValueFreeRequestLog(
             request_log_path, agent=agent_name,
@@ -2283,6 +2295,23 @@ class VariableAgentSession:
             ) from error
         self._queue_questionnaires()
         self._initial_text = self._opening_text()
+
+    def _benchmark_card(self) -> "benchmark_tools.CardBinding | None":
+        """The card that the comparison tools of this session read, or None.
+
+        Added (2026-10-03, compare). A fill and a variable session have no
+        card. A session of one card (the [s] conversation and the comparison
+        of the lstatus card) returns its binding."""
+        return None
+
+    def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The tools that this session offers, from all the tools of a
+        variable session. The runner and the prompt get this list.
+
+        Added (2026-10-03, compare). A variable session keeps every tool.
+        The comparison of one card (benchmark_compare.CompareSession) keeps
+        the comparison tools only."""
+        return tools
 
     def _label_problems(self, proposal: Mapping[str, Any]) -> list:
         """The faults of the recode label rule in one proposal (B4b item
@@ -3316,10 +3345,12 @@ class SectionFillSession(VariableAgentSession):
         # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
         # asked the benchmark questions (None in a direct call). Each slot
         # gets the same tools, so its acceptance writes comparison.json.
+        # CHANGED (2026-10-03, compare): a card conversation binds its card.
         self.benchmark_tools = benchmark_tools.for_session(
             self.output_root, variables=names, documents=documents,
             column_loader=column_loader, profiles=self.profiles,
-            questionnaire_tools=self.questionnaire_tools)
+            questionnaire_tools=self.questionnaire_tools,
+            card=self._benchmark_card())
         for slot in self.slots.values():
             slot.benchmark_tools = self.benchmark_tools
         self.tools = [

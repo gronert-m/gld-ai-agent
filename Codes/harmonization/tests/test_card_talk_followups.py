@@ -35,6 +35,25 @@ because the universe is everyone and both counts are zero. Lines 3 to 5,
 the three value rows, do not change. No other golden file of this test
 changed.
 
+CHANGED (2026-10-03, compare): talk-screen-plain.txt and talk-screen-styled.txt
+were written again once with --write-golden. Owner, 2026-10-03: "when i
+spawned an agent, it just started readin g the questionnaire files and
+started doing the find again? Thats wrong", and the brief: drop "check" and
+"find" from the look-up words and add the comparison words. In both files
+only line 1, the help line, changed: it names "look up, search,
+questionnaire, codebook, page, document" for the documents and "compare,
+comparison, benchmark, official report, WDI, ILOSTAT" for the published
+figures. The other lines and the text-table files did not change.
+
+CHANGED (2026-10-03, landing of hotfix and compare): the hotfix wrote line 1
+of talk-screen-plain.txt and talk-screen-styled.txt as "(look, search,
+questionnaire, codebook, page, document)". Owner, 2026-10-03: "when i
+spawned an agent, it just started readin g the questionnaire files and
+started doing the find again? Thats wrong". The stack keeps the help line
+of the compare build above. The four golden files were written again once
+with --write-golden on the stack, and they are equal byte for byte to the
+files of the compare build.
+
 The GEO tests use the section fixture of test_section_run.py. A scripted
 runner answers each turn, so no model call and no network call happen.
 Every message, reply and value is invented. Each rule is tested in both

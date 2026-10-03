@@ -196,49 +196,67 @@ class TheStartTests(unittest.TestCase):
 
     def test_yes_fetches_and_prints_one_line(self):
         opener = Opener(wdi=FULL_FETCH.wdi, ilostat=FULL_FETCH.ilostat)
-        found, held = self.start("yes", "no", opener=opener)
+        # CHANGED (2026-10-03, compare): the lookup question is gone, so the
+        # answer is "yes" only, the fetch line is the last line, and the run
+        # context allows the lookups. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        # The test asserted a blank line and the lookup question after the
+        # fetch line, and lookups False after its "no".
+        found, held = self.start("yes", opener=opener)
         self.assertTrue(self.cache.is_file())
         self.assertTrue(benchmarks.holds_population(benchmarks.read_cache(self.cache)))
         self.assertEqual(
             "Fetch the benchmark rates and the population for TST 2024?",
             held.lines[1])
         answered = held.lines.index(bt.FETCH_PROMPT + "yes")
-        # One line after the answer, then the blank line of the look-up
-        # question.
+        # One line after the answer, and nothing after it.
         # The fake answers the one ILOSTAT rate series for the 3 rows of the
         # unemployment rate (total, male, female).
         self.assertEqual(["ok    benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 3 of 11", ""],
-                         held.lines[answered + 1:answered + 3])
-        self.assertEqual(bt.LOOKUP_QUESTION.format(country="TST") + " no",
-                         held.lines[answered + 3])
-        self.assertFalse(found.lookups)
+                          "ILOSTAT 3 of 11"], held.lines[answered + 1:])
+        self.assertEqual([bt.FETCH_PROMPT], held.asked)
+        self.assertTrue(found.lookups)
         self.assertIs(found, bt.context(benchmarks.cache_path(self.survey).parent))
 
     def test_the_consent_says_what_leaves_the_machine(self):
-        _found, held = self.start("no", "no", opener=no_web)
+        _found, held = self.start("no", opener=no_web)
         text = "\n".join(held.lines)
         self.assertIn("It is free. It sends the country code TST and the year 2024 "
                       "to api.worldbank.org", text)
         self.assertIn("No survey data leaves this machine.", text)
-        self.assertIn("The agents may look up WDI and ILOSTAT values for TST. Each "
-                      "lookup sends the country code, the year and the indicator id "
-                      "to api.worldbank.org or rplumber.ilo.org, and no survey "
-                      "data. Allow? (y/n)", text)
+        # CHANGED (2026-10-03, compare): the lookup question is gone. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        # The assertion was the text "The agents may look up WDI and ILOSTAT
+        # values for TST. Each lookup sends the country code, the year and the
+        # indicator id to api.worldbank.org or rplumber.ilo.org, and no survey
+        # data. Allow? (y/n)". The test now asserts that no such question
+        # comes; the fetch question above keeps its words. SECURITY.md says
+        # what a lookup sends.
+        self.assertNotIn("may look up", text)
+        self.assertNotIn("Allow? (y/n)", text)
+        self.assertEqual([bt.FETCH_PROMPT], held.asked)
 
     def test_no_and_the_end_of_input_print_one_line_and_go_on(self):
-        for answers, line in ((("no", "no"), bt.FETCH_NO), (("",), bt.FETCH_NO),
+        # CHANGED (2026-10-03, compare): the lookup question is gone, so the
+        # first answers are ("no",) and not ("no", "no"), the one line is the
+        # last line, and the run context allows the lookups. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        # The test asserted a blank line after the one line and lookups False.
+        for answers, line in ((("no",), bt.FETCH_NO), (("",), bt.FETCH_NO),
                               ((), bt.FETCH_NO_ANSWER)):
             with self.subTest(answers=answers):
                 bt.clear()
                 found, held = self.start(*answers, opener=no_web)
                 self.assertIsNotNone(found, "the run goes on")
-                self.assertFalse(found.lookups)
+                self.assertTrue(found.lookups)
                 self.assertFalse(self.cache.exists())
                 prompt = next(index for index, text in enumerate(held.lines)
                               if text.startswith(bt.FETCH_PROMPT))
                 self.assertEqual(line, held.lines[prompt + 1])
-                self.assertEqual("", held.lines[prompt + 2])
+                self.assertEqual(prompt + 2, len(held.lines))
 
     def test_a_failed_fetch_prints_one_line_and_goes_on(self):
         opener = Opener(wdi={"SP.POP.TOTL": OSError("the network is off")},
@@ -246,10 +264,15 @@ class TheStartTests(unittest.TestCase):
                                  "EMP_TEMP_SEX_ECO_NB_A": OSError("off"),
                                  "EMP_TEMP_SEX_STE_NB_A": OSError("off"),
                                  "EMP_TEMP_SEX_INS_NB_A": OSError("off")})
-        found, held = self.start("yes", "yes", opener=opener)
+        # CHANGED (2026-10-03, compare): one "yes" (the lookup question is
+        # gone), and the flag line is the last line; the test asserted a blank
+        # line after it. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        found, held = self.start("yes", opener=opener)
         answered = held.lines.index(bt.FETCH_PROMPT + "yes")
         self.assertEqual("flag  " + bt.FETCH_FAILED, held.lines[answered + 1])
-        self.assertEqual("", held.lines[answered + 2])
+        self.assertEqual(answered + 2, len(held.lines))
         self.assertTrue(found.lookups)
         # The weight card then says that the population is missing, and the
         # next run asks again.
@@ -258,13 +281,18 @@ class TheStartTests(unittest.TestCase):
     def test_a_fetch_with_some_failed_requests_is_one_flag_line(self):
         opener = Opener(wdi=FULL_FETCH.wdi,
                         ilostat={"UNE_DEAP_SEX_AGE_RT_A": OSError("off")})
-        _found, held = self.start("yes", "no", opener=opener)
+        _found, held = self.start("yes", opener=opener)
         answered = held.lines.index(bt.FETCH_PROMPT + "yes")
         # The 3 requests of the unemployment rates (total, male, female)
         # fail; the 3 other ILOSTAT requests and the WDI request answer.
+        # CHANGED (2026-10-03, compare): the flag line is the last line; the
+        # test asserted a blank line after it, the line of the lookup
+        # question that is gone. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 7 web requests failed", ""],
-                         held.lines[answered + 1:answered + 3])
+                          "ILOSTAT 0 of 11, 3 of 7 web requests failed"],
+                         held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
     # fetch failed, for example because each answer was an HTML page, the
@@ -273,10 +301,14 @@ class TheStartTests(unittest.TestCase):
     # "we need to give the agent a WDI agent tool" and "I want this all done
     # over night". The page is invented.
     def test_answers_that_are_not_the_data_print_the_failed_line(self):
-        found, held = self.start("yes", "no", opener=lambda _url: HTML_PAGE)
+        found, held = self.start("yes", opener=lambda _url: HTML_PAGE)
         answered = held.lines.index(bt.FETCH_PROMPT + "yes")
-        self.assertEqual(["flag  " + bt.FETCH_FAILED, ""],
-                         held.lines[answered + 1:answered + 3])
+        # CHANGED (2026-10-03, compare): the flag line is the last line; the
+        # test asserted a blank line after it, the line of the lookup
+        # question that is gone. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        self.assertEqual(["flag  " + bt.FETCH_FAILED], held.lines[answered + 1:])
         self.assertNotIn("no WDI population", "\n".join(held.lines))
         self.assertIsNotNone(found, "the run goes on")
         self.assertTrue(bt.needs_fetch(self.survey))
@@ -323,20 +355,67 @@ class TheStartTests(unittest.TestCase):
         self.cache.write_text(json.dumps({"year": 2024, "sources": {"wdi": {
             "values": {"SP.POP.TOTL": 3.0}}}}), encoding="utf-8")
         found, held = self.start("yes", opener=no_web)
-        self.assertEqual([bt.LOOKUP_QUESTION.format(country="TST") + " "], held.asked)
+        # CHANGED (2026-10-03, compare): the start asks nothing at all; the
+        # test asserted that it asked the lookup question only. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        self.assertEqual([], held.asked)
         self.assertTrue(found.lookups)
         # The other direction: a cache with no population asks again.
         self.cache.write_text(json.dumps({"sources": {}}), encoding="utf-8")
-        _found, held = self.start("no", "no", opener=no_web)
-        self.assertEqual(bt.FETCH_PROMPT, held.asked[0])
+        _found, held = self.start("no", opener=no_web)
+        self.assertEqual([bt.FETCH_PROMPT], held.asked)
 
-    def test_the_look_up_answer(self):
-        for answers, allowed in ((("no", "y"), True), (("no", "YES"), True),
-                                 (("no", "", "yes"), True), (("no", "n"), False),
-                                 (("no", "sure"), False), (("no",), False)):
+    def test_the_lookups_need_no_answer(self):
+        # CHANGED (2026-10-03, compare): the lookup question is gone, so every
+        # start allows the lookups and asks only the fetch question. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        # The test was test_the_look_up_answer: "y", "YES" and an empty line
+        # then "yes" allowed them, and "n", "sure" and the end of input did
+        # not. Those answers now go nowhere.
+        for answers in (("no",), ("no", "n"), ("no", "y"), ()):
             with self.subTest(answers=answers):
-                found, _held = self.start(*answers, opener=no_web)
-                self.assertEqual(allowed, found.lookups)
+                bt.clear()
+                found, held = self.start(*answers, opener=no_web)
+                self.assertTrue(found.lookups)
+                self.assertEqual([bt.FETCH_PROMPT], held.asked)
+
+    def test_a_failed_request_asks_the_fetch_question_again(self):
+        # Added (2026-10-03, compare). Owner, 2026-10-03: "when i did the
+        # --fresh, the question of fetching the bencharm rates and population
+        # was not asked". (C) A fetch with the population and 3 failed
+        # ILOSTAT requests (the unemployment rates, total, male and female):
+        # the next start asks the fetch question again.
+        opener = Opener(wdi=FULL_FETCH.wdi,
+                        ilostat={"UNE_DEAP_SEX_AGE_RT_A": OSError("502")})
+        self.start("yes", opener=opener)
+        cache = benchmarks.read_cache(self.cache)
+        self.assertTrue(benchmarks.holds_population(cache))
+        self.assertEqual(3, benchmarks.failed_requests(cache))
+        self.assertTrue(bt.needs_fetch(self.survey))
+        bt.clear()
+        _found, held = self.start("no", opener=no_web)
+        self.assertEqual([bt.FETCH_PROMPT], held.asked)
+        # (W) A fetch whose requests all answer, some with no value, asks no
+        # question next time.
+        bt.clear()
+        self.start("yes", opener=Opener(wdi=FULL_FETCH.wdi,
+                                        ilostat=FULL_FETCH.ilostat))
+        self.assertEqual(0, benchmarks.failed_requests(benchmarks.read_cache(self.cache)))
+        self.assertFalse(bt.needs_fetch(self.survey))
+        # (W) An API refusal (a retired id) is an answer, not a failure. The
+        # cache goes first, so the start asks the fetch question and fetches.
+        bt.clear()
+        self.cache.unlink()
+        refusal = ValueError("the ILOSTAT API refused the request: invalid dataset")
+        opener = Opener(wdi=FULL_FETCH.wdi, ilostat={"EMP_TEMP_SEX_INS_NB_A": refusal})
+        self.start("yes", opener=opener)
+        self.assertTrue(any("EMP_TEMP_SEX_INS_NB_A" in url for url in opener.urls))
+        cache = benchmarks.read_cache(self.cache)
+        self.assertTrue(benchmarks.holds_population(cache))
+        self.assertEqual(0, benchmarks.failed_requests(cache))
+        self.assertFalse(bt.needs_fetch(self.survey))
 
     def test_a_folder_name_that_does_not_split_asks_nothing(self):
         other = Path(self._tmp.name) / "not a survey"
@@ -565,7 +644,13 @@ class TheLookupToolTests(unittest.TestCase):
         self.assertFalse(lower["comparable"])
         self.assertNotIn("grouping", lower)
         # With no store and no report, educat7 gets the lookup tool only.
-        self.assertEqual([bt.LOOKUP_TOOL], [tool["name"] for tool in tools.schemas()])
+        # CHANGED (2026-10-03, compare): and the two search tools, which come
+        # with the lookups. Owner, 2026-10-03: "Yes, we need that, not just
+        # for ILOSTAT, but also for WDI"; brief item 1: "Search tools, so an
+        # agent can find a series". The list was [lookup_benchmark]. It is
+        # still the exact list: no shares tool and no report tool.
+        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL],
+                         [tool["name"] for tool in tools.schemas()])
 
     def test_the_official_report_in_the_document_list(self):
         class Documents:
@@ -586,8 +671,13 @@ class TheLookupToolTests(unittest.TestCase):
         self.assertEqual({}, bt.report_documents(None))
 
     def test_no_lookup_tool_without_the_yes(self):
-        self.assertEqual([bt.LOOKUP_TOOL], [tool["name"] for tool in
-                                            self.tools(no_web).schemas()])
+        # CHANGED (2026-10-03, compare): a yes also gives the two search
+        # tools. Owner, 2026-10-03: "Yes, we need that, not just for ILOSTAT,
+        # but also for WDI"; brief item 1: "Search tools, so an agent can
+        # find a series". The list was [lookup_benchmark]. A no still gives
+        # no tool (the next assertion).
+        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL],
+                         [tool["name"] for tool in self.tools(no_web).schemas()])
         self.assertEqual([], self.tools(no_web, lookups=False).schemas())
         reply, _key = self.call(self.tools(no_web, lookups=False), "SP.POP.TOTL")
         self.assertEqual("refused", reply["status"])
@@ -711,13 +801,19 @@ class TheFrontDoorTests(unittest.TestCase):
         return code, lines, script, kinds
 
     def test_a_yes_gives_the_fill_and_the_conversation_the_tool(self):
+        # CHANGED (2026-10-03, compare): the lookup question is gone, so its
+        # "yes" is gone from the answers, and the test asserts that no lookup
+        # question comes; it asserted the line of the question with its yes.
+        # Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
         code, lines, script, kinds = self.run_geo(
-            "yes", "yes", "no", "yes", "s", self.QUESTION, "", "a", "a")
+            "yes", "yes", "no", "s", self.QUESTION, "", "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn(bt.FETCH_PROMPT + "no", lines)
         self.assertIn(bt.FETCH_NO, lines)
-        self.assertIn(bt.LOOKUP_QUESTION.format(country="TST") + " yes", lines)
+        self.assertNotIn("may look up", text)
         self.assertNotIn(bt.LOOKUP_TOOL, kinds["section_find_task"])
         self.assertIn(bt.LOOKUP_TOOL, kinds["section_fill_task"])
         self.assertIn(bt.LOOKUP_TOOL, kinds["card_conversation_task"])
@@ -729,9 +825,18 @@ class TheFrontDoorTests(unittest.TestCase):
         # The fetch question got a no, so no benchmark fetch ran.
         self.assertNotIn("SL.UEM.TOTL.ZS", " ".join(self.opener.urls))
 
-    def test_a_no_leaves_the_tool_out_of_every_session(self):
-        code, lines, script, kinds = self.run_geo(
-            "yes", "yes", "no", "no", "s", self.QUESTION, "", "a", "a")
+    def test_no_run_context_leaves_the_tool_out_of_every_session(self):
+        # CHANGED (2026-10-03, compare): a run can no longer say no to the
+        # lookups, because the lookup question is gone. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
+        # may look up WDI and ILOSTAT values for GHA" we dont care no need
+        # for permission".
+        # The test was test_a_no_leaves_the_tool_out_of_every_session, with a
+        # "no" to the question. It now runs the same GEO run with no run
+        # context (start gives none): every session is without the tool, and
+        # the conversation's call is refused with no web call, as before.
+        with mock.patch.object(bt, "start", lambda *_args, **_kwargs: None):
+            code, lines, script, kinds = self.run_geo(
+                "yes", "yes", "s", self.QUESTION, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         for kind, names in kinds.items():
             with self.subTest(kind=kind):

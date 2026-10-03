@@ -3931,6 +3931,22 @@ def _compare_block(screen: plan_page.Screen, root: Path, variable: str) -> None:
         _block(screen, "COMPARE", lines)
 
 
+def _compare_stamp(root: Path) -> str | None:
+    """The stamp of comparison.json of one attempt (Added 2026-10-03,
+    compare)."""
+    import benchmark_tools  # noqa: PLC0415
+
+    return benchmark_tools.record_stamp(root)
+
+
+def _asks_compare(message: Any) -> bool:
+    """True when a note is a comparison request: a word of compare or
+    benchmark (Added 2026-10-03, compare)."""
+    import benchmark_tools  # noqa: PLC0415
+
+    return benchmark_tools.compare_only(message)
+
+
 def _number_text(value: Any) -> str:
     """A number on the card: a whole number with separators, else two
     decimals; "-" when it is absent."""
@@ -4574,7 +4590,11 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     card (_render_variable_review). The lstatus card does not change.
 
     CHANGED (2026-09-30, B1 run loop): an unresolved proposal of any
-    variable, lstatus included, gets the short unresolved card."""
+    variable, lstatus included, gets the short unresolved card.
+
+    CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
+    after NUMBERS when its attempt has comparison rows. With no
+    comparison.json it does not change."""
     root = _attempt_root(attempt_root)
     variable = _attempt_variable(root)
     if _unresolved_proposal(root):
@@ -4601,6 +4621,10 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     if mapped:
         _block(screen, "MAP", mapped)
     _block(screen, "NUMBERS", _number_lines(screen, proposal, result, checker))
+    # CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
+    # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
+    # compare our estimates with the official report or ILOSTAT?"
+    _compare_block(screen, root, variable)
     notes = _note_lines(proposal)
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
@@ -5074,6 +5098,7 @@ def review_attempt(
     *,
     screen: plan_page.Screen,
     converse: Callable[[Path], bool] | None = None,
+    compare: Callable[[Path, str], Any] | None = None,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
 
@@ -5095,6 +5120,15 @@ def review_attempt(
     ReviewDecision("revised", None); False shows the key row again. With
     no callback, [s] asks for the note as before. Owner, 2026-10-01: "lets
     just do A... then that convesatoin agent can also revise the proposal".
+
+    CHANGED (2026-10-03, compare): the card shows again when the
+    conversation recorded comparison rows (comparison.json changed). On a
+    card that keeps the note (the lstatus card), a note that asks to compare
+    (benchmark_tools.compare_only) runs ``compare(root, note)`` in place of
+    the retry, when the run gives it: no retry is saved, so the proposal and
+    the approval state do not change, and the card shows again with its
+    COMPARE rows. Owner, 2026-10-03: "so i can ask it, can you compare our
+    estimates with the official report or ILOSTAT?".
     """
     root = _attempt_root(attempt_root)
     state = inspect_attempt(root)
@@ -5138,8 +5172,11 @@ def review_attempt(
         # CHANGED (2026-10-01, B4b item 13): the card conversation.
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
+            stamp = _compare_stamp(root)
             if converse(root):
                 return ReviewDecision("revised", None)
+            if _compare_stamp(root) != stamp:
+                render_review(screen, root)
             continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
@@ -5188,6 +5225,12 @@ def review_attempt(
             screen.mark("flag", "Labor status skipped for now" if variable == VARIABLE
                         else f"{variable} skipped for now", whole=True)
             return ReviewDecision("skip", path)
+        if folded == "s" and compare is not None and _asks_compare(answer):
+            stamp = _compare_stamp(root)
+            compare(root, answer)
+            if _compare_stamp(root) != stamp:
+                render_review(screen, root)
+            continue
         if folded == "s":
             try:
                 path = save_retry(root, answer)

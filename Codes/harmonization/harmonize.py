@@ -74,7 +74,9 @@ rebuild question, and before any paid step, run_start asks the benchmark
 fetch question (when Work/harmonization/benchmarks.json is missing or holds
 no population) and the lookup question of the agents (benchmark_tools.py).
 Neither question stops the run. Owner, 2026-10-02: "we need to give the
-agent a WDI agent tool" and "ok do it".
+agent a WDI agent tool" and "ok do it". CHANGED (2026-10-03, compare): the
+lookup question is gone (owner: "we dont care no need for permission"), and
+the fetch question also comes after a fetch with a failed request.
 
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
@@ -126,10 +128,13 @@ lstatus attempts), and the most requests of a first run. Then it asks:
 "Type yes to set the saved run aside and start from scratch". On yes, it
 moves the saved run (the folders payloads, sections and variables of
 Work/harmonization) to Work/harmonization/archive/<YYYYMMDD-HHMMSS>/ and
-says how to undo it. Nothing is deleted, and the request log and
-benchmarks.json stay. Then the run is a first run: the sign-in question,
-the plan page, and every find and fill paid again. Any other answer and the
-end of input stop with nothing moved (exit 0). ``--section <code>
+says how to undo it. Nothing is deleted, and the request log stays.
+CHANGED (2026-10-03, compare): it also moves benchmarks.json, so the fresh
+run asks the benchmark fetch question (owner: "when i did the --fresh, the
+question of fetching the bencharm rates and population was not asked");
+``--section <code> --fresh`` keeps it. Then the run is a first run: the
+sign-in question, the plan page, and every find and fill paid again. Any
+other answer and the end of input stop with nothing moved (exit 0). ``--section <code>
 --fresh`` sets aside the saved work of that agent only, and names the
 approved cards of other agents that use its results (decision D4).
 ``--plan-only --fresh`` shows the same list and moves nothing. At the resume

@@ -26,9 +26,15 @@ the same layout below it. For the whole run, the saved run is the folders
 payloads, sections and variables. They hold the payloads and their current
 pointers, the finds, the fills, the attempts, the approvals and the lstatus
 extracts. The current pointers are the resume state. Nothing is deleted.
-The request log, benchmarks.json, plan.json, the archive folder and the
-files of other tools stay. To undo the move, move what is in the archive
-folder back to the same place in Work/harmonization.
+The request log, plan.json, the archive folder and the files of other
+tools stay. To undo the move, move what is in the archive folder back to
+the same place in Work/harmonization.
+
+CHANGED (2026-10-03, compare): the whole run also moves benchmarks.json
+(FRESH_FILES), so the fresh run asks the benchmark fetch question again.
+Owner, 2026-10-03: "when i did the --fresh, the question of fetching the
+bencharm rates and population was not asked". The list on the screen names
+the file. ``--section <code> --fresh`` keeps benchmarks.json.
 
 For one agent, the move takes its payload pointer and its payload
 revisions (LS also takes the LAB payload of lstatus), its section folder of
@@ -72,10 +78,15 @@ import session_limits  # noqa: E402
 # The folder of the archives, below Work/harmonization.
 ARCHIVE_FOLDER = "archive"
 VARIABLES_FOLDER = "variables"
-# The folders of the saved run. The request log, benchmarks.json and
-# plan.json are outside them, so they stay.
+# The folders of the saved run. The request log and plan.json are outside
+# them, so they stay.
 RUN_FOLDERS = (payload_builder.PAYLOAD_FOLDER, resume_scan.SECTIONS_FOLDER,
                VARIABLES_FOLDER)
+# CHANGED (2026-10-03, compare): the files that a fresh run of the whole run
+# also moves. benchmarks.json holds the benchmark rates, the population and
+# the saved lookups; without it the fresh run asks the fetch question.
+BENCHMARKS_FILE = "benchmarks.json"
+FRESH_FILES = (BENCHMARKS_FILE,)
 # The agent names in task.json. section_session imports a model module, so
 # this module cannot import its constants. A drift test compares them.
 FILL_AGENT = "section-fill"
@@ -91,8 +102,14 @@ NO_SAVED_WORK = "No saved work for {names}."
 NOTHING_SAVED = "There is no saved run to set aside, so the run starts as a first run."
 NOTHING_SAVED_AGENT = ("There is no saved {code} work to set aside, so {code} starts "
                        "as a first run.")
+# CHANGED (2026-10-03, compare): the whole run moves benchmarks.json, so
+# WHERE names only the request log; one agent keeps it (WHERE_AGENT).
 WHERE = ("The move puts it in a new folder of the archive below. Nothing is "
-         "deleted, and the request log and benchmarks.json stay.")
+         "deleted, and the request log stays.")
+WHERE_AGENT = ("The move puts it in a new folder of the archive below. Nothing "
+               "is deleted, and the request log and benchmarks.json stay.")
+BENCHMARKS_LINE = ("benchmarks.json  the benchmark rates and the population; the "
+                   "fresh run asks the fetch question again")
 FIRST_RUN = ("Then the run starts as a first run. Every find and fill is paid "
              "again: at most {count} requests.")
 FIRST_RUN_AGENT = ("Then {code} starts as a first run. Its find and fill are paid "
@@ -424,7 +441,8 @@ def scan(survey: Path | str, *, section: str | None = None) -> SetAside:
         found = dependents(work, codes[0]) if entries else ()
         requests = session_limits.max_requests([_agent(codes[0])])
     else:
-        entries = tuple(name for name in RUN_FOLDERS if _exists(work / name))
+        entries = tuple(name for name in (*RUN_FOLDERS, *FRESH_FILES)
+                        if _exists(work / name))
         found = ()
         requests = session_limits.max_requests(schema_catalog.AGENTS)
     return SetAside(work, codes[0] if section else None, agents, tuple(entries),
@@ -468,6 +486,8 @@ def show(screen: plan_page.Screen, plan: SetAside, *, plan_only: bool = False) -
             for piece in textwrap.wrap(agent.row(), LINE_LIMIT - 4,
                                        subsequent_indent="      "):
                 screen.line(piece, 4)
+    if not plan.section and BENCHMARKS_FILE in plan.entries:
+        _wrap(screen, BENCHMARKS_LINE, indent=4)
     missing = [agent.code for agent in plan.agents if not agent.saved]
     if missing and not plan.section:
         _wrap(screen, NO_SAVED_WORK.format(names=_names(missing)), dim=True)
@@ -477,7 +497,7 @@ def show(screen: plan_page.Screen, plan: SetAside, *, plan_only: bool = False) -
                             for owner, variable in plan.dependents], LINE_LIMIT - 6):
             screen.line(piece, 4)
         _wrap(screen, DEPENDENTS_RULE.format(code=plan.section))
-    _wrap(screen, WHERE)
+    _wrap(screen, WHERE_AGENT if plan.section else WHERE)
     screen.dim(plan_page.durable(str(plan.work / ARCHIVE_FOLDER)), 4)
     _wrap(screen, (FIRST_RUN_AGENT.format(code=plan.section, count=f"{plan.requests:,}")
                    if plan.section else FIRST_RUN.format(count=f"{plan.requests:,}")),
@@ -625,6 +645,8 @@ __all__ = [
     "ANSWER",
     "ARCHIVE_FOLDER",
     "AgentWork",
+    "BENCHMARKS_FILE",
+    "FRESH_FILES",
     "FreshRunError",
     "Outcome",
     "PROMPT",

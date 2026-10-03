@@ -64,6 +64,8 @@ from test_variable_executor import copy_proposal  # noqa: E402
 
 GEO = ("subnatid1", "urban")
 NOTE = "Use the region labels of the dataset."
+# Added (2026-10-03, compare): a question of the person, with no look-up word.
+ASKED = "Which column gives the region?"
 # CHANGED (2026-10-02, card titles): the plain card titles of the two GEO
 # variables. They were "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
 # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
@@ -75,10 +77,14 @@ SURVEY_BOX = "GLD HARMONIZATION - TST_2024_LFS"
 
 def benchmark_answers(survey) -> tuple[str, ...]:
     """The answers of the benchmark questions of the start check: "no" to
-    the fetch question when it comes, and "no" to the lookup question.
+    the fetch question when it comes.
 
-    Added (2026-10-02, benchmarks)."""
-    return ("no", "no") if benchmark_tools.needs_fetch(survey) else ("no",)
+    Added (2026-10-02, benchmarks). CHANGED (2026-10-03, compare): the
+    lookup question is gone, so its "no" is gone. Owner, 2026-10-03: "ok pls
+    remove the part where it asys "agents may look up WDI and ILOSTAT values
+    for GHA" we dont care no need for permission". It returned ("no", "no")
+    or ("no",). This is an input change only; no assertion changed."""
+    return ("no",) if benchmark_tools.needs_fetch(survey) else ()
 
 
 class Script:
@@ -503,10 +509,7 @@ class SectionRunTests(unittest.TestCase):
 
         def find(opening):
             finds.append(opening)
-            if len(finds) == 1:
-                return [("submit_section_find", {"questions": [], "shortlist": {}})]
-            script.find_calls = None
-            return script.find(opening)
+            return [("submit_section_find", {"questions": [], "shortlist": {}})]
 
         script.find_calls = find
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "k")
@@ -552,6 +555,45 @@ class SectionRunTests(unittest.TestCase):
                           .iterdir())
         self.assertEqual(1, len(attempts))
         self.assertTrue(all("find-failed" in path.name for path in attempts))
+
+    def test_s_uses_the_held_and_the_saved_find(self):
+        # Added (2026-10-03, compare). Owner, 2026-10-03: "when i spawned an
+        # agent, it just started readin g the questionnaire files and started
+        # doing the find again? Thats wrong".
+        # The compare build made this test from
+        # test_a_second_failed_find_gives_a_new_find_failed_card. In the
+        # stack, the hotfix keeps that old test as
+        # test_s_and_an_empty_line_on_a_find_failed_card_keep_the_card above,
+        # so this test is a new test. It proves the other direction of the
+        # find_failed tests above: a held find (this run) and a saved find (a
+        # rerun) go into the conversation for free, with no find request and
+        # no dim line.
+        script = Script()
+        script.talk_with = lambda opening, first: []
+        # The end of input at the card after the talk pauses the run (2), so
+        # the rerun shows the card again.
+        code, lines = self.front_door(script, "yes", "s", ASKED, "")
+        text = "\n".join(lines)
+        self.assertEqual(2, code, text)
+        self.assertEqual(1, [item.get("kind") for item in script.sessions]
+                         .count("section_find_task"))
+        self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
+        talk = self.talks(script)[0]
+        self.assertTrue(talk["opening"]["evidence"]["questions"])
+        self.assertNotIn("note", talk["opening"]["evidence"]["shortlist"]["subnatid1"])
+        # The rerun shows the skipped cards again; [s] loads the saved find.
+        rerun = Script()
+        rerun.talk_with = lambda opening, first: []
+        ask, lines = self.answers("s", ASKED, "", "k", "k")
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=ask, runner_factory=rerun.factory)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(0, [item.get("kind") for item in rerun.sessions]
+                         .count("section_find_task"))
+        self.assertNotIn(section_run.NO_SAVED_FIND.format(agent="GEO"), text)
+        talk = self.talks(rerun)[0]
+        self.assertTrue(talk["opening"]["evidence"]["questions"])
 
     def test_a_skipped_failure_card_counts_as_a_decision(self):
         script = Script()

@@ -224,6 +224,16 @@ The documents decide a coding first. Never change a mapping only to move
 toward a published number, and name what differs: the age group, the
 weights or the period.
 <!-- end tool -->
+<!-- tool: search_ilostat -->
+
+Use `search_ilostat` or `search_wdi` to find the id of a series that you do
+not know, for example with the words "working-age population education". A
+hit gives the id and the title, and for ILOSTAT the years and the
+breakdowns. Look up an ILOSTAT series with its id and the filters sex,
+classif1 and classif2 as codes, for example SEX_T, AGE_YTHADULT_YGE25 or
+EDU_ISCED11_3. A breakdown with no filter gives one row for each code. A
+search does not count against the 3 lookups.
+<!-- end tool -->
 <!-- tool: compute_shares -->
 
 Use `compute_shares` to compare a candidate coding with a published figure.

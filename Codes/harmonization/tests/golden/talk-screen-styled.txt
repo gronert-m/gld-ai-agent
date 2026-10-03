@@ -1,4 +1,4 @@
-  [2mThe agent reads the documents only when your message asks it to (look, search, questionnaire, codebook, page, document). Esc stops this message.[0m
+  [2mThe agent reads the documents only when your message asks it to (look up, search, questionnaire, codebook, page, document), and it compares with published figures only when your message asks it to (compare, comparison, benchmark, official report, WDI, ILOSTAT). Esc stops this message.[0m
 [36mAsk the agent a question or ask for a change (an empty line ends the talk): [0mWhich column gives the region?
     [2magent[0m
     [2m╭─────────────────────────────────────────────────────────────────────────────────────────────╮[0m
