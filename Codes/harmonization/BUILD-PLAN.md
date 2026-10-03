@@ -330,8 +330,12 @@ CARD-RULES.md sections 3 and 4:
 | H. harmonization --fresh | Landed (1d684d5) | set the saved run aside to Work/harmonization/archive/<date-time>/ after a typed yes; --section <AGENT> --fresh; the "start fresh" answer at the resume prompt |
 | J. Document access | Landed (8e1e698) | a document list with free facts in place of attached PDFs above 25 pages (GLD_ATTACH_MAX_PAGES); pages read as text, or as an image when the text is missing; search folds Unicode forms and spaced letters and reads each page once per session; the questionnaire log and its index; DDI .xml read by code before the PDF made from it; a data-export Technical file only after a yes; saved work stays valid |
 | K. Lighter checks | Landed (689ad76) | a value outside the universe, more than 10 provided-variable disagreements in a group and the plausibility checks give a review with counts; one proposal line from the submission receipt; no second computation in the run (an outside executor keeps it); every observed source category in LOGIC; the lstatus contract and prompt state the review rule (LS rebuilds once) |
-| T. Blue labels and short card titles | Built (hash: pending) | the block labels are the blue of the title box again (owner, 2026-10-02: "no i like the blue"); the box "GLD HARMONIZATION · <survey>" shows once, before the first card of a command, and each card title is "<template name> (<agent>) <k>/<n> · <variable>" with the section names of the do-file template (owner: "Ys the so file trmplate names"); one fact a line (owner: "Card universe line two lines yes"); the card cuts of option C6: no questionnaire rows in SOURCE, no "proposal: proposed" line, no zero not-asked lines when the universe is everyone (owner: "Yes to the four options in screen report") |
-| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs and relationharm; the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
+| E. Escape stops one message | Landed (c0ec859) | in the [s] conversation, Escape stops one message and Ctrl-C stops the run (owner, 2026-10-02: "can we not use control C to stop one message can we use escape?"); the key watcher (msvcrt on Windows, termios on a Mac); the request runs in a worker thread, and a late reply changes nothing; the arrow and function keys do not cut |
+| T. Blue labels and short card titles | Landed (9899792) | the block labels are the blue of the title box again (owner, 2026-10-02: "no i like the blue"); the box "GLD HARMONIZATION · <survey>" shows once, before the first card of a command, and each card title is "<template name> (<agent>) <k>/<n> · <variable>" with the section names of the do-file template (owner: "Ys the so file trmplate names"); one fact a line (owner: "Card universe line two lines yes"); the card cuts of option C6: no questionnaire rows in SOURCE, no "proposal: proposed" line, no zero not-asked lines when the universe is everyone (owner: "Yes to the four options in screen report") |
+| D1. One household head | Landed (710b472) | code gives each household exactly one head after the relationharm mapping: the spouse, else male then older, then the lowest pid, and extra heads get 5 (owner, 2026-10-02: "there should be one household head"); the same rule in Python, the checker and Stata; the head counts on the card; a parent-in-law and a foster child map to 5; VAR-relationharm.md pinned (DEM rebuilds once) |
+| W. The benchmarks | Landed (1d4bf07) | the run asks the benchmark fetch question when the population is missing; the nearest year within 5 years; lookup_benchmark for the fills, lstatus and [s] (3 lookups a variable, cached); compute_shares and compare_with_report for educat7, the report before WDI, and the COMPARE block (owner: "we need to give the agent a WDI agent tool") |
+| S. The vertical screens of readiness and prep | Landed (6071f77) | one block a step with a blue label (the card blue), one fact a line, one verdict with numbered items; convert, archive or the data agent for each file; the agent questions say "Type yes to open it"; the billable label line and the 15-name preview; back at a question; GLD_SCREEN=long keeps the old screens (owner: "i like how we organized the harmonization console, maybe we can align") |
+| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the version pairs on one card; the crosswalk step; the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
 run in the console first. Each part of B2 turns some unresolved cards into
@@ -546,7 +550,8 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 1. Routes for nlfreason (the reason for no availability first, then the
    reason for no job search), potential_lf and underemployment.
 2. hsize: a count per household.
-3. The household checks of relationcs and relationharm.
+3. The household checks of relationcs. The relationharm check and the
+   head rule landed in D1 (710b472).
 4. The household-head rule for a household with two values.
 5. empstat from several questions (in the simulation, 27.1% of the employed
    were blank).
@@ -574,7 +579,6 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 
 1. The do-file for the whole survey in template order, and its Stata run.
    No build holds it yet. Today the run ends at the cards.
-2. The mailbox command that lets the laptop start a run.
 
 ### Activities (separate from the builds)
 

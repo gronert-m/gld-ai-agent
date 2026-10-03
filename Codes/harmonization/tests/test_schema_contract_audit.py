@@ -116,9 +116,15 @@ class ContractOutputAuditTests(unittest.TestCase):
         # pinned to its landing commit, so the page and the contract say the
         # same. Owner, 2026-10-02: "Dont restrict the age!! Use 200 as the
         # age cap".
+        # CHANGED (2026-10-03, landing of the household head build): the set
+        # holds twelve names. VAR-relationharm.md changed with the head rule
+        # and the two mappings to 5, and it is pinned to its landing commit,
+        # so the page and the contract say the same. Owner, 2026-10-02: "So
+        # there should be one household head" and "Treat them as other
+        # relatives".
         corrected = {'educat7', 'empstat', 'empstat_2',
                      'subnatidsurvey', 'wage_no_compen', 'ed_mod_age', 'icls_v',
-                     'weight', 'weight_q', 'unitwage', 'age'}
+                     'weight', 'weight_q', 'unitwage', 'age', 'relationharm'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its

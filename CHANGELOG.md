@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-02: the vertical screens of readiness and prep, and back (hash: pending)
+## 2026-10-02: the vertical screens of readiness and prep, and back (hash: 6071f77)
 
 What changed: **harmonization-readiness** and **harmonization-prep** print
 a short screen that is organized like the harmonization card, and the answer
@@ -93,7 +93,7 @@ The terms **vertical screen**, **block** and **back** are in GLOSSARY.md.
 
 ---
 
-## 2026-10-02: the run fetches the benchmarks, the agents look up WDI and ILOSTAT values, and educat7 is compared with published figures (hash: pending)
+## 2026-10-02: the run fetches the benchmarks, the agents look up WDI and ILOSTAT values, and educat7 is compared with published figures (hash: 1d4bf07)
 
 What changed: **harmonization** now gets its benchmarks itself, and its
 agents can check a coding against published numbers.
@@ -167,7 +167,7 @@ and a session without the new tools gets the same prompt as before.
 
 ---
 
-## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: pending)
+## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: 710b472)
 
 What changed: code gives each household exactly one head after the
 `relationharm` mapping, and two mappings change.
@@ -218,7 +218,7 @@ contract once more, so run the survey after that stamp, not before it.
 
 ---
 
-## 2026-10-02: blue block labels and short card titles (hash: pending)
+## 2026-10-02: blue block labels and short card titles (hash: 9899792)
 
 What changed: four changes to the look of each card of **harmonization**.
 
@@ -275,7 +275,7 @@ keep their blocks, rules, verdicts and keys.
 
 ---
 
-## 2026-10-02: Escape stops one message of the [s] conversation (hash: pending)
+## 2026-10-02: Escape stops one message of the [s] conversation (hash: c0ec859)
 
 What changed: in the `[s]` **card conversation**, the Escape key now stops
 one message, and Ctrl-C stops the run.

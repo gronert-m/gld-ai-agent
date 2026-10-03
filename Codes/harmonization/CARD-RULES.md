@@ -228,8 +228,12 @@ pattern sends that variable to the SUR fill batch instead.
   rule line, the band rows of `wage_no_compen` and the last-request note.
   [s] on a model card opens a conversation with the agent (section 7, rule
   8).
-- Built on feat/card-titles (hash: pending): the block labels are blue
-  again (section 7, rule 2), and the short card titles (section 7, rule 9).
+- Built on harmonization-2 (build T, hash 9899792): the block labels are
+  blue again (section 7, rule 2), and the short card titles (section 7,
+  rule 9).
+- Built on harmonization-2 (build D1, hash 710b472): NUMBERS of the
+  `relationharm` card starts with the counts of the head rule, one count a
+  line, and NOTES gives the head rule in one line.
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.

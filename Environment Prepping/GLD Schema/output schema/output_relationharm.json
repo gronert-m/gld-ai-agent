@@ -1513,7 +1513,7 @@
   ],
   "x-contract": {
     "file": "../contract schema/contract_relationharm.json",
-    "source_sha256": "5e7b4809174fbd2145686ad11cb2cf3ce5d84ff497426ed059e4d7c8b4b6578f",
+    "source_sha256": "1ced3cdc9b2b6f51ce50100750dc65beb401a8c71a9b28aaeba24198da712f9f",
     "compiled_constraints": true,
     "runtime_integration": "not_connected"
   }
