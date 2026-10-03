@@ -709,6 +709,28 @@ class TheMappingTextTests(unittest.TestCase):
         self.assertNotIn("only when the linking spouse", text)
         self.assertNotIn("parents-in-law", json.dumps(policy["strategy_notes"]))
 
+    def test_a_code_that_holds_parents_and_parents_in_law_gets_5(self):
+        """One source code that holds both groups maps to 5. Owner,
+        2026-10-03: "Geo code 5, parents-in-law should be others"."""
+        found = self.requirements()
+        statement = found["other_relatives"]["statement"]
+        for words in ("A source code that holds both the head's own parents and "
+                      "the parents of the spouse maps to 5 (other relatives), "
+                      "because the data cannot separate them.",
+                      "An example is GEO code 5, \"Parents of the head of the "
+                      "household or the spouse\".",
+                      "A code that holds only the head's own parents still maps "
+                      "to 4.",
+                      "Owner, 2026-10-03: \"Geo code 5, parents-in-law should "
+                      "be others\"."):
+            self.assertIn(words, statement)
+        self.assertEqual("User decision", found["other_relatives"]["source_heading"])
+        # The other direction: a code with only the head's own parents keeps 4.
+        self.assertIn("the head's own parents to 4",
+                      found["relationship_groups"]["statement"])
+        self.assertNotIn("maps to 4", statement.replace(
+            "A code that holds only the head's own parents still maps to 4.", ""))
+
     def test_the_head_rule_replaces_the_rule_of_two_heads(self):
         found = self.requirements()
         self.assertEqual({"country_mapping", "relationship_groups", "other_relatives",

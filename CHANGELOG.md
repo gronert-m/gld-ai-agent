@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: a code that holds parents and parents-in-law maps to 5 (hash: pending)
+
+What changed: the `relationharm` policy and the contract that the agent
+reads have one more rule. A source code that holds both the head's own
+parents and the parents of the spouse maps to 5 (other relatives), because
+the data cannot separate them. An example is GEO code 5, "Parents of the
+head of the household or the spouse". A code that holds only the head's
+own parents still maps to 4. The VAR page does not change, so its pin to
+710b472 stays. The contract puts a "User decision" rule before older
+guidance.
+
+Why: the question asked if the whole GEO code 5 maps to 4 or to 5. The
+owner, 2026-10-03: "Geo code 5, parents-in-law should be others". Earlier:
+"parents in law should be other relatives, i believe parents is its own
+category in relationharm".
+
+What you will see: the agent maps a combined code such as GEO code 5 to 5.
+The contract change makes the next run on a survey with saved DEM work ask
+the rebuild question for DEM one time: "DEM: a code update changed its GLD
+contracts or variables". A yes runs the DEM find and fill again (billable).
+
+---
+
 ## 2026-10-02: the vertical screens of readiness and prep, and back (hash: 6071f77)
 
 What changed: **harmonization-readiness** and **harmonization-prep** print
@@ -167,7 +190,7 @@ and a session without the new tools gets the same prompt as before.
 
 ---
 
-## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: 710b472; rank fix: hash pending)
+## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: 710b472; rank fix: 3cc474e)
 
 What changed: code gives each household exactly one head after the
 `relationharm` mapping, and two mappings change.

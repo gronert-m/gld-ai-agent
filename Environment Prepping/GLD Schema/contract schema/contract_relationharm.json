@@ -182,7 +182,7 @@
       },
       {
         "id": "other_relatives",
-        "statement": "Map a parent-in-law (a parent of the spouse) and a foster child to 5 (other relatives). Do not test whether the linking spouse is a member of the household. Owner, 2026-10-02: \"Treat them as other relatives\".",
+        "statement": "Map a parent-in-law (a parent of the spouse) and a foster child to 5 (other relatives). Do not test whether the linking spouse is a member of the household. Owner, 2026-10-02: \"Treat them as other relatives\". A source code that holds both the head's own parents and the parents of the spouse maps to 5 (other relatives), because the data cannot separate them. An example is GEO code 5, \"Parents of the head of the household or the spouse\". A code that holds only the head's own parents still maps to 4. Owner, 2026-10-03: \"Geo code 5, parents-in-law should be others\".",
         "source_heading": "User decision"
       },
       {
