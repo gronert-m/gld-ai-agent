@@ -29,6 +29,20 @@ The rules this module enforces:
 * A report source that an earlier run saved in the cache is kept on a
   re-fetch, because its extraction was paid.
 
+CHANGED (2026-10-02, benchmarks): the year fallback and the lookups. Owner,
+2026-10-02: "we need to give the agent a WDI agent tool, like it can use the
+ILOStat and WDI to look up values for population, etc...unemployment rates
+for a given year, etc.." and "same thing for WDI if its not there, then lets
+say the exact year is not there, then we can benchmark with other available
+information". Each request asks for the years from 5 years before to 5
+years after the survey year in one date range. A value takes the survey
+year when it has one, else the nearest year with a value (the earlier year
+on a tie). A value more than 5 years away is not used. The cache records
+the year of each value (``years``). ``lookup`` gives one value of a WDI
+indicator or of an ILOSTAT series of ROW_DEFINITIONS, and the cache keeps
+every answer in ``lookups``, a missing one included, so a repeat makes no
+web call. A re-fetch keeps the saved lookups.
+
     python3 benchmarks.py <survey_dir> [--yes]
 """
 from __future__ import annotations
@@ -78,11 +92,42 @@ POPULATION_INDICATOR = "SP.POP.TOTL"
 # fetch makes no new request (decision B4b-D12).
 POPULATION_15_INDICATORS = ("SP.POP.1564.TO", "SP.POP.65UP.TO")
 
+# CHANGED (2026-10-02, benchmarks): one request asks for a range of years
+# (YEAR_WINDOW before and after the survey year), and a page holds 1,000
+# rows, so 12 indicators of 11 years fit on one page. Measured on
+# 2026-10-02: the WDI answer of GEO for date=2019:2029 held the years 2019 to
+# 2025, and rplumber.ilo.org answered timefrom=2015&timeto=2030 for GHA.
+YEAR_WINDOW = 5
 WDI_URL = ("https://api.worldbank.org/v2/country/{country}/indicator/"
-           "{indicators}?source=2&date={year}&format=json&per_page=60")
+           "{indicators}?source=2&date={start}:{end}&format=json&per_page=1000")
 ILOSTAT_URL = ("https://rplumber.ilo.org/data/indicator/?id={id}"
-               "&ref_area={area}&timefrom={year}&timeto={year}"
+               "&ref_area={area}&timefrom={start}&timeto={end}"
                "&type=label&format=.csv")
+# The columns of an ILOSTAT answer that the parsers read. An answer whose
+# header does not name them is not the expected CSV (Added 2026-10-03,
+# benchmarks finish).
+ILOSTAT_COLUMNS = ("time", "obs_value")
+NOT_THE_CSV = ("the ILOSTAT answer is not the expected CSV: its header has no "
+               "time and obs_value columns")
+# The lookup id of an ILOSTAT series is this prefix and a row id of
+# ROW_DEFINITIONS, for example ILOSTAT:unemployment_rate.
+ILOSTAT_PREFIX = "ILOSTAT:"
+# A WDI indicator id: capital letters and digits in 2 to 8 parts with dots,
+# for example SP.POP.TOTL. The id goes into a URL, so nothing else passes.
+_WDI_ID = re.compile(r"[A-Z][A-Z0-9]{0,11}(?:\.[A-Z0-9]{1,12}){1,7}")
+# The words of the WDI ids that the run uses. Another WDI id has its id as
+# its words.
+WDI_LABELS = {
+    "SP.POP.TOTL": "total population",
+    "SP.POP.1564.TO": "population aged 15 to 64",
+    "SP.POP.65UP.TO": "population aged 65 and above",
+    "SE.PRM.CUAT.ZS": "at least completed primary, population 25+ (%)",
+    "SE.SEC.CUAT.LO.ZS": "at least completed lower secondary, population 25+ (%)",
+    "SE.SEC.CUAT.UP.ZS": "at least completed upper secondary, population 25+ (%)",
+    "SE.SEC.CUAT.PO.ZS": "at least completed post-secondary, population 25+ (%)",
+    "SE.TER.CUAT.ST.ZS": "at least completed short-cycle tertiary, population 25+ (%)",
+    "SE.TER.CUAT.BA.ZS": "at least a bachelor's or equivalent, population 25+ (%)",
+}
 
 # ---------------------------------------------------------------------------
 # the row definitions
@@ -246,27 +291,112 @@ def _text(found: Any) -> str:
     return str(found).lstrip("﻿")
 
 
+def _year(value: Any) -> int | None:
+    """A year as an int, or None."""
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def year_window(year: int | str) -> tuple[int, int]:
+    """The first and the last year of one request: YEAR_WINDOW years before
+    and after the survey year (Added 2026-10-02, benchmarks)."""
+    held = int(str(year).strip())
+    return held - YEAR_WINDOW, held + YEAR_WINDOW
+
+
+def nearest_year(years: Any, year: int | str) -> int | None:
+    """The year of the value to use, or None.
+
+    Added (2026-10-02, benchmarks). The survey year when it has a value;
+    else the nearest year with a value, at most YEAR_WINDOW years away; on a
+    tie, the earlier year. ``years`` holds the years that have a value."""
+    target = int(str(year).strip())
+    held = sorted({int(item) for item in years
+                   if isinstance(item, int) and not isinstance(item, bool)
+                   and abs(item - target) <= YEAR_WINDOW},
+                  key=lambda item: (abs(item - target), item))
+    return held[0] if held else None
+
+
+def year_note(source: str, used: Any, survey_year: Any) -> str | None:
+    """"WDI 2021, 3 years before the survey", or None when the value is of
+    the survey year or a year is unknown (Added 2026-10-02, benchmarks)."""
+    used, survey_year = _year(used), _year(survey_year)
+    if used is None or survey_year is None or used == survey_year:
+        return None
+    gap = abs(used - survey_year)
+    side = "before" if used < survey_year else "after"
+    return (f"{source} {used}, {gap} year{'' if gap == 1 else 's'} {side} "
+            "the survey")
+
+
+def _wdi_refusal(body: Any) -> str | None:
+    """The message of a WDI answer that refuses the request, for example an
+    unknown indicator id ([{"message": [...]}], measured on 2026-10-02), or
+    None."""
+    if not isinstance(body, list) or not body or not isinstance(body[0], dict):
+        return None
+    messages = body[0].get("message")
+    if not isinstance(messages, list) or not messages:
+        return None
+    first = messages[0] if isinstance(messages[0], dict) else {}
+    return str(first.get("value") or first.get("key") or "the request was refused")
+
+
 def fetch_wdi(country: str, year: int | str, indicators: list[str],
-              opener) -> dict[str, Any]:
+              opener, *, together: tuple[tuple[str, ...], ...] = ()
+              ) -> dict[str, Any]:
     """One GET to the WDI API for the named indicators.
 
     The answer is a two-element JSON list, [meta, rows]. Each row
     carries the indicator id, the date and the value or null. The
     result maps every requested indicator id to its value, with None
     for a null and for an unanswered indicator.
+
+    CHANGED (2026-10-02, benchmarks): the request asks for the years of
+    year_window, and each value takes its year by nearest_year. ``years``
+    maps each indicator id to the year of its value, or None. The ids of one
+    group of ``together`` take one common year, the nearest year at which
+    each of them has a value, so a sum of two series is of one year. A
+    refusal of the API (an unknown id) raises ValueError with its message.
     """
+    start, end = year_window(year)
     url = WDI_URL.format(country=country, indicators=";".join(indicators),
-                         year=year)
+                         start=start, end=end)
     body = json.loads(_text(opener(url)))
-    values: dict[str, float | None] = {ind: None for ind in indicators}
+    refusal = _wdi_refusal(body)
+    if refusal is not None:
+        raise ValueError(f"the WDI API refused the request: {refusal}")
+    series: dict[str, dict[int, float]] = {ind: {} for ind in indicators}
     rows = body[1] if isinstance(body, list) and len(body) > 1 else None
     for row in rows or []:
         if not isinstance(row, dict):
             continue
         ind = (row.get("indicator") or {}).get("id")
-        if ind in values and str(row.get("date")) == str(year):
-            values[ind] = _number(row.get("value"))
-    return {"url": url, "values": values}
+        found_year = _year(row.get("date"))
+        value = _number(row.get("value"))
+        if ind in series and found_year is not None and value is not None:
+            series[ind].setdefault(found_year, value)
+    values: dict[str, float | None] = {}
+    years: dict[str, int | None] = {}
+    for ind in indicators:
+        picked = nearest_year(series[ind], year)
+        values[ind] = series[ind][picked] if picked is not None else None
+        years[ind] = picked
+    for group in together:
+        names = [ind for ind in group if ind in series]
+        if not names:
+            continue
+        common = set.intersection(*(set(series[ind]) for ind in names))
+        picked = nearest_year(common, year)
+        for ind in names:
+            values[ind] = series[ind][picked] if picked is not None else None
+            years[ind] = picked
+    return {"url": url, "values": values, "years": years}
 
 
 def fetch_ilostat(indicator_id: str, ref_area: str, year: int | str,
@@ -277,11 +407,33 @@ def fetch_ilostat(indicator_id: str, ref_area: str, year: int | str,
     and the parsed rows, one dict per CSV row. Optional filters, such
     as ``sex`` or ``classif1``, append to the URL.
     """
-    url = ILOSTAT_URL.format(id=indicator_id, area=ref_area, year=year)
+    # CHANGED (2026-10-02, benchmarks): the years of year_window. An answer
+    # that is a JSON error ({"error": "deprecated or invalid dataset id=..."},
+    # measured on 2026-10-02) raises ValueError with its message.
+    start, end = year_window(year)
+    url = ILOSTAT_URL.format(id=indicator_id, area=ref_area, start=start, end=end)
     for name, value in filters.items():
         if value:
             url += f"&{name}={value}"
-    rows = list(csv.DictReader(io.StringIO(_text(opener(url)))))
+    text = _text(opener(url))
+    if text.lstrip().startswith("{"):
+        try:
+            message = json.loads(text).get("error")
+        except (ValueError, AttributeError):
+            message = None
+        raise ValueError("the ILOSTAT API refused the request"
+                         + (f": {message}" if message else ""))
+    # CHANGED (2026-10-03, benchmarks finish): an answer that is not the
+    # expected CSV, such as the HTML page of a captive portal or an empty
+    # answer, parsed as a CSV with no row, so a lookup saved it as "none".
+    # It is now a failed call: it raises ValueError (not a refusal), so a
+    # lookup saves nothing and the fetch counts a failed request. A header
+    # with the columns and no row is a real empty answer.
+    reader = csv.DictReader(io.StringIO(text))
+    header = {str(name).strip() for name in reader.fieldnames or ()}
+    if not set(ILOSTAT_COLUMNS) <= header:
+        raise ValueError(NOT_THE_CSV)
+    rows = list(reader)
     return {"url": url, "rows": rows}
 
 
@@ -331,6 +483,36 @@ def _counts_share(rows: list[dict], year: int | str,
     if total is None or count is None or total <= 0:
         return None
     return round(count / total * 100, 1)
+
+
+def rate_pick(rows: list[dict], year: int | str) -> tuple[float | None, int | None]:
+    """(the published rate, its year) by nearest_year, or (None, None).
+
+    Added (2026-10-02, benchmarks). The first numeric obs_value of a year
+    counts, as in _rate_value."""
+    found: dict[int, float] = {}
+    for row in rows:
+        found_year = _year(row.get("time"))
+        value = _obs_value(row)
+        if found_year is not None and value is not None:
+            found.setdefault(found_year, value)
+    picked = nearest_year(found, year)
+    return (found[picked], picked) if picked is not None else (None, None)
+
+
+def counts_pick(rows: list[dict], year: int | str,
+                category: str) -> tuple[float | None, int | None]:
+    """(the share of the category, its year) by nearest_year, or (None,
+    None). A year counts only when it has a Total count above 0 and a count
+    of the category (Added 2026-10-02, benchmarks)."""
+    years = {found for found in (_year(row.get("time")) for row in rows)
+             if found is not None}
+    usable = [found for found in years
+              if _counts_share(rows, found, category) is not None]
+    picked = nearest_year(usable, year)
+    if picked is None:
+        return None, None
+    return _counts_share(rows, picked, category), picked
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +589,14 @@ def read_cache(path: Path | str) -> dict[str, Any] | None:
             str(key): _edited_number(entry)
             for key, entry in (values.items()
                                if isinstance(values, dict) else ())}
+        # CHANGED (2026-10-02, benchmarks): the year of each value. A cache
+        # from before has none; its values are of the survey year.
+        years = source.get("years")
+        if isinstance(years, dict):
+            source["years"] = {str(key): _year(entry)
+                               for key, entry in years.items()}
+    lookups = held.get("lookups")
+    held["lookups"] = lookups if isinstance(lookups, dict) else {}
     return held
 
 
@@ -441,6 +631,49 @@ def population_15_plus(cache: dict[str, Any] | None) -> float | None:
     if any(part is None or part <= 0 for part in parts):
         return None
     return float(sum(parts))
+
+
+def holds_population(cache: dict[str, Any] | None) -> bool:
+    """True when the cache holds a WDI total population above 0.
+
+    Added (2026-10-02, benchmarks). The run fetches the benchmarks when
+    benchmarks.json is missing or this is False, and the plan page row
+    "benchmark fetch" is done only when it is True."""
+    value = population(cache)
+    return value is not None and value > 0
+
+
+def value_year(cache: dict[str, Any] | None, source: str,
+               key: str) -> int | None:
+    """The year of one saved value: the year that the cache records for it,
+    or the survey year for a cache from before the years (Added 2026-10-02,
+    benchmarks). None when the cache holds no such value."""
+    if not isinstance(cache, dict):
+        return None
+    held = (cache.get("sources") or {}).get(source)
+    if not isinstance(held, dict) or not isinstance(held.get("values"), dict):
+        return None
+    if _edited_number(held["values"].get(key)) is None:
+        return None
+    years = held.get("years")
+    if isinstance(years, dict):
+        return _year(years.get(key))
+    return _year(cache.get("year"))
+
+
+def population_year(cache: dict[str, Any] | None) -> int | None:
+    """The year of the saved total population (Added 2026-10-02)."""
+    return value_year(cache, "wdi", POPULATION_INDICATOR)
+
+
+def population_15_year(cache: dict[str, Any] | None) -> int | None:
+    """The year of the saved population aged 15 and over: the one year of
+    its two series (fetch_wdi takes one common year for them), or None
+    (Added 2026-10-02)."""
+    if population_15_plus(cache) is None:
+        return None
+    years = {value_year(cache, "wdi", name) for name in POPULATION_15_INDICATORS}
+    return years.pop() if len(years) == 1 else None
 
 
 def _now() -> str:
@@ -501,6 +734,10 @@ def build_cache(survey_root: Path | str, *, country: str,
     it is sent ("ILOSTAT unemployment rate, male"); the screen draws
     its live line from it. The result counts the values that each
     source answered (``counts``) and names the failed requests.
+
+    CHANGED (2026-10-02, benchmarks): each value takes its year by the year
+    fallback (nearest_year), and ``years`` of each source records it. The
+    saved ``lookups`` of an earlier cache stay.
     """
     survey_root = Path(survey_root)
     rows = [row_id for row_id in (rows or list(ROW_DEFINITIONS))
@@ -545,14 +782,21 @@ def build_cache(survey_root: Path | str, *, country: str,
         requested = [*indicators, POPULATION_INDICATOR, *POPULATION_15_INDICATORS]
         heard(number, requests, f"WDI, {len(indicators)} rates and the population")
         try:
-            wdi = fetch_wdi(country, year, requested, opener)
+            # CHANGED (2026-10-02, benchmarks): the two series of the
+            # population aged 15 and over take one common year.
+            wdi = fetch_wdi(country, year, requested, opener,
+                            together=(POPULATION_15_INDICATORS,))
         except Exception as exc:  # noqa: BLE001 - transport or parse
             wdi = {"url": None,
-                   "values": {ind: None for ind in requested}}
+                   "values": {ind: None for ind in requested},
+                   "years": {ind: None for ind in requested}}
             sentences.append(f"the WDI fetch failed: {exc}")
             failed["wdi"] += 1
 
-    ilostat: dict[str, Any] = {"urls": [], "values": {}, "notes": {}}
+    # CHANGED (2026-10-02, benchmarks): ``years`` gives the year of each
+    # ILOSTAT value.
+    ilostat: dict[str, Any] = {"urls": [], "values": {}, "notes": {},
+                               "years": {}}
     for (series_id, sex, classif1), served in series.items():
         number += 1
         heard(number, requests, "ILOSTAT " + _series_label(served))
@@ -562,6 +806,7 @@ def build_cache(survey_root: Path | str, *, country: str,
         except Exception as exc:  # noqa: BLE001 - transport or parse
             for row_id in served:
                 ilostat["values"][row_id] = None
+                ilostat["years"][row_id] = None
             sentences.append(f"the ILOSTAT fetch for {series_id} "
                              f"failed: {exc}")
             failed["ilostat"] += 1
@@ -569,15 +814,16 @@ def build_cache(survey_root: Path | str, *, country: str,
         ilostat["urls"].append(found["url"])
         for row_id in served:
             series_def = ROW_DEFINITIONS[row_id]["ilostat"]
+            # CHANGED (2026-10-02, benchmarks): the year fallback.
             if series_def["kind"] == "rate":
-                ilostat["values"][row_id] = _rate_value(found["rows"],
-                                                       year)
+                value, used = rate_pick(found["rows"], year)
             else:
-                value = _counts_share(found["rows"], year,
-                                      series_def["category"])
-                ilostat["values"][row_id] = value
+                value, used = counts_pick(found["rows"], year,
+                                          series_def["category"])
                 if value is not None:
                     ilostat["notes"][row_id] = COUNTS_NOTE
+            ilostat["values"][row_id] = value
+            ilostat["years"][row_id] = used
 
     path = cache_path(survey_root)
     report = {"file": None, "values": {}, "receipts": {}}
@@ -602,6 +848,10 @@ def build_cache(survey_root: Path | str, *, country: str,
     if prior is not None and _edited_number(prior.get("band")) is not None:
         # A hand-edited band survives a re-fetch.
         cache["band"] = prior["band"]
+    # CHANGED (2026-10-02, benchmarks): the saved lookups survive a re-fetch,
+    # so a later run repeats no lookup.
+    if prior is not None and prior.get("lookups"):
+        cache["lookups"] = prior["lookups"]
     _write_json(cache, path)
     counts = {
         "wdi": (sum(1 for indicator in indicators
@@ -614,6 +864,148 @@ def build_cache(survey_root: Path | str, *, country: str,
             "consent": lines, "sentences": sentences, "counts": counts,
             "requests": requests,
             "failed_requests": failed["wdi"] + failed["ilostat"]}
+
+
+# ---------------------------------------------------------------------------
+# the lookups (Added 2026-10-02, benchmarks)
+# ---------------------------------------------------------------------------
+
+
+class UnknownIndicator(ValueError):
+    """A lookup id of no known form, or an id that the API does not know."""
+
+
+def lookup_series(indicator: Any) -> dict[str, Any] | None:
+    """The series of one lookup id, or None for an id of no known form.
+
+    A WDI id (_WDI_ID, capital letters) gives {"source": "WDI", "id",
+    "label"}. ILOSTAT:<row id> of a row of ROW_DEFINITIONS with an ILOSTAT
+    series gives {"source": "ILOSTAT", "id", "row", "series", "label"}."""
+    text = str(indicator or "").strip()
+    if text[:len(ILOSTAT_PREFIX)].upper() == ILOSTAT_PREFIX.upper():
+        row_id = text[len(ILOSTAT_PREFIX):].strip()
+        row = ROW_DEFINITIONS.get(row_id)
+        if row is None or not row.get("ilostat"):
+            return None
+        return {"source": "ILOSTAT", "id": ILOSTAT_PREFIX + row_id,
+                "row": row_id, "series": row["ilostat"],
+                "label": row["label"] + " (ILOSTAT)"}
+    text = text.upper()
+    if not _WDI_ID.fullmatch(text):
+        return None
+    return {"source": "WDI", "id": text, "label": WDI_LABELS.get(text, text)}
+
+
+def lookup_key(series_id: str, year: int | str) -> str:
+    """The key of one lookup in the cache: "<id>|<year>"."""
+    return f"{series_id}|{int(str(year).strip())}"
+
+
+def _raw_cache(path: Path) -> dict[str, Any]:
+    """The cache file as it is, for a write that keeps every part; {} when
+    the file is missing. A file that is not readable JSON raises
+    ValueError, so a lookup never overwrites a broken hand-edit."""
+    if not path.is_file():
+        return {}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name} must hold one JSON object")
+    return value
+
+
+def saved_lookup(path: Path | str, series_id: str,
+                 year: int | str) -> dict[str, Any] | None:
+    """The saved answer of one lookup, or None. Reading never touches the
+    network."""
+    try:
+        held = _raw_cache(Path(path)).get("lookups")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict):
+        return None
+    found = held.get(lookup_key(series_id, year))
+    return dict(found) if isinstance(found, dict) else None
+
+
+def _save_lookup(path: Path, key: str, answer: dict[str, Any], *,
+                 country: str, year: int) -> None:
+    """Add one answer to the "lookups" part of the cache. Every other part
+    of the file stays as it is."""
+    held = _raw_cache(path)
+    if not held:
+        held = {"survey": None, "country": country, "year": year,
+                "band": BAND, "band_note": BAND_NOTE, "sources": {}}
+    lookups = held.get("lookups")
+    lookups = dict(lookups) if isinstance(lookups, dict) else {}
+    lookups[key] = answer
+    held["lookups"] = lookups
+    _write_json(held, path)
+
+
+def lookup(path: Path | str, *, country: str, survey_year: int | str,
+           indicator: Any, year: int | str | None = None,
+           opener=None) -> tuple[dict[str, Any], bool]:
+    """One value of a WDI indicator or an ILOSTAT series for the country.
+
+    The value takes the asked year (the survey year by default) when it has
+    one, else the nearest year with a value at most YEAR_WINDOW years away,
+    in one request. The answer is {"indicator", "source", "label", "status"
+    ("found" or "none"), "value", "year", "asked_year", "survey_year"}. It
+    is saved in the "lookups" part of benchmarks.json, a missing value
+    included, so a repeat makes no web call. The second item is True when a
+    web call was made.
+
+    An id of no known form, and an id that the API does not know, raise
+    UnknownIndicator; the second is saved, so it is not asked again. A
+    failed call raises the error of the transport or the parse, and nothing
+    is saved, so a later lookup tries again. An answer that is not the
+    expected data (an HTML page in place of the WDI JSON or the ILOSTAT CSV)
+    is a failed call. What leaves the machine is the
+    country code, the years and the id, in a URL."""
+    path = Path(path)
+    series = lookup_series(indicator)
+    if series is None:
+        raise UnknownIndicator(
+            f"{str(indicator)[:60]!r} is not a WDI indicator id (such as "
+            "SP.POP.TOTL) or an ILOSTAT series (such as "
+            "ILOSTAT:unemployment_rate)")
+    survey = int(str(survey_year).strip())
+    asked = survey if year is None else int(str(year).strip())
+    key = lookup_key(series["id"], asked)
+    saved = saved_lookup(path, series["id"], asked)
+    if saved is not None:
+        if saved.get("status") == "unknown":
+            raise UnknownIndicator(str(saved.get("reason") or "unknown id"))
+        return saved, False
+    opener = opener or _default_opener
+    country = str(country).strip()
+    try:
+        if series["source"] == "WDI":
+            found = fetch_wdi(country, asked, [series["id"]], opener)
+            value = found["values"].get(series["id"])
+            used = found["years"].get(series["id"])
+        else:
+            spec = series["series"]
+            found = fetch_ilostat(spec["id"], country, asked, opener,
+                                  sex=spec["sex"], classif1=spec.get("classif1") or "")
+            if spec["kind"] == "rate":
+                value, used = rate_pick(found["rows"], asked)
+            else:
+                value, used = counts_pick(found["rows"], asked, spec["category"])
+    except ValueError as error:
+        if "refused the request" not in str(error):
+            raise
+        _save_lookup(path, key, {"indicator": series["id"], "source": series["source"],
+                                 "status": "unknown", "reason": str(error)[:200]},
+                     country=country, year=survey)
+        raise UnknownIndicator(str(error)) from None
+    answer = {"indicator": series["id"], "source": series["source"],
+              "label": series["label"],
+              "status": "found" if value is not None else "none",
+              "value": value, "year": used, "asked_year": asked,
+              "survey_year": survey}
+    _save_lookup(path, key, answer, country=country, year=survey)
+    return answer, True
 
 
 # ---------------------------------------------------------------------------

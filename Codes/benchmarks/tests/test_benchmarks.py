@@ -169,10 +169,16 @@ class TestFetchers(unittest.TestCase):
             "GEO", 2024,
             ["SL.UEM.TOTL.ZS", "SL.AGR.EMPL.ZS", "SL.IND.EMPL.ZS",
              "SL.SRV.EMPL.ZS"], opener)
+        # CHANGED (2026-10-02, benchmarks): the request asks for the years
+        # from 5 before to 5 after the survey year, on a page of 1,000 rows.
+        # It was "date=2024&format=json&per_page=60". Owner, 2026-10-02:
+        # "the nearest year with a value, before or after the survey year, at
+        # most 5 years away (one request with a date range, not one per
+        # year)". The values below are of 2024, as before.
         self.assertEqual(found["url"], (
             "https://api.worldbank.org/v2/country/GEO/indicator/"
             "SL.UEM.TOTL.ZS;SL.AGR.EMPL.ZS;SL.IND.EMPL.ZS;"
-            "SL.SRV.EMPL.ZS?source=2&date=2024&format=json&per_page=60"))
+            "SL.SRV.EMPL.ZS?source=2&date=2019:2029&format=json&per_page=1000"))
         self.assertEqual(found["values"]["SL.UEM.TOTL.ZS"], 11.557)
         self.assertEqual(found["values"]["SL.AGR.EMPL.ZS"],
                          34.7666736005864)

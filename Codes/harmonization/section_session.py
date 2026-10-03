@@ -40,6 +40,16 @@ lost conversation clears the reads. The search folds its text with NFKC
 and tries again without spaces, and it extracts each page once per
 session. A call of a tool that the session does not offer gets one refusal
 that names the tools of the session.
+
+CHANGED (2026-10-02, benchmarks): the fill, the lstatus session and the [s]
+conversation can get the benchmark tools of benchmark_tools.py:
+lookup_benchmark (after the yes to the look-up question of the run),
+compute_shares and compare_with_report (for a variable of
+benchmark_tools.COMPARISONS). A new lookup, a new share and a new report
+figure each count as progress once. The reads of an official report count
+against its budget in _questionnaire_call. When a slot accepts the proposal
+of a variable of COMPARISONS, comparison.json goes into its attempt folder
+for the COMPARE block of the card.
 """
 from __future__ import annotations
 
@@ -65,6 +75,7 @@ for _folder in (HERE, READINESS):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import benchmark_tools  # noqa: E402
 import document_text  # noqa: E402
 import file_retry  # noqa: E402
 import proposal_transport  # noqa: E402
@@ -1922,6 +1933,10 @@ class VariableAgentSession:
     # True when the session adds the last-request notice (the module text
     # LAST_REQUEST_NOTICE) to its last allowed request. Decision B4b-D19.
     LAST_REQUEST_NOTICE = True
+    # CHANGED (2026-10-02, benchmarks): True when the session can get the
+    # benchmark tools. The lstatus session can; a fill slot and the generic
+    # variable session cannot (the fill gives its slots its own tools).
+    BENCHMARKS = False
 
     def __init__(
         self,
@@ -2178,11 +2193,19 @@ class VariableAgentSession:
             CrossTabulator(self.profiles, column_loader, hidden_row_keys(scope))
             if column_loader is not None else None
         )
+        # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
+        # asked the benchmark questions (None in a direct call and a slot).
+        self.benchmark_tools = benchmark_tools.for_session(
+            self.output_root, variables=[variable], documents=documents,
+            column_loader=column_loader, profiles=self.profiles,
+            questionnaire_tools=questionnaire_tools) if self.BENCHMARKS else None
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
             *([_crosstab_schema(self.profiles.names)]
               if self.crosstab is not None else []),
+            *(self.benchmark_tools.schemas()
+              if self.benchmark_tools is not None else []),
             proposal_transport.tool_schema(variable),
             repair_schema([variable]),
         ]
@@ -2379,6 +2402,9 @@ class VariableAgentSession:
             import progress  # noqa: PLC0415
 
             return f"reading pages {progress.page_ranges(pages)} of {document}"
+        bench = getattr(self, "benchmark_tools", None)
+        if bench is not None and bench.handles(name):
+            return bench.action_words(name, arguments)
         return "checking the proposal"
 
     @staticmethod
@@ -2467,7 +2493,18 @@ class VariableAgentSession:
         number of the current request, because the transport reports a
         request after its tool calls. A fresh read records the key of the
         provider: a new search or a new part is progress, and a repeat is
-        not. A refusal and an "already read" reply are no progress."""
+        not. A refusal and an "already read" reply are no progress.
+
+        CHANGED (2026-10-02, benchmarks): a call on an official report counts
+        against the report budget of the benchmark tools. Past the budget it
+        gets one refusal and no progress, and a search with no document ids
+        searches the other PDFs only."""
+        bench = getattr(self, "benchmark_tools", None)
+        if bench is not None:
+            refusal, arguments = bench.report_gate(name, arguments)
+            if refusal is not None:
+                self._made_no_progress()
+                return refusal
         if name == "read_questionnaire_pages":
             # CHANGED (2026-10-02, document access): a page read is progress
             # when it read a page that the chain had not read in that form.
@@ -2489,6 +2526,17 @@ class VariableAgentSession:
         else:
             self._made_no_progress()
         return read.reply
+
+    def _benchmark_call(self, name: str, arguments: Mapping[str, Any]) -> str:
+        """One call of a benchmark tool. A new answer is progress once; a
+        refusal and a repeat are no progress (Added 2026-10-02,
+        benchmarks)."""
+        reply, key = self.benchmark_tools.dispatch(name, arguments)
+        if key is None:
+            self._made_no_progress()
+        else:
+            self._record_evidence_key(key)
+        return reply
 
     def _refresh_valid_path(self) -> None:
         if self.accepted_persisted:
@@ -2641,6 +2689,17 @@ class VariableAgentSession:
             receipt["last_request_notice"] = True
         _atomic_json(self.acceptance_path, receipt, root=self.output_root)
         self.accepted_persisted = True
+        # CHANGED (2026-10-02, benchmarks): comparison.json of a variable of
+        # benchmark_tools.COMPARISONS, for the COMPARE block of the card. A
+        # failed write leaves the card with no COMPARE block; the accepted
+        # proposal stays.
+        bench = getattr(self, "benchmark_tools", None)
+        if bench is not None:
+            try:
+                bench.save(self.variable, self.proposal_path.parent,
+                           self.output_root, accepted)
+            except Exception:  # noqa: BLE001 - the card shows no comparison
+                pass
 
     @staticmethod
     def _stopped_reply() -> str:
@@ -2671,6 +2730,9 @@ class VariableAgentSession:
             return result
         if self.questionnaire_tools.handles(name):
             return self._questionnaire_call(name, arguments)
+        # CHANGED (2026-10-02, benchmarks): the benchmark tools.
+        if self.benchmark_tools is not None and self.benchmark_tools.handles(name):
+            return self._benchmark_call(name, arguments)
         if name == proposal_transport.TOOL_NAME:
             # CHANGED (2026-10-01, B4b item 27): the request log names the
             # variable of this call.
@@ -2835,6 +2897,11 @@ class VariableAgentSession:
 
 class LstatusSession(VariableAgentSession):
     """Compatibility wrapper with the labor-status prompt and row-unit gate."""
+
+    # CHANGED (2026-10-02, benchmarks): the lstatus session gets the
+    # benchmark tools. Owner addition 3: "The fill, the lstatus session and
+    # the [s] conversation get the tool."
+    BENCHMARKS = True
 
     def __init__(self, **kwargs: Any) -> None:
         task = kwargs.get("task_payload")
@@ -3197,6 +3264,15 @@ class SectionFillSession(VariableAgentSession):
         # an [s] fill of one variable can test the column of a sibling. A
         # no_source entry adds no column.
         self._classification_columns = classification_columns(find)
+        # CHANGED (2026-10-02, benchmarks): the benchmark tools of a run that
+        # asked the benchmark questions (None in a direct call). Each slot
+        # gets the same tools, so its acceptance writes comparison.json.
+        self.benchmark_tools = benchmark_tools.for_session(
+            self.output_root, variables=names, documents=documents,
+            column_loader=column_loader, profiles=self.profiles,
+            questionnaire_tools=self.questionnaire_tools)
+        for slot in self.slots.values():
+            slot.benchmark_tools = self.benchmark_tools
         self.tools = [
             _read_profile_schema(self.profiles.names),
             *self.questionnaire_tools.tool_schemas(),
@@ -3204,6 +3280,8 @@ class SectionFillSession(VariableAgentSession):
               if self.crosstab is not None else []),
             *([_classification_schema(self.profiles.names)]
               if self.classification_offered else []),
+            *(self.benchmark_tools.schemas()
+              if self.benchmark_tools is not None else []),
             proposal_transport.section_tool_schema(names),
             proposal_transport.repair_tool_schema(names),
         ]
@@ -3362,6 +3440,10 @@ class SectionFillSession(VariableAgentSession):
                        else "check the arguments."))
             self._record_evidence_read(name, arguments)
             return result
+        # CHANGED (2026-10-02, benchmarks): the benchmark tools.
+        if self.benchmark_tools is not None and self.benchmark_tools.handles(name):
+            self._tell(action=self.benchmark_tools.action_words(name, arguments))
+            return self._benchmark_call(name, arguments)
         if name in {proposal_transport.TOOL_NAME,
                     getattr(proposal_transport, "REPAIR_TOOL_NAME",
                             "repair_variable_proposal")}:

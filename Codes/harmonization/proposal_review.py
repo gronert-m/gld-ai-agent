@@ -3749,6 +3749,42 @@ def _population(root: Path | None) -> tuple[float | None, float | None, Any]:
             cache.get("year"))
 
 
+def _population_years(root: Path | None) -> tuple[Any, Any]:
+    """(the year of the total population, the year of the population aged 15
+    and over) of the benchmarks.json of the run, or (None, None). A cache from
+    before the year fallback gives the survey year.
+
+    Added (2026-10-02, benchmarks). Owner addition 2: the weight card names the
+    year "when it is not the survey year"."""
+    if root is None:
+        return None, None
+    try:
+        folder = Path(root).parents[3]
+        if Path(root).parents[2].name != "variables":
+            return None, None
+        bench = _benchmarks_module()
+        cache = bench.read_cache(folder / bench.CACHE_NAME)
+    except (ImportError, OSError, ValueError, IndexError):
+        return None, None
+    return bench.population_year(cache), bench.population_15_year(cache)
+
+
+def population_year_line(words: str, used: Any, survey_year: Any) -> str | None:
+    """The line under a population of another year than the survey year, for
+    example "population of 2024, the latest WDI year: WDI 2024, 1 year before
+    the survey", or None (Added 2026-10-02, benchmarks)."""
+    bench = _benchmarks_module()
+    note = bench.year_note("WDI", used, survey_year)
+    if note is None:
+        return None
+    try:
+        before = int(used) < int(survey_year)
+    except (TypeError, ValueError):
+        return None
+    return f"{words} of {used}" + (", the latest WDI year" if before else "") \
+        + f": {note}"
+
+
 # CHANGED (2026-10-01, B4b item 16): the words of each population of the
 # weight rule (code_built.TOTAL_POPULATION and POPULATION_15_PLUS).
 _POPULATION_WORDS = {"total": "total population",
@@ -3798,6 +3834,9 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
     Owner, 2026-10-01: "compare the sums with the population of the weight's
     universe; within 10% is close"."""
     total_population, adults, year = _population(root)
+    # CHANGED (2026-10-02, benchmarks): the year of each population. A value
+    # of another year than the survey year names its year and the gap.
+    total_year, adults_year = _population_years(root)
     rule = _finding_metrics(checker, "weight_rule")
     population = (adults if isinstance(rule, Mapping)
                   and rule.get("population") == "aged 15 and over" and adults
@@ -3815,13 +3854,21 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
 
     lines = [row("sum of weights (whole file)", total)]
     if total_population:
-        lines.append(f"{_cut(f'WDI total population {year}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
+        shown = total_year if total_year is not None else year
+        lines.append(f"{_cut(f'WDI total population {shown}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
                      f"{number(total_population):>16}")
+        note = population_year_line("population", shown, year)
+        if note is not None:
+            lines += _fold(note)
     else:
         lines.append(_flagged(screen, "flag", POPULATION_MISSING))
     if adults:
-        lines.append(f"{_cut(f'WDI population aged 15+ {year}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
+        shown = adults_year if adults_year is not None else year
+        lines.append(f"{_cut(f'WDI population aged 15+ {shown}', _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
                      f"{number(adults):>16}")
+        note = population_year_line("population aged 15+", shown, year)
+        if note is not None:
+            lines += _fold(note)
     report = checker.get("report") if isinstance(checker, Mapping) else None
     metrics = next((item.get("metrics") for item in (report or {}).get("findings") or []
                     if isinstance(item, Mapping) and item.get("check") == "weight_summary"
@@ -3867,6 +3914,19 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                               f"below 0 (impossible): {_rows(below)}"))
     lines += check_flag_lines(screen, proposal, checker, shown=("weight_positive",))
     return lines + _weight_sum_lines(screen, summary, checker, root)
+
+
+def _compare_block(screen: plan_page.Screen, root: Path, variable: str) -> None:
+    """The COMPARE block: the comparison table of comparison.json, with its
+    sources and years. An attempt with no comparison.json has no block.
+
+    Added (2026-10-02, benchmarks). Owner addition 5: "The card shows the
+    comparison table with its sources and years." """
+    import benchmark_tools  # noqa: PLC0415
+
+    lines = benchmark_tools.card_lines(screen, root, variable)
+    if lines:
+        _block(screen, "COMPARE", lines)
 
 
 def _number_text(value: Any) -> str:
@@ -4293,6 +4353,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
         _block(screen, "MAP", mapped)
     _block(screen, "NUMBERS", _variable_number_lines(screen, proposal, result,
                                                      checker=checker, root=root))
+    # CHANGED (2026-10-02, benchmarks): the comparison with the published
+    # figures (benchmark_tools.card_lines), when the attempt has one.
+    _compare_block(screen, root, variable)
     notes = _note_lines(proposal)
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():

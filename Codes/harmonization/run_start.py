@@ -38,7 +38,18 @@ QUESTIONNAIRE_LEAD_LISTED. The typed yes stays, because a questionnaire of
 another survey still misleads the agent when it is only listed. A bad
 GLD_ATTACH_MAX_PAGES stops the run here, before any paid step.
 
-No model call, no network call and no file write happens here.
+CHANGED (2026-10-02, benchmarks): after the rebuild question, the benchmark
+questions of benchmark_tools.start. Owner, 2026-10-02: "we need to give the
+agent a WDI agent tool, like it can use the ILOStat and WDI to look up values
+for population, etc...unemployment rates for a given year, etc.." and "ok do
+it". When Work/harmonization/benchmarks.json is missing or holds no
+population, the run asks the fetch question and fetches on a yes (a free web
+call, which writes benchmarks.json). A no, the end of input and a failed
+fetch print one line, and the run goes on. Then the look-up question comes
+once. Neither question stops the run.
+
+No model call happens here. The only network call and the only file write
+are the benchmark fetch after its yes.
 """
 from __future__ import annotations
 
@@ -46,6 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import benchmark_tools
 import document_access
 import plan_page
 import progress
@@ -169,6 +181,9 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
           *, codes: Iterable[str]) -> StartCheck | None:
     """The questions before any paid step. None stops the run (exit 0).
 
+    CHANGED (2026-10-02, benchmarks): the benchmark questions come last
+    (benchmark_tools.start). They never stop the run.
+
     CHANGED (2026-10-01, B4a item 3): after the questionnaire question,
     the rebuild question names each agent of ``codes`` whose saved
     payload no longer loads, with its cause. The returned StartCheck
@@ -185,6 +200,9 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     scan = resume_scan.scan(survey, confirmation=confirmation, codes=tuple(codes))
     if not confirm_rebuild(scan, screen):
         return None
+    # CHANGED (2026-10-02, benchmarks): the fetch question and the look-up
+    # question. They print at most one line each, and the run goes on.
+    benchmark_tools.start(survey, screen)
     return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
                       scan=scan)
 

@@ -17,6 +17,80 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: the run fetches the benchmarks, the agents look up WDI and ILOSTAT values, and educat7 is compared with published figures (hash: pending)
+
+What changed: **harmonization** now gets its benchmarks itself, and its
+agents can check a coding against published numbers.
+
+1. **The run fetches the benchmarks.** After the plan page and the other
+   start questions, and before the first paid step, the run asks the
+   **benchmark fetch question** when `Work/harmonization/benchmarks.json` is
+   missing or holds no population. The question names what leaves the
+   machine: the country code and the year, sent to api.worldbank.org and
+   rplumber.ilo.org, and no survey data. A yes fetches the values (free) and
+   prints one line, for example "benchmark fetch: population of 2024, WDI 9
+   of 9, ILOSTAT 11 of 11". A no, no answer and a failed fetch also print one
+   line, and the run goes on; the weight card then says that the population
+   is missing. An answer that is not the expected data, for example the page
+   of a captive portal, counts as a failed request, and the line says that the
+   requests failed. A run with no person at the keyboard can fetch first with
+   `python3 Codes/benchmarks/benchmarks.py "<survey folder>" --yes`. The plan
+   page row "benchmark fetch" is done only when the file holds the population.
+2. **The year fallback.** One request asks for the years from 5 years before
+   to 5 years after the survey year. A value takes the survey year, else the
+   nearest year with a value (the earlier year on a tie). A value more than 5
+   years away is not used. benchmarks.json records the year
+   of each value. The weight card names the year when it is not the survey
+   year, for example "population of 2024, the latest WDI year: WDI 2024, 1
+   year before the survey".
+3. **A lookup tool for the agents.** One more question comes once per run:
+   "The agents may look up WDI and ILOSTAT values for <country>. ... Allow?
+   (y/n)". After a yes, the fills, the lstatus session and the `[s]`
+   conversation get `lookup_benchmark`, the **benchmark lookup**: one WDI
+   indicator (such as SP.POP.TOTL) or ILOSTAT series (such as
+   ILOSTAT:unemployment_rate) for the survey's country and a year. When the
+   year has no value, it uses the year fallback, then another series that
+   measures the same thing, and then it says "no benchmark available for
+   <what>". Each variable has 3 lookups in a session; after them, the tool
+   says "no benchmark found; continue without it". Every answer is kept in
+   benchmarks.json, so a repeat makes no web call. A failed call is not kept,
+   so a later run asks again. A no leaves the tool out of every session.
+4. **The comparison with published figures (educat7).** The EDU fill and the
+   educat7 `[s]` conversation get `compute_shares`, which gives the weighted
+   shares of a candidate coding with the approved weight and age, as
+   percentages only. When Doc/Technical holds the **official report**, they
+   also get `compare_with_report`: the agent records one figure of its
+   attainment table, and code checks that the quoted words are on the page.
+   The report comes before WDI. A WDI education value is compared only for a
+   threshold that matches the GLD codes (upper secondary complete is educat7
+   >= 5, primary complete is educat7 >= 3); another one shows as "not
+   comparable". A gap of more than 10 points is a flag with its numbers,
+   never a fail. The educat7 card shows the comparison in a new COMPARE block
+   with its sources and years. With no report, the card says "no official
+   report in Doc: no comparison with a report"; the comparison with WDI still
+   runs when the lookups are allowed. With a report, the reads of the report
+   have a budget of 3 search or page-read calls; after them, code refuses
+   more reads with "the table was not found in <report>; continue without the
+   comparison".
+
+Why: on GHA 2025 the weight card had no population, because nothing in the
+run started the fetch. The owner asked, "we need to give the agent a WDI agent
+tool, like it can use the ILOStat and WDI to look up values for population,
+etc...unemployment rates for a given year, etc..", then "can it reason using
+information from WDI", "or maybe can it look at the official report to see
+how they report education rates?", "if it cannot find the report, then it
+should not keep looking for it... and stop okay?" and "same thing for WDI if
+its not there, then lets say the exact year is not there, then we can
+benchmark with other available information".
+
+What you will see: two short questions before the first paid step (the fetch
+question only when the population is missing), one line about the fetch, a
+year note on the weight card when the population is of another year, and a
+COMPARE block on the educat7 card. No saved payload, find or approval changes,
+and a session without the new tools gets the same prompt as before.
+
+---
+
 ## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: pending)
 
 What changed: code gives each household exactly one head after the

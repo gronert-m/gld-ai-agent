@@ -261,7 +261,13 @@ class TheFirstRunTests(FreshCase):
         self.first_run()
         self.assertEqual("moved", self.confirm("yes")[0].status)
         script = rf.RunScript()
-        code, text = self.plain_run("yes", "yes", *first_answers(), script=script)
+        # CHANGED (2026-10-02, benchmarks): "no" to the benchmark fetch
+        # question and "no" to the lookup question come after the
+        # questionnaire question (the brief: the lookup question is "asked
+        # before the first paid step with the other start questions"). The
+        # answers of the cards stay as they were.
+        code, text = self.plain_run("yes", "yes", "no", "no", *first_answers(),
+                                    script=script)
         self.assertEqual(2, code, text)
         self.assertNotIn("-- the saved run", text)
         self.assertNotIn("Continue where you left off", text)
@@ -280,7 +286,9 @@ class TheFirstRunTests(FreshCase):
         """The other direction: the same rerun without --fresh."""
         self.first_run()
         script = rf.RunScript()
-        code, text = self.plain_run("yes", "yes", script=script)
+        # CHANGED (2026-10-02, benchmarks): "no" to the two benchmark
+        # questions (see the test above). The test's answer limit counts them.
+        code, text = self.plain_run("yes", "yes", "no", "no", script=script)
         self.assertEqual(2, code, text)
         self.assertIn("Continue where you left off at subnatid1?", text)
         self.assertIn("SUR, replaying, free, loading the saved payload", text)

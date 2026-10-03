@@ -78,6 +78,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import approved_columns  # noqa: E402
+import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import child_screen  # noqa: E402
 import code_built  # noqa: E402
@@ -1130,6 +1131,9 @@ def run_agent(
     default_checks = execute_and_persist is _execute_and_persist
     usage = state.usage
     store = state.approved
+    # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
+    # weight and age of the run from this store.
+    benchmark_tools.bind_store(survey, store)
     held: dict[str, Any] = {}
     payload: Any = None
 

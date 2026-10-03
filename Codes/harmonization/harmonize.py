@@ -69,6 +69,13 @@ line that names the agent, the step and the status, and the rerun repeats
 the interrupted step. Owner (the investigation fixes 1 to 3, approved with
 "yes approve"): "Run the command again to retry it."
 
+CHANGED (2026-10-02, benchmarks): after the questionnaire question and the
+rebuild question, and before any paid step, run_start asks the benchmark
+fetch question (when Work/harmonization/benchmarks.json is missing or holds
+no population) and the lookup question of the agents (benchmark_tools.py).
+Neither question stops the run. Owner, 2026-10-02: "we need to give the
+agent a WDI agent tool" and "ok do it".
+
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
 session, the trim, one fill session, then one card per GEO variable in

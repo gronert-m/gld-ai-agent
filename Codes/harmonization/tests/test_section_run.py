@@ -44,6 +44,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import benchmark_tools  # noqa: E402
 import harmonize  # noqa: E402
 import lstatus_pilot  # noqa: E402
 import payload_builder  # noqa: E402
@@ -70,6 +71,14 @@ NOTE = "Use the region labels of the dataset."
 TITLES = {"subnatid1": "Geography (GEO) 1/2 - subnatid1",
           "urban": "Geography (GEO) 2/2 - urban"}
 SURVEY_BOX = "GLD HARMONIZATION - TST_2024_LFS"
+
+
+def benchmark_answers(survey) -> tuple[str, ...]:
+    """The answers of the benchmark questions of the start check: "no" to
+    the fetch question when it comes, and "no" to the lookup question.
+
+    Added (2026-10-02, benchmarks)."""
+    return ("no", "no") if benchmark_tools.needs_fetch(survey) else ("no",)
 
 
 class Script:
@@ -224,6 +233,16 @@ class SectionRunTests(unittest.TestCase):
         # cards stay as they were. Owner, 2026-10-01: "separate prompt".
         if answers and answers[0] == "yes":
             answers = ("yes", "yes", *answers[1:])
+            # CHANGED (2026-10-02, benchmarks): after the questionnaire
+            # question the run asks the benchmark fetch question (when
+            # benchmarks.json holds no population) and the lookup question.
+            # A "no" answers each one, so no fetch runs, no lookup tool is
+            # offered, and the answers of the cards stay as they were. Owner,
+            # 2026-10-02: "we need to give the agent a WDI agent tool" and
+            # "ok do it"; the brief: "the run asks once (the consent text of
+            # benchmarks.fetch_consent_lines)" and the lookup question "asked
+            # before the first paid step with the other start questions".
+            answers = (*answers[:2], *benchmark_answers(self.survey), *answers[2:])
         ask, lines = self.answers(*answers)
         with mock.patch.object(section_session.readiness_chat, "build_runner",
                                side_effect=script.factory):

@@ -31,6 +31,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 from pypdf import PdfReader, PdfWriter  # noqa: E402
 
+import benchmark_tools  # noqa: E402
 import harmonize  # noqa: E402
 import payload_builder as builder  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
@@ -436,6 +437,13 @@ class StartCheckTests(unittest.TestCase):
     LEAD = ("3 questionnaire files go to every find (23 pages). Confirm that "
             "they all belong to GEO_2024_LFS.")
     PROMPT = "Type yes to use all 3 files; any other answer stops the run. "
+    # CHANGED (2026-10-02, benchmarks): the two benchmark questions come last
+    # in the start check: the fetch question (this fixture has no
+    # benchmarks.json) and the lookup question. Owner, 2026-10-02: "ok do
+    # it"; the brief: the lookup question is "asked before the first paid
+    # step with the other start questions". They never stop the run.
+    BENCHMARK_PROMPTS = [benchmark_tools.FETCH_PROMPT,
+                         benchmark_tools.LOOKUP_QUESTION.format(country="GEO") + " "]
 
     def assert_goes_on(self, result) -> None:
         """CHANGED (2026-10-01, B4a items 1 and 3): stage 2 fills the
@@ -456,7 +464,9 @@ class StartCheckTests(unittest.TestCase):
                 # CHANGED (2026-10-01, B4a item 3): see assert_goes_on.
                 self.assert_goes_on(result)
                 self.assertIn("flag  " + self.LEAD, lines)
-                self.assertEqual([self.PROMPT], asked)
+                # CHANGED (2026-10-02, benchmarks): the benchmark questions
+                # follow the one questionnaire question (BENCHMARK_PROMPTS).
+                self.assertEqual([self.PROMPT, *self.BENCHMARK_PROMPTS], asked)
                 self.assertNotIn("flag  " + run_start.STOPPED, lines)
 
     def test_another_answer_and_the_end_of_input_stop(self) -> None:
@@ -474,19 +484,31 @@ class StartCheckTests(unittest.TestCase):
         result, _lines, asked = self.check("", "   ", "yes")
         # CHANGED (2026-10-01, B4a item 3): see assert_goes_on.
         self.assert_goes_on(result)
-        self.assertEqual([self.PROMPT] * 3, asked)
+        # CHANGED (2026-10-02, benchmarks): the benchmark questions follow
+        # the three questionnaire prompts (BENCHMARK_PROMPTS).
+        self.assertEqual([self.PROMPT] * 3 + self.BENCHMARK_PROMPTS, asked)
 
     def test_one_file_asks_nothing(self) -> None:
         (self.folder / "LFS-Household-Roster.pdf").unlink()
         (self.folder / "LFS-Refusal-Sheet.pdf").unlink()
 
-        def never(_prompt):
-            raise AssertionError("the start check asked a question")
+        # CHANGED (2026-10-02, benchmarks): the start check asks the two
+        # benchmark questions (BENCHMARK_PROMPTS). The ask gives them the end
+        # of input, and any other prompt still fails the test, so one file
+        # asks no questionnaire question.
+        asked: list[str] = []
+
+        def never(prompt):
+            if prompt not in self.BENCHMARK_PROMPTS:
+                raise AssertionError("the start check asked a question")
+            asked.append(prompt)
+            return None
 
         screen = plan_page.Screen(say=lambda _line: None, ask=never)
         # CHANGED (2026-10-01, B4a item 3): see assert_goes_on.
         self.assert_goes_on(
             run_start.check(self.survey, screen, None, codes=("GEO",)))
+        self.assertEqual(self.BENCHMARK_PROMPTS, asked)
 
     def test_the_copies_are_named_before_the_prompt(self) -> None:
         shutil.copyfile(self.folder / "LFS-Main-Questionnaire.pdf",

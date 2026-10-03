@@ -1431,6 +1431,48 @@ is the source divided by k, the number of periods, with the operation
 reasons, and the card shows the ratios), and "no_population" with no
 population. The check `weight_rule` holds the proposal to the verdict.
 
+**Benchmark fetch question.** The free question that the harmonization run
+asks before the first paid step when `Work/harmonization/benchmarks.json` is
+missing or holds no WDI total population (2026-10-02). A yes runs the
+benchmark fetch. A no, no answer and a failed fetch each print one line, and
+the run goes on; the weight card then says that the population is missing.
+The plan page row "benchmark fetch" is done only when the file holds the
+population.
+
+**Year fallback.** The rule that picks the year of a benchmark value
+(2026-10-02). The value of the survey year comes first. Without it, the
+value of the nearest year with a value comes next, before or after the
+survey year, at most 5 years away; on a tie, the earlier year. One request
+asks for the whole range of years. A value more than 5 years away is not
+used. The card names the source, the year and the gap, for example "WDI
+2021, 3 years before the survey".
+
+**Benchmark lookup.** One call of the agent tool `lookup_benchmark`: one
+published value of a WDI indicator or an ILOSTAT series for the country of
+the survey, with the year fallback, then another series of a short fixed list
+that measures the same thing (for example the ILOSTAT unemployment rate for
+the WDI one). The tool is offered only after a yes to the lookup question of
+the run. Each variable has 3 lookups in a session. Every answer, a missing
+one included, is kept in `benchmarks.json`, so a repeat makes no web call.
+"no benchmark available for <what>" ends the search for that value.
+
+**Official report.** A document of Doc/Technical whose doc-review type is
+annual_report, quarterly_report or monthly_report, or whose name holds
+`_AR-`, `_QR-` or `_MR-`. Its definitions can decide a coding like any
+document, and its tables can check one. The reads of the report for a
+comparison have a budget of 3 search or page-read calls for each variable.
+
+**Comparison with published figures.** The check of a coding of educat7 with
+the official report, or with a WDI education value when the report gives no
+figure (2026-10-02). The agent computes the weighted shares of its coding
+with `compute_shares` (the approved weight and the approved age), records a
+report figure with `compare_with_report` (code checks the quote on the page),
+and looks up the WDI value. Only a threshold that matches the GLD codes is
+compared, for example educat7 >= 5 for at least upper secondary complete;
+another threshold shows as "not comparable". A gap of more than 10 points is
+a flag with its numbers, never a fail. The card shows the comparison in its
+COMPARE block, with the sources and the years.
+
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line
 basis. It runs the normal validation, execution, Stata block, checks and

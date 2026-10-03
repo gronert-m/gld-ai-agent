@@ -242,6 +242,23 @@ def schema_variables(gld_schema: Path | str, code: str) -> list[str]:
         return []
 
 
+def benchmarks_hold_values(survey: Path | str) -> bool:
+    """True when the benchmarks.json of the survey holds the WDI total
+    population (benchmarks.holds_population). A missing file, a file that
+    does not read and a file with no population give False. Reading the
+    file never touches the network (Added 2026-10-02, benchmarks)."""
+    folder = str(CODES / "benchmarks")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import benchmarks  # noqa: PLC0415
+
+    try:
+        return benchmarks.holds_population(
+            benchmarks.read_cache(benchmarks.cache_path(survey)))
+    except (OSError, ValueError):
+        return False
+
+
 @dataclass
 class Section:
     """One GLD section of the plan: its code, its name and its variables
@@ -273,7 +290,11 @@ class PlanTasks:
         self.survey = self.base.survey
         self.work = self.base.work
         self.prep_done = self.base.prep_done
-        self.benchmarks_fetched = self.base.benchmarks_fetched
+        # CHANGED (2026-10-02, benchmarks): the row "benchmark fetch" is done
+        # only when benchmarks.json holds the population, not when the file
+        # exists. Owner addition 1: "The plan page row "benchmark fetch" is
+        # done only when the file holds the values."
+        self.benchmarks_fetched = benchmarks_hold_values(self.survey)
         self._sections = [
             Section(code=code, name=section_name(code),
                     targets=schema_variables(gld_schema, code))

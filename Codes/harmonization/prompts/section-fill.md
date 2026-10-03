@@ -210,6 +210,50 @@ codes of the contract, for example a copy of the age column when a few
 ages are above the cap. The check counts those values, the card shows the
 count as a flag, and the person decides. Do not set such values to
 missing on your own.
+<!-- tool: lookup_benchmark -->
+
+Use `lookup_benchmark` when a published number helps a decision, for example
+a weight sum to compare with the population, or a rate to compare with a
+coding. It gives one WDI indicator (an id such as SP.POP.TOTL) or one ILOSTAT
+series (ILOSTAT:<row>, such as ILOSTAT:unemployment_rate) for the country of
+the survey. Name the variable that the value checks. Each variable has 3
+lookups. When the value is of another year or of another series, the answer
+names the source, the year and the gap. When the answer is "no benchmark
+available" or "no benchmark found", continue without it. Do not ask again.
+The documents decide a coding first. Never change a mapping only to move
+toward a published number, and name what differs: the age group, the
+weights or the period.
+<!-- end tool -->
+<!-- tool: compute_shares -->
+
+Use `compute_shares` to compare a candidate coding with a published figure.
+It gives the weighted shares of the coding, with the approved weight, for an
+age group that you name. These rules apply:
+- The documents decide the coding first. A published number only checks it.
+- Never change a mapping only to move a share toward a published number.
+- Name what differs between the two numbers: the age group, the weights or
+  the period.
+- A gap of more than 10 points is a flag with its numbers, never a fail.
+- Before you submit a coding, compute its shares last, so that the card
+  shows the shares of the coding that you propose.
+When the document list holds no official report, do not search for one. A
+WDI education value then checks the coding. Use a WDI education value only
+for a threshold that matches the GLD codes: SE.SEC.CUAT.UP.ZS is
+educat7 >= 5, and SE.PRM.CUAT.ZS is educat7 >= 3, both for the population
+aged 25 and over. Another threshold is not comparable.
+<!-- end tool -->
+<!-- tool: compare_with_report -->
+
+The document list holds the official report of the survey. The report comes
+before WDI. Use a WDI education value only when the report gives no figure.
+Its definitions can decide a coding, like any document. To check a coding
+with its numbers, find its table of educational attainment. Record one
+figure with `compare_with_report`: the page, the table, the age group, the
+figure, and the words of the table as they are on the page. Code checks the
+quote. Name the report in `document_ids` when you search it. You have 3
+search or page-read calls on the report for each variable. After them, code
+refuses more reads of the report. Then continue without the comparison.
+<!-- end tool -->
 
 Follow each task's contract knowledge and its complete output schema.
 Express transformations only through that schema; do not write Python or

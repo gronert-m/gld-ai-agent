@@ -119,6 +119,16 @@ questionnaire supports it.
 A limitation does not by itself justify an unresolved proposal. First
 construct every independently supported route and quantify the unresolved
 remainder.
+<!-- tool: lookup_benchmark -->
+
+Use `lookup_benchmark` when a published rate helps a decision, for example
+the unemployment rate of WDI or ILOSTAT (SL.UEM.TOTL.ZS or
+ILOSTAT:unemployment_rate) to judge whether a route is plausible. Name
+lstatus as the variable. You have 3 lookups. The questionnaire decides the
+routes. Never change a route only to move toward a published rate. Name what
+differs: the age group, the weights or the period. When the answer is "no
+benchmark available" or "no benchmark found", continue without it.
+<!-- end tool -->
 
 Submit the complete proposal once with `submit_variable_proposal`. The runtime
 fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256` and
