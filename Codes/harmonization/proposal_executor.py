@@ -1749,6 +1749,24 @@ def execute_variable(
         # unmapped_rows keeps the count before the fill.
         values, fill_counts = checker_layer.household_fill(
             values, {name: base_columns[name] for name in fill_keys}, in_scope)
+    # CHANGED (2026-10-02, build D head rule): code gives each household
+    # exactly one head after the relationharm construction and the fill, and
+    # before the fixed lines, as the Stata block does. Owner, 2026-10-02:
+    # "So there should be one household head... Its the spouse thats next as
+    # household head." The rule reads the approved hhid, pid, male and age
+    # (schema_catalog.NEEDS), never a raw column.
+    head_counts = None
+    if variable == "relationharm" and construction is not None:
+        trusted = {**dependency_values, **approved_values}
+        absent = [name for name in checker_layer.HEAD_INPUTS
+                  if name not in trusted]
+        if absent:
+            raise ProposalExecutionError(
+                "The relationharm head rule needs the approved "
+                + ", ".join(absent))
+        values, head_counts = checker_layer.household_head(
+            values, {name: trusted[name] for name in checker_layer.HEAD_INPUTS},
+            in_scope)
     # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
     # block, for example `replace empstat = . if lstatus != 1`. A line whose
     # input is not given stays pending, and the values do not change.
@@ -1777,6 +1795,8 @@ def execute_variable(
     }
     if fill_counts is not None:
         display["household_fill"] = fill_counts
+    if head_counts is not None:
+        display["household_head"] = head_counts
     if operation is not None:
         display["operation"] = operation
         # The codes whose division depends on the pad direction, when no

@@ -1722,6 +1722,26 @@ executor, the checker replay and the Stata block (`bysort` on the key)
 use the same rule, and a test runs Python against Stata. The card shows
 the fill in LOGIC and "filled from the household: N" in NUMBERS.
 
+> Added on 2026-10-02 (build D head rule). The owner: "So there should be
+> one household head. Then we have some selection mechanism and i created a
+> skill for that... Its the spouse thats next as household head."
+
+**Head rule.** The step that code runs after the `relationharm` mapping,
+so that each household (`hhid`) has exactly one head (code 1). The agent
+proposes the mapping only. A household with one head does not change. In a
+household with no head, the spouse (code 2) becomes the head, or the
+rank-1 member when the household has no spouse. In a household with two or
+more heads, the rank-1 head stays and the other heads get 5 (other
+relatives). The rank is male first, then older, and a person with a
+missing sex or age ranks after every person with a known value. A
+remaining tie (the same sex and age at rank 1) takes the lowest `pid`,
+and the card counts these **tied households**. A household whose members
+are all missing on `relationharm` gets no head, and the card counts it. No
+other member's code changes. The rule reads the approved `hhid`, `pid`,
+`male` and `age`, so `relationharm` waits for them. It comes from the
+skill `gld_hh_head_recode`. The executor, the checker and the Stata block
+use the same rule, and a test runs Python against Stata.
+
 **Universe (of a variable).** The rule of who is asked: the scope of the
 proposal, which comes from the printed "asked if" rule or the printed
 filter of the questionnaire. In NUMBERS each row inside the universe gets

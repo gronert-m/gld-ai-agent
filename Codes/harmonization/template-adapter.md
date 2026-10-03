@@ -213,6 +213,40 @@ keeps the compiled form. The rule is the one of `checker_layer.household_fill`,
 and `tests/test_geo_stata_parity.py` runs both forms in Stata against the
 Python rows.
 
+### The head rule block of relationharm
+
+Added (2026-10-02, build D head rule). The owner, 2026-10-02: "So there
+should be one household head. Then we have some selection mechanism and i
+created a skill for that... Its the spouse thats next as household head."
+Every relationharm block with a construction ends its slot with the head
+rule, after the construction and any household fill. The lines read the GLD
+columns `hhid`, `pid`, `male` and `age`, whose blocks come earlier in the
+template. They start with four comment lines, which are the note that the
+skill `gld_hh_head_recode` asks for:
+
+```stata
+* GLD house style: each household (hhid) gets exactly one head.
+* No head: the spouse (2) becomes the head, else the rank-1 member.
+* Two or more heads: the rank-1 head stays, the others get 5.
+* Rank: male, then older, then the lowest pid. A missing sex or age ranks last.
+```
+
+Then tempvars count, for each household, the members with a value, the
+heads and the spouses. The candidates are the heads (two or more heads), else
+the spouses (no head), else every member (no head and no spouse). A
+household with one head, or with no relationharm value, has no candidate.
+`sort hhid <candidate> <sex rank> <negative age> <no pid> pid <row>` puts the
+rank-1 candidate first: the sex rank is 0 for male, 1 for female and 2 for a
+missing sex, and a missing age gives a missing negative age, which sorts
+last. The first candidate gets 1, and in a household with two or more heads
+the other candidates get 5. `sort <row>` brings back the row order. The
+block uses no `gsort`. Measured on Stata 19.0 MP (2026-10-02), the skill's
+`gsort hhid -head_priority -male -age` also puts a missing value last, but
+the option `mfirst` puts it first. The rule is the one of
+`checker_layer.household_head`, and
+`tests/test_household_head_stata_parity.py` runs the block in Stata against
+the Python rows.
+
 ### The fixed lines and the labor-age line
 
 Added (2026-09-30, B1 run loop). Many GLD blocks hold fixed lines after the

@@ -177,6 +177,11 @@ _PAD_DIRECTION = "pad_direction"
 _PAD_DIRECTION_CODES = 20
 _HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
                                   *checker_layer.HOUSEHOLD_FILL_COUNTS})
+# CHANGED (2026-10-02, build D head rule): the counts of the head rule of
+# relationharm (checker_layer.household_head). A relationharm result with a
+# construction holds them, and no other result does. A result saved before
+# the rule has none.
+_HOUSEHOLD_HEAD = "household_head"
 _SUMMARY_KEYS = {
     "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
     "values": {"form", "total_rows", "distribution", "missing_rows"},
@@ -663,6 +668,39 @@ def _check_household_fill(diagnostics: Mapping[str, Any],
         raise problem
 
 
+def _check_household_head(diagnostics: Mapping[str, Any],
+                          proposal: Mapping[str, Any], *,
+                          required: bool = False) -> None:
+    """The head counts belong to a relationharm result with a construction.
+
+    Added (2026-10-02, build D head rule). They hold the whole counts of
+    checker_layer.HOUSEHOLD_HEAD_COUNTS, and the counts must agree: each
+    household with no head gets one new head, and each household with two
+    or more heads gives one head or more to 5. ``required`` is True for a
+    new result. A result saved before the rule may have no counts."""
+    problem = ProposalReviewError(
+        "result.json does not contain valid household head counts")
+    applies = proposal.get("variable") == "relationharm" \
+        and isinstance(proposal.get("construction"), Mapping)
+    if _HOUSEHOLD_HEAD not in diagnostics:
+        if applies and required:
+            raise problem
+        return
+    held = diagnostics[_HOUSEHOLD_HEAD]
+    names = checker_layer.HOUSEHOLD_HEAD_COUNTS
+    if not applies or not isinstance(held, Mapping) or set(held) != set(names) \
+            or not all(_summary_count(held.get(name)) for name in names):
+        raise problem
+    decided = (held["no_head_households"] + held["multiple_head_households"]
+               + held["no_relationship_households"])
+    if decided > held["households"] \
+            or held["new_heads"] != held["no_head_households"] \
+            or held["heads_to_other"] < held["multiple_head_households"] \
+            or held["tied_households"] > (held["no_head_households"]
+                                          + held["multiple_head_households"]):
+        raise problem
+
+
 def _check_pad_direction(diagnostics: Mapping[str, Any],
                          proposal: Mapping[str, Any]) -> None:
     """The pad-direction record exists only for a pad_two_digit proposal
@@ -743,12 +781,14 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                *([_ANSWERED_ANYWAY] if _ANSWERED_ANYWAY in diagnostics else [])] \
         if isinstance(diagnostics, Mapping) else []
     if not isinstance(diagnostics, Mapping) \
-            or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY, _PAD_DIRECTION} \
+            or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY, _PAD_DIRECTION,
+                                   _HOUSEHOLD_HEAD} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics")
     _check_household_fill(diagnostics, proposal)
+    _check_household_head(diagnostics, proposal)
     _check_pad_direction(diagnostics, proposal)
     return dict(result)
 
@@ -1225,6 +1265,12 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
                                    for key in sorted(_HOUSEHOLD_FILL_KEYS)
                                    if key in fill}
+    # CHANGED (2026-10-02, build D head rule): the head counts.
+    heads = display.get(_HOUSEHOLD_HEAD)
+    if isinstance(heads, Mapping):
+        counts[_HOUSEHOLD_HEAD] = {key: copy.deepcopy(heads[key])
+                                   for key in checker_layer.HOUSEHOLD_HEAD_COUNTS
+                                   if key in heads}
     return counts
 
 
@@ -1301,6 +1347,8 @@ def persist_checked_attempt(
         except ProposalReviewError:
             raise ProposalReviewError(
                 "The household fill counts do not match the proposal") from None
+        _check_household_head(diagnostics, checked.prepared.proposal,
+                              required=True)
         _check_pad_direction(diagnostics, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
@@ -2945,6 +2993,10 @@ def blocking_lines(screen: plan_page.Screen,
 
 def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
     lines: list[str] = []
+    # CHANGED (2026-10-02, build D head rule): the head rule in one line.
+    if proposal.get("variable") == "relationharm" \
+            and isinstance(proposal.get("construction"), Mapping):
+        lines += _note(HEAD_RULE_NOTE)
     for item in proposal.get("limitations") or []:
         if isinstance(item, Mapping):
             issue = _terminal_text(item.get("issue")).strip()
@@ -3613,6 +3665,43 @@ def _fill_number_lines(screen: plan_page.Screen,
     return lines
 
 
+# Added (2026-10-02, build D head rule): the NUMBERS lines and the NOTES line
+# of the head rule on the relationharm card. Owner, 2026-10-02: "So there
+# should be one household head... Its the spouse thats next as household
+# head." NUMBERS gives one count a line. The tied households and the
+# households with no relationharm value get a flag when the count is above 0.
+_HEAD_LINES = (
+    ("households", "households (distinct hhid)", False),
+    ("no_head_households", "households with no head before the rule", False),
+    ("multiple_head_households", "households with two or more heads before", False),
+    ("new_heads", "people who became head", False),
+    ("heads_to_other", "heads recoded to 5 (other relatives)", False),
+    ("tied_households", "tied households (lowest pid chosen)", True),
+    ("no_relationship_households", "households with no relationharm value", True),
+)
+_HEAD_LABEL = 42
+HEAD_RULE_NOTE = ("head rule: no head -> the spouse, else rank 1 (male, older, "
+                  "pid); extra heads -> 5")
+
+
+def _head_number_lines(screen: plan_page.Screen,
+                       diagnostics: Mapping[str, Any]) -> list[str]:
+    """The head lines, one count a line, or [] for a result with no head
+    counts. A tied household and a household with no relationharm value
+    give a flagged line when the count is above 0."""
+    held = diagnostics.get(_HOUSEHOLD_HEAD)
+    if not isinstance(held, Mapping):
+        return []
+    lines = []
+    for name, label, flagged in _HEAD_LINES:
+        count = _count(held.get(name))
+        if flagged and count:
+            lines.append(_flagged(screen, "flag", f"{label}: {count:,}"))
+        else:
+            lines.append(f"{label:<{_HEAD_LABEL}}{count:>8,}")
+    return lines
+
+
 # CHANGED (2026-10-01, B2 new constructions): the weight card (spec S5).
 _WEIGHT_LABEL = 30
 POPULATION_MISSING = ("benchmarks.json has no total population; run the free "
@@ -4010,6 +4099,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         categories=categories, other=other, missing=missing,
         blank_label="Blank", between=_fill_number_lines(screen, diagnostics),
         head=head)
+    lines = _head_number_lines(screen, diagnostics) + lines
     if form == "codes" and summary["unexpected_rows"]:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "

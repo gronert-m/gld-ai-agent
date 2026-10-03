@@ -178,7 +178,15 @@ class TheVariableCardTests(unittest.TestCase):
         self.addCleanup(self.case.doCleanups)
 
     def test_a_review_result_shows_no_finding_and_a_approves_at_once(self):
-        root = self.case.attempt(self.case.relationharm_recode(), name="r-1")
+        # CHANGED (2026-10-02, build D head rule): the test used the
+        # relationharm recode, whose result was a review only because its
+        # household checks waited for build D. Owner, 2026-10-02: "So there
+        # should be one household head." relationharm now has the head check
+        # and can pass, so the test uses the relationcs copy, which keeps the
+        # review line. Every assertion stays.
+        root = self.case.attempt(
+            variable_cards.copy_proposal("relationcs", "Region", "identity"),
+            name="r-1")
         self.assertEqual("review", json.loads(
             (root / review.CHECKER_RECORD).read_text())["status"])
         shown, lines = screen("a")

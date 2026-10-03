@@ -1012,25 +1012,44 @@ class CommonTests(unittest.TestCase):
 
 
 class SpecializedTests(unittest.TestCase):
-    def test_household_heads_allow_multiple_reported_heads(self):
+    def test_household_heads_need_exactly_one_head(self):
         # CHANGED (2026-09-30, B1 run loop): the household checks of
         # relationharm wait for build D. Owner: "can we move the household
         # checks of relationharm to build D?" The test calls the household
         # group checks directly (_household_groups), with the same cases.
+        # CHANGED (2026-10-02, build D head rule): the test asserted that two
+        # reported heads pass ("multiple reported heads are permitted") and
+        # that a removed reported head fails. The owner's rule replaces that
+        # rule: "So there should be one household head." Code gives each
+        # household one head, so the check now fails a household that does
+        # not have exactly one head. The test name changes with its rule.
+        # Both directions: one head per household passes, and two heads, or
+        # no head in a household with values, fail. A household with no
+        # value does not count. The household key comes only from the
+        # trusted approved hhid.
         import specialized_checks
 
-        def heads(values, reported):
+        def heads(values, hhid, trusted=True):
             run = checks.Run('relationharm', {}, {'relationharm': values,
-                                                  'hhid': ['h', 'h', 'h']},
-                             {}, {'reported_relation_values': reported})
-            specialized_checks._household_groups(run)
+                                                  'hhid': hhid},
+                             {}, {'approved_columns': ['hhid'] if trusted else []})
+            specialized_checks._household(run)
             return {'findings': run.findings}
 
-        f = finding(heads([1, 1, 2], [1, 1, 2]), 'household_heads')
-        self.assertEqual(f['status'], 'pass')
-        self.assertEqual(f['metrics']['multiple_head_households'], 1)
-        r = heads([1, 2, 2], [1, 1, 2])
-        self.assertEqual(finding(r, 'reported_heads_preserved')['status'], 'fail')
+        f = finding(heads([1, 2, 1], ['h', 'h', 'k']), 'household_heads')
+        self.assertEqual('pass', f['status'])
+        self.assertEqual((0, 2, 0), (f['metrics']['affected_households'],
+                                     f['metrics']['households'],
+                                     f['metrics']['no_relationship_households']))
+        f = finding(heads([1, 1, 2], ['h', 'h', 'h']), 'household_heads')
+        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        f = finding(heads([2, 3, 1], ['h', 'h', 'k']), 'household_heads')
+        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        f = finding(heads([None, None, 1], ['h', 'h', 'k']), 'household_heads')
+        self.assertEqual(('pass', 1), (f['status'],
+                                       f['metrics']['no_relationship_households']))
+        f = finding(heads([1, 2, 1], ['h', 'h', 'k'], trusted=False), 'household_heads')
+        self.assertEqual('blocked', f['status'])
 
     def test_hsize_requires_complete_roster_to_compare_count(self):
         r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']})
@@ -1229,8 +1248,13 @@ class SpecializedTests(unittest.TestCase):
         # checks of relationharm to build D?" The one group serves relationcs
         # and relationharm. Each gets one review line, and no household check
         # runs, even with a household key.
+        # CHANGED (2026-10-02, build D head rule): relationharm left the loop.
+        # Build D gives it the head check (test_household_heads_need_exactly_
+        # one_head). Owner, 2026-10-02: "So there should be one household
+        # head." relationcs keeps the review line, and the assertions for it
+        # do not change.
         import specialized_checks
-        for variable in ('relationcs', 'relationharm'):
+        for variable in ('relationcs',):
             with self.subTest(variable=variable):
                 r = handler_result(variable, 'relationship_hsize',
                                    {variable: [1, 2, 1], 'hhid': ['h', 'h', 'k']},

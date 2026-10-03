@@ -302,6 +302,11 @@ STRATEGY_BUILDS = {
 # executor and to the checker. A parent always comes earlier in run order.
 NEEDS = {
     'marital': ('age',),
+    # CHANGED (2026-10-02, build D head rule): code gives each household one
+    # head after the relationharm construction. The rule reads the approved
+    # hhid, pid, male and age (checker_layer.HEAD_INPUTS). Owner,
+    # 2026-10-02: "So there should be one household head."
+    'relationharm': ('hhid', 'pid', 'age', 'male'),
     'lstatus': ('age', 'minlaborage'),
     'icls_v': ('lstatus',),
     'empstat': ('lstatus',),

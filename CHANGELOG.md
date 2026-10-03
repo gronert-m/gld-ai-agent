@@ -17,6 +17,57 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: one head per household, and parents-in-law and foster children are other relatives (build D, part 1; hash: pending)
+
+What changed: code gives each household exactly one head after the
+`relationharm` mapping, and two mappings change.
+
+1. **The head rule.** The agent still proposes the mapping. Then code runs
+   the **head rule** on each household (`hhid`). A household with one head
+   does not change. In a household with no head, the spouse (code 2)
+   becomes the head. With two or more spouses, or with no spouse, a rank
+   decides: male first, then older. In a household with two or more heads,
+   the rank-1 head stays and the other heads get 5 (other relatives). A
+   person with a missing sex or age ranks after every person with a known
+   value. A remaining tie takes the lowest `pid`. A household whose members
+   are all missing on `relationharm` gets no head. No other member's code
+   changes. The rule reads the approved `hhid`, `pid`, `male` and `age`, so
+   the `relationharm` card waits for them, with no model call, when one of
+   them is skipped. The Python executor, the checker and the Stata block use
+   the same rule. The old rule of the VAR page, which kept two heads and
+   picked a replacement head only for an absent head, is gone.
+2. **Two mappings.** A parent-in-law and a foster child map to 5 (other
+   relatives). The rule "4 only when the linking spouse is observed" is
+   gone. The policy, the VAR page and the contract that the agent reads
+   state both rules.
+3. **The check.** The household check of `relationharm` no longer waits
+   for build D. It fails when a household with a `relationharm` value does
+   not have exactly one head after the rule. `relationcs` keeps its review
+   line "The household checks wait for build D."
+
+Why: the owner, 2026-10-02: "So there should be one household head. Then
+we have some selection mechanism and i created a skill for that... Its the
+spouse thats next as household head." On the mappings: "Also i wonder why
+parents in law require spouse linked and foster child? Treat them as other
+relatives". The rank comes from his skill `gld_hh_head_recode`.
+
+What you will see: NUMBERS on the `relationharm` card starts with one count
+a line: the households, the households with no head before the rule, the
+households with two or more heads before, the people who became head, the
+heads recoded to 5, the tied households and the households with no
+`relationharm` value. The last two have a flag mark when the count is above
+0. Then the usual table follows. NOTES says "head rule: no head -> the
+spouse, else rank 1 (male, older, pid); extra heads -> 5". `c` shows the
+head rule as Stata lines with a short comment. On the GEO replay, every
+household of the 20,891 already had one head, so every count is 0 and the
+result is the same. The contract change makes the next run on a survey with
+saved DEM work ask the rebuild question for DEM: "DEM: a code update changed
+its GLD contracts or variables". A yes runs the DEM find and fill again
+(billable). The later stamp commit pins the VAR page and changes the
+contract once more, so run the survey after that stamp, not before it.
+
+---
+
 ## 2026-10-02: blue block labels and short card titles (hash: pending)
 
 What changed: four changes to the look of each card of **harmonization**.

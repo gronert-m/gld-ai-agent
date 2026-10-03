@@ -45,7 +45,7 @@ country_parameters: []
 # --- Prerequisites ---
 prerequisites:
   - variable_id: VAR-hhid
-    condition: "Use the household identifier to apply household-level relationship and absent-head rules."
+    condition: "Code uses the household identifier, with pid, male and age, to give each household exactly one head."
 
 # --- Cross-references ---
 rules: []
@@ -81,9 +81,9 @@ Derive `relationharm` from the country- or region-specific `relationcs` categori
 
 Code spouses and marital partners as code 2. Polygamous marriages count as marriage for this classification, so each spouse of the household head maps to code 2.
 
-Code biological, adopted, and stepchildren of the head as code 3. Code the head's parents as code 4. A parent-in-law also maps to code 4 when the linking spouse is a member of the household; otherwise map that person according to the relationship that can be established from the observed household information. Other family relationships map to code 5, and unrelated household members map to code 6.
+Code biological, adopted, and stepchildren of the head as code 3. Code the head's own parents as code 4. Code a parent-in-law (a parent of the spouse) and a foster child as code 5 (other relatives). Do not test whether the linking spouse is a member of the household. The owner set this rule on 2026-10-02: "Treat them as other relatives". Other family relationships map to code 5, and unrelated household members map to code 6.
 
-Retain the household's reported head assignments, including households that report two or more heads. Apply the replacement rule only when no observed member is coded as head because the recorded head is absent or a migrant. First select from observed spouses. If there is no spouse, select the eldest observed household member. When more than one candidate exists at the selected tier, choose the eldest candidate; among candidates of the same age, choose the male candidate when this produces a unique selection. If the tie cannot be resolved, leave the household without a harmonized head and escalate. Do not recalculate any other household member's relationship after assigning a replacement head.
+Propose the relationship mapping only, and do not repair the heads. After the mapping, code gives each household (`hhid`) exactly one head, by the GLD house style of the skill `gld_hh_head_recode`. The owner set this rule on 2026-10-02: "So there should be one household head... Its the spouse thats next as household head." A household with one head does not change. In a household with no head, the spouse (code 2) becomes the head. With two or more spouses, the rank decides among the spouses. With no spouse, the rank decides among all members. In a household with two or more heads, the rank-1 head stays and the other heads get code 5 (other relatives). The rank is male first, then older. A person with a missing sex or age ranks after every person with a known value. A remaining tie takes the lowest `pid`, and the card counts the tied households. A household whose members are all missing on `relationharm` gets no head, and the card counts it. The rule changes only the head assignments, and no other member's code changes.
 
 Use only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).
 
@@ -100,16 +100,15 @@ label values relationharm  lblrelationharm
 
 - Every populated value must be one of: 1, 2, 3, 4, 5, 6.
 - Every populated value must be an integer.
-- Preserve households with two or more reported heads; multiple heads are not, by themselves, an error.
-- When a replacement head is assigned, the selection must follow the spouse, age, and sex hierarchy without changing other members' relationship codes.
+- After the head rule, each household has exactly one member with code 1, except a household whose members are all missing on `relationharm`.
+- The head rule changes only the head assignments: a new head, or an extra head recoded to 5. No other member's code changes.
+- A parent-in-law and a foster child have code 5.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
 
 ## Escalation triggers
 
 - Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.
 - Available labels and household relationships are insufficient to map a source category defensibly.
-- An absent-head household has multiple equally eligible candidates after applying the spouse, age, and sex hierarchy.
-- A parent-in-law category cannot be resolved because the linking spouse's household membership cannot be established.
 - The questionnaire, data, and documentation imply contradictory universes or reference periods.
 
 ## Common mistakes
@@ -118,9 +117,9 @@ label values relationharm  lblrelationharm
 - Filling observations outside the applicable questionnaire universe.
 - Assuming that `relationcs` has a universal direct numeric mapping to `relationharm` without examining its labels and relationship logic.
 - Treating polygamous spouses as non-spouses for the harmonized classification.
-- Assigning a parent-in-law to code 4 when the linking spouse is not an observed household member.
-- Forcing every household to have exactly one head or treating multiple reported heads as invalid.
-- Recalculating other members' relationships after assigning a replacement head.
+- Mapping a parent-in-law or a foster child to code 4 or code 3. Both map to code 5.
+- Repairing the heads in the proposal. Code applies the head rule after the mapping.
+- Recalculating other members' relationships after the head rule changes a head.
 - Applying an undocumented mapping when the source categories are ambiguous.
 
 ## Change log
@@ -129,3 +128,4 @@ label values relationharm  lblrelationharm
 |------------|---------|---------------|-----------|
 | 2026-08-03 | 0.1     | Initial draft | GLD Team  |
 | 2026-08-04 | 0.1     | Documented country-specific mapping and household-head rules | GLD Team |
+| 2026-10-02 | 0.2     | One head per household by code; a parent-in-law and a foster child map to 5 | Owner decision |

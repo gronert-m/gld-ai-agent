@@ -244,9 +244,21 @@ class WholeRunTests(rf.RunCase):
         self.assertIn("The DEM find gave no valid result. Its variables get "
                       "unresolved cards.", text)
         work = self.work / "variables"
+        # CHANGED (2026-10-02, build D head rule): relationharm needs the
+        # approved hhid, pid, male and age for the head rule (owner,
+        # 2026-10-02: "So there should be one household head."). In this
+        # invented run hhid and pid are unresolved (keys_unclear), so by
+        # decision D3 relationharm leaves the failed find with a card from
+        # code that waits for hhid and pid. The test asserted find_failed
+        # for every DEM variable; it now asserts that card for relationharm
+        # and find_failed for the four other DEM variables, as before.
         for variable in schema_catalog.agent_variables("DEM"):
             pointer = json.loads((work / variable / "current.json").read_text())
             task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+            if variable == "relationharm":
+                self.assertEqual(("waits_for", "hhid and pid"),
+                                 (task["origin"], task["waits_for"]))
+                continue
             self.assertEqual("find_failed", task["origin"], variable)
         # No lstatus session runs while age has no approval.
         self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))

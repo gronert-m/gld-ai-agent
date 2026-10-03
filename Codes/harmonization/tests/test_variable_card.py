@@ -27,6 +27,7 @@ import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import proposal_runtime as runtime  # noqa: E402
+import specialized_checks  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 from test_schema_catalog import unresolved  # noqa: E402
 from test_template_adapter import output_schema  # noqa: E402
@@ -75,8 +76,14 @@ class VariableCardTests(unittest.TestCase):
         })
         self.shared = payload / "shared-section.json"
 
-    def attempt(self, proposal, *, name="a-1", before=None) -> Path:
-        """One checked attempt, written by the real persistence step."""
+    def attempt(self, proposal, *, name="a-1", before=None,
+                approved=None) -> Path:
+        """One checked attempt, written by the real persistence step.
+
+        CHANGED (2026-10-02, build D head rule): ``approved`` gives approved
+        GLD columns to the executor and names them in the checker context,
+        as the run does. relationharm needs the approved hhid, pid, male and
+        age (schema_catalog.NEEDS). None keeps the call of before."""
         variable = proposal["variable"]
         root = self.harmonization / "variables" / variable / "attempts" / name
         write_json(root / "task.json", {
@@ -97,7 +104,7 @@ class VariableCardTests(unittest.TestCase):
         before = {**before, "hhid": [1, 1, 2, 2, 3], "pid": [1, 2, 1, 2, 1]}
         runtime_executor = executor.VariableRuntimeExecutor(
             proposal, before, column_types=TYPES,
-            categorical_profiles=categories())
+            categorical_profiles=categories(), approved_columns=approved)
         checked = runtime.run_submission(
             {"variable": variable, "proposal": proposal},
             expected_variable=variable, before=before,
@@ -114,6 +121,7 @@ class VariableCardTests(unittest.TestCase):
                 "row_key_receipt": {
                     "input_revision": copy.deepcopy(proposal["input_revision"]),
                     "row_keys": ["hhid", "pid"], "row_count": 5},
+                "approved_columns": sorted(approved or {}),
             },
             executor=runtime_executor, column_types=TYPES,
         )
@@ -314,6 +322,12 @@ class VariableCardTests(unittest.TestCase):
         self.assertIn("urban approved", "\n".join(lines))
         self.assertEqual("complete", review.inspect_attempt(root).next_action)
 
+    # Added (2026-10-02, build D head rule): the invented approved columns
+    # that the relationharm head rule reads. The hhid and pid equal the
+    # invented row keys of attempt().
+    HEAD_INPUTS = {"hhid": [1, 1, 2, 2, 3], "pid": [1, 2, 1, 2, 1],
+                   "male": [1, 0, 1, 0, 1], "age": [40, 38, 30, 28, 50]}
+
     def relationharm_recode(self):
         """An invented relationharm recode of the invented Region column."""
         proposal = geo.base("relationharm")
@@ -340,20 +354,31 @@ class VariableCardTests(unittest.TestCase):
         # review and that message, that the card does not show it, and that
         # [a] alone approves (CHECKER K9). Owner, 2026-10-01: "Can we also
         # remove the checker in the output? we dont need that".
-        for proposal in (self.relationharm_recode(),
-                         copy_proposal("relationcs", "Region", "identity")):
+        # CHANGED (2026-10-02, build D head rule): relationharm has its head
+        # check now. Owner, 2026-10-02: "So there should be one household
+        # head." For relationharm the test asserted the review line "The
+        # household checks wait for build D." It now asserts the
+        # household_heads finding with status pass, and that [a] alone
+        # approves. The attempt gets the approved hhid, pid, male and age,
+        # as in the run. relationcs keeps every assertion of before.
+        for proposal, approved, found_check, expected in (
+                (self.relationharm_recode(), self.HEAD_INPUTS, "household_heads",
+                 [("pass", specialized_checks.HEAD_CHECK)]),
+                (copy_proposal("relationcs", "Region", "identity"), None,
+                 "household_groups",
+                 [("review", "The household checks wait for build D.")])):
             variable = proposal["variable"]
             with self.subTest(variable=variable):
-                root = self.attempt(proposal, name="r-" + variable)
+                root = self.attempt(proposal, name="r-" + variable,
+                                    approved=approved)
                 text = "\n".join(self.card(root))
                 self.assertNotIn("household groups", text)
                 self.assertNotIn("household identifiers", text)
                 checker = json.loads((root / review.CHECKER_RECORD).read_text())
                 found = [(finding.get("status"), finding.get("message"))
                          for finding in checker["report"]["findings"]
-                         if finding.get("check") == "household_groups"]
-                self.assertEqual([("review", "The household checks wait for "
-                                   "build D.")], found)
+                         if finding.get("check") == found_check]
+                self.assertEqual(expected, found)
                 screen, lines = self.screen("a")
                 decision = review.review_attempt(root, screen=screen)
                 self.assertEqual("approve", decision.decision)

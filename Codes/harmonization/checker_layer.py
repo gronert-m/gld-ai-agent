@@ -613,6 +613,112 @@ def household_fill(values: Sequence[Any], key_columns: Mapping[str, Sequence[Any
                     'key_unique': key_unique}
 
 
+# Added (2026-10-02, build D head rule): the approved GLD columns that the
+# head rule of relationharm reads, the codes that it reads and writes, and
+# its counts. Owner, 2026-10-02: "So there should be one household head.
+# Then we have some selection mechanism and i created a skill for that...
+# Its the spouse thats next as household head."
+HEAD_INPUTS = ('hhid', 'pid', 'male', 'age')
+HEAD_CODE, SPOUSE_CODE, OTHER_RELATIVES_CODE = 1, 2, 5
+HOUSEHOLD_HEAD_COUNTS = ('households', 'no_head_households',
+                         'multiple_head_households', 'new_heads',
+                         'heads_to_other', 'tied_households',
+                         'no_relationship_households')
+
+
+def _head_rank(row: int, male: Sequence[Any], age: Sequence[Any]) -> tuple:
+    """The rank key of one member: male first, then older.
+
+    A missing or unknown sex ranks after male and female. A missing age
+    ranks after every known age. The Stata block sorts on the same keys
+    (template_adapter._Compiler.household_head)."""
+    sex = male[row]
+    sex_rank = 0 if equal(sex, 1) else 1 if equal(sex, 0) else 2
+    years = age[row]
+    age_rank = (0, -float(years)) if numeric(years) else (1, 0.0)
+    return sex_rank, age_rank
+
+
+def _pid_rank(row: int, pid: Sequence[Any]) -> tuple:
+    """The tie key of one member: the lowest pid, then the row order. A
+    missing pid comes last."""
+    ident = pid[row]
+    if stata_missing(ident):
+        return (1, ('', ''), row)
+    return (0, _household_part(ident), row)
+
+
+def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
+                   in_scope: Sequence[Any]) -> tuple[list, dict]:
+    """Give each household exactly one head (relationharm == 1).
+
+    Added (2026-10-02, build D head rule). The owner's rule and his skill
+    skills/gld_hh_head_recode/SKILL.md replace the rule of the VAR page,
+    which kept two heads and picked a replacement head only for an absent
+    head. The executor and the checker replay call this one function. The
+    Stata block (template_adapter._Compiler.household_head) is the
+    independent form.
+
+    ``columns`` holds the approved hhid, pid, male and age. A member is a
+    row with ``in_scope`` True and a hhid that is not missing. A household
+    whose members have no relationharm value gets no head, and it counts
+    once. Every other household:
+
+    - with one head, changes nothing;
+    - with no head, gives 1 to the rank-1 spouse (code 2), or to the rank-1
+      member when the household has no spouse;
+    - with two or more heads, keeps the rank-1 head and gives 5 (other
+      relatives) to the other heads.
+
+    The rank is male first, then older (_head_rank), then the lowest pid.
+    A household whose first two candidates have the same sex and age is a
+    tied household. No other member's code changes. The function never
+    changes its inputs, and the counts hold no data value.
+    """
+    count = len(values)
+    if len(in_scope) != count or any(
+            name not in columns or len(columns[name]) != count
+            for name in HEAD_INPUTS):
+        raise ValueError('The head rule needs hhid, pid, male and age of the '
+                         'result length')
+    hhid, pid = columns['hhid'], columns['pid']
+    male, age = columns['male'], columns['age']
+    households: dict[tuple, list[int]] = {}
+    for row in range(count):
+        if in_scope[row] is True and not stata_missing(hhid[row]):
+            households.setdefault(_household_part(hhid[row]), []).append(row)
+    result = list(values)
+    counts = dict.fromkeys(HOUSEHOLD_HEAD_COUNTS, 0)
+    counts['households'] = len(households)
+    for rows in households.values():
+        if all(stata_missing(values[row]) for row in rows):
+            counts['no_relationship_households'] += 1
+            continue
+        heads = [row for row in rows if equal(values[row], HEAD_CODE)]
+        if len(heads) == 1:
+            continue
+        if heads:
+            pool = heads
+            counts['multiple_head_households'] += 1
+        else:
+            spouses = [row for row in rows if equal(values[row], SPOUSE_CODE)]
+            pool = spouses or rows
+            counts['no_head_households'] += 1
+        ranked = sorted(pool, key=lambda row: (_head_rank(row, male, age),
+                                               _pid_rank(row, pid)))
+        if len(ranked) > 1 and _head_rank(ranked[0], male, age) \
+                == _head_rank(ranked[1], male, age):
+            counts['tied_households'] += 1
+        if heads:
+            for row in ranked[1:]:
+                result[row] = OTHER_RELATIVES_CODE
+            counts['heads_to_other'] += len(ranked) - 1
+        else:
+            result[ranked[0]] = HEAD_CODE
+            counts['new_heads'] += 1
+    return result, counts
+
+
 class RouteDiagnostics:
     """Walk ordered routes for one row at a time and count the outcomes.
 
@@ -1647,6 +1753,19 @@ def _compare_with_fixed_rules(run, expected_rows, compared, errors):
             from . import template_adapter
         except ImportError:
             import template_adapter
+        # CHANGED (2026-10-02, build D head rule): the replay applies the
+        # head rule of relationharm after the construction and before the
+        # fixed lines, as the executor and the Stata block do.
+        if run.variable == 'relationharm':
+            trusted = fixed_rule_columns(run)
+            if any(name not in trusted for name in HEAD_INPUTS):
+                run.add('mapping', 'blocked',
+                        'The approved hhid, pid, male and age of the head rule '
+                        'are unavailable to the checker.')
+                return None
+            expected_rows, _counts = household_head(
+                expected_rows, {name: trusted[name] for name in HEAD_INPUTS},
+                compared)
         expected_rows, _cleared, _pending = apply_fixed_rules(
             run.variable, expected_rows, template_adapter.fixed_rules(run.variable),
             fixed_rule_columns(run))

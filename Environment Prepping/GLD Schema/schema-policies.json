@@ -1213,8 +1213,8 @@
       "verified_gld_variable_retained": "Retain a verified existing GLD six-category relationship classification.",
       "direct_copy": "Copy a source classification only if all six meanings and household-head treatment already match.",
       "recode_or_standardize": "Map the country-specific relationcs meanings to six GLD groups using documented relationship logic.",
-      "multi_question_construction": "Use household relationships to resolve categories such as parents-in-law when one source label is insufficient.",
-      "calculation_or_derivation": "Apply the documented grouped absent-head replacement algorithm when its specific conditions hold."
+      "multi_question_construction": "Use several source questions only when one source label cannot place a member in the six GLD groups.",
+      "calculation_or_derivation": "Calculate the six groups only when no recode can express them. Do not calculate the head: code gives each household one head after the mapping."
     },
     "requirements": [
       {
@@ -1224,34 +1224,35 @@
       },
       {
         "id": "relationship_groups",
-        "statement": "Map spouses/partners including polygamous spouses to 2, biological/adopted/stepchildren to 3, parents to 4; parent-in-law maps to 4 only when the linking spouse is observed in the household.",
+        "statement": "Map spouses/partners including polygamous spouses to 2, biological/adopted/stepchildren to 3, and the head's own parents to 4.",
         "source_heading": "Construction notes"
       },
       {
-        "id": "reported_heads",
-        "statement": "Preserve all reported heads; multiple reported heads are not by themselves an error.",
-        "source_heading": "Construction notes"
+        "id": "other_relatives",
+        "statement": "Map a parent-in-law (a parent of the spouse) and a foster child to 5 (other relatives). Do not test whether the linking spouse is a member of the household. Owner, 2026-10-02: \"Treat them as other relatives\".",
+        "source_heading": "User decision"
       },
       {
-        "id": "replacement_head",
-        "statement": "Only for an absent/migrant recorded head with no observed head: prefer observed spouses then eldest household member; select eldest within tier, then male only if it resolves the tie; unresolved ties remain flagged.",
-        "source_heading": "Construction notes"
+        "id": "one_head",
+        "statement": "Propose the relationship mapping only, and do not repair the heads. After the mapping, code gives each household (hhid) exactly one head. With no head, the rank-1 spouse becomes the head, or the rank-1 member when the household has no spouse. With two or more heads, the rank-1 head stays and the other heads get 5 (other relatives). The rank is male first, then older, then the lowest pid; a missing sex or age ranks last. A household whose members are all missing on relationharm gets no head. Owner, 2026-10-02: \"So there should be one household head... Its the spouse thats next as household head.\"",
+        "source_heading": "User decision"
       },
       {
         "id": "other_members",
-        "statement": "A replacement head must not cause recoding of other members' relationships.",
-        "source_heading": "Construction notes"
+        "statement": "The head rule changes only the head assignments; no other member's code changes.",
+        "source_heading": "User decision"
       }
     ],
     "family": "relationship",
     "related_variables": [
       "relationcs",
       "hhid",
+      "pid",
       "age",
       "male"
     ],
     "cautions": [
-      "hhid, age and male are conditional inputs for household checks/replacement, not reasons to discard an otherwise directly supported relationship mapping."
+      "Code reads hhid, pid, male and age for the head rule. They are not reasons to discard an otherwise supported relationship mapping."
     ]
   },
   "marital": {

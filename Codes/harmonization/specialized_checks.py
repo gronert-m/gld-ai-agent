@@ -12,9 +12,10 @@ import re
 
 try:
     from .checker_layer import contract, equal, missing, number_stats, numeric
-    from . import schema_catalog
+    from . import checker_layer, schema_catalog
 except ImportError:
     from checker_layer import contract, equal, missing, number_stats, numeric
+    import checker_layer
     import schema_catalog
 
 
@@ -120,14 +121,49 @@ def _age(run):
 # build D?" The one checker group serves both variables, so the move covers
 # both. They get one review line, which does not block the card. hsize keeps
 # the checks, and build D can call _household_groups for the two variables.
+# CHANGED (2026-10-02, build D head rule): relationharm has its head check
+# now (_household_heads). relationcs keeps the review line.
 HOUSEHOLD_CHECKS_WAIT = 'The household checks wait for build D.'
+HEAD_CHECK = ('Each household has exactly one head after the head rule. A '
+              'household with no relationharm value does not count.')
 
 
 def _household(run):
-    if run.variable in ('relationcs', 'relationharm'):
+    if run.variable == 'relationcs':
         run.add('household_groups', 'review', HOUSEHOLD_CHECKS_WAIT)
         return
+    if run.variable == 'relationharm':
+        _household_heads(run)
+        return
     _household_groups(run)
+
+
+def _household_heads(run):
+    """Count the households that do not have exactly one head.
+
+    Added (2026-10-02, build D head rule). Owner, 2026-10-02: "So there
+    should be one household head." The households come from the approved
+    hhid (checker_layer.fixed_rule_columns), never from a raw column. A
+    household whose members have no relationharm value gets no head from
+    the rule, so it does not count. Any other household that does not have
+    exactly one head is a fault of the rule, and the check fails."""
+    trusted = checker_layer.fixed_rule_columns(run)
+    if 'hhid' not in trusted or len(trusted['hhid']) != run.n:
+        run.add('household_heads', 'blocked', 'The approved hhid is unavailable.')
+        return
+    households = {}
+    for row, key in enumerate(trusted['hhid']):
+        if not checker_layer.stata_missing(key):
+            households.setdefault(checker_layer._household_part(key), []).append(row)
+    empty = bad = 0
+    for rows in households.values():
+        if all(checker_layer.stata_missing(run.values[row]) for row in rows):
+            empty += 1
+        elif sum(equal(run.values[row], checker_layer.HEAD_CODE) for row in rows) != 1:
+            bad += 1
+    run.add('household_heads', 'fail' if bad else 'pass', HEAD_CHECK,
+            affected_households=bad, households=len(households),
+            no_relationship_households=empty)
 
 
 def _household_groups(run):
@@ -156,22 +192,10 @@ def _household_groups(run):
             run.count('household_roster_size', bad, 'Size compared with the explicitly confirmed complete roster.')
         else:
             run.add('household_roster_size', 'review', 'Roster completeness is unconfirmed; a filtered sample cannot establish household size.')
-    elif run.variable == 'relationharm':
-        counts = [sum(equal(run.values[i], 1) for i in rows) for rows in groups.values()]
-        run.add('household_heads', 'review' if any(n == 0 for n in counts) else 'pass',
-                'Head counts measured; multiple reported heads are permitted and never automatically corrected.',
-                no_head_households=counts.count(0), multiple_head_households=sum(n > 1 for n in counts))
-        original = run.context.get('reported_relation_values')
-        if original is not None and len(original) == run.n:
-            removed = sum(equal(old, 1) and not equal(new, 1)
-                          for old, new in zip(original, run.values))
-            run.count('reported_heads_preserved', removed, 'Reported heads must not be removed to force one head per household.')
-            replacements = sum(not equal(old, 1) and equal(new, 1)
-                               for old, new in zip(original, run.values))
-            if replacements:
-                run.add('replacement_head', 'review', 'Review spouse, age and sex precedence and unchanged relationships of other members.', affected_rows=replacements)
-        else:
-            run.add('reported_heads_preserved', 'review', 'Supply aligned source relationships to verify head preservation and replacement decisions.')
+    # CHANGED (2026-10-02, build D head rule): the relationharm branch is
+    # gone. It kept two reported heads, and the owner's rule replaces it
+    # (_household_heads). Owner, 2026-10-02: "So there should be one
+    # household head."
     else:
         run.add('relationship_source_codes', 'review', 'Original relationship categories require their survey-specific codebook.')
 

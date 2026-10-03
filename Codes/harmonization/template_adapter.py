@@ -888,6 +888,73 @@ class _Compiler:
             f"sort {order}",
         ])
 
+    def household_head(self, target: str, guard: str) -> None:
+        """Give each household exactly one head (relationharm == 1).
+
+        Added (2026-10-02, build D head rule). The same rule as
+        checker_layer.household_head. Owner, 2026-10-02: "So there should be
+        one household head... Its the spouse thats next as household head."
+        The lines read the GLD columns hhid, pid, male and age of the earlier
+        blocks. `sort` runs on a sex rank (male 0, female 1, missing 2) and on
+        the negative age. A missing value is the largest number in Stata, so
+        a missing sex or age comes last with no sort option. The skill's
+        `gsort hhid -head_priority -male -age` also puts a missing value
+        last, but its option mfirst puts it first (measured on Stata 19.0 MP,
+        2026-10-02), so the block does not depend on gsort. The row order
+        comes back at the end.
+        """
+        inputs = checker_layer.HEAD_INPUTS
+        own = self.template_order.get(self.variable)
+        if own is None or any(self.template_order.get(name) is None
+                              or self.template_order[name] >= own
+                              for name in inputs):
+            raise UnsupportedConstruction(
+                "The head rule needs hhid, pid, male and age before " + self.variable)
+        head, spouse, other = (checker_layer.HEAD_CODE, checker_layer.SPOUSE_CODE,
+                               checker_layer.OTHER_RELATIVES_CODE)
+        self.lines.extend([
+            "* GLD house style: each household (hhid) gets exactly one head.",
+            f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
+            "member.",
+            f"* Two or more heads: the rank-1 head stays, the others get {other}.",
+            "* Rank: male, then older, then the lowest pid. A missing sex or "
+            "age ranks last.",
+        ])
+        order = self.temp("hh_row", "long", "_n")
+        names = {}
+        for purpose in ("member", "known", "heads", "spouses", "candidate",
+                        "sex", "older", "nopid", "first"):
+            self.serial += 1
+            names[purpose] = f"gld_head_{purpose}{self.serial}"
+        t = {purpose: f"`{name}'" for purpose, name in names.items()}
+        self.lines.extend([
+            "tempvar " + " ".join(names.values()),
+            f"generate byte {t['member']} = ({guard}) & !missing(hhid)",
+            f"bysort hhid: egen {t['known']} = total({t['member']} & "
+            f"!missing({target}))",
+            f"by hhid: egen {t['heads']} = total({t['member']} & {target} == {head})",
+            f"by hhid: egen {t['spouses']} = total({t['member']} & "
+            f"{target} == {spouse})",
+            "* The candidates: the heads, else the spouses, else every member.",
+            f"generate byte {t['candidate']} = {t['member']} & {t['known']} > 0 "
+            f"& {t['heads']} != 1",
+            f"replace {t['candidate']} = {t['candidate']} & {target} == {head} "
+            f"if {t['heads']} > 1",
+            f"replace {t['candidate']} = {t['candidate']} & {target} == {spouse} "
+            f"if {t['heads']} == 0 & {t['spouses']} > 0",
+            f"generate byte {t['sex']} = cond(male == 1, 0, cond(male == 0, 1, 2))",
+            f"generate double {t['older']} = -age",
+            f"generate byte {t['nopid']} = missing(pid)",
+            f"sort hhid {t['candidate']} {t['sex']} {t['older']} {t['nopid']} pid "
+            f"{order}",
+            f"by hhid {t['candidate']}: generate byte {t['first']} = _n == 1 & "
+            f"{t['candidate']}",
+            f"replace {target} = {other} if {t['candidate']} & !{t['first']} & "
+            f"{t['heads']} > 1",
+            f"replace {target} = {head} if {t['first']}",
+            f"sort {order}",
+        ])
+
     def mapping(self, target: str, source: str, rows: list[dict], guard: str) -> None:
         from jsonschema import Draft7Validator
         value = json.loads((schema_catalog.ROOT / "contract schema" / f"contract_{self.variable}.json").read_text())["$defs"]["value"]
@@ -1000,6 +1067,10 @@ class _Compiler:
                 raise UnsupportedConstruction(
                     "A household fill needs a copy or a recode: " + self.variable)
             self.household_fill(target, fill["key_source_ids"], guard)
+        # CHANGED (2026-10-02, build D head rule): the head rule runs after
+        # the construction and the fill, as in the executor.
+        if self.variable == "relationharm":
+            self.household_head(target, guard)
 
         preservation = {entry["source_id"]: _name(entry["name"]) for entry in p["preserve_and_compare"]["preserved_names"]}
         if len(set(preservation.values())) != len(preservation):
