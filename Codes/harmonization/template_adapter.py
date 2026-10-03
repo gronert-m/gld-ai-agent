@@ -895,13 +895,19 @@ class _Compiler:
         checker_layer.household_head. Owner, 2026-10-02: "So there should be
         one household head... Its the spouse thats next as household head."
         The lines read the GLD columns hhid, pid, male and age of the earlier
-        blocks. `sort` runs on a sex rank (male 0, female 1, missing 2) and on
-        the negative age. A missing value is the largest number in Stata, so
-        a missing sex or age comes last with no sort option. The skill's
-        `gsort hhid -head_priority -male -age` also puts a missing value
-        last, but its option mfirst puts it first (measured on Stata 19.0 MP,
-        2026-10-02), so the block does not depend on gsort. The row order
-        comes back at the end.
+        blocks. `sort` runs on a completeness flag, on a sex rank (male 0,
+        female 1, missing 2) and on the negative age. A missing value is the
+        largest number in Stata, so a missing sex or age comes last with no
+        sort option. The skill's `gsort hhid -head_priority -male -age` also
+        puts a missing value last, but its option mfirst puts it first
+        (measured on Stata 19.0 MP, 2026-10-02), so the block does not depend
+        on gsort. The row order comes back at the end.
+
+        CHANGED (2026-10-03, rank fix): the flag is 0 for a member with a
+        known sex (male or female) and a known age, and 1 for the others. It
+        is the first sort key, so a woman with an age ranks before a man with
+        no age. Owner, 2026-10-03: "Yes, women with age is prioritized". The
+        skill's gsort sorts on the sex first, so it ranks the man first.
         """
         inputs = checker_layer.HEAD_INPUTS
         own = self.template_order.get(self.variable)
@@ -917,13 +923,13 @@ class _Compiler:
             f"* No head: the spouse ({spouse}) becomes the head, else the rank-1 "
             "member.",
             f"* Two or more heads: the rank-1 head stays, the others get {other}.",
-            "* Rank: male, then older, then the lowest pid. A missing sex or "
-            "age ranks last.",
+            "* Rank: a known sex and age first, then male, then older, then the "
+            "lowest pid.",
         ])
         order = self.temp("hh_row", "long", "_n")
         names = {}
         for purpose in ("member", "known", "heads", "spouses", "candidate",
-                        "sex", "older", "nopid", "first"):
+                        "sex", "older", "nopid", "first", "incomplete"):
             self.serial += 1
             names[purpose] = f"gld_head_{purpose}{self.serial}"
         t = {purpose: f"`{name}'" for purpose, name in names.items()}
@@ -944,9 +950,10 @@ class _Compiler:
             f"if {t['heads']} == 0 & {t['spouses']} > 0",
             f"generate byte {t['sex']} = cond(male == 1, 0, cond(male == 0, 1, 2))",
             f"generate double {t['older']} = -age",
+            f"generate byte {t['incomplete']} = {t['sex']} == 2 | missing(age)",
             f"generate byte {t['nopid']} = missing(pid)",
-            f"sort hhid {t['candidate']} {t['sex']} {t['older']} {t['nopid']} pid "
-            f"{order}",
+            f"sort hhid {t['candidate']} {t['incomplete']} {t['sex']} {t['older']} "
+            f"{t['nopid']} pid {order}",
             f"by hhid {t['candidate']}: generate byte {t['first']} = _n == 1 & "
             f"{t['candidate']}",
             f"replace {target} = {other} if {t['candidate']} & !{t['first']} & "

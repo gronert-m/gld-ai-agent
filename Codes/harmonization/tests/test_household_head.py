@@ -8,9 +8,11 @@ require spouse linked and foster child? Treat them as other relatives".
 Code gives each household (hhid) exactly one head after the relationharm
 mapping (checker_layer.household_head). With no head, the spouse becomes the
 head, or the rank-1 member when the household has no spouse. With two or
-more heads, the rank-1 head stays and the other heads get 5. The rank is
-male first, then older, then the lowest pid, and a missing sex or age ranks
-last. The skill is skills/gld_hh_head_recode/SKILL.md.
+more heads, the rank-1 head stays and the other heads get 5. The rank puts
+every person with a known sex and a known age before every person with a
+missing sex or a missing age. Inside each group, the rank is male first, then
+older, then the lowest pid. The owner, 2026-10-03: "Yes, women with age is
+prioritized". The skill is skills/gld_hh_head_recode/SKILL.md.
 
 Every household, person, code and value in here is invented. The expected
 rows are written by hand. No model call happens. The Stata runs are in
@@ -334,6 +336,96 @@ class TheRuleTests(unittest.TestCase):
         values, counts = heads([1, 1, 1], ["f"] * 3, ["1", "2", "3"],
                                [0, 0, 0], [50, 50, 40])
         self.assertEqual(([1, 5, 5], 1), (values, counts["tied_households"]))
+
+    # Added (2026-10-03, rank fix): the owner answered a question about the
+    # rank. Question: "Does a man with no age rank before a woman with an
+    # age?" Owner, 2026-10-03: "Yes, women with age is prioritized". So every
+    # person with a known sex and a known age ranks before every person with
+    # a missing sex or a missing age. Each test below fails on the old rank,
+    # which ranked the sex first and the age second.
+
+    def test_a_woman_with_an_age_ranks_before_a_man_with_no_age(self):
+        # No head and no spouse: the woman becomes the head, in each row order.
+        values, counts = heads([3, 3], ["x"] * 2, ["1", "2"], [1, 0], [None, 40])
+        self.assertEqual(([3, 1], 0), (values, counts["tied_households"]))
+        values, _counts = heads([3, 3], ["x"] * 2, ["1", "2"], [0, 1], [40, NAN])
+        self.assertEqual([1, 3], values)
+        # Two heads: the woman stays and the man with no age gets 5.
+        values, _counts = heads([1, 1], ["y"] * 2, ["1", "2"], [1, 0], [NAN, 35])
+        self.assertEqual([5, 1], values)
+        # Two spouses: the woman with an age becomes the head. The older man
+        # is no spouse, so he is no candidate.
+        values, _counts = heads([2, 2, 3], ["s"] * 3, ["1", "2", "3"],
+                                [1, 0, 1], [None, 35, 70])
+        self.assertEqual([2, 1, 3], values)
+        # The other direction: with no complete person, the man with no age
+        # ranks before the woman with no age.
+        values, _counts = heads([3, 3], ["x"] * 2, ["1", "2"], [0, 1], [None, None])
+        self.assertEqual([3, 1], values)
+
+    def test_a_man_with_an_age_still_ranks_before_a_woman_with_an_age(self):
+        # Among the persons with a known sex and age, the rank is male first.
+        # A man with no age is in the household too, and he ranks last.
+        values, _counts = heads([3, 3, 3], ["k"] * 3, ["1", "2", "3"],
+                                [1, 0, 1], [None, 50, 30])
+        self.assertEqual([3, 3, 1], values)
+        # Two heads: the man of 30 stays, the older woman gets 5.
+        values, _counts = heads([1, 1], ["k"] * 2, ["1", "2"], [0, 1], [50, 30])
+        self.assertEqual([5, 1], values)
+        # The other direction: without the man of 30, the woman of 50 ranks
+        # before the man with no age.
+        values, _counts = heads([3, 3], ["k"] * 2, ["1", "2"], [1, 0], [None, 50])
+        self.assertEqual([3, 1], values)
+
+    def test_a_woman_with_an_age_ranks_before_a_person_with_a_missing_sex(self):
+        # A person with no sex (80), a man with no age and a woman of 40:
+        # the woman is the only complete person, so she becomes the head.
+        values, _counts = heads([3, 3, 3], ["n"] * 3, ["1", "2", "3"],
+                                [None, 1, 0], [80, None, 40])
+        self.assertEqual([3, 3, 1], values)
+        # Two heads: the woman stays and the person with no sex gets 5.
+        values, _counts = heads([1, 1], ["n"] * 2, ["1", "2"], [NAN, 0], [80, 40])
+        self.assertEqual([5, 1], values)
+        # The other direction: with no complete person, the man with no age
+        # ranks before the person with no sex, because a known age alone
+        # does not make a person complete.
+        values, _counts = heads([3, 3], ["o"] * 2, ["1", "2"], [None, 1], [80, None])
+        self.assertEqual([3, 1], values)
+
+    def test_two_incomplete_persons_order_by_sex_then_age_then_pid(self):
+        # A complete woman of 20 ranks before every incomplete person.
+        values, _counts = heads([3, 3, 3, 3], ["m"] * 4, ["1", "2", "3", "4"],
+                                [1, None, 0, 0], [None, 90, None, 20])
+        self.assertEqual([3, 3, 3, 1], values)
+        # Among the incomplete persons: male first, then female, then a
+        # missing sex. The man and the woman have no age.
+        for male, age, expected in (([None, 0], [90, None], [3, 1]),
+                                    ([0, 1], [None, None], [3, 1]),
+                                    ([None, None], [30, 50], [3, 1]),
+                                    ([None, None], [None, 50], [3, 1]),
+                                    ([1, 1], [None, None], [1, 3])):
+            with self.subTest(male=male, age=age):
+                values, _counts = heads([3, 3], ["m"] * 2, ["1", "2"], male, age)
+                self.assertEqual(expected, values)
+        # Two incomplete men with no age tie, and the lowest pid wins.
+        values, counts = heads([3, 3], ["m"] * 2, ["2", "1"], [1, 1], [None, NAN])
+        self.assertEqual(([3, 1], 1), (values, counts["tied_households"]))
+
+    def test_a_tie_with_the_new_rank(self):
+        # Two women of 40 and a man with no age: the women tie at rank 1,
+        # and the lowest pid wins.
+        values, counts = heads([3, 3, 3], ["t"] * 3, ["t2", "t1", "t3"],
+                               [0, 0, 1], [40, 40, None])
+        self.assertEqual(([3, 1, 3], 1), (values, counts["tied_households"]))
+        # Two men with no age and a woman of 40: the woman ranks first, so
+        # the two men tie at rank 2 only, and the household is no tie.
+        values, counts = heads([1, 1, 1], ["v"] * 3, ["v1", "v2", "v3"],
+                               [1, 1, 0], [None, None, 40])
+        self.assertEqual(([5, 5, 1], 0), (values, counts["tied_households"]))
+        # The other direction: women of 41 and 40 are no tie.
+        values, counts = heads([3, 3, 3], ["t"] * 3, ["t2", "t1", "t3"],
+                               [0, 0, 1], [41, 40, None])
+        self.assertEqual(([1, 3, 3], 0), (values, counts["tied_households"]))
 
     def test_the_inputs_do_not_change_and_bad_inputs_raise(self):
         source, approved = people_columns()

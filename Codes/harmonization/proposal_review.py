@@ -3680,8 +3680,10 @@ _HEAD_LINES = (
     ("no_relationship_households", "households with no relationharm value", True),
 )
 _HEAD_LABEL = 42
-HEAD_RULE_NOTE = ("head rule: no head -> the spouse, else rank 1 (male, older, "
-                  "pid); extra heads -> 5")
+# CHANGED (2026-10-03, rank fix): the note names the first rank step. Owner:
+# "Yes, women with age is prioritized". The note must fit one card line.
+HEAD_RULE_NOTE = ("head rule: no head -> spouse, else rank 1 (known sex+age, male, "
+                  "older); extras -> 5")
 
 
 def _head_number_lines(screen: plan_page.Screen,

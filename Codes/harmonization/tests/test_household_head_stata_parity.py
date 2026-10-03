@@ -17,6 +17,13 @@ first. One test records both orders. The rendered block uses no gsort: it
 sorts on an explicit sex rank and on the negative age, so a missing value
 ranks last with no option, and the same data gives the Python rows. Every
 household, person, code and value in here is invented.
+
+CHANGED (2026-10-03, rank fix): the block sorts on a completeness flag
+first, so a person with a known sex and a known age ranks before every person
+with a missing sex or a missing age. Question: "Does a man with no age rank
+before a woman with an age?" Owner, 2026-10-03: "Yes, women with age is
+prioritized". The skill's gsort sorts on the sex first, so it gives the head
+to the man with no age. One test records that order.
 """
 from __future__ import annotations
 
@@ -141,6 +148,49 @@ GAP_NUMBERS = (
 GAP_NUMBER_ROWS = [1, 2, 3, 5, 1, 1, 5]
 
 
+# Added (2026-10-03, rank fix): the cases of the owner's answer on the rank.
+# Owner, 2026-10-03: "Yes, women with age is prioritized". Text keys. x: no
+# head, no spouse, a man with no age and a woman of 40 (the woman). y: two
+# heads, a man with no age and a woman of 35 (the woman stays). s: no head,
+# two spouses (a man with no age and a woman of 35) and an older man who is
+# no spouse (the woman). k: no head, no spouse, a man with no age, a woman of
+# 50 and a man of 30 (the man of 30). n: no head, no spouse, a person with no
+# sex (80), a man with no age and a woman of 40 (the woman). o: no head, no
+# spouse, a person with no sex (80) and a man with no age (the man). t: no
+# head, no spouse, two women of 40 and a man with no age (a tie: t1). v:
+# three heads, two men with no age and a woman of 40 (the woman stays).
+RANK_TEXT = (
+    {"rel": [3.0, 3.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+             3.0, 3.0, 3.0, 3.0, 3.0, 1.0, 1.0, 1.0]},
+    {"hhid": ["x"] * 2 + ["y"] * 2 + ["s"] * 3 + ["k"] * 3 + ["n"] * 3
+             + ["o"] * 2 + ["t"] * 3 + ["v"] * 3,
+     "pid": ["x1", "x2", "y1", "y2", "s1", "s2", "s3", "k1", "k2", "k3", "n1",
+             "n2", "n3", "o1", "o2", "t2", "t1", "t3", "v1", "v2", "v3"],
+     "male": [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, NAN, 1.0, 0.0,
+              NAN, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0],
+     "age": [NAN, 40.0, NAN, 35.0, NAN, 35.0, 70.0, NAN, 50.0, 30.0, 80.0, NAN,
+             40.0, 80.0, NAN, 40.0, 40.0, NAN, NAN, NAN, 40.0]},
+    TEXT_KEYS)
+RANK_TEXT_ROWS = [3, 1, 5, 1, 2, 1, 3, 3, 3, 1, 3, 3, 1, 3, 1, 3, 1, 3, 5, 5, 1]
+# The rows of the old rank, which ranked the sex first and the age second.
+RANK_TEXT_OLD_ROWS = [1, 3, 1, 5, 1, 2, 3, 3, 3, 1, 3, 1, 3, 3, 1, 3, 3, 1, 1,
+                      5, 5]
+# Number keys. 1: no head, no spouse, two women of 40 and a man with no age
+# (a tie: pid 9). 2: two heads, a person with no sex (70) and a woman of 30
+# (the woman stays). 3: two heads, a man with no age and a woman of 60 (the
+# woman stays). 4: no head, no spouse, a man with no age and a person with no
+# sex (50) (the man).
+RANK_NUMBERS = (
+    {"rel": [3.0, 3.0, 3.0, 1.0, 1.0, 1.0, 1.0, 3.0, 3.0]},
+    {"hhid": [1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0],
+     "pid": [10.0, 9.0, 8.0, 1.0, 2.0, 5.0, 6.0, 7.0, 4.0],
+     "male": [0.0, 0.0, 1.0, NAN, 0.0, 1.0, 0.0, 1.0, NAN],
+     "age": [40.0, 40.0, NAN, 70.0, 30.0, NAN, 60.0, NAN, 50.0]},
+    {name: "numeric" for name in ("rel", "hhid", "pid", "male", "age")})
+RANK_NUMBER_ROWS = [3, 1, 3, 5, 1, 5, 1, 1, 3]
+RANK_NUMBER_OLD_ROWS = [3, 3, 1, 5, 1, 1, 5, 1, 3]
+
+
 # The skill's pattern, as SKILL.md prints it, after relationharm holds the
 # source codes. Only `sort hhid pid` at the end restores the order.
 SKILL_PATTERN = [
@@ -247,6 +297,48 @@ class HeadStataParityTests(unittest.TestCase):
                  block.rstrip("\n"), *assertion_lines("relationharm", values),
                  f'display "{PASSED}"']
         output = run_stata("\n".join(fixed) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
+
+
+    def test_a_woman_with_an_age_ranks_before_a_man_with_no_age(self):
+        # Added (2026-10-03, rank fix): Python gives the hand-written rows,
+        # and Stata gives the Python rows. Owner, 2026-10-03: "Yes, women
+        # with age is prioritized".
+        cases = (("rank, text keys", RANK_TEXT, RANK_TEXT_ROWS, RANK_TEXT_OLD_ROWS),
+                 ("rank, number keys", RANK_NUMBERS, RANK_NUMBER_ROWS,
+                  RANK_NUMBER_OLD_ROWS))
+        text = ["clear all", "set more off"]
+        for name, (source, approved, types), expected, _old in cases:
+            lines, values = case_text(name, relationharm_recode(), source,
+                                      approved, types)
+            with self.subTest(case=name):
+                self.assertEqual(expected, values)
+            text += lines
+        text.append(f'display "{PASSED}"')
+        output = run_stata("\n".join(text) + "\n")
+        self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
+        # The other direction: Stata refuses the rows of the old rank, which
+        # ranked the sex first and the age second, in each case.
+        block = render(relationharm_recode(), column_types={"rel": "numeric"},
+                       available_columns={"rel"})
+        for name, (source, approved, types), _expected, old in cases:
+            with self.subTest(case=name, rows="old rank"):
+                wrong = ["clear all", "set more off",
+                         *setup_lines({**source, **approved}, types),
+                         block.rstrip("\n"), *assertion_lines("relationharm", old),
+                         f'display "{PASSED}"']
+                output = run_stata("\n".join(wrong) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
+        # The skill's pattern as printed sorts on the sex first, so it gives
+        # the head to the man with no age (x1). The block does not follow it.
+        source, approved, types = RANK_TEXT
+        data = {name: values[:2] for name, values in {**source, **approved}.items()}
+        skill = ["clear all", "set more off", *setup_lines(data, types),
+                 "gen double relationharm = rel", *SKILL_PATTERN,
+                 'assert relationharm == 1 if pid == "x1"',
+                 'assert relationharm == 3 if pid == "x2"', f'display "{PASSED}"']
+        output = run_stata("\n".join(skill) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
 

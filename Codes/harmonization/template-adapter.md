@@ -228,24 +228,35 @@ skill `gld_hh_head_recode` asks for:
 * GLD house style: each household (hhid) gets exactly one head.
 * No head: the spouse (2) becomes the head, else the rank-1 member.
 * Two or more heads: the rank-1 head stays, the others get 5.
-* Rank: male, then older, then the lowest pid. A missing sex or age ranks last.
+* Rank: a known sex and age first, then male, then older, then the lowest pid.
 ```
 
 Then tempvars count, for each household, the members with a value, the
 heads and the spouses. The candidates are the heads (two or more heads), else
 the spouses (no head), else every member (no head and no spouse). A
 household with one head, or with no relationharm value, has no candidate.
-`sort hhid <candidate> <sex rank> <negative age> <no pid> pid <row>` puts the
-rank-1 candidate first: the sex rank is 0 for male, 1 for female and 2 for a
-missing sex, and a missing age gives a missing negative age, which sorts
-last. The first candidate gets 1, and in a household with two or more heads
-the other candidates get 5. `sort <row>` brings back the row order. The
-block uses no `gsort`. Measured on Stata 19.0 MP (2026-10-02), the skill's
-`gsort hhid -head_priority -male -age` also puts a missing value last, but
-the option `mfirst` puts it first. The rule is the one of
+`sort hhid <candidate> <incomplete> <sex rank> <negative age> <no pid> pid <row>`
+puts the rank-1 candidate first. The incomplete flag is 0 for a member with
+a known sex (male or female) and a known age, and 1 for the others. The sex
+rank is 0 for male, 1 for female and 2 for a missing sex. A missing age
+gives a missing negative age, which sorts last. The first candidate gets 1,
+and in a household with two or more heads the other candidates get 5.
+`sort <row>` brings back the row order. The rule is the one of
 `checker_layer.household_head`, and
 `tests/test_household_head_stata_parity.py` runs the block in Stata against
 the Python rows.
+
+Changed (2026-10-03, rank fix). The incomplete flag is the first sort key,
+so a woman with an age ranks before a man with no age. The owner,
+2026-10-03, to the question "Does a man with no age rank before a woman with
+an age?": "Yes, women with age is prioritized".
+
+The block uses no `gsort`. Measured on Stata 19.0 MP (2026-10-02), the
+skill's `gsort hhid -head_priority -male -age` also puts a missing value
+last, but the option `mfirst` puts it first. The skill's `gsort` sorts on
+the sex first, so it ranks a man with no age before a woman with an age
+(measured on Stata 19.0 MP, 2026-10-03). The block follows the owner's
+answer there, and it does not follow the skill.
 
 ### The fixed lines and the labor-age line
 

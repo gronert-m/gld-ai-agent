@@ -627,16 +627,25 @@ HOUSEHOLD_HEAD_COUNTS = ('households', 'no_head_households',
 
 
 def _head_rank(row: int, male: Sequence[Any], age: Sequence[Any]) -> tuple:
-    """The rank key of one member: male first, then older.
+    """The rank key of one member: a known sex and age first, then male,
+    then older.
 
-    A missing or unknown sex ranks after male and female. A missing age
-    ranks after every known age. The Stata block sorts on the same keys
+    CHANGED (2026-10-03, rank fix): the first key is the completeness of
+    the member. A member with a known sex (male or female) and a known age
+    ranks before every member with a missing or unknown sex or a missing
+    age. Before, the key ranked the sex first, so a man with no age ranked
+    before a woman with an age. Owner, 2026-10-03, to the question "Does a
+    man with no age rank before a woman with an age?": "Yes, women with age
+    is prioritized". Inside each group, a missing or unknown sex ranks
+    after male and female, and a missing age ranks after every known age.
+    The Stata block sorts on the same keys
     (template_adapter._Compiler.household_head)."""
     sex = male[row]
     sex_rank = 0 if equal(sex, 1) else 1 if equal(sex, 0) else 2
     years = age[row]
     age_rank = (0, -float(years)) if numeric(years) else (1, 0.0)
-    return sex_rank, age_rank
+    incomplete = 1 if sex_rank == 2 or not numeric(years) else 0
+    return incomplete, sex_rank, age_rank
 
 
 def _pid_rank(row: int, pid: Sequence[Any]) -> tuple:
@@ -670,7 +679,9 @@ def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
     - with two or more heads, keeps the rank-1 head and gives 5 (other
       relatives) to the other heads.
 
-    The rank is male first, then older (_head_rank), then the lowest pid.
+    The rank (_head_rank) puts every member with a known sex and a known
+    age before every member with a missing sex or a missing age. Inside
+    each group, the rank is male first, then older, then the lowest pid.
     A household whose first two candidates have the same sex and age is a
     tied household. No other member's code changes. The function never
     changes its inputs, and the counts hold no data value.
