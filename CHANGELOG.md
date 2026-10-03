@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-10-03: compare our estimates with the official report, WDI or ILOSTAT on request; no lookup question; [s] runs no new find (hash: pending)
+## 2026-10-03: compare our estimates with the official report, WDI or ILOSTAT on request; no lookup question; [s] runs no new find (hash: 83a018c)
 
 What changed: in the `[s]` conversation of a card, you can ask the agent to
 compare the result of the card with a published figure. The card then shows
@@ -112,7 +112,7 @@ in GLOSSARY.md.
 
 ---
 
-## 2026-10-03: the find is saved at once, a saved find fills its cards, [s] starts no find, and the screen says what the run waits for (hash: pending)
+## 2026-10-03: the find is saved at once, a saved find fills its cards, [s] starts no find, and the screen says what the run waits for (hash: 600b290)
 
 What changed: seven fixes in the harmonization run, after a test of the
 owner on harmonization-2 3cc474e.
@@ -202,7 +202,7 @@ reason on the screen and on its cards.
 
 ---
 
-## 2026-10-03: a code that holds parents and parents-in-law maps to 5 (hash: pending)
+## 2026-10-03: a code that holds parents and parents-in-law maps to 5 (hash: 16821c3)
 
 What changed: the `relationharm` policy and the contract that the agent
 reads have one more rule. A source code that holds both the head's own

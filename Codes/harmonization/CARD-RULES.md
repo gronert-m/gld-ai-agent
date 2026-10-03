@@ -234,7 +234,7 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on harmonization-2 (build D1, hash 710b472): NUMBERS of the
   `relationharm` card starts with the counts of the head rule, one count a
   line, and NOTES gives the head rule in one line.
-- Built on harmonization-2 (build compare, hash pending): the COMPARE
+- Built on harmonization-2 (build compare, hash 83a018c): the COMPARE
   block on every card whose attempt has comparison rows, the lstatus card
   included. One row is one line (source, year, published, ours, gap), then
   the pairing and the filters, a flag for a year that is not the survey
