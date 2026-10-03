@@ -64,6 +64,14 @@ import completeness  # noqa: E402
 # so a name imported when a function first runs is no longer found.
 from long_paths import resolved  # noqa: E402
 
+# The guard of household-heads.csv lives in Codes/readiness. The folder is on
+# the path for this one import only.
+sys.path.append(str(CODES / "readiness"))
+try:
+    import household_guard  # noqa: E402
+finally:
+    sys.path.pop()
+
 SYSTEM_SENTENCE = (
     "You read excerpts from one survey's own documents and return exactly "
     "one JSON object that matches the given schema, proposing labels only "
@@ -261,6 +269,14 @@ def gather_documents(survey_root: Path, candidates: list[dict], *,
     too. Such a file is skipped before it is read. Owner, 2026-10-02: "A
     file the person left out is never sent by any path (the session or the
     legacy proposer)."
+
+    CHANGED (2026-10-03, guard round 2, verifier B2): the household list,
+    by its name or by its header line (household_guard), is skipped before
+    it is read, with household_guard.REFUSAL as the note. The guard reads
+    the first line only. A candidate list from an earlier completeness
+    record can still name a copy of the list, so this step checks each
+    candidate again. Owner, 2026-10-03: "the household id should he stored
+    somewhere but not in the output".
     """
     left_out = {str(digest) for digest in exclude_sha256}
     used: list[dict] = []
@@ -292,6 +308,10 @@ def gather_documents(survey_root: Path, candidates: list[dict], *,
             continue
         if not path.is_file():
             skipped.append({"file": entry["file"], "note": "missing"})
+            continue
+        if household_guard.refused(path, entry["file"]):
+            skipped.append({"file": entry["file"],
+                            "note": household_guard.REFUSAL})
             continue
         if left_out and _file_sha256(path) in left_out:
             skipped.append({"file": entry["file"],

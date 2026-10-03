@@ -86,6 +86,7 @@ for _folder in (HERE, CODES / "readiness"):
 import assembly  # noqa: E402
 import dataset_classification as dc  # noqa: E402
 import duplicate_agent  # noqa: E402
+import household_guard  # noqa: E402
 import key_agent  # noqa: E402
 import key_columns  # noqa: E402
 import key_tools  # noqa: E402
@@ -863,11 +864,18 @@ class PrepTools:
         except FileNotFoundError as exc:
             return str(exc)
         wanted = str(dataset or "").strip()
+        if household_guard.named(wanted):
+            return household_guard.REFUSAL
         if wanted:
             if wanted not in names:
                 return (f"{wanted!r} is not a dataset of this survey. The "
                         "datasets are: " + ", ".join(names) + ".")
+            if self._is_household_list(wanted):
+                return household_guard.REFUSAL
             names = [wanted]
+        else:
+            names = [name for name in names
+                     if not self._is_household_list(name)]
         blob, _ = self._load_report(assembly.JSON_NAME)
         by_key = {record.get("dataset"): record
                   for record in ((blob or {}).get("keys") or [])}
@@ -940,7 +948,29 @@ class PrepTools:
 
     # -- the allowed-column rule -------------------------------------------
 
+    def _is_household_list(self, name: str) -> bool:
+        """True when the dataset ``name`` is the household list, by its name
+        or by its header line (household_guard). The guard reads the first
+        line of the file only.
+
+        Added (2026-10-03, guard round 2). A copy of the list with another
+        name is refused as the list is."""
+        if household_guard.named(name):
+            return True
+        try:
+            path = Path(self.base_reader().path(name)).absolute()
+        except (FileNotFoundError, OSError):
+            return False
+        return household_guard.refused(path)
+
     def _check_dataset(self, name: str) -> str:
+        # CHANGED (2026-10-03, household list): the household list is never
+        # a dataset of these tools. They read the .dta files of Data/Stata
+        # only, and household-heads.csv gets household_guard.REFUSAL.
+        # CHANGED (2026-10-03, guard round 2): a dataset whose first line is
+        # the header of the list gets the same answer, whatever its name.
+        if household_guard.named(name):
+            return household_guard.REFUSAL
         try:
             names = self.datasets()
         except FileNotFoundError as exc:
@@ -948,6 +978,8 @@ class PrepTools:
         if name not in names:
             return (f"{name!r} is not a dataset of this survey. The datasets "
                     "are: " + ", ".join(names) + ".")
+        if self._is_household_list(name):
+            return household_guard.REFUSAL
         return ""
 
     def allowed_names(self, dataset: str,

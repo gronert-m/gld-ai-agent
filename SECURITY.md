@@ -163,6 +163,75 @@ later gain an approval or retry record that supersedes the skip for current use.
 The command stops after labor status; it does not run other variables or build
 the final do-file.
 
+**The household list, one exception (2026-10-03).** The run keeps one file
+with identifiers from the data, at the owner's request. The file is
+`household-heads.csv` in the attempt folder of `relationharm`
+(`Work/harmonization/variables/relationharm/attempts/<id>/`). It has one row
+for each person that the head rule changed or flagged. A row holds the
+`hhid`, the `pid`, the `relationharm` code before and after the rule, and
+the reason. The owner, 2026-10-03: "the household id should he stored
+somewhere but not in the output bec its too long but if i pull it up i
+should be able to see the hhid." The file stays in the survey's Work
+folder. The harmonization run never puts it in a payload, a prompt or a
+request. No screen line prints a value of it: the card shows its name and
+its row count only. `result.json` keeps counts and the SHA-256 of the file
+(`household_heads`), never a row. The card compares the hash with the file
+and gives a fail line when the file changed.
+`Codes/harmonization/tests/test_household_list.py` checks that no payload,
+prompt, request log or screen line of a run holds a value of the file.
+
+No tool that the model can call reads the file. The guard knows the file
+in two ways: by its name and by its header line. A file named
+`household-heads.csv` is refused wherever it is, in any case of the letters
+and through a link. A file whose first line is the header of the list
+(`hhid,pid,before,after,reason`, after an optional UTF-8 BOM, with any line
+end) is refused too, whatever its name or extension (2026-10-03, guard
+round 2). So a copy named `q1.txt`, `data.csv` or `report.xml` is refused,
+and a hard link is refused because it has the same bytes. The guard reads
+the first line only, at most 33 bytes, one time. A file that does not read
+for the check is refused when its name ends in `.csv` or `.txt`, and it is
+allowed otherwise. Each refusal is one line: "household-heads.csv holds
+household ids. It stays on this machine and no tool reads it." The rule
+lives in `Codes/readiness/household_guard.py`. It covers the readiness
+chat, the prep chat and the planning agent (the survey tools, the prep
+tools, the GLD audit pack, the pipeline and code-change tools), wba's file
+tools, the file tool and the document facts of the harmonization agents
+(the DDI reader of an `.xml` too), and the intake, the subfolder sweep and
+the conversion offers of the doc check. The copy, move and rename tools
+refuse the file too, so a tool cannot give it another name.
+`apply_proposed_action` refuses a step of `proposed_actions.json` whose
+file, target or `duplicate_of` is the list, by its name or by its header
+line, before the panel. The note tool `write_readme` refuses it before any
+read, in the readiness chat, the prep chat, the planning agent and the card
+conversation of the harmonization agents. So a note cannot add to the file
+or replace it, and an edit cannot copy its ids to a history file. A text
+search of wba skips it. The data check leaves the file, a link to it and a
+copy with another name out of its inventory of Data/Original and
+Data/Stata. The Stata conversion step of the readiness run
+(`Codes/datacheck/ensure_stata_inputs.py`) leaves them out of its plan, so
+it writes no `.dta` of the list in Data/Stata. So `rerun_check`,
+`list_problems` and `read_report` (`dataset_profiles.json`,
+`data_check.json`, `data_check.md`) hold no value of it, also when a person
+copies it into one of the two folders, and no read tool finds a converted
+copy of it. The legacy label proposer of harmonization prep
+(`Codes/varprofile/propose_from_documents.py`) takes no document that is
+the list, by its name or by its header line, so it sends no copy to the
+model. `Codes/readiness/tests/test_household_guard.py`,
+`Codes/readiness/tests/test_household_guard_header.py` and
+`test_household_list.py` plant the file and renamed copies of it with
+invented ids, and call each tool family.
+
+These paths stay open. wba's `open_file` opens the file in its own
+application for the person, and the model gets one line and no byte of it.
+wba's `run_command` runs a command after a typed yes, and the person sees
+the command before the yes. The code-change tool `run_code_tests` runs the
+agent's code after a typed yes, and that code can open any file. A person
+can edit the header line of a copy outside the tools, or save a copy in
+another format, such as an `.xlsx` or a `.dta`. The guard does not know
+such a copy, and it is an ordinary file to the tools. The file has no
+protection of its own on disk. The file permissions of the survey folder
+are its control.
+
 **What the questions on the screen say (2026-10-02).** The vertical
 screens of harmonization-readiness and harmonization-prep keep the facts of
 each question short, and this document holds the rest. The owner,

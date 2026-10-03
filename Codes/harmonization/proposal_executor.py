@@ -1040,7 +1040,12 @@ _EXACT_WHOLE = 2 ** 53
 
 @dataclass(frozen=True)
 class VariableExecution:
-    """The controlled result and the aggregate display of one variable."""
+    """The controlled result and the aggregate display of one variable.
+
+    CHANGED (2026-10-03, household list): the display of a relationharm
+    result also holds ``household_list``, the rows of household-heads.csv
+    with the hhid and the pid. proposal_review.persist_checked_attempt
+    writes them to that file only."""
 
     result: proposal_runtime.ExecutionResult
     display: Mapping[str, Any]
@@ -1756,6 +1761,12 @@ def execute_variable(
     # household head." The rule reads the approved hhid, pid, male and age
     # (schema_catalog.NEEDS), never a raw column.
     head_counts = None
+    # CHANGED (2026-10-03, household list): the codes before the rule give
+    # the "before" column of the card, and the rule gives the rows of
+    # household-heads.csv. Owner, 2026-10-03: "I thinks its better to
+    # present it like that before the code and after the code".
+    head_before = None
+    head_list: list = []
     if variable == "relationharm" and construction is not None:
         trusted = {**dependency_values, **approved_values}
         absent = [name for name in checker_layer.HEAD_INPUTS
@@ -1764,9 +1775,12 @@ def execute_variable(
             raise ProposalExecutionError(
                 "The relationharm head rule needs the approved "
                 + ", ".join(absent))
+        head_before = result_summary(
+            variable, values,
+            listed=_listed_targets(proposal_copy, categorical_profiles))
         values, head_counts = checker_layer.household_head(
             values, {name: trusted[name] for name in checker_layer.HEAD_INPUTS},
-            in_scope)
+            in_scope, listing=head_list)
     # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
     # block, for example `replace empstat = . if lstatus != 1`. A line whose
     # input is not given stays pending, and the values do not change.
@@ -1797,6 +1811,13 @@ def execute_variable(
         display["household_fill"] = fill_counts
     if head_counts is not None:
         display["household_head"] = head_counts
+        # CHANGED (2026-10-03, household list): the summary of the codes
+        # before the rule (counts only), and the rows of household-heads.csv.
+        # The rows hold the hhid and the pid. They are the one part of the
+        # display that is not an aggregate: proposal_review writes them to
+        # household-heads.csv only, never to result.json.
+        display["household_head_before"] = head_before
+        display["household_list"] = tuple(head_list)
     if operation is not None:
         display["operation"] = operation
         # The codes whose division depends on the pad direction, when no

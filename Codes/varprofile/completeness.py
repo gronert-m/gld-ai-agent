@@ -48,6 +48,14 @@ from typing import Any
 import category_labels
 import label_sources
 
+# The guard of household-heads.csv lives in Codes/readiness. The folder is on
+# the path for this one import only.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "readiness"))
+try:
+    import household_guard  # noqa: E402
+finally:
+    sys.path.pop()
+
 # Classification borrows the Stata profiler's name heuristics
 # (gld_var_profile/do/programs/profile_variables_program.do): the same
 # distinct-value threshold, the same code-like and id-like token lists, and
@@ -492,6 +500,14 @@ def find_document_sources(survey_root: Path) -> list[dict]:
 
     Doc/Archive and Data/Archive are not searched (see
     label_sources.is_archived).
+
+    CHANGED (2026-10-03, guard round 2, verifier B2): the household list is
+    never a candidate, by its name or by its header line (household_guard).
+    The guard reads the first line of a candidate only. Before this change,
+    a copy of the list with a hint word in its path (Doc/Questionnaires/
+    q1.txt) was a candidate, and the legacy label proposer sent its full
+    text to the model. Owner, 2026-10-03: "the household id should he
+    stored somewhere but not in the output".
     """
     survey_root = Path(survey_root)
     found: list[dict] = []
@@ -506,6 +522,8 @@ def find_document_sources(survey_root: Path) -> list[dict]:
         lowered = str(rel).lower()
         score = sum(weight for hint, weight in DOC_HINTS.items()
                     if hint in lowered)
+        if score and household_guard.refused(path, path.absolute()):
+            continue
         if score:
             found.append({"file": str(rel), "score": score,
                           "size_bytes": path.stat().st_size})

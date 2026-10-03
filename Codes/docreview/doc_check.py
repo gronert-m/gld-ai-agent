@@ -47,6 +47,8 @@ import filing as filing_mod
 from intake import FOLDER_RE, QUESTIONNAIRES, TECHNICAL, IntakeManifest, \
     parse_folder_name
 from intake import scan as intake_scan
+# intake puts Codes/readiness on the path for the guard of the household list.
+import household_guard  # noqa: E402
 
 # The readiness ui layer, reached by path because docreview runs both as its
 # own script and under run_readiness.py. Without it the same words print
@@ -2156,6 +2158,13 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
         if child.name.startswith("~$"):
             # An Office lock dropping, not a document. Offering to
             # convert one would spend a yes on Office's own litter.
+            continue
+        # CHANGED (2026-10-03, guard round 2): the household list is never
+        # offered, by its name or by its header line. A copy named q1.doc
+        # converts to a .docx whose first bytes are not the header, and the
+        # read tools would read it. Owner, 2026-10-03: "the household id
+        # should he stored somewhere but not in the output".
+        if household_guard.refused(child, child.absolute()):
             continue
         target_ext = CONVERTIBLE.get(child.suffix.lower())
         if not target_ext:

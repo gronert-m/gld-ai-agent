@@ -23,6 +23,15 @@ Every artifact is create-once.  Re-entering the workflow verifies the bytes
 already on disk rather than replacing them.  This makes interruption recovery
 safe and keeps a later retry in a new attempt directory.  ``result.json`` never
 contains row identifiers, source columns, or respondent-level output values.
+
+CHANGED (2026-10-03, household list): one exception, at the owner's request.
+A relationharm attempt also gets ``household-heads.csv`` (HOUSEHOLD_LIST),
+with the hhid and the pid of each person that the head rule changed or
+flagged. Owner, 2026-10-03: "the household id should he stored somewhere but
+not in the output bec its too long but if i pull it up i should be able to
+see the hhid." The file stays in the attempt folder. The run puts no value
+of it in a payload, a prompt, a request or a screen line; the card shows its
+name and its row count only.
 """
 from __future__ import annotations
 
@@ -31,7 +40,9 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import copy
+import csv
 import hashlib
+import io
 import json
 import math
 import os
@@ -182,6 +193,24 @@ _HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
 # construction holds them, and no other result does. A result saved before
 # the rule has none.
 _HOUSEHOLD_HEAD = "household_head"
+# CHANGED (2026-10-03, household list): the summary of the relationharm
+# codes before the head rule (the "before" column of NUMBERS), and the file
+# of the people that the rule changed or flagged. Owner, 2026-10-03: "I
+# thinks its better to present it like that before the code and after the
+# code, the household id should he stored somewhere but not in the output".
+# A new relationharm result holds both. A result saved before 2026-10-03
+# has neither, and its card keeps one count column.
+_HEAD_BEFORE = "household_head_before"
+HOUSEHOLD_LIST = "household-heads.csv"
+# The key of the executor display that holds the rows of the file. It never
+# reaches result.json (_variable_diagnostics copies named counts only).
+_HOUSEHOLD_LIST_ROWS = "household_list"
+# CHANGED (2026-10-03, household list, fixer): the key of result.json that
+# holds the pointer to household-heads.csv (its name and its SHA-256), as
+# "rendered_block" holds the pointer to rendered-block.do. A result with the
+# summary before the head rule has it. The card compares the hash with the
+# file and gives a fail line when the file changed.
+_HOUSEHOLD_LIST_POINTER = "household_heads"
 _SUMMARY_KEYS = {
     "codes": {"form", "total_rows", "distribution", "unexpected_rows"},
     "values": {"form", "total_rows", "distribution", "missing_rows"},
@@ -701,6 +730,134 @@ def _check_household_head(diagnostics: Mapping[str, Any],
         raise problem
 
 
+def _code_rows(summary: Mapping[str, Any]) -> dict[Any, int]:
+    """The rows of each code of a codes summary, with None for Missing and
+    "other" for the values outside the codes."""
+    rows = {item["code"]: item["rows"] for item in summary["distribution"]}
+    rows["other"] = summary["unexpected_rows"]
+    return rows
+
+
+def _rows_fit_head_before(before: Mapping[str, Any], summary: Mapping[str, Any],
+                          rows: Sequence[Sequence[str]]) -> bool:
+    """True when the rows of household-heads.csv turn the summary before the
+    head rule into the result summary exactly.
+
+    Added (2026-10-03, household list, fixer). For each code, and for
+    Missing and the values outside the codes, the count before the rule
+    equals the count after it, plus the rows whose "before" holds the code,
+    minus the rows whose "after" holds it. A row of a household with no
+    value has "" on both sides, and a kept head has 1 on both sides, so
+    they change no count. Codes and counts only; no id is read."""
+    was, now = _code_rows(before), _code_rows(summary)
+    texts = {checker_layer.list_text(code): code for code in (*was, *now)
+             if code is not None and code != "other"}
+    change: dict[Any, int] = {}
+    for row in rows:
+        for text, step in ((row[2], 1), (row[3], -1)):
+            code = None if text == "" else texts.get(text, "other")
+            change[code] = change.get(code, 0) + step
+    return all(was.get(code, 0) == now.get(code, 0) + change.get(code, 0)
+               for code in {*was, *now, *change})
+
+
+def _check_head_before(diagnostics: Mapping[str, Any],
+                       summary: Mapping[str, Any], variable: str,
+                       proposal: Mapping[str, Any], *,
+                       required: bool = False,
+                       rows: Sequence[Sequence[str]] | None = None) -> None:
+    """The summary of the codes before the head rule belongs to a result
+    with head counts, and it agrees with the result and the counts.
+
+    Added (2026-10-03, household list). It has the codes form of the
+    result and the same total. The rule moves people to code 1 (the new
+    heads) and from code 1 to code 5 (the other heads), so code 1 changes
+    by new_heads - heads_to_other, code 5 gains at most heads_to_other, and
+    no other code gains. ``required`` is True for a new result.
+
+    CHANGED (2026-10-03, household list, fixer): with the ``rows`` of
+    household-heads.csv in hand, the check is exact (_rows_fit_head_before):
+    each count before the rule equals the count after it, plus the rows
+    that leave the code and minus the rows that come to it. Without the
+    rows, the bounds above stay the check."""
+    problem = ProposalReviewError(
+        "result.json does not contain a valid summary before the head rule")
+    if _HEAD_BEFORE not in diagnostics:
+        if required and _HOUSEHOLD_HEAD in diagnostics:
+            raise problem
+        return
+    before = diagnostics[_HEAD_BEFORE]
+    heads = diagnostics.get(_HOUSEHOLD_HEAD)
+    if not isinstance(heads, Mapping) or not isinstance(before, Mapping) \
+            or before.get("total_rows") != summary.get("total_rows"):
+        raise problem
+    # relationharm has contract value labels, so the check allows the codes
+    # form only, as for the result summary.
+    _check_variable_summary(before, variable, proposal)
+    was, now = _code_rows(before), _code_rows(summary)
+    head = checker_layer.HEAD_CODE
+    other = checker_layer.OTHER_RELATIVES_CODE
+    if now.get(head, 0) - was.get(head, 0) \
+            != heads["new_heads"] - heads["heads_to_other"] \
+            or now.get(other, 0) - was.get(other, 0) > heads["heads_to_other"] \
+            or any(now[code] > was[code] for code in now
+                   if code not in (head, other)):
+        raise problem
+    if rows is not None and not _rows_fit_head_before(before, summary, rows):
+        raise problem
+
+
+def read_household_list(path: Path) -> list[tuple[str, ...]]:
+    """The rows of one household-heads.csv, after its header.
+
+    Added (2026-10-03, household list). A file with another header or a row
+    of another length raises ValueError. The caller never prints a row."""
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle)
+        if tuple(next(reader, ())) != checker_layer.HOUSEHOLD_LIST_HEADER:
+            raise ValueError("household-heads.csv has another header")
+        rows = [tuple(row) for row in reader]
+    if any(len(row) != len(checker_layer.HOUSEHOLD_LIST_HEADER) for row in rows):
+        raise ValueError("A household-heads.csv row has another length")
+    return rows
+
+
+def _household_list_bytes(rows: Sequence[Sequence[str]]) -> bytes:
+    """The bytes of household-heads.csv: the header, then one row a line,
+    UTF-8 with "\\n" line ends."""
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerow(checker_layer.HOUSEHOLD_LIST_HEADER)
+    writer.writerows(rows)
+    return text.getvalue().encode("utf-8")
+
+
+def _household_list_rows(display: Mapping[str, Any],
+                         diagnostics: Mapping[str, Any]) -> list[tuple[str, ...]]:
+    """The rows of household-heads.csv from the executor display, after two
+    checks: each row has the form of the file, and the rows give the head
+    counts of result.json.
+
+    Added (2026-10-03, household list). Owner, 2026-10-03: "if i pull it up
+    i should be able to see the hhid." The brief: "the counts in it must
+    equal the counts of result.json"."""
+    problem = ProposalReviewError(
+        "The household list does not match the household head counts")
+    rows = display.get(_HOUSEHOLD_LIST_ROWS)
+    if not isinstance(rows, (list, tuple)) \
+            or not all(isinstance(row, (list, tuple)) for row in rows):
+        raise problem
+    rows = [tuple(row) for row in rows]
+    try:
+        counts = checker_layer.household_list_counts(rows)
+    except ValueError:
+        raise problem from None
+    held = diagnostics[_HOUSEHOLD_HEAD]
+    if counts != {name: held[name] for name in checker_layer.HOUSEHOLD_LIST_COUNTS}:
+        raise problem
+    return rows
+
+
 def _check_pad_direction(diagnostics: Mapping[str, Any],
                          proposal: Mapping[str, Any]) -> None:
     """The pad-direction record exists only for a pad_two_digit proposal
@@ -782,15 +939,40 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
         if isinstance(diagnostics, Mapping) else []
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - {_HOUSEHOLD_FILL, _ANSWERED_ANYWAY, _PAD_DIRECTION,
-                                   _HOUSEHOLD_HEAD} \
+                                   _HOUSEHOLD_HEAD, _HEAD_BEFORE} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
             "result.json does not contain aggregate execution diagnostics")
     _check_household_fill(diagnostics, proposal)
     _check_household_head(diagnostics, proposal)
+    _check_head_before(diagnostics, result["summary"], variable, proposal)
+    _check_household_pointer(result, diagnostics)
     _check_pad_direction(diagnostics, proposal)
     return dict(result)
+
+
+def _check_household_pointer(result: Mapping[str, Any],
+                             diagnostics: Mapping[str, Any]) -> None:
+    """The pointer to household-heads.csv has the form of a pointer and the
+    name of the file. A result with the summary before the head rule has
+    one.
+
+    Added (2026-10-03, household list, fixer). The read checks the form
+    only. The card reads the file and compares its hash with the pointer
+    (_household_list_line), so a changed file gives a fail line on the
+    card and does not stop the read of the result."""
+    if _HOUSEHOLD_LIST_POINTER not in result:
+        if _HEAD_BEFORE in diagnostics:
+            raise ProposalReviewError(
+                f"result.json has no pointer to {HOUSEHOLD_LIST}")
+        return
+    pointer = result[_HOUSEHOLD_LIST_POINTER]
+    if not isinstance(pointer, Mapping) or set(pointer) != {"ref", "sha256"} \
+            or pointer.get("ref") != HOUSEHOLD_LIST \
+            or not isinstance(pointer.get("sha256"), str) \
+            or not _SHA256.fullmatch(pointer["sha256"]):
+        raise ProposalReviewError(f"The pointer to {HOUSEHOLD_LIST} is malformed")
 
 
 def _read_result(root: Path) -> dict[str, Any] | None:
@@ -1271,6 +1453,11 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         counts[_HOUSEHOLD_HEAD] = {key: copy.deepcopy(heads[key])
                                    for key in checker_layer.HOUSEHOLD_HEAD_COUNTS
                                    if key in heads}
+    # CHANGED (2026-10-03, household list): the summary before the rule
+    # (counts only). The rows of household-heads.csv never come here.
+    before = display.get(_HEAD_BEFORE)
+    if isinstance(before, Mapping):
+        counts[_HEAD_BEFORE] = copy.deepcopy(dict(before))
     return counts
 
 
@@ -1321,11 +1508,17 @@ def persist_checked_attempt(
     result.json holds it as ``approved_inputs``, with names and fingerprints
     only. The run compares it with the approvals of a later run and counts a
     stale approval (decision D4). Without it, result.json does not change.
+
+    CHANGED (2026-10-03, household list): a relationharm result also writes
+    household-heads.csv (HOUSEHOLD_LIST) from the ``household_list`` rows of
+    the display, before result.json. result.json gets the summary before the
+    head rule, and never a row of the list.
     """
     root = _attempt_root(attempt_root)
     _validate_checked(root, checked)
     pins = _check_approved_inputs(approved_inputs or {})
     variable = _attempt_variable(root)
+    household_rows = None
     if variable == VARIABLE:
         summary = _result_summary(checked.execution.after[VARIABLE])
         diagnostics = _execution_diagnostics(execution_display)
@@ -1349,9 +1542,27 @@ def persist_checked_attempt(
                 "The household fill counts do not match the proposal") from None
         _check_household_head(diagnostics, checked.prepared.proposal,
                               required=True)
+        # CHANGED (2026-10-03, household list): a new result with head
+        # counts needs the summary before the rule and the rows of
+        # household-heads.csv, and the rows must give the same counts.
+        # CHANGED (2026-10-03, household list, fixer): the rows come first,
+        # so the check of the summary before the rule is exact.
+        if _HOUSEHOLD_HEAD in diagnostics:
+            household_rows = _household_list_rows(display, diagnostics)
+        _check_head_before(diagnostics, summary, variable,
+                           checked.prepared.proposal, required=True,
+                           rows=household_rows)
         _check_pad_direction(diagnostics, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
+    # CHANGED (2026-10-03, household list): the file goes before result.json,
+    # so a result with head counts always has its file. Owner, 2026-10-03:
+    # "if i pull it up i should be able to see the hhid." With no change and
+    # no flag, the file holds the header only.
+    household_path = None
+    if household_rows is not None:
+        household_path = _artifact_path(root, HOUSEHOLD_LIST)
+        _write_immutable(household_path, _household_list_bytes(household_rows))
 
     result_path = _artifact_path(root, RESULT_RECORD)
     result = {
@@ -1363,6 +1574,11 @@ def persist_checked_attempt(
         "summary": summary,
         "diagnostics": diagnostics,
     }
+    # CHANGED (2026-10-03, household list, fixer): the name and the SHA-256
+    # of household-heads.csv, never a row of it. The card compares the hash
+    # with the file.
+    if household_path is not None:
+        result[_HOUSEHOLD_LIST_POINTER] = _pointer(household_path)
     # CHANGED (2026-09-29, check cleanup): the reason when the Stata
     # template cannot write the proposal. The card shows it as one note.
     render_note = getattr(checked.prepared, "render_note", None)
@@ -2569,6 +2785,9 @@ _UNIVERSE_WIDEST = 46
 _OTHER_VALUES = "Other values (not a GLD code)"
 _NOT_ASKED = "not asked (outside the universe)"
 _ANSWERED_WORDS = "of which answered anyway"
+# CHANGED (2026-10-03, household list): the label of the header line of a
+# table with the "before" and "after" columns of the head rule.
+_HEAD_TABLE = "head rule"
 # CHANGED (2026-10-02, one fact a line): a card line holds one fact. The
 # name of the fact fills this column, and its value follows, as in
 # "universe       everyone" and "people asked   121,665". Owner, 2026-10-02:
@@ -2613,7 +2832,9 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       categories: Sequence[tuple[str, int]], other: int,
                       missing: int, blank_label: str,
                       between: Sequence[str] = (),
-                      head: Sequence[str] = ()) -> list[str]:
+                      head: Sequence[str] = (),
+                      before: tuple[Sequence[int], int, int] | None = None
+                      ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
     line, "not asked" and "answered anyway" (not on a card whose universe
@@ -2625,6 +2846,13 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     universe and the undecided rows. A count below 0, or rows inside the
     universe that do not add up to the people asked, give 0 and one fail
     line. ``head`` lines come right after the people asked line.
+
+    CHANGED (2026-10-03, household list): ``before`` gives the counts of a
+    step before the result (the category counts, ``other`` and ``missing``
+    of that step), for the relationharm head rule. The table then has a
+    header line and two count columns, "before" and "after", and the share
+    of the "after" count. Owner, 2026-10-03: "I thinks its better to
+    present it like that before the code and after the code".
     """
     outside = _count(diagnostics.get("out_of_scope_rows"))
     undecided = _count(diagnostics.get("scope_unknown_rows"))
@@ -2634,9 +2862,20 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     broken = asked < 0 or blank < 0
     asked, blank = max(asked, 0), max(blank, 0)
     rows = [(label, _count(count)) for label, count in categories]
-    if other:
+    earlier: list[int] | None = None
+    if before is not None:
+        earlier = [_count(count) for count in before[0]]
+        earlier_blank = before[2] - outside - undecided
+        broken = broken or earlier_blank < 0 or len(earlier) != len(rows)
+    if other or (before is not None and before[1]):
         rows.append((_OTHER_VALUES, _count(other)))
+        if earlier is not None:
+            earlier.append(_count(before[1]))
     rows.append((blank_label, blank))
+    if earlier is not None:
+        earlier.append(max(earlier_blank, 0))
+        if sum(earlier) != asked:
+            broken = True
     if sum(count for _, count in rows) != asked:
         broken = True
     longest = max(len(label) for label, _ in rows)
@@ -2649,10 +2888,17 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # Owner, 2026-10-02: "Card universe line two lines yes".
     lines = _fact("universe", words) + _fact(_asked_name(proposal), f"{asked:,}")
     lines += list(head)
-    for label, count in rows:
-        # A label keeps at least one space before its count column.
-        lines.append(f"{_cut(label, width - 1):<{width}}{count:>10,}  "
-                     f"{_share(count, asked):>5.1f}%")
+    if earlier is not None and len(earlier) == len(rows):
+        lines.append(f"{_HEAD_TABLE:<{width}}{'before':>10}{'after':>10}"
+                     f"{'share':>8}")
+        for (label, count), was in zip(rows, earlier):
+            lines.append(f"{_cut(label, width - 1):<{width}}{was:>10,}"
+                         f"{count:>10,}  {_share(count, asked):>5.1f}%")
+    else:
+        for label, count in rows:
+            # A label keeps at least one space before its count column.
+            lines.append(f"{_cut(label, width - 1):<{width}}{count:>10,}  "
+                         f"{_share(count, asked):>5.1f}%")
     lines += list(between)
     answered = diagnostics.get(_ANSWERED_ANYWAY)
     # CHANGED (2026-10-02, card cuts): on a card whose universe is everyone,
@@ -2662,7 +2908,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # Owner, 2026-10-02: "Yes to the four options in screen report".
     if not (_everyone(proposal) and outside == 0 and answered == 0
             and _summary_count(answered)):
-        lines.append("-" * (width + 19))
+        lines.append("-" * (width + 19 + (10 if earlier is not None else 0)))
         lines.append(f"{_NOT_ASKED}{outside:>8,}")
         if not _summary_count(answered):
             lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
@@ -3687,10 +3933,17 @@ HEAD_RULE_NOTE = ("head rule: no head -> spouse, else rank 1 (known sex+age, mal
 
 
 def _head_number_lines(screen: plan_page.Screen,
-                       diagnostics: Mapping[str, Any]) -> list[str]:
+                       diagnostics: Mapping[str, Any], *,
+                       root: Path | None = None,
+                       result: Mapping[str, Any] | None = None) -> list[str]:
     """The head lines, one count a line, or [] for a result with no head
     counts. A tied household and a household with no relationharm value
-    give a flagged line when the count is above 0."""
+    give a flagged line when the count is above 0.
+
+    CHANGED (2026-10-03, household list): with the attempt ``root``, one
+    more line names household-heads.csv and counts its rows
+    (_household_list_line). ``result`` gives the pointer of the file and the
+    result summary."""
     held = diagnostics.get(_HOUSEHOLD_HEAD)
     if not isinstance(held, Mapping):
         return []
@@ -3701,7 +3954,62 @@ def _head_number_lines(screen: plan_page.Screen,
             lines.append(_flagged(screen, "flag", f"{label}: {count:,}"))
         else:
             lines.append(f"{label:<{_HEAD_LABEL}}{count:>8,}")
-    return lines
+    return lines + _household_list_line(screen, diagnostics, root, result)
+
+
+# CHANGED (2026-10-03, household list): the line of household-heads.csv.
+HOUSEHOLD_LIST_WORDS = f"people listed in {HOUSEHOLD_LIST}"
+HOUSEHOLD_LIST_MISSING = f"{HOUSEHOLD_LIST} is missing"
+HOUSEHOLD_LIST_UNREADABLE = f"{HOUSEHOLD_LIST} cannot be read"
+HOUSEHOLD_LIST_DIFFERS = f"{HOUSEHOLD_LIST} does not match the counts above"
+HOUSEHOLD_LIST_CHANGED = f"{HOUSEHOLD_LIST} changed after result.json recorded it"
+
+
+def _household_list_line(screen: plan_page.Screen,
+                         diagnostics: Mapping[str, Any],
+                         root: Path | None,
+                         result: Mapping[str, Any] | None = None) -> list[str]:
+    """One line with the name of household-heads.csv and its row count,
+    never a value of it.
+
+    Added (2026-10-03, household list). Owner, 2026-10-03: "the household
+    id should he stored somewhere but not in the output bec its too long but
+    if i pull it up i should be able to see the hhid." The line reads the
+    file and compares its counts with the head counts of result.json. A
+    missing file of a new result, a file that does not read and a file
+    with other counts give a fail line. A result saved before 2026-10-03
+    has no file and no summary before the rule, and it gets no line.
+
+    CHANGED (2026-10-03, household list, fixer): with the summary before
+    the rule, the rows must also turn it into the result summary exactly
+    (_rows_fit_head_before). Then the line compares the SHA-256 of the file
+    with the pointer of result.json. A file that changed after result.json
+    recorded it gives a fail line, also when its counts still fit, for
+    example after an edit of an hhid. A file that does not read or gives
+    other counts keeps its own fail line."""
+    if root is None:
+        return []
+    result = result if isinstance(result, Mapping) else {}
+    try:
+        path = _artifact_path(Path(root), HOUSEHOLD_LIST)
+        if not path.is_file():
+            return ([_flagged(screen, "fail", HOUSEHOLD_LIST_MISSING)]
+                    if _HEAD_BEFORE in diagnostics else [])
+        rows = read_household_list(path)
+        counts = checker_layer.household_list_counts(rows)
+        digest = _sha256(path)
+    except (OSError, UnicodeError, ValueError, csv.Error, ProposalReviewError):
+        return [_flagged(screen, "fail", HOUSEHOLD_LIST_UNREADABLE)]
+    held = diagnostics[_HOUSEHOLD_HEAD]
+    before, summary = diagnostics.get(_HEAD_BEFORE), result.get("summary")
+    if counts != {name: held.get(name) for name in checker_layer.HOUSEHOLD_LIST_COUNTS} \
+            or (isinstance(before, Mapping) and isinstance(summary, Mapping)
+                and not _rows_fit_head_before(before, summary, rows)):
+        return [_flagged(screen, "fail", HOUSEHOLD_LIST_DIFFERS)]
+    pointer = result.get(_HOUSEHOLD_LIST_POINTER)
+    if isinstance(pointer, Mapping) and digest != pointer.get("sha256"):
+        return [_flagged(screen, "fail", HOUSEHOLD_LIST_CHANGED)]
+    return [f"{HOUSEHOLD_LIST_WORDS:<{_HEAD_LABEL}}{len(rows):>8,}"]
 
 
 # CHANGED (2026-10-01, B2 new constructions): the weight card (spec S5).
@@ -4147,6 +4455,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # universe. The household fill lines sit before the line.
     head: list[str] = []
     other = 0
+    before = None
     if form == "counts" and isinstance(summary.get("values"), list):
         # CHANGED (2026-10-02, short text table): a short text result
         # (at most 12 values of at most 30 characters) gets one row for
@@ -4168,6 +4477,17 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         missing = sum(item["rows"] for item in summary["distribution"]
                       if item["code"] is None)
         other = _count(summary["unexpected_rows"])
+        # CHANGED (2026-10-03, household list): the codes before the head
+        # rule give the "before" column. Owner, 2026-10-03: "I thinks its
+        # better to present it like that before the code and after the
+        # code". _read_variable_result checked the summary.
+        was = diagnostics.get(_HEAD_BEFORE)
+        if isinstance(was, Mapping):
+            before = ([item["rows"] for item in was["distribution"]
+                       if item["code"] is not None],
+                      _count(was["unexpected_rows"]),
+                      sum(item["rows"] for item in was["distribution"]
+                          if item["code"] is None))
     else:
         categories = [(_terminal_text(item["value"]), item["rows"])
                       for item in summary["distribution"]]
@@ -4176,8 +4496,9 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         screen, proposal, total=total, diagnostics=diagnostics,
         categories=categories, other=other, missing=missing,
         blank_label="Blank", between=_fill_number_lines(screen, diagnostics),
-        head=head)
-    lines = _head_number_lines(screen, diagnostics) + lines
+        head=head, before=before)
+    lines = _head_number_lines(screen, diagnostics, root=root,
+                               result=result) + lines
     if form == "codes" and summary["unexpected_rows"]:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "

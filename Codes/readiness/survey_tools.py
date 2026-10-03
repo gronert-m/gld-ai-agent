@@ -47,6 +47,12 @@ Two rules shape every function:
     because the resolved location is what gets checked.
   * CAPPED. Every return value has a size ceiling, so one tool call cannot
     flood the conversation with a whole dataset.
+  * NO HOUSEHOLD LIST. No tool here opens household-heads.csv, the file of
+    hhid and pid that the head rule writes (added 2026-10-03). The answer
+    is household_guard.REFUSAL. _inside, inspect_file, document_rows,
+    write_readme and apply_proposed_action ask household_guard. The guard
+    knows the list by its name and by its header line (guard round 2), so
+    a copy with another name is refused too.
 
 read_pipeline_file and search_pipeline are the one exception to CONFINED.
 They read the pipeline's own code and documents, not the survey, and they
@@ -75,6 +81,7 @@ from pathlib import Path
 
 import file_inspect
 import gld_settings
+import household_guard
 import pipeline_source
 import readiness_rule
 import runlog
@@ -313,6 +320,48 @@ def _load_doc_check():
         return None
 
 
+# The Doc subfolders that apply_proposed_action files into.
+_PROPOSED_SUBFOLDERS = ("Questionnaires", "Technical")
+
+
+def _proposed_action_names_the_list(step: dict, doc_dir: Path) -> bool:
+    """True when one proposed action touches the household list.
+
+    Added (2026-10-03, guard round 2). The fields file, target and
+    duplicate_of count by their names (household_guard.named). The files
+    under Doc that the step reads or writes count by their names, by the
+    names of the files behind them and by their header lines
+    (household_guard.refused): the file and the target at the top of Doc,
+    in the subfolder that location names and in the destination folder, and
+    the keep that duplicate_of names. A field with the shape of a path that
+    the action refuses gives no file, so the guard opens no file outside
+    Doc."""
+    file, target, keep = (str(step.get(field) or "")
+                          for field in ("file", "target", "duplicate_of"))
+    if any(household_guard.named(name) for name in (file, target, keep)):
+        return True
+    out: list = []
+
+    def bare(name: str) -> bool:
+        return bool(name) and name == Path(name).name and name not in (".", "..")
+
+    folders = [doc_dir]
+    location = str(step.get("location") or "")
+    if location in ("Doc/Questionnaires", "Doc/Technical"):
+        folders.append(doc_dir / Path(location).name)
+    destination = Path(str(step.get("destination") or "")).name
+    if destination in _PROPOSED_SUBFOLDERS:
+        folders.append(doc_dir / destination)
+    for name in (file, target):
+        if bare(name):
+            out += [folder / name for folder in folders]
+    parts = Path(keep).parts
+    if bare(keep) or (len(parts) == 2 and parts[0] in _PROPOSED_SUBFOLDERS
+                      and bare(parts[1])):
+        out.append(doc_dir / Path(keep))
+    return household_guard.refused(*out)
+
+
 def _load_document_readers():
     """(doc_readers, readability), or None when docreview is not there.
 
@@ -483,8 +532,19 @@ def document_rows(path: Path | str) -> DocumentRows:
 
     A file that does not read gives no rows and the reason, as read_document
     gives it.
+
+    CHANGED (2026-10-03, household list): household-heads.csv gives no rows
+    and household_guard.REFUSAL as the reason, and the file is not read.
+    The file tool of the harmonization agents, the document facts and the
+    label sources read files through here. CHANGED (2026-10-03, guard round
+    2): a file whose first line is the header of the list gives the same
+    answer, whatever its name. The guard reads the first line only.
     """
     target = Path(path)
+    # The reader opens a relative path against the working folder, so the
+    # guard checks the header line of that same file.
+    if household_guard.refused(target, target.absolute()):
+        return DocumentRows((), household_guard.REFUSAL, False)
     readers = _load_document_readers()
     if readers is None:
         return DocumentRows(
@@ -1224,6 +1284,12 @@ class SurveyTools:
         if not candidate.is_absolute():
             candidate = self.root / candidate
         resolved = candidate.resolve()
+        # CHANGED (2026-10-03, household list): every tool that opens a
+        # path through here refuses household-heads.csv, by the name asked
+        # and by the name of the file behind a link. The chat dispatch gives
+        # the model household_guard.REFUSAL. Owner, 2026-10-03: "the
+        # household id should he stored somewhere but not in the output".
+        household_guard.check(raw, resolved)
         if resolved != self.root and self.root not in resolved.parents:
             raise PermissionError(
                 f"{raw!r} is outside the survey folder. This chat can only "
@@ -2081,6 +2147,13 @@ class SurveyTools:
                 return (f"the folder {place.parent.name!r} does not exist, "
                         "so Work cannot be made. Nothing changed.")
         target = place / name
+        # CHANGED (2026-10-03, household list): the note tool refuses
+        # household-heads.csv by its name and through a link, before any
+        # read. An edit would copy the ids to a history file that the read
+        # tools return. Owner, 2026-10-03: "the household id should he
+        # stored somewhere but not in the output".
+        if household_guard.refused(name, target):
+            return household_guard.REFUSAL
         shown_rel = target.relative_to(survey).as_posix()
         refusal = self._archive_refusal(shown_rel, place)
         if refusal:
@@ -2314,6 +2387,11 @@ class SurveyTools:
             rel = self._inspect_target(path)
         except PermissionError as exc:
             return str(exc)
+        # CHANGED (2026-10-03, household list): a relative path goes on to
+        # file_inspect without _inside, so the guard runs here too, on the
+        # name asked and on the file behind a link.
+        if household_guard.refused(path, self.root / rel):
+            return household_guard.REFUSAL
         note = _data_rule_note(rel)
         asked = mode
         if note:
@@ -3206,6 +3284,14 @@ class SurveyTools:
         doc_dir = self._doc_dir()
         if doc_dir is None:
             return "this survey has no Doc folder."
+        # CHANGED (2026-10-03, guard round 2): a step that names the
+        # household list, or whose file is the list by its header line, is
+        # refused before the panel. A rename step written into this file
+        # moved the list to a name that the read tools then read. Owner,
+        # 2026-10-03: "the household id should he stored somewhere but not
+        # in the output".
+        if _proposed_action_names_the_list(step, doc_dir):
+            return household_guard.REFUSAL
         doc_check = _load_doc_check()
         if doc_check is None:
             return "the document tools could not be loaded; nothing changed."

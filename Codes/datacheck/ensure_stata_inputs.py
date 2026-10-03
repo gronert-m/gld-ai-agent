@@ -99,6 +99,15 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 
+# The guard of household-heads.csv lives in Codes/readiness. The folder is on
+# the path for this one import only. The guard uses the standard library
+# only, so this script still works without the pandas stack.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "readiness"))
+try:
+    import household_guard  # noqa: E402
+finally:
+    sys.path.pop()
+
 
 DEFAULT_STATA = "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
 SUPPORTED_EXTENSIONS = {".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls", ".dta"}
@@ -190,6 +199,15 @@ def is_helper(path: Path) -> bool:
 
 
 def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
+    """The data files directly inside ``folder`` with one of ``extensions``.
+
+    CHANGED (2026-10-03, guard round 2, verifier B1): the household list is
+    left out, by its name or by its header line (household_guard). The
+    guard reads the first line only. Before this change, a copy of the list
+    in Data/Original (household-heads.csv, or data.csv with the header line)
+    was planned and converted to a .dta, and the read tools of the readiness
+    chat then returned its ids. Owner, 2026-10-03: "the household id should
+    he stored somewhere but not in the output"."""
     if not folder.exists():
         return []
     return sorted(
@@ -200,6 +218,7 @@ def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
         and not path.name.startswith("._")
         and path.suffix.lower() in extensions
         and not is_helper(path)
+        and not household_guard.refused(path, path.absolute())
     )
 
 

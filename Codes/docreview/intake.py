@@ -14,14 +14,30 @@ it and the run can propose a rename in place or a move. A file whose name
 already follows the convention counts as filed and is never classified.
 
 Read-only: nothing is written, moved, renamed, or deleted.
+
+CHANGED (2026-10-03, household list): a file named household-heads.csv never
+joins the intake set, so the doc check never reads it or sends its text to
+the classifier. The file holds the hhid and the pid that the relationharm head
+rule wrote. Owner, 2026-10-03: "the household id should he stored somewhere
+but not in the output".
 """
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from vendored import sha256_file
+
+# The guard of household-heads.csv lives in Codes/readiness. It is appended
+# to the path, so no module of Codes/readiness takes the place of a module
+# of this folder.
+_READINESS = str(Path(__file__).resolve().parents[1] / "readiness")
+if _READINESS not in sys.path:
+    sys.path.append(_READINESS)
+
+import household_guard  # noqa: E402
 
 
 # Master-aware folder-name parser.
@@ -108,7 +124,7 @@ def scan(doc_dir: Path | str, readme_filename: str,
     # Intake set: files directly in Doc/, sorted by name. No recursion.
     files: list[FileRecord] = []
     for child in sorted(doc_dir.iterdir(), key=lambda p: p.name):
-        if child.is_file():
+        if child.is_file() and not household_guard.refused(child, child.resolve()):
             files.append(
                 FileRecord(
                     path=str(child.resolve()),
@@ -185,6 +201,8 @@ def scan(doc_dir: Path | str, readme_filename: str,
                 if not child.is_file() or child.name == readme_filename:
                     # The ReadMe is settled by its own contract rules
                     # above; it never enters the sweep.
+                    continue
+                if household_guard.refused(child, child.absolute()):
                     continue
                 if unfile.is_gffs_aligned(child.name, survey_id, contracts):
                     continue

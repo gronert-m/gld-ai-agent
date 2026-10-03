@@ -34,6 +34,7 @@ import re
 import stat
 from pathlib import Path
 
+import household_guard
 from short_paths import resolved as _plain_resolve
 
 # The repository root is the folder that holds Codes. This file lives in
@@ -176,9 +177,17 @@ def rule_refusal(parts: tuple[str, ...], is_dir: bool) -> str | None:
     """The reason the rules refuse this path relative to the root, or None.
 
     The rules look at names only. They never open a file.
+
+    CHANGED (2026-10-03, household list): household-heads.csv is refused
+    first, with household_guard.REFUSAL, wherever it is. The code-change
+    tools read through these rules too. A file with another name whose
+    first line is the header of the list is refused where it is read, in
+    _load_text (guard round 2).
     """
     if not parts:
         return None
+    if not is_dir and household_guard.named(parts[-1]):
+        return household_guard.REFUSAL
     lowered = [part.lower() for part in parts]
     if lowered[0] == "runs":
         return _RUNS_REASON
@@ -289,6 +298,11 @@ def _load_text(path: Path) -> str:
                       "this tool reads.")
     if b"\x00" in data:
         raise Refused("the file is binary. This tool reads text only.")
+    # CHANGED (2026-10-03, guard round 2): a file whose first line is the
+    # header of the household list is refused, whatever its name. The check
+    # reads no more bytes: it looks at the bytes read above.
+    if household_guard.starts_with_header(data):
+        raise Refused(household_guard.REFUSAL)
     if not path.suffix:
         try:
             text = data.decode("utf-8-sig")

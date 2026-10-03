@@ -124,6 +124,15 @@ from ensure_stata_inputs import (  # noqa: E402
     stem_key,
 )
 
+# The guard of household-heads.csv lives in Codes/readiness. The folder is on
+# the path for this one import only, so the later imports of ui and runlog
+# find their modules as before.
+sys.path.append(str(Path(__file__).resolve().parents[1] / "readiness"))
+try:
+    import household_guard  # noqa: E402
+finally:
+    sys.path.pop()
+
 
 # A master folder is CCC_YYYY_Survey_V##_M and a harmonized one adds
 # _V##_A_GLD. main() uses this to notice a caller who handed over the master
@@ -370,6 +379,16 @@ def list_top_level(folder: Path) -> list[Path]:
     compare something against it, so the 2023 run ends up reporting on 2022
     data. That is the single easiest way to make this check produce a
     confidently wrong answer, so rglob is not offered as an option.
+
+    This function leaves out a file named household-heads.csv, and a link
+    to it (2026-10-03). The harmonization run writes the file with the hhid
+    and the pid of each person that the head rule changed or flagged, and
+    no tool that the model can call reads it. The profiles, the comparisons
+    and the reports of this check reach the model through rerun_check and
+    read_report, so this check never opens the file. CHANGED (2026-10-03,
+    guard round 2): it also leaves out a file whose first line is the
+    header of the list, whatever its name (a copy as data.csv). The guard
+    reads the first line only.
     """
     if not folder.exists():
         return []
@@ -381,6 +400,7 @@ def list_top_level(folder: Path) -> list[Path]:
         and not p.name.startswith("._")  # macOS resource forks
         and p.suffix.lower() not in NON_DATA_EXTENSIONS
         and not p.name.lower().endswith(CONVERTER_SIDECAR_SUFFIX)
+        and not household_guard.refused(p, p.absolute())
     )
 
 

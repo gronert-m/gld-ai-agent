@@ -47,6 +47,7 @@ GFFS_CONTRACT = HERE.parent / "Environment Prepping" / "gffs_folder_schema.yaml"
 sys.path.insert(0, str(READINESS))
 
 import code_change  # noqa: E402 - changes to the pipeline's code, by pull request
+import household_guard  # noqa: E402 - no tool reads household-heads.csv
 import readiness_chat as engine  # noqa: E402 - the shared chat engine
 import survey_tools  # noqa: E402 - the confined document and data readers
 import ui  # noqa: E402
@@ -503,11 +504,22 @@ class WorkspaceTools:
         return self._prep
 
     # -- confinement ------------------------------------------------------
-    def _inside(self, raw: str) -> Path:
+    def _inside(self, raw: str, *, to_open: bool = False) -> Path:
+        """Resolve a path and refuse anything outside the workspace.
+
+        CHANGED (2026-10-03, household list): household-heads.csv is
+        refused too, by the name asked and by the name of the file behind
+        a link, unless ``to_open`` is True. open_file passes True: it opens
+        the file in its own application for the person, and the model gets
+        no byte of it. Owner, 2026-10-03: "if i pull it up i should be able
+        to see the hhid."
+        """
         candidate = Path(str(raw))
         if not candidate.is_absolute():
             candidate = self.root / candidate
         resolved = candidate.resolve()
+        if not to_open:
+            household_guard.check(raw, resolved)
         if resolved != self.root and self.root not in resolved.parents:
             raise PermissionError(
                 f"{raw!r} is outside the workspace. This agent only works "
@@ -589,6 +601,12 @@ class WorkspaceTools:
             if not child.is_file():
                 continue
             if text:
+                # CHANGED (2026-10-03, household list): a text search never
+                # reads household-heads.csv, so a match cannot tell an id.
+                # The guard knows the list by its name and by its header
+                # line (guard round 2), so a renamed copy is left out too.
+                if household_guard.refused(child, resolved):
+                    continue
                 try:
                     with child.open("rb") as handle:
                         blob = handle.read(MAX_READ_CHARS * 4)
@@ -616,7 +634,7 @@ class WorkspaceTools:
         return f"opened {folder} in the file manager."
 
     def open_file(self, path: str) -> str:
-        target = self._inside(path)
+        target = self._inside(path, to_open=True)
         if not target.is_file():
             return f"{path!r} is not a file in this workspace."
         if target.suffix.lower() not in OPENABLE_EXTENSIONS:
@@ -1262,6 +1280,10 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)
             return f"unknown tool: {name}"
+        except household_guard.Refused:
+            # CHANGED (2026-10-03, household list): a tool asked for
+            # household-heads.csv. The model gets the one plain line.
+            return household_guard.REFUSAL
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 

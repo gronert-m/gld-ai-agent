@@ -37,6 +37,7 @@ from pathlib import Path
 
 import code_change
 import gld_settings
+import household_guard
 import prep_paths
 import survey_tools as survey_tools_mod
 import ui
@@ -1257,6 +1258,10 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return refusal
                 return registry.execute(name, args)
             return f"unknown tool: {name}"
+        except household_guard.Refused:
+            # CHANGED (2026-10-03, household list): a tool asked for
+            # household-heads.csv. The model gets the one plain line.
+            return household_guard.REFUSAL
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 

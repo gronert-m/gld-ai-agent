@@ -1835,6 +1835,17 @@ other member's code changes. The rule reads the approved `hhid`, `pid`,
 skill `gld_hh_head_recode`. The executor, the checker and the Stata block
 use the same rule, and a test runs Python against Stata.
 
+**Household list.** The file `household-heads.csv` in the attempt folder of
+`relationharm`. It has one row for each person that the **head rule**
+changed or flagged, with the `hhid`, the `pid`, the code before the rule,
+the code after it and the reason ("no head", "two or more heads", "no
+relationharm value", and "; tie, lowest pid" on the head that the lowest
+`pid` chose). With no change and no flag, it holds the header only. The
+card shows its name and its row count, never an id. It is the one file of
+the run that keeps an identifier from the data, at the owner's request. The
+harmonization run puts no value of it in a payload, a prompt or a request,
+and no tool that the model can call reads it (`household_guard.py`).
+
 **Universe (of a variable).** The rule of who is asked: the scope of the
 proposal, which comes from the printed "asked if" rule or the printed
 filter of the questionnaire. In NUMBERS each row inside the universe gets

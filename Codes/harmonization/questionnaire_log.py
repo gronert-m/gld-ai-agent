@@ -226,9 +226,20 @@ def read_codebook(path: Path | str) -> tuple[DDICodebook | None, str]:
 def ddi_rows(path: Path | str) -> Any:
     """The rows of a DDI codebook for the file tool
     (survey_tools.DocumentRows): one row for each variable, at the place
-    "var <name>", with its label, question, universe and codes."""
-    import survey_tools  # noqa: PLC0415
+    "var <name>", with its label, question, universe and codes.
 
+    CHANGED (2026-10-03, guard round 2): a file that is the household list,
+    by its name or by its header line, gives no rows and
+    household_guard.REFUSAL as the reason, and it is not parsed. A copy of
+    the list named report.xml comes here and not to document_rows. Owner,
+    2026-10-03: "the household id should he stored somewhere but not in the
+    output"."""
+    import survey_tools  # noqa: PLC0415
+    import household_guard  # noqa: PLC0415  (beside survey_tools)
+
+    target = Path(path)
+    if household_guard.refused(target, target.absolute()):
+        return survey_tools.DocumentRows((), household_guard.REFUSAL, False)
     codebook, reason = read_codebook(path)
     if codebook is None:
         return survey_tools.DocumentRows(

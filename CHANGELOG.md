@@ -17,6 +17,89 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: the relationharm card shows the codes before and after the head rule, and a household list keeps the ids (hash: pending)
+
+What changed: the NUMBERS table of the `relationharm` card has two count
+columns, and a new file in the attempt folder lists the people that the
+**head rule** changed or flagged. The file is the **household list**.
+
+1. **The two columns.** The table has a header line "head rule  before
+   after  share". "before" counts each code after the agent's recode, before
+   the head rule. "after" counts each code after the head rule. The share is
+   the share of the "after" count among the people asked. When the rule
+   changes nothing, the two columns are the same. The 7 head count lines
+   stay above the table.
+2. **The household list.** The run writes `household-heads.csv` next to
+   `result.json`, in the same step. It has the columns `hhid`, `pid`,
+   `before`, `after` and `reason`, and one row for each person:
+   - the new head of a household with no head ("no head");
+   - each reported head of a household with two or more heads, the kept
+     head (1 to 1) and each head that gets 5 ("two or more heads");
+   - each member of a household with no `relationharm` value ("no
+     relationharm value", with no code before and after);
+   - the head that the lowest `pid` chose in a tied household gets "; tie,
+     lowest pid" after its reason, for example "no head; tie, lowest pid".
+
+   When the rule changes nothing and flags nothing, the file holds the
+   header only. The counts of the file must equal the head counts of
+   `result.json`. The rows must also turn the "before" counts into the
+   "after" counts exactly. The save refuses a list that does not fit, and
+   then it writes no file. An `hhid` or a `pid` is written as the approved
+   column holds it: a whole-number column as its digits, also for an id of
+   16 or 18 digits, and a text column as its text.
+3. **The card line.** One line under the 7 head count lines gives the name
+   of the file and its row count, for example "people listed in
+   household-heads.csv  4". The card never shows an id. `result.json` keeps
+   the SHA-256 of the file. When the file is missing, does not read, gives
+   other counts or changed after `result.json` recorded it, the line is a
+   fail line.
+4. **The data rule exception.** The household list holds identifiers from
+   the data (`hhid` and `pid`), at the owner's request. It stays in the
+   survey's Work folder. The harmonization run never puts it in a payload,
+   a prompt or a request, and no screen line prints a value of it.
+   SECURITY.md states the exception. A test runs a GEO section with a
+   household list in the Work folder and checks that no prompt, payload,
+   request log or screen line holds an id of it.
+5. **No tool reads the file.** Every tool that the model can call and that
+   reads a file refuses a file named `household-heads.csv`, wherever it is,
+   with one line: "household-heads.csv holds household ids. It stays on
+   this machine and no tool reads it." This holds for the readiness chat,
+   the prep chat, the planning agent, wba, the harmonization agents and the
+   doc check. A copy of the file under another name gets the same line:
+   the tools also know the file by its first line,
+   `hhid,pid,before,after,reason`. So `apply_proposed_action` cannot
+   rename it, and a copy named `q1.txt` or `data.csv` stays unread. The
+   note tool `write_readme` refuses the file too, so a note
+   never changes it. The data check leaves the file out of its inventory,
+   also when you copy it into Data/Original or Data/Stata, so its reports hold
+   no value of it. The Stata conversion step of the readiness run does not
+   convert the file or a copy of it in Data/Original, so no `.dta` of it
+   comes to Data/Stata. The label step of harmonization prep sends no copy
+   of it from Doc to the model. You open the file yourself, in Excel or
+   Stata. wba's `open_file` still opens it for you, and the model gets no
+   byte of it.
+6. **A saved result.** A `relationharm` result saved before this change has
+   no "before" counts and no file. It still reads, and its card keeps one
+   count column and has no file line. A rerun does not change a saved
+   result. A new attempt of `relationharm` (a change in `[s]`, or
+   `--fresh`) writes the file. This change does not change a GLD contract
+   or the payload, so a saved DEM payload still loads and the run asks no
+   rebuild question for it.
+
+Why: the owner, 2026-10-03, on the head rule table: "I thinks its better to
+present it like that before the code and after the code, the household id
+should he stored somewhere but not in the output bec its too long but if i
+pull it up i should be able to see the hhid. Also where are we storing tjis
+info? In some json?" The counts are in `result.json`. The ids are in
+`household-heads.csv`, a CSV file that opens in Excel or Stata.
+
+What you will see: the `relationharm` card has the "before" and "after"
+columns and the line of the household list. The attempt folder of
+`relationharm` has `household-heads.csv`. A chat or an agent that is asked
+to read the file answers with the one line above.
+
+---
+
 ## 2026-10-03: a run asks whether to run a failed find again (hash: pending)
 
 What changed: when the find of an agent failed and no result was saved, the

@@ -77,13 +77,19 @@ class VariableCardTests(unittest.TestCase):
         self.shared = payload / "shared-section.json"
 
     def attempt(self, proposal, *, name="a-1", before=None,
-                approved=None) -> Path:
+                approved=None, keys=None) -> Path:
         """One checked attempt, written by the real persistence step.
 
         CHANGED (2026-10-02, build D head rule): ``approved`` gives approved
         GLD columns to the executor and names them in the checker context,
         as the run does. relationharm needs the approved hhid, pid, male and
-        age (schema_catalog.NEEDS). None keeps the call of before."""
+        age (schema_catalog.NEEDS). None keeps the call of before.
+
+        CHANGED (2026-10-03, household list): ``keys`` gives other invented
+        row keys (hhid, pid), for the test of household-heads.csv with
+        invented text ids. None keeps the keys of before. This is a fixture
+        change only; no assertion changed. Owner, 2026-10-03: "if i pull it
+        up i should be able to see the hhid." """
         variable = proposal["variable"]
         root = self.harmonization / "variables" / variable / "attempts" / name
         write_json(root / "task.json", {
@@ -101,7 +107,8 @@ class VariableCardTests(unittest.TestCase):
         })
         before = columns() if before is None else before
         # Invented row keys, so the row stability check can pass.
-        before = {**before, "hhid": [1, 1, 2, 2, 3], "pid": [1, 2, 1, 2, 1]}
+        hhid, pid = keys if keys is not None else ([1, 1, 2, 2, 3], [1, 2, 1, 2, 1])
+        before = {**before, "hhid": list(hhid), "pid": list(pid)}
         runtime_executor = executor.VariableRuntimeExecutor(
             proposal, before, column_types=TYPES,
             categorical_profiles=categories(), approved_columns=approved)

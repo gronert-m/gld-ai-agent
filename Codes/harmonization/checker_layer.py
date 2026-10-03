@@ -12,7 +12,7 @@ from functools import lru_cache
 import hashlib
 import json
 import math
-from numbers import Real
+from numbers import Integral, Real
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
@@ -624,6 +624,22 @@ HOUSEHOLD_HEAD_COUNTS = ('households', 'no_head_households',
                          'multiple_head_households', 'new_heads',
                          'heads_to_other', 'tied_households',
                          'no_relationship_households')
+# Added (2026-10-03, household list): the rows of household-heads.csv
+# (proposal_review.HOUSEHOLD_LIST). Owner, 2026-10-03: "the household id
+# should he stored somewhere but not in the output bec its too long but if i
+# pull it up i should be able to see the hhid." One row is one person, with
+# the hhid, the pid, the code before the rule, the code after it and the
+# reason. A row of the head that the lowest pid chose adds TIE_REASON after
+# REASON_JOIN, for example "no head; tie, lowest pid".
+HOUSEHOLD_LIST_HEADER = ('hhid', 'pid', 'before', 'after', 'reason')
+NO_HEAD_REASON = 'no head'
+MANY_HEADS_REASON = 'two or more heads'
+TIE_REASON = 'tie, lowest pid'
+NO_VALUE_REASON = 'no relationharm value'
+REASON_JOIN = '; '
+# The head counts that the rows of the list give. The count of households
+# is not in the list, because a household with one head has no row.
+HOUSEHOLD_LIST_COUNTS = HOUSEHOLD_HEAD_COUNTS[1:]
 
 
 def _head_rank(row: int, male: Sequence[Any], age: Sequence[Any]) -> tuple:
@@ -657,8 +673,36 @@ def _pid_rank(row: int, pid: Sequence[Any]) -> tuple:
     return (0, _household_part(ident), row)
 
 
+def list_text(value: Any) -> str:
+    """The text of one value in household-heads.csv: "" for a missing value,
+    a whole number with no ".0", and a text as it is.
+
+    Added (2026-10-03, household list). A float above 2**53 or with a
+    fraction keeps the Python form of the float.
+
+    CHANGED (2026-10-03, household list, fixer): an integer (a Python int or
+    a numpy integer) gives its own digits, with no step through a float.
+    Before, an integer id above 2**53 went through float() and came out in
+    float form with other digits, for example 9300000000000001 as
+    9300000000000000.0. The hhid and the pid are written as the approved
+    column holds them: an integer column as its digits, a text column as
+    its text. Owner, 2026-10-03: "if i pull it up i should be able to see
+    the hhid." """
+    if stata_missing(value):
+        return ''
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, Real) and not isinstance(value, bool):
+        number = float(value)
+        if number.is_integer() and abs(number) < 2 ** 53:
+            return str(int(number))
+        return repr(number)
+    return str(value)
+
+
 def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
-                   in_scope: Sequence[Any]) -> tuple[list, dict]:
+                   in_scope: Sequence[Any], *,
+                   listing: list | None = None) -> tuple[list, dict]:
     """Give each household exactly one head (relationharm == 1).
 
     Added (2026-10-02, build D head rule). The owner's rule and his skill
@@ -685,6 +729,23 @@ def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
     A household whose first two candidates have the same sex and age is a
     tied household. No other member's code changes. The function never
     changes its inputs, and the counts hold no data value.
+
+    CHANGED (2026-10-03, household list): when ``listing`` is a list, the
+    function adds one row (HOUSEHOLD_LIST_HEADER, all text) for each person
+    that the rule changed or flagged. The rows hold the hhid and the pid, so
+    they go only to household-heads.csv. Owner, 2026-10-03: "if i pull it up
+    i should be able to see the hhid." The rows are:
+
+    - the new head of a household with no head (reason "no head");
+    - each reported head of a household with two or more heads, the kept
+      head (1 to 1) and the heads that get 5 (reason "two or more heads");
+    - each member of a household with no relationharm value (reason "no
+      relationharm value", no code before and after).
+
+    The row of the head that the lowest pid chose in a tied household adds
+    "; tie, lowest pid" to its reason. The households keep the order of
+    their first row, and the rows of a household keep the row order.
+    household_list_counts gives the head counts of the rows.
     """
     count = len(values)
     if len(in_scope) != count or any(
@@ -701,9 +762,11 @@ def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
     result = list(values)
     counts = dict.fromkeys(HOUSEHOLD_HEAD_COUNTS, 0)
     counts['households'] = len(households)
+    marks: list[tuple[int, str]] = []
     for rows in households.values():
         if all(stata_missing(values[row]) for row in rows):
             counts['no_relationship_households'] += 1
+            marks += [(row, NO_VALUE_REASON) for row in rows]
             continue
         heads = [row for row in rows if equal(values[row], HEAD_CODE)]
         if len(heads) == 1:
@@ -717,17 +780,66 @@ def household_head(values: Sequence[Any], columns: Mapping[str, Sequence[Any]],
             counts['no_head_households'] += 1
         ranked = sorted(pool, key=lambda row: (_head_rank(row, male, age),
                                                _pid_rank(row, pid)))
-        if len(ranked) > 1 and _head_rank(ranked[0], male, age) \
-                == _head_rank(ranked[1], male, age):
+        tied = len(ranked) > 1 and _head_rank(ranked[0], male, age) \
+            == _head_rank(ranked[1], male, age)
+        if tied:
             counts['tied_households'] += 1
         if heads:
             for row in ranked[1:]:
                 result[row] = OTHER_RELATIVES_CODE
             counts['heads_to_other'] += len(ranked) - 1
+            listed, reason = sorted(ranked), MANY_HEADS_REASON
         else:
             result[ranked[0]] = HEAD_CODE
             counts['new_heads'] += 1
+            listed, reason = ranked[:1], NO_HEAD_REASON
+        marks += [(row, reason + (REASON_JOIN + TIE_REASON
+                                  if tied and row == ranked[0] else ''))
+                  for row in listed]
+    if listing is not None:
+        listing += [(list_text(hhid[row]), list_text(pid[row]),
+                     list_text(values[row]), list_text(result[row]), reason)
+                    for row, reason in marks]
     return result, counts
+
+
+def household_list_counts(rows: Sequence[Sequence[str]]) -> dict:
+    """The head counts (HOUSEHOLD_LIST_COUNTS) that the rows of
+    household-heads.csv give, with no data value.
+
+    Added (2026-10-03, household list). The counts must equal the counts of
+    result.json. A row whose reason, codes or length do not fit the rule
+    raises ValueError: a "no head" row ends at 1 from another code, a "two
+    or more heads" row goes from 1 to 1 (the kept head) or to 5, and a "no
+    relationharm value" row has no code. Only the row of a kept or new head
+    can hold the tie."""
+    counts = dict.fromkeys(HOUSEHOLD_LIST_COUNTS, 0)
+    blank: set[str] = set()
+    for row in rows:
+        if len(row) != len(HOUSEHOLD_LIST_HEADER) \
+                or not all(isinstance(text, str) for text in row):
+            raise ValueError('A household list row has the wrong form')
+        hhid, _pid, before, after, reason = row
+        case, joined, tie = reason.partition(REASON_JOIN)
+        if joined and tie != TIE_REASON:
+            raise ValueError('A household list row has an unknown reason')
+        if case == NO_HEAD_REASON and after == str(HEAD_CODE) \
+                and before != str(HEAD_CODE):
+            counts['no_head_households'] += 1
+            counts['new_heads'] += 1
+        elif case == MANY_HEADS_REASON and before == str(HEAD_CODE) \
+                and after == str(HEAD_CODE):
+            counts['multiple_head_households'] += 1
+        elif case == MANY_HEADS_REASON and before == str(HEAD_CODE) \
+                and after == str(OTHER_RELATIVES_CODE) and not joined:
+            counts['heads_to_other'] += 1
+        elif case == NO_VALUE_REASON and before == after == '' and not joined:
+            blank.add(hhid)
+        else:
+            raise ValueError('A household list row does not fit its reason')
+        counts['tied_households'] += bool(joined)
+    counts['no_relationship_households'] = len(blank)
+    return counts
 
 
 class RouteDiagnostics:

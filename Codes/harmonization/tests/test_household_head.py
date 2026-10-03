@@ -594,9 +594,18 @@ class TheCardTests(unittest.TestCase):
         # still asserts that the universe follows the 7 head lines at once,
         # and it now asserts the line after it too. Owner, 2026-10-02: "Card
         # universe line two lines yes".
+        # CHANGED (2026-10-03, household list): one line names
+        # household-heads.csv and counts its rows. It comes right after the
+        # 7 head lines, so the universe line moves from at + 7 to at + 8 and
+        # the people asked line from at + 8 to at + 9. The test now also
+        # asserts the file line. Owner, 2026-10-03: "the household id should
+        # he stored somewhere but not in the output bec its too long but if i
+        # pull it up i should be able to see the hhid."
         at = lines.index(next(line for line in lines if line.startswith("NUMBERS")))
-        self.assertEqual("universe       everyone", lines[at + 7].strip())
-        self.assertTrue(lines[at + 8].lstrip().startswith("people asked "))
+        self.assertEqual("people listed in household-heads.csv             4",
+                         lines[at + 7].strip())
+        self.assertEqual("universe       everyone", lines[at + 8].strip())
+        self.assertTrue(lines[at + 9].lstrip().startswith("people asked "))
         notes = [line for line in lines if "head rule:" in line]
         self.assertEqual(["NOTES      " + review.HEAD_RULE_NOTE], notes)
         self.assertLessEqual(len(review.HEAD_RULE_NOTE),
@@ -638,8 +647,17 @@ class TheCardTests(unittest.TestCase):
                     review._read_variable_result(root, bad, "relationharm")
         # A result saved before the rule has no counts. It still reads, and
         # its card has no head lines.
+        # CHANGED (2026-10-03, household list): a new result also holds the
+        # summary before the rule (household_head_before), and a result
+        # saved before the rule has none. So the old result of this test
+        # loses that key too. Before, deleting household_head alone gave an
+        # old result. Each assertion stays. A summary before the rule with
+        # no head counts is refused (test_household_list.py). Owner,
+        # 2026-10-03: "I thinks its better to present it like that before
+        # the code and after the code".
         old = copy.deepcopy(good)
         del old["diagnostics"]["household_head"]
+        del old["diagnostics"]["household_head_before"]
         self.assertEqual(old, review._read_variable_result(root, old, "relationharm"))
         screen = plan_page.Screen(say=lambda _line: None, ask=lambda _prompt: None)
         self.assertEqual([], review._head_number_lines(screen, old["diagnostics"]))
