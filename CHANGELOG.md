@@ -17,6 +17,51 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-03: a run asks whether to run a failed find again (hash: pending)
+
+What changed: when the find of an agent failed and no result was saved, the
+next run asks at the start whether to run that find again. Before, the only
+way to run it again was `--section <agent> --fresh`.
+
+1. **When the question comes.** The start check asks it last, after the
+   rebuild question and the benchmark question, and before the first paid
+   step. It lists an agent when some of its cards are "find failed" cards
+   with no decision, and its find has no saved result for the current
+   payload. For LS, the saved result is the lstatus extract, and the find
+   that runs again is the questionnaire read. When the find of the agent
+   is saved, the run fills the cards with no question, as before. A card
+   that you decided ([k]) does not count. An agent whose saved payload no
+   longer loads is in the rebuild question, not in this one.
+2. **What it shows.** One line per agent with the reason that its card
+   holds, for example "DEM: the agent sent no submission in 1 request",
+   then one line that says that it is billable, then "Type yes to run these
+   finds again (Enter skips):".
+3. **The answers.** A yes runs the find of each listed agent one time,
+   before its cards (paid), and its fill gives the cards (paid). If the
+   find fails again, the cards are "find failed" cards with the new reason.
+   Enter, another answer and the end of input run nothing. One dim line
+   says so, the cards stay, and the run goes on to the cards.
+4. **`--section` and `--plan-only`.** With `--section <agent>`, only that
+   agent counts. `--plan-only` shows the same list on the plan page with one
+   dim line, and it asks nothing.
+5. **The card text.** The needed line of a "find failed" card now says "A
+   valid find result. A rerun loads a saved find or asks to run it again."
+   It said "A rerun fills this card when a find is saved.", and that was
+   not the full rule.
+
+Why: after the hotfix entry below, `[s]` runs no find, and a rerun fills
+the cards of a failed find only from a saved find. So a find that failed
+with no saved result stayed failed. The question was: "should a run ask
+'The DEM find failed. Run it again? (billable)' at the start, so a failed
+find can be retried without --fresh?" The owner said: "yes".
+
+What you will see: a rerun after a failed find shows the list, the billable
+line and the prompt before the first card. A yes shows the find and the
+fill of the agent, then its new cards. The plan page of `--plan-only` shows
+the list.
+
+---
+
 ## 2026-10-03: compare our estimates with the official report, WDI or ILOSTAT on request; no lookup question; [s] runs no new find (hash: 83a018c)
 
 What changed: in the `[s]` conversation of a card, you can ask the agent to

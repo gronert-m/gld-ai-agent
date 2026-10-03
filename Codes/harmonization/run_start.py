@@ -53,6 +53,20 @@ CHANGED (2026-10-03, compare): the look-up question is gone. Owner,
 ILOSTAT values for GHA" we dont care no need for permission". The fetch
 question also comes when the last fetch had a failed request.
 
+CHANGED (2026-10-03, retry question): after the benchmark questions, the
+retry question. Owner, 2026-10-03, to the question "should a run ask 'The
+DEM find failed. Run it again? (billable)' at the start, so a failed find
+can be retried without --fresh?": "yes". Since the hotfix (600b290), a
+rerun fills the cards of a failed find only from a saved find, and [s]
+runs no find. So a find that failed with no saved result had no retry
+except --section <agent> --fresh. confirm_retry lists each agent of
+resume_scan.failed_finds with the reason that its card holds, then one
+billable line, then "Type yes to run these finds again (Enter skips): ".
+A yes puts the agents in ``StartCheck.retry``, and the pre-pass of each
+agent runs its find (for LS, the questionnaire read) and fills the cards.
+Enter, any other answer and the end of input print one dim line; nothing
+runs, the cards stay, and the run goes on.
+
 No model call happens here. The only network call and the only file write
 are the benchmark fetch after its yes.
 """
@@ -68,6 +82,7 @@ import plan_page
 import progress
 import questionnaire_set
 import resume_scan
+import schema_catalog
 import session_limits
 
 QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
@@ -87,6 +102,14 @@ REBUILD_PROMPT = ("Type yes to rebuild and run them again; any other answer "
                   "stops the run. ")
 STOPPED_KEPT = ("The run stopped before any paid step. The saved work was "
                 "kept.")
+# CHANGED (2026-10-03, retry question): the billable line, the prompt (the
+# form "Type yes to <verb> (Enter skips):" of the prep screens) and the one
+# dim line of an answer other than yes. The lead line and the agent lines
+# come from resume_scan (retry_lead, FailedFind.line).
+RETRY_COST = ("Billable: {sessions} of at most {limit} requests{each}, then "
+              "the fill of {its} cards.")
+RETRY_PROMPT = "Type yes to run these finds again (Enter skips): "
+RETRY_SKIPPED = "No find runs again. The cards of the failed finds stay."
 
 
 @dataclass(frozen=True)
@@ -96,10 +119,14 @@ class StartCheck:
     CHANGED (2026-10-01, B4a items 1 and 3): ``rebuild`` holds the codes
     of the agents whose saved payload the person agreed to rebuild, and
     ``scan`` is the saved run (resume_scan.ResumeScan). None keeps the
-    old behavior of a direct call."""
+    old behavior of a direct call.
+
+    CHANGED (2026-10-03, retry question): ``retry`` holds the codes of the
+    agents whose failed find the person agreed to run again."""
 
     rebuild: frozenset[str] | None = None
     scan: Any = None
+    retry: frozenset[str] = frozenset()
 
 
 def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
@@ -182,6 +209,50 @@ def confirm_rebuild(scan: resume_scan.ResumeScan,
     return False
 
 
+def retry_cost(failed: Iterable[resume_scan.FailedFind]) -> str:
+    """The billable line of the retry question: the finds (for LS, the
+    questionnaire read), their request ceiling, and the fill after them."""
+    codes = [item.code for item in failed]
+    routes = {agent.code for agent in schema_catalog.AGENTS
+              if agent.route is not None}
+    reads = sum(code in routes for code in codes)
+    finds = len(codes) - reads
+    parts = []
+    if finds:
+        parts.append(progress.count(finds, "find"))
+    if reads:
+        parts.append(progress.count(reads, "questionnaire read"))
+    return RETRY_COST.format(sessions=" and ".join(parts),
+                             limit=session_limits.MAX_READ_REQUESTS,
+                             each=" each" if len(codes) > 1 else "",
+                             its="their" if len(codes) > 1 else "its")
+
+
+def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
+                  screen: plan_page.Screen) -> frozenset[str]:
+    """The retry question (Added 2026-10-03, retry question). The codes of
+    the agents whose find runs again: those of resume_scan.failed_finds
+    after a typed yes, else none. With no failed find, it asks nothing. An
+    empty line (Enter), any other answer and the end of input give none,
+    with one dim line, and the run goes on."""
+    failed = resume_scan.failed_finds(survey, scan)
+    if not failed:
+        return frozenset()
+    screen.blank()
+    screen.mark("flag", resume_scan.retry_lead(failed), whole=True)
+    for item in failed:
+        screen.line(item.line, 4)
+    screen.line(screen.c("y", retry_cost(failed)))
+    answer = screen.ask(RETRY_PROMPT)
+    if answer is None:
+        screen.end_prompt_line()
+        screen.asking = False
+    elif answer.strip().casefold() == "yes":
+        return frozenset(item.code for item in failed)
+    screen.dim(RETRY_SKIPPED)
+    return frozenset()
+
+
 def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
           *, codes: Iterable[str]) -> StartCheck | None:
     """The questions before any paid step. None stops the run (exit 0).
@@ -192,7 +263,11 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     CHANGED (2026-10-01, B4a item 3): after the questionnaire question,
     the rebuild question names each agent of ``codes`` whose saved
     payload no longer loads, with its cause. The returned StartCheck
-    holds those agents and the scan."""
+    holds those agents and the scan.
+
+    CHANGED (2026-10-03, retry question): the retry question comes after
+    the benchmark questions (confirm_retry). It never stops the run. The
+    StartCheck holds the agents of its yes."""
     survey = Path(survey)
     try:
         session_limits.attach_max_pages()
@@ -209,8 +284,11 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     # question. They print at most one line each, and the run goes on.
     # CHANGED (2026-10-03, compare): only the fetch question is left.
     benchmark_tools.start(survey, screen)
+    # CHANGED (2026-10-03, retry question): the last question before the
+    # first paid step. Owner: "yes".
+    retry = confirm_retry(survey, scan, screen)
     return StartCheck(rebuild=frozenset(item.code for item in scan.stale_agents()),
-                      scan=scan)
+                      scan=scan, retry=retry)
 
 
 __all__ = [
@@ -220,11 +298,16 @@ __all__ = [
     "QUESTIONNAIRE_PROMPT",
     "REBUILD_LEAD",
     "REBUILD_PROMPT",
+    "RETRY_COST",
+    "RETRY_PROMPT",
+    "RETRY_SKIPPED",
     "STOPPED",
     "STOPPED_KEPT",
     "StartCheck",
     "check",
     "confirm_questionnaires",
     "confirm_rebuild",
+    "confirm_retry",
     "rebuild_lines",
+    "retry_cost",
 ]

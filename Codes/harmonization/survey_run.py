@@ -165,12 +165,16 @@ def run(
     section_run.run_agent() for every agent.
 
     CHANGED (2026-10-01, B4a items 1 to 3): ``start`` is the start check of
-    the command. None (a direct call) keeps the old silent rebuild."""
+    the command. None (a direct call) keeps the old silent rebuild.
+
+    CHANGED (2026-10-03, retry question): ``start.retry`` names the agents
+    whose failed find runs again in their pre-pass (owner: "yes")."""
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
     state = section_run.RunState()
     state.rebuild = start.rebuild if start is not None else None
     state.resume = start.scan if start is not None else None
+    state.retry = frozenset(getattr(start, "retry", None) or ())
     try:
         try:
             schema_catalog.check_agent_table()

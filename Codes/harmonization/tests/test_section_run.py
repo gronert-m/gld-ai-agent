@@ -53,6 +53,7 @@ import plan_page  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import questionnaire_extract  # noqa: E402
+import resume_scan  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
 import section_session  # noqa: E402
@@ -85,6 +86,23 @@ def benchmark_answers(survey) -> tuple[str, ...]:
     for GHA" we dont care no need for permission". It returned ("no", "no")
     or ("no",). This is an input change only; no assertion changed."""
     return ("no",) if benchmark_tools.needs_fetch(survey) else ()
+
+
+def retry_answers(survey, codes=("GEO",)) -> tuple[str, ...]:
+    """The answer of the retry question of the start check: an empty line
+    (Enter skips) when the question comes.
+
+    Added (2026-10-03, retry question). Owner, 2026-10-03, to the question
+    "should a run ask 'The DEM find failed. Run it again? (billable)' at the
+    start?": "yes". A rerun after a failed find with no saved find now asks
+    the question before the cards. The empty line runs no find, so the
+    answers of the cards stay as they were. This is an input change only; no
+    assertion changed."""
+    try:
+        found = resume_scan.scan(survey, codes=codes)
+    except Exception:  # noqa: BLE001 - no saved run asks nothing
+        return ()
+    return ("",) if resume_scan.failed_finds(survey, found) else ()
 
 
 class Script:
@@ -248,7 +266,10 @@ class SectionRunTests(unittest.TestCase):
             # "ok do it"; the brief: "the run asks once (the consent text of
             # benchmarks.fetch_consent_lines)" and the lookup question "asked
             # before the first paid step with the other start questions".
-            answers = (*answers[:2], *benchmark_answers(self.survey), *answers[2:])
+            # CHANGED (2026-10-03, retry question): then the retry question
+            # of a failed find, when it comes (retry_answers: an Enter).
+            answers = (*answers[:2], *benchmark_answers(self.survey),
+                       *retry_answers(self.survey), *answers[2:])
         ask, lines = self.answers(*answers)
         with mock.patch.object(section_session.readiness_chat, "build_runner",
                                side_effect=script.factory):

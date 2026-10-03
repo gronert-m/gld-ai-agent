@@ -167,6 +167,11 @@ NO_REQUEST_LEFT = "no model request in this run"
 # "start fresh", with the same list and the same typed yes as --fresh."
 FRESH_HINT = ('Type "start fresh" to set the saved run aside and start from '
               "scratch.")
+# CHANGED (2026-10-03, retry question): the dim line under the failed finds
+# of --plan-only. Owner, 2026-10-03, to the question "should a run ask 'The
+# DEM find failed. Run it again? (billable)' at the start?": "yes".
+PLAN_ONLY_RETRY = ("The run asks at the start whether to run these finds "
+                   "again (billable). Plan-only mode asks nothing.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -793,6 +798,30 @@ class PlanPage:
         s.dim("; ".join(f"waiting for build {build}: "
                         f"{progress.count(len(names), 'variable')}"
                         for build, names in schema_catalog.WAITING.items()))
+        if self.confirmation_only:
+            self.failed_finds()
+
+    def failed_finds(self) -> None:
+        """The failed finds of --plan-only (Added 2026-10-03, retry
+        question): the lead line and one line per agent of
+        resume_scan.failed_finds, the lines of the retry question of the
+        run, then one dim line. Plan-only mode asks nothing. Any error of
+        the scan shows nothing."""
+        import resume_scan  # noqa: PLC0415
+
+        try:
+            scan = resume_scan.scan(self.tasks.survey)
+            failed = resume_scan.failed_finds(self.tasks.survey, scan)
+        except Exception:  # noqa: BLE001 - the page shows no list
+            return
+        if not failed:
+            return
+        s = self.screen
+        s.blank()
+        s.mark("flag", resume_scan.retry_lead(failed), whole=True)
+        for item in failed:
+            s.line(item.line, 4)
+        s.dim(PLAN_ONLY_RETRY)
 
     def saved_run(self) -> None:
         """The saved run of the whole run: what the run reuses for free,

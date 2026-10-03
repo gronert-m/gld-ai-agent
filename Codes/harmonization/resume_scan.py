@@ -24,6 +24,14 @@ lstatus uses the revision of the LAB payload, and the decision of every
 other variable uses the revision of its agent's own payload. The task
 check compares the task names in order, and the LAB check needs lstatus.
 
+CHANGED (2026-10-03, retry question): ``failed_finds`` names each agent
+whose current find_failed cards wait for a decision and whose find has no
+saved file for the current payload revision (for LS: no saved extract of
+the current LAB payload). The start check (run_start.confirm_retry) asks
+whether to run those finds again, and --plan-only lists them. Owner,
+2026-10-03, to the question "should a run ask 'The DEM find failed. Run it
+again? (billable)' at the start?": "yes".
+
 This module imports payload_builder, plan_choices, proposal_review and
 schema_catalog only. It imports no model module, so the plan page can use
 it.
@@ -69,6 +77,15 @@ EXTRACT_VARIABLE = "lstatus"
 EXTRACT_FOLDER = "questionnaire-extracts"
 _SAFE_ATTEMPT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# CHANGED (2026-10-03, retry question): the origin of the card of a failed
+# find, the start of its issue text (section_run.find_failed writes "The
+# <agent> find gave no valid result: <reason>."), the reason of a card that
+# holds none, and the lead line of the list.
+FIND_FAILED = "find_failed"
+FAILED_ISSUE = "The {code} find gave no valid result"
+NO_REASON = "the find gave no valid result"
+RETRY_LEAD_ONE = "The find of 1 agent failed, and no result was saved:"
+RETRY_LEAD_MANY = "The finds of {count} agents failed, and no result was saved:"
 
 
 def cause_text(cause: str | None, detail: str | None = None) -> str:
@@ -232,36 +249,50 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _current_attempt(survey: Path | str, variable: str,
+                     revision: str) -> Path | None:
+    """The attempt folder that the pointer of the variable names under
+    ``revision``, or None. The checks are those of
+    lstatus_pilot._current_attempt: the pointer names the variable and the
+    revision, the attempt id is one safe segment, and the task is
+    unchanged. A read error goes up to the caller.
+
+    CHANGED (2026-10-03, retry question): the checks moved here from
+    ``decided`` with no change, so failed_finds reads the same attempt."""
+    work = _work(Path(survey).resolve())
+    pointer_path = work / "variables" / variable / "current.json"
+    if not pointer_path.is_file():
+        return None
+    pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+    if pointer.get("variable") != variable \
+            or pointer.get("payload_revision") != revision:
+        return None
+    attempt_id = pointer.get("attempt_id")
+    expected_ref = f"variables/{variable}/attempts/{attempt_id}"
+    if (not isinstance(attempt_id, str) or not _SAFE_ATTEMPT.fullmatch(attempt_id)
+            or ".." in attempt_id or pointer.get("attempt_ref") != expected_ref):
+        return None
+    attempt = work / expected_ref
+    task = pointer.get("task")
+    task_path = attempt / "task.json"
+    if not attempt.is_dir() or not isinstance(task, dict) \
+            or not task_path.is_file() or task.get("sha256") != _sha256(task_path):
+        return None
+    return attempt
+
+
 def decided(survey: Path | str, variable: str, revision: str | None) -> str | None:
     """"approve" or "skip" when the current attempt of the variable holds
     that decision under ``revision``, else None.
 
-    The checks are those of lstatus_pilot._current_attempt and of the
-    decision rule of section_run: the pointer names the variable and the
-    revision, the attempt id is one safe segment, the task is unchanged,
-    and the attempt is approved with nothing left to do, or skipped. Any
-    read error means not decided."""
+    The checks are those of lstatus_pilot._current_attempt (_current_attempt)
+    and of the decision rule of section_run: the attempt is approved with
+    nothing left to do, or skipped. Any read error means not decided."""
     if not revision:
         return None
     try:
-        work = _work(Path(survey).resolve())
-        pointer_path = work / "variables" / variable / "current.json"
-        if not pointer_path.is_file():
-            return None
-        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
-        if pointer.get("variable") != variable \
-                or pointer.get("payload_revision") != revision:
-            return None
-        attempt_id = pointer.get("attempt_id")
-        expected_ref = f"variables/{variable}/attempts/{attempt_id}"
-        if (not isinstance(attempt_id, str) or not _SAFE_ATTEMPT.fullmatch(attempt_id)
-                or ".." in attempt_id or pointer.get("attempt_ref") != expected_ref):
-            return None
-        attempt = work / expected_ref
-        task = pointer.get("task")
-        task_path = attempt / "task.json"
-        if not attempt.is_dir() or not isinstance(task, dict) \
-                or not task_path.is_file() or task.get("sha256") != _sha256(task_path):
+        attempt = _current_attempt(survey, variable, revision)
+        if attempt is None:
             return None
         state = proposal_review.inspect_attempt(attempt)
     except Exception:  # noqa: BLE001 - a read error means not decided
@@ -282,6 +313,123 @@ def extract_path(work: Path, revision: str) -> Path:
     """The saved lstatus extract of one LAB payload revision."""
     return (work / "variables" / EXTRACT_VARIABLE / EXTRACT_FOLDER
             / f"{revision}.json")
+
+
+@dataclass(frozen=True)
+class FailedFind:
+    """One agent of the retry question (Added 2026-10-03, retry question):
+    its code, the reason that its first find_failed card holds, and the
+    variables whose current card is find_failed with no decision."""
+
+    code: str
+    reason: str
+    variables: tuple[str, ...]
+
+    @property
+    def line(self) -> str:
+        """The line of the agent, for example "DEM: the agent sent no
+        submission in 1 request"."""
+        return f"{self.code}: {self.reason}"
+
+
+def card_reason(issue: Any, code: str) -> str:
+    """The reason in the issue text of a find_failed card, with no end
+    period. An issue with no reason (a card written before the hotfix of
+    2026-10-03) gives NO_REASON."""
+    text = " ".join(str(issue or "").split())
+    head = FAILED_ISSUE.format(code=code) + ": "
+    if not text.startswith(head):
+        return NO_REASON
+    reason = text[len(head):]
+    if reason.endswith("."):
+        reason = reason[:-1]
+    return reason.strip() or NO_REASON
+
+
+def _failed_card(survey: Path, variable: str, revision: str,
+                 code: str) -> str | None:
+    """The reason of the current card of the variable when it is a
+    find_failed card with no decision, else None.
+
+    The rule is the rule of the pre-pass of section_run.run_agent: the
+    origin is find_failed, the card has no decision, and its next step is
+    not a new proposal. Any read error of the card gives None. A card
+    whose reason cannot be read gives NO_REASON."""
+    try:
+        attempt = _current_attempt(survey, variable, revision)
+        if attempt is None:
+            return None
+        task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+        if not isinstance(task, dict) or task.get("origin") != FIND_FAILED:
+            return None
+        state = proposal_review.inspect_attempt(attempt)
+        if state.decision is not None or state.next_action == "proposal":
+            return None
+    except Exception:  # noqa: BLE001 - a read error means no card to list
+        return None
+    try:
+        proposal = json.loads((attempt / "proposal.json").read_text(encoding="utf-8"))
+        issue = proposal["limitations"][0]["issue"]
+    except Exception:  # noqa: BLE001 - the card is listed with no reason
+        issue = None
+    return card_reason(issue, code)
+
+
+def failed_finds(survey: Path | str, found: ResumeScan) -> tuple[FailedFind, ...]:
+    """The agents of the retry question, in run order (Added 2026-10-03,
+    retry question).
+
+    An agent is listed when its own payload is current, at least one of
+    its variables has a current find_failed card with no decision, and its
+    find has no saved file for the current payload revision. For the agent
+    with a route (LS), the find comes from the lstatus extract, so the
+    saved file is the extract of the current LAB payload; a LAB payload
+    that is stale or missing has none. A saved find or extract is left to
+    the refill of the pre-pass, which needs no question. A stale own payload
+    is left to the rebuild question. The list reads files only. Any error
+    of the saved-file check leaves the agent out, so no question comes."""
+    survey = Path(survey).resolve()
+    try:
+        work = _work(survey)
+    except Exception:  # noqa: BLE001 - no Work folder means no card
+        return ()
+    listed: list[FailedFind] = []
+    for resumed in found.agents:
+        own = resumed.payloads[0] if resumed.payloads else None
+        if own is None or own.state != "current" or not own.revision:
+            continue
+        agent = _agent(resumed.code)
+        try:
+            if agent.route is None:
+                saved = find_path(work, agent.code, own.revision).is_file()
+            else:
+                route = resumed.payloads[1] if len(resumed.payloads) > 1 else None
+                saved = bool(route is not None and route.state == "current"
+                             and route.revision
+                             and extract_path(work, route.revision).is_file())
+        except Exception:  # noqa: BLE001 - an unknown state asks nothing
+            continue
+        if saved:
+            continue
+        names: list[str] = []
+        reasons: list[str] = []
+        for variable in agent.variables:
+            if variable == agent.route:
+                continue
+            reason = _failed_card(survey, variable, own.revision, agent.code)
+            if reason is not None:
+                names.append(variable)
+                reasons.append(reason)
+        if names:
+            listed.append(FailedFind(agent.code, reasons[0], tuple(names)))
+    return tuple(listed)
+
+
+def retry_lead(failed: Sequence[FailedFind]) -> str:
+    """The lead line of the list of failed finds."""
+    if len(failed) == 1:
+        return RETRY_LEAD_ONE
+    return RETRY_LEAD_MANY.format(count=len(failed))
 
 
 def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
@@ -356,14 +504,21 @@ def scan(survey: Path | str, *, confirmation: Any = None,
 __all__ = [
     "AgentResume",
     "CAUSES",
+    "FailedFind",
+    "NO_REASON",
     "PayloadState",
     "REBUILD_MIDRUN",
+    "RETRY_LEAD_MANY",
+    "RETRY_LEAD_ONE",
     "ResumeScan",
     "VARIABLES_CHANGED",
+    "card_reason",
     "cause_text",
     "decided",
+    "failed_finds",
     "payload_status",
     "payload_variables",
     "pointer_exists",
+    "retry_lead",
     "scan",
 ]

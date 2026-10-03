@@ -78,6 +78,19 @@ agent a WDI agent tool" and "ok do it". CHANGED (2026-10-03, compare): the
 lookup question is gone (owner: "we dont care no need for permission"), and
 the fetch question also comes after a fetch with a failed request.
 
+CHANGED (2026-10-03, retry question): after the benchmark questions,
+run_start asks whether to run a failed find again, when an agent has
+find_failed cards with no decision and no saved find (for LS, no saved
+lstatus extract). One line per agent gives the reason that its card holds,
+one line says that it is billable, and the prompt is "Type yes to run these
+finds again (Enter skips): ". A yes runs each listed find once (for LS, the
+questionnaire read) and fills its cards. Enter, another answer and the end
+of input run nothing and keep the cards. With ``--section`` only that agent
+counts. ``--plan-only`` lists the agents and asks nothing. Owner,
+2026-10-03, to the question "should a run ask 'The DEM find failed. Run it
+again? (billable)' at the start, so a failed find can be retried without
+--fresh?": "yes".
+
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
 session, the trim, one fill session, then one card per GEO variable in

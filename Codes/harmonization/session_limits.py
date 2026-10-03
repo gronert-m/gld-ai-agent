@@ -91,8 +91,13 @@ def max_requests(agents: Iterable | None = None) -> int:
     route (labor status) makes one questionnaire read, one fill, and the
     lstatus session with its one automatic revision. The maximum does not
     count [s]. Each message of a card conversation adds up to
-    MAX_TALK_REQUESTS requests, and [s] on a card whose find failed also
-    adds one find (or one questionnaire read for labor status).
+    MAX_TALK_REQUESTS requests.
+
+    CHANGED (2026-10-03, retry question): the text said that [s] on a card
+    whose find failed also adds one find. Since the hotfix, [s] runs no
+    find. A failed find runs again only after a yes at the start of a
+    rerun, and requests_left counts the find of an agent with no saved
+    find.
 
     CHANGED (2026-10-01, B4b item 13): [s] on a model card opens a card
     conversation in place of one small fill."""

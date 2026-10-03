@@ -72,6 +72,15 @@ comparison session (benchmark_compare.compare_card) in place of the retry.
 Owner, 2026-10-03: "so i can ask it, can you compare our estimates with the
 official report or ILOSTAT?". The card keeps its attempt, and it shows again
 with its COMPARE rows. Another note is the retry of before.
+
+CHANGED (2026-10-03, retry question): the start check asks whether to run
+a failed find again when its agent has find_failed cards with no decision
+and no saved find (run_start.confirm_retry). Owner, 2026-10-03, to the
+question "should a run ask 'The DEM find failed. Run it again? (billable)'
+at the start?": "yes". After a yes, the pre-pass of the agent puts those
+cards into the fill batch, as the refill from a saved find does, so the
+find runs (paid; for LS, the questionnaire read) and the fill gives the
+cards. With no yes, nothing changes and no request starts.
 """
 from __future__ import annotations
 
@@ -129,8 +138,12 @@ _NEEDED = {
     # was "A valid find result. [s] runs the find again."). A rerun runs no
     # find either: it fills the card only from a saved find (the pre-pass of
     # run_agent).
-    "find_failed": ("A valid find result. A rerun fills this card when a "
-                    "find is saved."),
+    # CHANGED (2026-10-03, retry question): the text was "A valid find
+    # result. A rerun fills this card when a find is saved." With no saved
+    # find, a rerun now asks to run the find again (run_start.confirm_retry).
+    # Owner, 2026-10-03: "yes".
+    "find_failed": ("A valid find result. A rerun loads a saved find or "
+                    "asks to run it again."),
     "waits_for": "An approved result of the parent variable.",
     "cannot_run": "The build that runs this construction.",
     "result_changed": "A new approval of the new result.",
@@ -227,6 +240,10 @@ class RunState:
     which keeps the silent rebuild). ``resume`` is the saved run of the
     start check (resume_scan.ResumeScan). ``paid_step`` is (agent, step)
     while a paid step runs, so a gateway stop can name them.
+
+    CHANGED (2026-10-03, retry question): ``retry`` holds the agents whose
+    failed find the person agreed to run again at the start
+    (run_start.StartCheck.retry). Empty: no find runs again.
     """
 
     def __init__(self) -> None:
@@ -237,6 +254,7 @@ class RunState:
         self.rebuild: frozenset[str] | None = None
         self.resume: Any = None
         self.paid_step: tuple[str, str] | None = None
+        self.retry: frozenset[str] = frozenset()
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -1085,7 +1103,10 @@ def run_agent(
     find or extract, or talks with no find. A find_failed card with no
     decision gets its fill in the pre-pass when the find of the agent is
     held or its file (for LS, the extract) loads; with none, nothing
-    changes and no request starts.
+    changes and no request starts. CHANGED (2026-10-03, retry question):
+    with none and a yes to the retry question (``state.retry``), the card
+    gets its fill too, after the find (for LS, the read) runs in the
+    pre-pass.
 
     CHANGED (2026-09-30, B1 run loop): spec R5, approved results feed later
     cards. ``state.approved`` holds the approved columns of the run.
@@ -2178,9 +2199,15 @@ def run_agent(
                 # fill is paid as normal. With no saved find, nothing changes
                 # and no request starts. Owner, 2026-10-03: "so its weird
                 # because find worked? and it still didnt save".
+                # CHANGED (2026-10-03, retry question): the card also goes
+                # into the batch when the person agreed at the start to run
+                # the failed find of the agent again (state.retry). The
+                # found_or_failed below then runs that find once (paid).
+                # Owner: "yes".
                 if _origin(attempt) == "find_failed" \
                         and state_record.decision is None \
-                        and saved_find_of() is not None:
+                        and (saved_find_of() is not None
+                             or section in state.retry):
                     missing = store.missing(variable, open_names=open_names)
                     if missing:
                         waits(variable, missing, attempt)
@@ -2349,6 +2376,9 @@ def run(
     state = RunState()
     state.rebuild = start.rebuild if start is not None else None
     state.resume = start.scan if start is not None else None
+    # CHANGED (2026-10-03, retry question): state.retry holds the agent of a
+    # yes to the retry question.
+    state.retry = frozenset(getattr(start, "retry", None) or ())
     try:
         # CHANGED (2026-09-30, B1 run loop): the approved results of the
         # earlier agents, for free and with no write (spec R5).

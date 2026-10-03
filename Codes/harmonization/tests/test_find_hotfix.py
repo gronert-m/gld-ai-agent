@@ -781,8 +781,14 @@ class TheRefillFromASavedFindTests(unittest.TestCase):
         needed = proposal["limitations"][0]["needed_evidence"]
         self.assertEqual(section_run._NEEDED["find_failed"], needed)
         self.assertNotIn("Run the command again", needed)
-        self.assertEqual("A valid find result. A rerun fills this card when "
-                         "a find is saved.", needed)
+        # CHANGED (2026-10-03, retry question): the assertion was "A valid
+        # find result. A rerun fills this card when a find is saved." With no
+        # saved find, a rerun now asks to run the find again. Owner,
+        # 2026-10-03, to the question "should a run ask 'The DEM find
+        # failed. Run it again? (billable)' at the start?": "yes". The test
+        # still asserts the full text, so it is not weaker.
+        self.assertEqual("A valid find result. A rerun loads a saved find or "
+                         "asks to run it again.", needed)
 
 
 # ---------------------------------------------------------------------------
