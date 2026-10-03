@@ -357,6 +357,11 @@ class Screen:
         # A live line at the bottom (progress.LiveBlock), as in
         # child_screen.Screen: a line goes above it.
         self.block: Any = None
+        # CHANGED (2026-10-02, card titles): True after the first card of
+        # this screen printed the box "GLD HARMONIZATION · <survey>"
+        # (proposal_review.card_box). One harmonization command passes one
+        # screen to every card, so the box shows once per command.
+        self.survey_shown = False
 
     # -- the pieces ----------------------------------------------------
 

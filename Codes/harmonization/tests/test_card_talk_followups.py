@@ -18,6 +18,23 @@ other golden file changed. Write them again with
 ``python test_card_talk_followups.py --write-golden`` only after a reviewed
 change of the screen.
 
+CHANGED (2026-10-02, blue labels): text-table-styled.txt was written again
+once with --write-golden. Owner, 2026-10-02: "no i like the blue". Its
+seven label lines (line 2, "NUMBERS", and lines 3 to 8, the empty label
+column of the next rows) have "\x1b[36m" in place of "\x1b[35m". No other
+line and no other golden file of this test changed.
+
+CHANGED (2026-10-02, one fact a line and card cuts): text-table-plain.txt
+and text-table-styled.txt were written again once with --write-golden.
+Owner, 2026-10-02: "Card universe line two lines yes" and "Yes to the four
+options in screen report". In both files, line 2 "universe: everyone, 9
+people asked" (styled: with a dim " · ") becomes two lines, "universe
+everyone" and "people asked   9". Lines 6 to 8, the line of dashes, "not
+asked (outside the universe) 0" and "of which answered anyway 0", are gone,
+because the universe is everyone and both counts are zero. Lines 3 to 5,
+the three value rows, do not change. No other golden file of this test
+changed.
+
 The GEO tests use the section fixture of test_section_run.py. A scripted
 runner answers each turn, so no model call and no network call happen.
 Every message, reply and value is invented. Each rule is tested in both
@@ -206,9 +223,16 @@ class TheQuestionAndReplyScreenTests(unittest.TestCase):
         text = talk_screen("styled")
         self.assertIn(theme.paint("c", ASK), text)
         self.assertNotIn(theme.paint("b", ASK), text)
-        # No card element is cyan: the block labels are magenta.
+        # CHANGED (2026-10-02, blue labels): this asserted that no card
+        # element is cyan, because the block labels were magenta. The labels
+        # are now the blue (cyan "c") of the title box and the verdict rule,
+        # so the NUMBERS label of the table is cyan. The question stays cyan;
+        # the reply under it has the dim label and the panel (item 5). Owner,
+        # 2026-10-02: "no i like the blue".
         self.assertEqual("c", card_conversation.QUESTION_COLOR)
-        self.assertNotIn(theme.COLORS["c"], text_table_screen("styled"))
+        self.assertIn(theme.paint("c", "NUMBERS".ljust(review.CARD_LABEL)),
+                      text_table_screen("styled"))
+        self.assertNotIn("\x1b[35m", text_table_screen("styled"))
         # The other direction: another prompt of the screen stays bold.
         screen, stream = screen_for("styled", "k")
         with mock.patch.dict(os.environ, theme_env(), clear=True):
@@ -1520,10 +1544,14 @@ def number_lines(variable, values):
 class TheShortTextTableTests(unittest.TestCase):
     def test_wave_with_two_values_tabulates(self):
         lines = number_lines("wave", ["2023Q4"] * 5 + ["2024Q1"] * 3 + [""])
-        self.assertEqual("universe: everyone, 9 people asked", lines[0])
-        self.assertRegex(lines[1], r"^2023Q4 +5   55\.6%$")
-        self.assertRegex(lines[2], r"^2024Q1 +3   33\.3%$")
-        self.assertRegex(lines[3], r"^Blank +1   11\.1%$")
+        # CHANGED (2026-10-02, one fact a line): the universe line is two
+        # fact lines, so the table starts at line 3, not line 2. Before,
+        # lines[0] was "universe: everyone, 9 people asked". Owner,
+        # 2026-10-02: "Card universe line two lines yes".
+        self.assertEqual(["universe       everyone", "people asked   9"], lines[:2])
+        self.assertRegex(lines[2], r"^2023Q4 +5   55\.6%$")
+        self.assertRegex(lines[3], r"^2024Q1 +3   33\.3%$")
+        self.assertRegex(lines[4], r"^Blank +1   11\.1%$")
         self.assertFalse(any(line.startswith(("distinct values", "with a value"))
                              for line in lines))
 
@@ -1536,7 +1564,9 @@ class TheShortTextTableTests(unittest.TestCase):
                               (twelve, True), ([exact, "Q1"], True)):
             with self.subTest(values=values[:2], table=table):
                 lines = number_lines("wave", values)
-                self.assertEqual(not table, lines[1].startswith("distinct values"))
+                # CHANGED (2026-10-02, one fact a line): line 3, not line 2,
+                # because the universe line is two fact lines now.
+                self.assertEqual(not table, lines[2].startswith("distinct values"))
                 self.assertEqual(not table, any(long in line for line in lines)
                                  or not table)
                 summary = executor.result_summary("wave", values)

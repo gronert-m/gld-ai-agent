@@ -63,6 +63,13 @@ from test_variable_executor import copy_proposal  # noqa: E402
 
 GEO = ("subnatid1", "urban")
 NOTE = "Use the region labels of the dataset."
+# CHANGED (2026-10-02, card titles): the plain card titles of the two GEO
+# variables. They were "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
+# 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+# variable? Because we just want that at the very first...".
+TITLES = {"subnatid1": "Geography (GEO) 1/2 - subnatid1",
+          "urban": "Geography (GEO) 2/2 - urban"}
+SURVEY_BOX = "GLD HARMONIZATION - TST_2024_LFS"
 
 
 class Script:
@@ -270,8 +277,13 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(["section_find_task", "section_fill_task"], kinds)
         self.assertTrue(script.sessions[0]["documents"])
         self.assertEqual([], script.sessions[1]["documents"])
+        # CHANGED (2026-10-02, card titles): the new titles (TITLES), and the
+        # survey box once before the first card.
         for variable in GEO:
-            self.assertIn(f"GLD HARMONIZATION - TST_2024_LFS - {variable}", text)
+            self.assertIn(TITLES[variable], lines)
+        self.assertEqual(1, lines.count(SURVEY_BOX))
+        self.assertLess(lines.index(SURVEY_BOX), lines.index(TITLES["subnatid1"]))
+        self.assertNotIn("TST_2024_LFS - subnatid1", text)
         self.assertIn("subnatid1 approved", text)
         self.assertIn("urban approved", text)
         self.assertNotIn("subnatidsurvey", text)
@@ -323,8 +335,11 @@ class SectionRunTests(unittest.TestCase):
         code, lines = self.run_section(None, "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertNotIn("TST_2024_LFS - subnatid1", text)
-        self.assertIn("TST_2024_LFS - urban", text)
+        # CHANGED (2026-10-02, card titles): the new titles (TITLES). The
+        # rerun is a new command, so it shows the survey box again.
+        self.assertNotIn(TITLES["subnatid1"], lines)
+        self.assertIn(TITLES["urban"], lines)
+        self.assertEqual(1, lines.count(SURVEY_BOX))
 
     def test_end_of_input_pauses_with_exit_2(self):
         code, lines = self.front_door(Script(), "yes", None)
@@ -591,7 +606,8 @@ class SectionRunTests(unittest.TestCase):
         saved[0].unlink()
         code, lines = self.run_section(None, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertIn("TST_2024_LFS - urban", "\n".join(lines))
+        # CHANGED (2026-10-02, card titles): the new title (TITLES).
+        self.assertIn(TITLES["urban"], lines)
 
     def test_an_unresolved_attempt_has_its_task_and_pointer(self):
         script = Script()
@@ -612,7 +628,15 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual("GEO", held[0]["section"])
         code, lines = self.run_section(None, "a", "k")
         text = "\n".join(lines)
-        self.assertIn("questionnaire  Labor Form.pdf", text)
+        # CHANGED (2026-10-02, card cuts): this asserted the SOURCE row
+        # "questionnaire  Labor Form.pdf". SOURCE has no questionnaire rows
+        # now, because the plan page and the questionnaire prompt name the
+        # same files. Owner, 2026-10-02: "Yes to the four options in screen
+        # report". The shared payload that ``held`` read still names the file.
+        self.assertNotIn("questionnaire  Labor Form.pdf", text)
+        refs = [str(item.get("ref")) for key in ("documents", "files")
+                for item in held[0]["questionnaires"].get(key) or []]
+        self.assertTrue(any(ref.endswith("Labor Form.pdf") for ref in refs), refs)
 
     def test_the_end_line_sums_every_session(self):
         # CHANGED (2026-10-01, B4b item 13): the third request is the one

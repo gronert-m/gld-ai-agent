@@ -26,15 +26,15 @@ flag  The proposal is partial (0 people have no labor status), so the agent revi
       (billable).
 ok    Revised labor-status proposal received
 
-GLD HARMONIZATION - TST_2024_LFS - labor status
+GLD HARMONIZATION - TST_2024_LFS
+
+Labour (LS) 2/3 - lstatus
 
 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
            proposal: partial
 ------------------------------------------------------------------
 SOURCE     source variable kind            question                            page
            q_work          raw answer      Q1 "Did you work for pay or prof... 1
-           questionnaire  ISIC Questionnaire.pdf
-           questionnaire  Labor Form.pdf
 ------------------------------------------------------------------
 UNIVERSE   always
            flag labor-age rule pending, so approval applies to routing logic only
@@ -67,14 +67,12 @@ LOGIC         questionnaire                                conclusion
 ------------------------------------------------------------------
 MAP        Every stored label agrees with the questionnaire.
 ------------------------------------------------------------------
-NUMBERS    universe: everyone, 4 people asked
+NUMBERS    universe       everyone
+           people asked   4
            Employed                           2   50.0%
            Unemployed                         0    0.0%
            Outside the labor force            2   50.0%
            No status (no route fits)          0    0.0%
-           ---------------------------------------------
-           not asked (outside the universe)       0
-             of which answered anyway             0
            
            route  result                   people
            1      employed                      2

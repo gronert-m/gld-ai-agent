@@ -146,8 +146,13 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertEqual(2, code, text)
         self.assertEqual([], held)
         self.assertIn(RESUME.format(variable="subnatid1") + "yes", lines)
-        self.assertIn(f"GLD HARMONIZATION - {SURVEY} - subnatid1", text)
-        self.assertNotIn(f"GLD HARMONIZATION - {SURVEY} - age", text)
+        # CHANGED (2026-10-02, card titles): the card title is
+        # rf.plain_title([...]), for example "Demography (DEM) 1/5 - age", and
+        # was "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
+        # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        # variable?".
+        self.assertIn(rf.plain_title(["subnatid1"]), text)
+        self.assertNotIn(rf.plain_title(["age"]), text)
         # The other direction: another answer opens the planning agent, not
         # the run.
         with mock.patch.object(harmonize, "open_agent") as agent:

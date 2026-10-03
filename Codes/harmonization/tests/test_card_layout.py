@@ -3,6 +3,9 @@
 Added (2026-10-01, B4b items 20 to 24). The owner's words, 2026-10-01:
 
 * Item 22: "magenta!". The block labels are magenta in the styled screen.
+  CHANGED (2026-10-02, blue labels): the labels are the blue of the title
+  box and the verdict rule (ANSI 36). Owner, 2026-10-02: "no i like the
+  blue".
 * Item 23: "maybe no need lines between rows, just line between WHAT
   SOURCE, etc... UNIVERSE LOGIC just to separate them? I think white space
   is enough to separate the rows". A thin rule separates two blocks.
@@ -125,24 +128,42 @@ class Cards:
         return lambda shown: review.render_review(shown, root)
 
 
-class TheMagentaLabelTests(unittest.TestCase):
-    """Item 22, tests 1, 2, 3 and 7."""
+class TheBlueLabelTests(unittest.TestCase):
+    """Item 22, tests 1, 2, 3 and 7.
+
+    CHANGED (2026-10-02, blue labels): the class was TheMagentaLabelTests, and
+    its first test asserted MAGENTA before each label and no CYAN before WHAT.
+    The labels are now the blue of the title box and the verdict rule
+    (theme.box and theme.rule, ANSI 36), so the test asserts CYAN before each
+    label and no MAGENTA anywhere on the card. Owner, 2026-10-02: "Change the
+    color -- i dont think we used magenta for that i the harmonization
+    consople? i think we used blue or something?", then "no i like the
+    blue"."""
 
     def setUp(self):
         self.cards = Cards(self)
 
-    def test_a_styled_variable_card_paints_each_label_magenta(self):
+    def test_a_styled_variable_card_paints_each_label_blue(self):
         lines = render(self.cards.variable(), styled=True)
         labels = label_lines(lines)
         self.assertGreaterEqual(len(labels), 4)
         for index in labels:
             label = plain_label(lines[index])
-            self.assertTrue(lines[index].startswith("  " + MAGENTA + label),
+            self.assertTrue(lines[index].startswith("  " + CYAN + label),
                             repr(lines[index]))
-        self.assertFalse(any(CYAN + "WHAT" in line for line in lines))
+        self.assertFalse(any(MAGENTA in line for line in lines))
+        # The same blue as the title box and the verdict rule.
+        self.assertTrue(theme.box("x").startswith(CYAN))
+        self.assertTrue(theme.rule("").startswith(CYAN))
         # The next lines of a block paint their empty label column too.
-        what = labels[0]
-        self.assertTrue(lines[what + 1].startswith("  " + MAGENTA + " " * 11))
+        # CHANGED (2026-10-02, card cuts): the test read the second line of
+        # WHAT. WHAT of a proposed card has one line now, because the
+        # "proposal: proposed" line is gone (owner, 2026-10-02: "Yes to the
+        # four options in screen report"), so the test reads the second line
+        # of SOURCE, the block of the source rows.
+        source = next(index for index in labels
+                      if plain_label(lines[index]) == "SOURCE")
+        self.assertTrue(lines[source + 1].startswith("  " + CYAN + " " * 11))
 
     def test_the_column_names_of_codes_used_stay_cyan(self):
         lines = render(self.cards.lstatus(), styled=True)
@@ -162,8 +183,14 @@ class TheMagentaLabelTests(unittest.TestCase):
         self.cards.variable()(plain)
         self.assertNotIn("\x1b", stream.getvalue())
 
-    def test_paint_has_magenta(self):
-        self.assertEqual("\x1b[35mx\x1b[0m", theme.paint("m", "x"))
+    def test_paint_has_no_magenta(self):
+        # CHANGED (2026-10-02, blue labels): the test was test_paint_has_magenta
+        # and asserted "\x1b[35mx\x1b[0m" for paint("m", "x"). The labels
+        # were the only user of "m", so the theme has no "m" now, and "m"
+        # leaves the text as it is. Owner, 2026-10-02: "no i like the blue".
+        self.assertEqual("x", theme.paint("m", "x"))
+        self.assertNotIn("m", theme.COLORS)
+        self.assertEqual("\x1b[36mx\x1b[0m", theme.paint("c", "x"))
         # The other direction: an unknown color still leaves the text.
         self.assertEqual("x", theme.paint("unknown", "x"))
 

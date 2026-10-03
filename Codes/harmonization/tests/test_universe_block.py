@@ -5,6 +5,24 @@ should apply for all", and "lets also show asked but outside the universe
 and show it under not asked." CARD-RULES.md section 1 holds the rule and
 the lstatus block of GEO_2024_LFS. The GEO counts below are the counts of
 that block. Every other survey, column and value in here is invented.
+
+CHANGED (2026-10-02, one fact a line and card cuts): the owner's words,
+2026-10-02: "Card universe line two lines yes" and "Yes to the four options
+in screen report". Two rules changed, and the asserts follow them:
+- The universe line "universe: everyone, 58,978 people asked" is two fact
+  lines, "universe       everyone" and "people asked   58,978". block()
+  returns these head lines as a list, and asked() reads the count from the
+  "people asked" line. The CARD-RULES block has one more line, so the GEO
+  block test compares 9 lines, and the answered-anyway line is line 9, not
+  line 8.
+- On a card whose universe is everyone, the line, "not asked" and "of which
+  answered anyway" do not show when both counts are zero. block() then
+  finds no line. It returns the rows after the head and, as the rest, the
+  other lines after the head. test_everyone_shows_both_not_asked_lines_with_zero
+  became test_everyone_hides_the_zero_not_asked_lines, and the "copy and
+  everyone" test asserts that no not-asked line shows. New tests prove the
+  other direction: a count above zero and a scoped universe with zero
+  counts keep the lines. The old-result test keeps "not counted".
 """
 from __future__ import annotations
 
@@ -41,7 +59,7 @@ def card_rules_block() -> list[str]:
     without the NUMBERS label column."""
     lines = CARD_RULES.read_text(encoding="utf-8").splitlines()
     start = next(index for index, line in enumerate(lines)
-                 if line.startswith("    NUMBERS    universe:"))
+                 if line.startswith("    NUMBERS    universe "))
     end = next(index for index in range(start, len(lines))
                if "of which answered anyway" in lines[index])
     return [line[4 + review.CARD_LABEL:] for line in lines[start:end + 1]]
@@ -101,38 +119,58 @@ def plain_screen():
     return plan_page.Screen(say=lambda _line: None)
 
 
-def block(lines) -> tuple[str, list[tuple[str, int, float]], list[str]]:
-    """The universe line, the rows inside the universe and the rest."""
+def block(lines) -> tuple[list[str], list[tuple[str, int, float]], list[str]]:
+    """The universe head lines, the rows inside the universe and the rest.
+
+    The head ends with the "people asked" line. The rest is the lines after
+    the line of dashes. A block with no such line (universe everyone, both
+    counts zero) gives as the rest the lines after the head that are not
+    rows."""
     clean = [ESCAPE.sub("", line) for line in lines]
-    rule = next(index for index, line in enumerate(clean)
-                if line and set(line) == {"-"})
+    start = next(index for index, line in enumerate(clean)
+                 if line.startswith(("people asked ", "rows asked "))) + 1
+    rule = next((index for index in range(start, len(clean))
+                 if clean[index] and set(clean[index]) == {"-"}), None)
     rows = []
-    for line in clean[1:rule]:
+    for line in clean[start:len(clean) if rule is None else rule]:
         match = ROW.match(line)
         if match:
             rows.append((match["label"], int(match["count"].replace(",", "")),
                          float(match["share"])))
-    return clean[0], rows, clean[rule + 1:]
+    rest = (clean[rule + 1:] if rule is not None
+            else [line for line in clean[start:] if not ROW.match(line)])
+    return clean[:start], rows, rest
 
 
-def asked(universe_line: str) -> int:
-    return int(re.search(r"([\d,]+) (?:people|person|rows?) asked",
-                         universe_line)[1].replace(",", ""))
+def asked(head: list[str]) -> int:
+    return int(re.fullmatch(r"(?:people|rows) asked +([\d,]+)",
+                            head[-1])[1].replace(",", ""))
+
+
+def has_not_asked(lines) -> bool:
+    """True when the lines hold the line of dashes or a not-asked line."""
+    clean = [ESCAPE.sub("", line) for line in lines]
+    return any((line and set(line) == {"-"}) or review._NOT_ASKED in line
+               or review._ANSWERED_WORDS in line for line in clean)
 
 
 class LstatusBlockTests(unittest.TestCase):
     def test_the_geo_block_is_the_card_rules_block_line_for_line(self):
         screen = styled_screen()
         lines = review._number_lines(screen, geo_lstatus(), geo_result())
-        shown = [ESCAPE.sub("", line) for line in lines[:8]]
-        self.assertEqual(card_rules_block(), shown)
+        expected = card_rules_block()
+        self.assertEqual(9, len(expected))
+        shown = [ESCAPE.sub("", line) for line in lines[:9]]
+        self.assertEqual(expected, shown)
+        self.assertEqual(["universe       Age >= 15", "people asked   58,978"],
+                         shown[:2])
         # The zero count has no flag mark.
-        self.assertNotIn(screen.marks["flag"], lines[7])
+        self.assertNotIn(screen.marks["flag"], lines[8])
 
     def test_answered_anyway_above_zero_is_flagged(self):
         for screen in (styled_screen(), plain_screen()):
             lines = review._number_lines(screen, geo_lstatus(), geo_result(3))
-            line = ESCAPE.sub("", lines[7])
+            line = ESCAPE.sub("", lines[8])
             self.assertTrue(line.startswith(screen.marks["flag"]), line)
             self.assertTrue(line.endswith("of which answered anyway             3"),
                             line)
@@ -158,12 +196,16 @@ class LstatusBlockTests(unittest.TestCase):
         result["diagnostics"]["out_of_scope_rows"] = 0
         result["summary"]["distribution"][3]["rows"] = 13270 - 11838
         result["summary"]["total_rows"] = 70816 - 11838
-        line, rows, rest = block(review._number_lines(plain_screen(), proposal,
-                                                      result))
-        self.assertEqual("universe: everyone, 58,978 people asked", line)
+        lines = review._number_lines(plain_screen(), proposal, result)
+        line, rows, rest = block(lines)
+        self.assertEqual(["universe       everyone", "people asked   58,978"], line)
         self.assertEqual("No status", rows[-1][0])
         self.assertEqual(58978, sum(count for _, count, _ in rows))
-        self.assertEqual("not asked (outside the universe)       0", rest[0])
+        # CHANGED (2026-10-02, card cuts): the universe is everyone and both
+        # counts are zero, so no not-asked line shows. Before, rest[0] was
+        # "not asked (outside the universe)       0". Owner, 2026-10-02:
+        # "Yes to the four options in screen report".
+        self.assertFalse(has_not_asked(lines), lines)
 
 
 class ExecutorCountTests(unittest.TestCase):
@@ -319,7 +361,7 @@ class VariableBlockTests(unittest.TestCase):
         # Urban_Rural != 2 holds rows 1, 3 and 4 (a blank is not 2).
         root = self.attempt(self.scoped_urban())
         line, rows, rest = block(self.numbers(root))
-        self.assertEqual("universe: Urban_Rural != 2, 3 people asked", line)
+        self.assertEqual(["universe       Urban_Rural != 2", "people asked   3"], line)
         self.assertEqual([("0 Rural", 0, 0.0), ("1 Urban", 2, 66.7),
                           ("Blank", 1, 33.3)], rows)
         self.assertEqual(["not asked (outside the universe)       2",
@@ -327,8 +369,47 @@ class VariableBlockTests(unittest.TestCase):
         text = "\n".join(self.card(root))
         self.assertNotIn("outside the scope of urban", text)
 
-    def test_everyone_shows_both_not_asked_lines_with_zero(self):
-        _line, _rows, rest = block(self.numbers(self.attempt(geo.urban_recode())))
+    def test_everyone_hides_the_zero_not_asked_lines(self):
+        # CHANGED (2026-10-02, card cuts): this was
+        # test_everyone_shows_both_not_asked_lines_with_zero, and it asserted
+        # the two lines with 0. The owner approved the cut of the zero lines
+        # on a card whose universe is everyone: "Yes to the four options in
+        # screen report" (rules 3 and 4 of CARD-RULES.md section 1).
+        lines = self.numbers(self.attempt(geo.urban_recode()))
+        head, rows, rest = block(lines)
+        self.assertEqual(["universe       everyone", "people asked   5"], head)
+        self.assertEqual(5, sum(count for _, count, _ in rows))
+        self.assertFalse(has_not_asked(lines), lines)
+        self.assertEqual([], rest)
+
+    def test_everyone_keeps_the_lines_of_a_count_above_zero(self):
+        # The other direction: on a card whose universe is everyone, a count
+        # that is not zero always shows, with the line and both lines.
+        root = self.attempt(geo.urban_recode())
+        result = json.loads((root / review.RESULT_RECORD).read_text())
+        proposal = json.loads((root / "proposal.json").read_text())
+        result["diagnostics"]["answered_anyway_rows"] = 2
+        screen = plain_screen()
+        _head, _rows, rest = block(review._variable_number_lines(
+            screen, proposal, result))
+        self.assertEqual(["not asked (outside the universe)       0",
+                          f"{screen.marks['flag']} of which answered anyway"
+                          "             2"], rest)
+        result["diagnostics"]["answered_anyway_rows"] = 0
+        result["diagnostics"]["out_of_scope_rows"] = 1
+        lines = review._variable_number_lines(screen, proposal, result)
+        self.assertTrue(has_not_asked(lines))
+        self.assertIn("not asked (outside the universe)       1", block(lines)[2])
+
+    def test_a_scoped_universe_keeps_the_zero_lines(self):
+        # The other direction: a universe that is not everyone keeps the
+        # line and both lines when both counts are zero. Urban_Rural of the
+        # card fixture is never 7, so the scope != 7 holds all 5 rows.
+        proposal = geo.urban_recode()
+        proposal["scope"]["applies_if"] = {
+            "input": {"source_id": "Urban_Rural"}, "operator": "ne", "value": 7}
+        head, _rows, rest = block(self.numbers(self.attempt(proposal)))
+        self.assertEqual(["universe       Urban_Rural != 7", "people asked   5"], head)
         self.assertEqual(["not asked (outside the universe)       0",
                           "  of which answered anyway             0"], rest)
 
@@ -395,7 +476,7 @@ class VariableBlockTests(unittest.TestCase):
         screen = plain_screen()
         lines = review._variable_number_lines(screen, proposal, result)
         line, rows, rest = block(lines)
-        self.assertEqual("universe: everyone, 0 people asked", line)
+        self.assertEqual(["universe       everyone", "people asked   0"], line)
         self.assertTrue(all(share == 0.0 for _, _, share in rows))
         self.assertIn(f"{screen.marks['fail']} The saved counts do not add up",
                       rest)
@@ -449,7 +530,7 @@ class VariableBlockTests(unittest.TestCase):
             "input": {"source_id": "Urban_Rural"}, "operator": "eq", "value": 7}
         root = self.attempt(proposal)
         line, rows, rest = block(self.numbers(root))
-        self.assertEqual("universe: Urban_Rural == 7, 0 people asked", line)
+        self.assertEqual(["universe       Urban_Rural == 7", "people asked   0"], line)
         self.assertTrue(all(share == 0.0 for _, _, share in rows))
         self.assertEqual("not asked (outside the universe)       5", rest[0])
         self.assertFalse(any("do not add up" in item for item in rest))
@@ -468,7 +549,7 @@ class VariableBlockTests(unittest.TestCase):
                 self.assertLessEqual(2 + review.CARD_LABEL
                                      + len(ESCAPE.sub("", line)), 88, line)
         text = "\n".join(self.card(root))
-        self.assertIn("universe: (Urban_Rural == 1 | Urban_Rural == 2", text)
+        self.assertIn("universe       (Urban_Rural == 1 | Urban_Rural == 2", text)
 
 
 if __name__ == "__main__":

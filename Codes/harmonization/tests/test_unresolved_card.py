@@ -95,10 +95,22 @@ def logic(lines):
     return [line for line in lines if line.startswith("LOGIC")][-1][11:]
 
 
+def title_of(variable):
+    """The plain card title of one variable, for example "Geography (GEO)
+    2/2 - urban".
+
+    Added (2026-10-02, card titles). Owner, 2026-10-02: "can we remove GLD
+    HARMONIZATIOn GHA 2025 QLFS in every variable?"."""
+    return review.card_title([variable]).replace(" · ", " - ")
+
+
 def card_of(lines, variable):
-    """The lines of the last card of one variable, up to its decision."""
-    starts = [index for index, line in enumerate(lines)
-              if line.startswith("GLD HARMONIZATION") and line.endswith(" " + variable)]
+    """The lines of the last card of one variable, up to its decision.
+
+    CHANGED (2026-10-02, card titles): a card starts at its title line
+    (title_of), in place of a line "GLD HARMONIZATION - <survey> -
+    <variable>"."""
+    starts = [index for index, line in enumerate(lines) if line == title_of(variable)]
     part = lines[starts[-1]:]
     ends = [index for index, line in enumerate(part)
             if line.startswith(f"{variable} >")]
@@ -287,8 +299,9 @@ class UnresolvedLstatusCardTests(unittest.TestCase):
         screen, lines = case.screen("a", "k")
         decision = review.review_attempt(case.root, screen=screen)
         text = "\n".join(lines)
-        self.assertTrue(any(line.startswith("GLD HARMONIZATION")
-                            and line.endswith("labor status") for line in lines))
+        # CHANGED (2026-10-02, card titles): the title is "Labour (LS) 2/3 -
+        # lstatus", and it was "GLD HARMONIZATION - <survey> - labor status".
+        self.assertIn("Labour (LS) 2/3 - lstatus", lines)
         self.assertIn(review._WHAT, text)
         self.assertIn("proposal: unresolved", text)
         self.assertEqual("the agent found no construction that runs today",
@@ -359,21 +372,23 @@ class SameNameCase(rf.RunCase):
         self.assertEqual([], held, "\n".join(lines))
         return code, lines
 
-    def card(self, lines, variable, box=None):
+    def card(self, lines, variable):
         """The lines of the last card of one variable, from its box up to
-        its decision. The lstatus box says "labor status"."""
-        box = box or variable
+        its decision.
+
+        CHANGED (2026-10-02, card titles): the box is the card title of the
+        variable (title_of). The lstatus box said "labor status"; it says
+        "Labour (LS) 2/3 - lstatus" now, so the argument ``box`` is gone."""
         starts = [index for index, line in enumerate(lines)
-                  if line.startswith("GLD HARMONIZATION")
-                  and line.endswith(" " + box)]
-        self.assertTrue(starts, box)
+                  if line == title_of(variable)]
+        self.assertTrue(starts, variable)
         part = lines[starts[-1]:]
         end = next(index for index, line in enumerate(part)
                    if line.startswith(f"{variable} >"))
         return "\n".join(part[:end + 1])
 
-    def assert_short_card(self, lines, variable, line, box=None):
-        card = self.card(lines, variable, box)
+    def assert_short_card(self, lines, variable, line):
+        card = self.card(lines, variable)
         self.assertNotIn("local failure", card)
         self.assertEqual(line, logic(card.splitlines()))
         self.assertIn("proposal: unresolved", card)
@@ -520,8 +535,7 @@ class SameNameLstatusTests(SameNameCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        attempt = self.assert_short_card(lines, "lstatus", "waits for age",
-                                         box="labor status")
+        attempt = self.assert_short_card(lines, "lstatus", "waits for age")
         self.assertEqual(attempt, self.current("lstatus"))
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))

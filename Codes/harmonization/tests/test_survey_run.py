@@ -32,13 +32,18 @@ import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import survey_run  # noqa: E402
 
-BOX = "GLD HARMONIZATION - TST_2024_LFS - "
 NOTE = "Read the labor module again."
 
 
 def boxes(lines):
-    """The card titles in the order the run shows them."""
-    return [line[len(BOX):] for line in lines if line.startswith(BOX)]
+    """The card titles in the order the run shows them.
+
+    CHANGED (2026-10-02, card titles): the titles are read with
+    rf.shown_cards, in place of the prefix "GLD HARMONIZATION - TST_2024_LFS
+    - ", which no card title holds now. Owner, 2026-10-02: "can we remove
+    GLD HARMONIZATIOn GHA 2025 QLFS in every variable?". shown_cards checks
+    each title in full."""
+    return rf.shown_cards(lines)
 
 
 def card_order():
@@ -48,9 +53,14 @@ def card_order():
     (run_fixtures.card_names): one constants card for its five members, and
     the automatic cards after their parents. Spec S1: "One summary card for
     the six, with one approval"; spec S4: "Each gets the normal card, marked
-    "computed by code", after the card of its parent"."""
-    return ["labor status" if name == "lstatus" else name
-            for name in rf.card_names()]
+    "computed by code", after the card of its parent".
+
+    CHANGED (2026-10-02, card titles): the lstatus card is "lstatus" and was
+    "labor status". The title names the variable as the do-file template
+    writes it ("Labour (LS) 2/3 - lstatus"). Owner, 2026-10-02: "it should
+    jsut be Survey (SUR -- whatever SUR (say 1/10) whatever space dot space
+    WAVE is in the do file template"."""
+    return rf.card_names()
 
 
 class WholeRunTests(rf.RunCase):
@@ -70,6 +80,14 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertEqual(card_order(), boxes(lines))
+        # Added (2026-10-02, card titles): the survey box shows once, before
+        # the first card, and no card title holds the survey name.
+        self.assertEqual(1, lines.count(rf.SURVEY_BOX))
+        self.assertLess(lines.index(rf.SURVEY_BOX),
+                        lines.index(rf.plain_title(rf.FIXTURE_CONSTANTS)))
+        titles = [line for line in lines if rf.shown_cards([line])]
+        self.assertEqual(len(card_order()), len(titles))
+        self.assertFalse(any("TST_2024_LFS" in line for line in titles))
         # Each agent with no route makes one find; LS makes no model find.
         self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
                          script.sections("section_find_task"))
@@ -105,6 +123,8 @@ class WholeRunTests(rf.RunCase):
         # hhid, pid and the 4 automatic cards add 7 unresolved. The B1 line
         # was "4 approved, 1 skipped, 34 unresolved, 0 open".
         self.assertEqual([], boxes(lines))
+        # Added (2026-10-02, card titles): no card, so no survey box.
+        self.assertNotIn(rf.SURVEY_BOX, lines)
         self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 41 unresolved, 0 open",
                       text)
         self.assertIn("0 requests", text)
@@ -127,6 +147,9 @@ class WholeRunTests(rf.RunCase):
         code, lines, held = self.run_all(script, *answers[len(first):])
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(card_order()[len(first):], boxes(lines))
+        # Added (2026-10-02, card titles): the rerun is a new command, so its
+        # first card gets the survey box again, once.
+        self.assertEqual(1, lines.count(rf.SURVEY_BOX))
         self.assertEqual([], held)
         # SUR, DEM and GEO reuse every saved step: no find and no fill.
         self.assertEqual(["EDU", "JOB", "IND", "OCC", "WAGE"],
@@ -345,7 +368,9 @@ class LaborStatusAgentTests(rf.RunCase):
     def test_the_lstatus_card_comes_between_minlaborage_and_icls_v(self):
         code, lines, _held = self.run_ls(rf.RunScript(), *self.FULL)
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertEqual(["minlaborage", "labor status", "icls_v"], boxes(lines))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        # The title names the variable as the template writes it.
+        self.assertEqual(["minlaborage", "lstatus", "icls_v"], boxes(lines))
 
     def test_the_fill_evidence_holds_the_printed_labor_universe(self):
         script = rf.RunScript()
@@ -596,7 +621,9 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertEqual(1, len(self.lstatus_sessions(script)))
-        self.assertEqual(["minlaborage", "labor status", "icls_v"], boxes(lines))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        # The title names the variable as the template writes it.
+        self.assertEqual(["minlaborage", "lstatus", "icls_v"], boxes(lines))
         self.assertEqual("fill_failed", self.lstatus_origin())
         self.assertIn("waits for lstatus", text)
         self.assertIn("LS: 1 approved, 0 skipped, 2 unresolved, 0 open", text)
@@ -614,7 +641,8 @@ class FailedLstatusSessionTests(rf.RunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertEqual(["labor status", "icls_v"], boxes(lines))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        self.assertEqual(["lstatus", "icls_v"], boxes(lines))
         self.assertIn("LS: 1 approved, 0 skipped, 2 unresolved, 0 open, 0 requests",
                       text)
 

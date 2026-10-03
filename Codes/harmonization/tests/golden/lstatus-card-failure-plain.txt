@@ -1,6 +1,8 @@
 == screen ==
 
-11:23:45 GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - labor status
+11:23:45 GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE
+
+11:23:45 Labour (LS) 2/3 - lstatus
 
 -- local failure ---------------------------------------------------
 11:23:45 FAIL  The accepted proposal stopped before checked review was completed

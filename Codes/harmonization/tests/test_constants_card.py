@@ -34,7 +34,6 @@ import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
 
-BOX = "GLD HARMONIZATION - {survey} - "
 # After the constants card: the keys_unclear cards of hhid and pid (the
 # fixture writes no unique-id-findings.json) and the six no_source cards.
 AFTER = ("k",) * 8
@@ -68,7 +67,6 @@ class ConstantsCase(rf.RunCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         super().setUp()
-        self.box = BOX.format(survey=self.survey_name)
 
     def sur(self, *answers, script=None):
         script = script or rf.RunScript()
@@ -79,7 +77,13 @@ class ConstantsCase(rf.RunCase):
         return code, lines, script
 
     def boxes(self, lines):
-        return [line[len(self.box):] for line in lines if line.startswith(self.box)]
+        """The card titles in the order the run shows them.
+
+        CHANGED (2026-10-02, card titles): read with rf.shown_cards, because
+        no card title holds "GLD HARMONIZATION - ARM_2024_LFS - " now. The
+        constants card is still "survey constants" here. Owner, 2026-10-02:
+        "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every variable?"."""
+        return rf.shown_cards(lines)
 
     def attempt(self, variable):
         pointer = json.loads((self.work / "variables" / variable
@@ -90,7 +94,11 @@ class ConstantsCase(rf.RunCase):
         return json.loads((self.attempt(variable) / "task.json").read_text())
 
     def card(self, lines):
-        start = lines.index(self.box + "survey constants")
+        # CHANGED (2026-10-02, card titles): the card starts at its own title,
+        # "Survey & ID (SUR) <places>/14 - <members>", in place of
+        # "GLD HARMONIZATION - ARM_2024_LFS - survey constants".
+        start = next(index for index, line in enumerate(lines)
+                     if rf.shown_cards([line]) == [rf.CONSTANTS_CARD])
         end = next(index for index, line in enumerate(lines)
                    if line.startswith("survey constants >"))
         return "\n".join(lines[start:end])
@@ -105,6 +113,17 @@ class TheConstantsCardTests(ConstantsCase):
         self.assertEqual(["survey constants", "hhid", "pid", "wave", "int_year",
                           "int_month", "weight", "weight_q", "survey"],
                          self.boxes(lines))
+        # Added (2026-10-02, card titles): the survey box shows once, before
+        # the constants card. The card title holds the places 1 to 6 of SUR
+        # and the names, cut to the box width with "...".
+        title = "Survey & ID (SUR) 1-6/14 - harmonization, countrycode, year..."
+        self.assertEqual(1, lines.count("GLD HARMONIZATION - ARM_2024_LFS"))
+        # The plain box is one line after a blank line.
+        self.assertEqual(lines.index("GLD HARMONIZATION - ARM_2024_LFS") + 2,
+                         lines.index(title))
+        self.assertEqual(review.TITLE_WIDTH, len(title))
+        self.assertFalse(any(line.startswith("GLD HARMONIZATION - ARM_2024_LFS - ")
+                             for line in lines))
         card = self.card(lines)
         for name, value, basis in (
                 ("harmonization", '"GLD"', code_built.GLD_BASIS),
@@ -122,6 +141,11 @@ class TheConstantsCardTests(ConstantsCase):
         self.assertIn("No model call.", card)
         self.assertIn("A wrong value means a wrong folder name.", card)
         self.assertNotIn("Not on this card", card)
+        # Added (2026-10-02, card cuts): WHAT says "computed by code" on a
+        # line of its own, with no "proposal: proposed". Owner, 2026-10-02:
+        # "Yes to the four options in screen report".
+        self.assertRegex(card, r"\n {11}computed by code\n")
+        self.assertNotIn("proposal: proposed", card)
         self.assertIn(KEYS, text)
         self.assertNotIn("spawn agent", card)
         # The checker compares each value with the folder (metadata_value).

@@ -45,7 +45,12 @@ from test_schema_catalog import base, source  # noqa: E402
 from test_weight_card import weight_retained  # noqa: E402
 
 ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
-BOX = "GLD HARMONIZATION - TST_2024_LFS - "
+# CHANGED (2026-10-02, card titles): the members of the two group cards, by
+# the name of their key prompt. A card title is "<template name> (<agent>)
+# <places>/<n> - <members>" and holds no "GLD HARMONIZATION - TST_2024_LFS - "
+# now. Owner, 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in
+# every variable?".
+GROUPS = {"survey constants": rf.FIXTURE_CONSTANTS, "hhid and pid": ("hhid", "pid")}
 # The invented B2 columns of the four invented rows. Rows 1 and 3 are
 # employed (q_work 1), so the job, industry and occupation cards count them.
 EXTRA = {
@@ -182,7 +187,10 @@ class WholeRunB2Tests(rf.RunCase):
         return code, text_of(lines), asked
 
     def card(self, text, title):
-        start = text.index(f"{BOX}{title}\n")
+        # CHANGED (2026-10-02, card titles): the card starts at its own title
+        # line (rf.plain_title), in place of "<BOX><title>".
+        heading = rf.plain_title(GROUPS.get(title, (title,)))
+        start = text.index(f"\n{heading}\n") + 1
         end = text.index(f"\n{title} > ", start)
         return text[start:end]
 
@@ -208,6 +216,9 @@ class WholeRunB2Tests(rf.RunCase):
         # The keys card: hhid is hhid-quarter, pid is hhid-quarter-pid, and
         # the raw hhid and pid stay as hhid_src and pid_src.
         card = self.card(text, "hhid and pid")
+        # Added (2026-10-02, card titles): the keys card shows the places 7
+        # and 8 of SUR and both names.
+        self.assertTrue(card.startswith("Survey & ID (SUR) 7-8/14 - hhid, pid\n"), card)
         self.assertIn("hhid = hhid-quarter", card)
         self.assertIn("pid  = hhid-quarter-pid", card)
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")

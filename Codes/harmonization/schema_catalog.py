@@ -218,6 +218,25 @@ AGENTS = (
 )
 AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
+# CHANGED (2026-10-02, card titles): the section title of the do-file
+# template (templates/GLD_Harmonization_Template.do) that holds the variables
+# of each agent. The title box of a card names it, for example "Survey & ID
+# (SUR) 9/14 · wave". Owner, 2026-10-02: "it should jsut be Survey (SUR --
+# whatever SUR (say 1/10) whatever space dot space WAVE is in the do file
+# template", and on the source of the name: "Ys the so file trmplate names".
+# The template sections Migration and Training have no agent.
+TEMPLATE_SECTIONS = {
+    'SUR': 'Survey & ID',
+    'GEO': 'Geography',
+    'DEM': 'Demography',
+    'EDU': 'Education',
+    'LS': 'Labour',
+    'JOB': 'Labour',
+    'IND': 'Labour',
+    'OCC': 'Labour',
+    'WAGE': 'Labour',
+}
+
 # The waiting list. Its variables get no model call and no card, and the
 # summary line of the run names them. D holds the four variables that the
 # owner held back: "Yes lets just do Option B" (2026-09-30).
@@ -398,6 +417,28 @@ def agent_of(variable):
     for agent in AGENTS:
         if variable in agent.variables:
             return agent.code
+    return None
+
+
+def card_place(variable):
+    """Return the place of a variable on its card title: (code, k, n).
+
+    ``k`` is the place of the variable in the variables of its agent,
+    counted from 1, and ``n`` is the number of those variables. An automatic
+    variable is not in an agent, so it gets the agent of its parent and
+    ``k`` None. A variable of no agent gives None.
+
+    Added (2026-10-02, card titles). The title box of a card shows it, for
+    example "Labour (LS) 2/3 · lstatus".
+    """
+    for agent in AGENTS:
+        if variable in agent.variables:
+            return agent.code, agent.variables.index(variable) + 1, len(agent.variables)
+    for parent, children in AUTOMATIC_AFTER.items():
+        if variable in children:
+            code = agent_of(parent)
+            if code is not None:
+                return code, None, len(agent_variables(code))
     return None
 
 

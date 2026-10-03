@@ -1,6 +1,8 @@
 == screen ==
 
-11:23:45 GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - labor status
+11:23:45 GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE
+
+11:23:45 Labour (LS) 2/3 - lstatus
 
 11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 11:23:45            proposal: partial
@@ -35,7 +37,8 @@
 ------------------------------------------------------------------
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
 ------------------------------------------------------------------
-11:23:45 NUMBERS    universe: everyone, 5 people asked
+11:23:45 NUMBERS    universe       everyone
+11:23:45            people asked   5
 11:23:45            Employed                           2   40.0%
 11:23:45            Unemployed                         1   20.0%
 11:23:45            Outside the labor force            1   20.0%

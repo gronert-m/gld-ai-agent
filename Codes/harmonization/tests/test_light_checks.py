@@ -743,8 +743,12 @@ class ProvidedComparisonTests(unittest.TestCase):
         screen, _ = self.screen()
         checker = {"report": {"findings": [self.comparison("review")]}}
         lines = review._comparison_lines(screen, self.proposal, checker)
-        text = " ".join(" ".join(lines).split())
-        self.assertIn("70,805 agree, 11 disagree (employed 11,", text)
+        # CHANGED (2026-10-02, one fact a line): the counts are fact lines,
+        # in place of "70,805 agree, 11 disagree (employed 11," on one line.
+        # Owner, 2026-10-02: "Card universe line two lines yes". The flag
+        # mark stays on the first line, and every count stays.
+        self.assertIn("\n".join(["  agree          70,805", "  disagree       11",
+                                 "    employed     11"]), "\n".join(lines))
         self.assertTrue(lines[0].startswith(screen.marks["flag"]))
         old = {"report": {"findings": [self.comparison("fail")]}}
         self.assertTrue(review._comparison_lines(screen, self.proposal, old)[0]

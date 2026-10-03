@@ -158,6 +158,52 @@ and 401 (the system prompt of session 3), and line 439 becomes line 441
 (the opening of session 3). In each opening only the contract sentence
 changed. No other golden changed.
 
+CHANGED (2026-10-02, blue labels and card titles): ten files were made again
+once from build_texts(). Owner, 2026-10-02, on the labels: "no i like the
+blue"; on the titles: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+variable? Because we just want that at the very first... then in the
+succedding ones, it should jsut be Survey (SUR -- whatever SUR (say 1/10)
+whatever space dot space WAVE is in the do file template", and "Ys the so
+file trmplate names". The changed lines:
+- The title. In lstatus-card-pass, -card-review, -card-fail and
+  -card-failure (plain), line 3 "GLD HARMONIZATION - <survey> - labor
+  status" becomes three lines: the survey box "GLD HARMONIZATION -
+  <survey>", a blank line and the title "Labour (LS) 2/3 - lstatus". The
+  same holds for lstatus-front-door-plain (line 43) and lstatus-front-door-say
+  (line 29). In the four styled card files, the three lines of the title box
+  (lines 3 to 5) become seven lines: the survey box, a blank line and the box
+  "Labour (LS) 2/3 · lstatus".
+- The labels. In lstatus-card-pass, -card-review and -card-fail (styled), the
+  43 label lines have "\x1b[36m" in place of "\x1b[35m". lstatus-card-failure
+  has no block, so only its box changed.
+A check rebuilt each new file from its file at 17d0743 with these two changes
+only, and the result was equal to the new file. No other golden changed.
+
+CHANGED (2026-10-02, one fact a line and card cuts): eight files were made
+again once from build_texts(). Owner, 2026-10-02: "Card universe line two
+lines yes" and "Yes to the four options in screen report". The changed
+lines:
+- The universe line. In lstatus-card-pass, -card-review and -card-fail
+  (plain and styled), line 40 (styled: line 44) "universe: everyone, 5
+  people asked" (styled: with a dim " · ") becomes two lines, "universe
+  everyone" and "people asked   5". In lstatus-front-door-plain (line 86)
+  and lstatus-front-door-say (line 72), "universe: everyone, 4 people
+  asked" becomes the same two lines with 4.
+- The questionnaire rows. In lstatus-front-door-plain (lines 52 and 53)
+  and lstatus-front-door-say (lines 38 and 39), the SOURCE rows
+  "questionnaire  ISIC Questionnaire.pdf" and "questionnaire  Labor
+  Form.pdf" are gone.
+- The zero lines. In lstatus-front-door-plain (lines 91 to 93) and
+  lstatus-front-door-say (lines 77 to 79), the line of dashes, "not asked
+  (outside the universe) 0" and "of which answered anyway 0" are gone,
+  because the universe is everyone and both counts are zero. The three card
+  files keep these lines, because their answered-anyway count is "not
+  counted".
+A check rebuilt each new file from its file before this change with these
+three changes only, and the result was equal to the new file.
+lstatus-card-failure has no NUMBERS block and did not change. No other
+golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

@@ -404,8 +404,14 @@ class ClassificationRunCase(rf.RunCase):
         return self.work / pointer["attempt_ref"]
 
     def card(self, text, variable):
-        """The card of one variable: from its title to its key prompt."""
-        start = text.index(f"TST_2024_LFS - {variable}\n")
+        """The card of one variable: from its title to its key prompt.
+
+        CHANGED (2026-10-02, card titles): the title line is
+        rf.plain_title([variable]), for example "Labour (IND) 3/4 -
+        isic_version", and it ended "TST_2024_LFS - <variable>". Owner,
+        2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        variable?"."""
+        start = text.index(f"\n{rf.plain_title([variable])}\n") + 1
         return text[start:text.index(f"\n{variable} > ", start)]
 
     def task(self, variable):
@@ -439,7 +445,12 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertNotIn("classification_reference", card)
         # The version card: code set it from the full match.
         card = self.card(text, "isic_version")
-        self.assertIn("proposal: proposed, computed by code", card)
+        # CHANGED (2026-10-02, card cuts): WHAT says "computed by code" on a
+        # line of its own, with no "proposal: proposed". Before, the line was
+        # "proposal: proposed, computed by code". Owner, 2026-10-02: "Yes to
+        # the four options in screen report".
+        self.assertRegex(card, r"(?m)^ {11}computed by code$")
+        self.assertNotIn("proposal: proposed", card)
         self.assertIn('every row in scope gets "isic_4" (ISIC Revision 4)', card)
         self.assertIn("basis: the 2 distinct codes fully match isic_4", card)
         self.assertEqual("code_built", self.task("isic_version")["origin"])
@@ -448,13 +459,17 @@ class TheIndustryRunTests(ClassificationRunCase):
         card = self.card(text, "industrycat10")
         self.assertIn("industrycat10 from industrycat_isic (isic_4): division to "
                       "section to GLD group", card)
-        self.assertIn("universe: lstatus == 1", card)
+        # CHANGED (2026-10-02, one fact a line): "universe       lstatus == 1"
+        # in place of "universe: lstatus == 1 · ... people asked". Owner,
+        # 2026-10-02: "Card universe line two lines yes".
+        self.assertIn("universe       lstatus == 1", card)
         self.assertIn("compared with IndSection (the model's map): 2 agree, 0 give "
                       "another group, 0 not in the map", " ".join(card.split()))
         self.assertNotIn("broad fallback", card)
         detail = self.card(text, "industrycat_isic")
-        self.assertEqual(re.search(r"universe: .*", detail).group(0),
-                         re.search(r"universe: .*", card).group(0))
+        universe = r"universe {7}.*\n.*(?:people|rows) asked +[\d,]+"
+        self.assertEqual(re.search(universe, detail).group(0),
+                         re.search(universe, card).group(0))
         task = self.task("industrycat10")
         self.assertEqual("code_built", task["origin"])
         self.assertTrue(task["model_attempt"])
@@ -513,8 +528,13 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertEqual("done", code, text)
         self.assertEqual([first.name], changed)
         self.assertEqual(["industrycat10"], asked)
-        card = " ".join(self.card(text, "industrycat10").split())
-        self.assertIn("proposal: proposed, computed by code", card)
+        raw = self.card(text, "industrycat10")
+        card = " ".join(raw.split())
+        # CHANGED (2026-10-02, card cuts): "computed by code" on its own line,
+        # with no "proposal: proposed". Owner, 2026-10-02: "Yes to the four
+        # options in screen report".
+        self.assertRegex(raw, r"(?m)^ {11}computed by code$")
+        self.assertNotIn("proposal: proposed", raw)
         self.assertIn("compared with IndSection (the model's map): 2 agree", card)
         task = self.task("industrycat10")
         self.assertEqual(json.loads((first / "task.json").read_text())["model_attempt"],

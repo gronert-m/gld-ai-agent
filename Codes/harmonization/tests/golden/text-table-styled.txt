@@ -1,8 +1,6 @@
   [2m──────────────────────────────────────────────────────────────────[0m
-  [35mNUMBERS    [0muniverse: everyone [2m·[0m 9 people asked
-  [35m           [0m2023Q4                             5   55.6%
-  [35m           [0m2024Q1                             3   33.3%
-  [35m           [0mBlank                              1   11.1%
-  [35m           [0m---------------------------------------------
-  [35m           [0mnot asked (outside the universe)       0
-  [35m           [0m  of which answered anyway             0
+  [36mNUMBERS    [0muniverse       everyone
+  [36m           [0mpeople asked   9
+  [36m           [0m2023Q4                             5   55.6%
+  [36m           [0m2024Q1                             3   33.3%
+  [36m           [0mBlank                              1   11.1%

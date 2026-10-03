@@ -30,19 +30,37 @@ review: it does not block [a].
 2. "Blank" is a person inside the universe with no value: asked, no
    answer, or no route fits.
 3. Below a line, "not asked (outside the universe)" gives the count of
-   the people outside the universe. It is not part of any percentage.
+   the people outside the universe. It is not part of any percentage. On a
+   card whose universe is everyone, the line and "not asked" do not show
+   when this count and the count of rule 4 are zero.
 4. Under "not asked", "of which answered anyway" gives the people outside
    the universe who still have an answer in a column that gives the
    variable's value: a raw answer that the construction reads. A column
    that only a printed filter or the scope reads does not count (B4b
    simulation fix F2, 2026-10-01). A count above zero is flagged. It points
-   to a wrong universe rule or to data-entry errors.
+   to a wrong universe rule or to data-entry errors. On a card whose
+   universe is everyone, this line does not show when both counts are
+   zero. A count that is not zero always shows, and an old result that has
+   no count shows "not counted".
 5. The weighted column uses the same universe.
+6. The NUMBERS block opens with two fact lines: "universe" with the
+   universe, and "people asked" (or "rows asked") with the count of the
+   people inside the universe. A card line holds one fact, so no line
+   inside a block joins two facts with " · ". The title box keeps its
+   " · ".
+
+Rules 3, 4 and 6 changed on 2026-10-02 (card cuts, option C6 of the screens
+brainstorm, and the universe split). Owner, 2026-10-02: "Card universe line
+two lines yes" and "Yes to the four options in screen report". Before, the
+universe line was "universe: Age >= 15 · 58,978 people asked", and a card
+whose universe is everyone showed "not asked (outside the universe) 0" and
+"of which answered anyway 0".
 
 For lstatus, employed, unemployed, outside the labor force and no status
 are all inside the universe. On GEO_2024_LFS:
 
-    NUMBERS    universe: Age >= 15 · 58,978 people asked
+    NUMBERS    universe       Age >= 15
+               people asked   58,978
                Employed                      27,351   46.4%
                Unemployed                     4,190    7.1%
                Outside the labor force       26,005   44.1%
@@ -189,8 +207,8 @@ pattern sends that variable to the SUR fill batch instead.
   number row of rule 3 and the rows of rule 4 for `age`, `whours`, the
   pairs and `wage_no_compen` (the numbers card: one count for each value of a
   number with 12 values or fewer; else the bands, the flagged rows and
-  "mean · median · min · max · SD"; the pair table on the card of the upper
-  bound, at most 12 pairs; the wage statistics of each pay period on the
+  the mean, median, min, max and SD, one a line since 2026-10-02; the pair
+  table on the card of the upper bound, at most 12 pairs; the wage statistics of each pay period on the
   `unitwage` card); the detailed classification row of rule 3 (the short
   card of `industrycat_isic` and `occup_isco`: the rule in one line, the
   version with its match share and only the codes that are not in the
@@ -210,6 +228,8 @@ pattern sends that variable to the SUR fill batch instead.
   rule line, the band rows of `wage_no_compen` and the last-request note.
   [s] on a model card opens a conversation with the agent (section 7, rule
   8).
+- Built on feat/card-titles (hash: pending): the block labels are blue
+  again (section 7, rule 2), and the short card titles (section 7, rule 9).
 - Not built yet: rule 2 (build D), the version pairs on one card of rule 3
   (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
   hours, whose variables are deferred.
@@ -236,8 +256,12 @@ unless the rule names a card.
      lines do not move to NOTES. The flags inside LOGIC and NUMBERS stay,
      because they come from the checker metrics.
 2. The block labels (WHAT, SOURCE, UNIVERSE, LOGIC, MAP, NUMBERS, NOTES)
-   are magenta in the styled screen. Owner: "magenta!". The plain screen
-   does not change.
+   are blue in the styled screen: the same color as the title box and the
+   verdict rule (ANSI 36, which the theme calls cyan). The plain screen
+   does not change. Owner, 2026-10-02: "Change the color -- i dont think we
+   used magenta for that i the harmonization consople? i think we used
+   blue or something?", then "no i like the blue". (Build B4b made them
+   magenta. Owner, 2026-10-01: "magenta!".)
 3. A thin rule separates each block of a card from the next one. The rows
    inside a block keep their blank lines and get no rule. Owner: "maybe no
    need lines between rows, just line between WHAT SOURCE, etc...
@@ -317,3 +341,47 @@ unless the rule names a card.
      rules decide: `isic_version`, `isco_version`, and `industrycat10` and
      `occup` when the detailed variable is approved. A card that code
      built has no [s].
+9. The box "GLD HARMONIZATION · <survey>" shows once, before the first card
+   of one harmonization command. A resumed run is a new command, so it
+   shows the box again before its first card. The title box of each card
+   holds `<template name> (<agent>) <k>/<n> · <variable>`, for example
+   `Survey & ID (SUR) 9/14 · wave` and `Labour (LS) 2/3 · lstatus`. Owner,
+   2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+   variable? Because we just want that at the very first... then in the
+   succedding ones, it should jsut be Survey (SUR -- whatever SUR (say
+   1/10) whatever space dot space WAVE is in the do file template".
+   - The template name is the section title of the do-file template
+     (`templates/GLD_Harmonization_Template.do`): SUR is Survey & ID, GEO
+     is Geography, DEM is Demography, EDU is Education, and LS, JOB, IND,
+     OCC and WAGE are Labour. Owner: "Ys the so file trmplate names". The
+     map is `schema_catalog.TEMPLATE_SECTIONS`.
+   - k is the place of the variable in the variables of its agent
+     (`schema_catalog.AGENTS`), counted from 1, and n is the number of
+     those variables. The variable is the GLD name, in lowercase.
+   - A card of several variables shows the places and the names, for
+     example `Survey & ID (SUR) 7-8/14 · hhid, pid`. A gap gives two runs,
+     for example `1,3-6/14`. A title longer than 62 characters is cut with
+     "...", so the box keeps its width of 68.
+   - An automatic variable (`educat5`, `educat4`, `industrycat4`,
+     `occup_skill`) is not in an agent. Its title has the template name and
+     the agent of its parent and no k/n, for example
+     `Education (EDU) · educat5`.
+10. The card cuts (option C6 of the screens brainstorm). Owner, 2026-10-02:
+    "Yes to the four options in screen report".
+    - SOURCE has no "questionnaire <file>" rows. The plan page and the
+      questionnaire prompt name the same files.
+    - WHAT has no "proposal: proposed" line. A partial result keeps
+      "proposal: partial", because on a partial card it is the only partial
+      signal, and an unresolved card keeps "proposal: unresolved". A card
+      that code built says "computed by code".
+    - On a card whose universe is everyone, NUMBERS has no zero lines for
+      "not asked" (section 1, rules 3 and 4).
+    - The survey prefix of the title is gone (item 9).
+    Every other line stays, and a count that is not zero always shows.
+11. One fact a line (section 1, rule 6). Owner, 2026-10-02: "Card universe
+    line two lines yes". A fact line has its name in a column of 15, then
+    its value, for example `universe       everyone` and `people asked
+    121,665`. The universe and the people asked, the recall period of the
+    lstatus UNIVERSE block, the comparison with the provided variables
+    (the names, agree, disagree and each group) and the statistics of a
+    number (mean, median, min, max, SD) each take one line a fact.

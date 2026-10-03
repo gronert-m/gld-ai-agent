@@ -1455,6 +1455,21 @@ def _display_records(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[s
 # from the block before it. The rows inside a block keep their blank lines
 # (owner: "just line between WHAT SOURCE, etc... UNIVERSE LOGIC just to
 # separate them? I think white space is enough to separate the rows").
+#
+# CHANGED (2026-10-02, blue labels): the block labels are the blue of the
+# title box and the verdict rule (theme color "c", ANSI 36), in place of the
+# magenta of B4b item 22. Owner, 2026-10-02: "Change the color -- i dont
+# think we used magenta for that i the harmonization consople? i think we
+# used blue or something?", then "no i like the blue".
+#
+# CHANGED (2026-10-02, card titles): the box "GLD HARMONIZATION · <survey>"
+# shows once, before the first card of a harmonization command. The title
+# box of each card then holds "<template name> (<agent>) <k>/<n> ·
+# <variable>" (card_box). Owner, 2026-10-02: "can we remove GLD
+# HARMONIZATIOn GHA 2025 QLFS in every variable? Because we just want that
+# at the very first... then in the succedding ones, it should jsut be Survey
+# (SUR -- whatever SUR (say 1/10) whatever space dot space WAVE is in the do
+# file template".
 
 CARD_LABEL = 11
 MAP_ROW_LIMIT = 15
@@ -1527,6 +1542,10 @@ def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
     the styled screen, in place of cyan. Owner, 2026-10-01: "magenta!". The
     plain screen does not change.
 
+    CHANGED (2026-10-02, blue labels): the label column is the blue ("c") of
+    the title box and the verdict rule again, in place of magenta. Owner,
+    2026-10-02: "no i like the blue". The plain screen does not change.
+
     CHANGED (2026-10-01, B4b item 23): a thin rule takes the place of the
     blank line before every block but WHAT (decision B4b-D14). Owner,
     2026-10-01: "maybe no need lines between rows, just line between WHAT
@@ -1538,7 +1557,73 @@ def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
         screen.line(screen.c("dim", screen.marks["hline"] * BLOCK_RULE_WIDTH))
     for index, text in enumerate(lines or ["none"]):
         head = label if index == 0 else ""
-        screen.line(screen.c("m", f"{head:<{CARD_LABEL}}") + text)
+        screen.line(screen.c("c", f"{head:<{CARD_LABEL}}") + text)
+
+
+# The box that shows once, before the first card of a harmonization command.
+SURVEY_BOX = "GLD HARMONIZATION · {survey}"
+# The longest card title that keeps the box at theme.WIDTH: the box adds two
+# spaces before the title, two at the end and the two border characters.
+TITLE_WIDTH = plan_page.theme.WIDTH - 6
+
+
+def _place_ranges(numbers: Sequence[int]) -> str:
+    """The places of a card as runs: "1-6" for 1 to 6, "1-2,4" for 1, 2
+    and 4."""
+    runs: list[list[int]] = []
+    for number in sorted(set(numbers)):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ",".join(str(first) if first == last else f"{first}-{last}"
+                    for first, last in runs)
+
+
+def card_title(variables: Sequence[str]) -> str:
+    """The title of one card: "<template name> (<agent>) <k>/<n> ·
+    <variables>", cut to TITLE_WIDTH.
+
+    The template name is the section of the do-file template that holds the
+    agent (schema_catalog.TEMPLATE_SECTIONS). k is the place of the variable
+    in its agent, counted from 1, and n is the number of variables of the
+    agent. A card of several variables shows the runs of their places and
+    their names, for example "Survey & ID (SUR) 7-8/14 · hhid, pid". An
+    automatic variable has no place, so its title has no k/n. Variables of
+    no agent, or of two agents, give the names alone.
+
+    Added (2026-10-02, card titles). Owner, 2026-10-02: "it should jsut be
+    Survey (SUR -- whatever SUR (say 1/10) whatever space dot space WAVE is
+    in the do file template"."""
+    names = [_terminal_text(name).strip() for name in variables]
+    places = [schema_catalog.card_place(name) for name in names]
+    codes = {place[0] for place in places if place is not None}
+    if not names or None in places or len(codes) != 1:
+        return _cut(", ".join(names), TITLE_WIDTH)
+    code = codes.pop()
+    section = schema_catalog.TEMPLATE_SECTIONS.get(code)
+    head = f"{section} ({code})" if section else code
+    numbers = [place[1] for place in places]
+    if None not in numbers:
+        head += f" {_place_ranges(numbers)}/{places[0][2]}"
+        names = [name for _number, name in sorted(zip(numbers, names))]
+    return _cut(f"{head} · {', '.join(names)}", TITLE_WIDTH)
+
+
+def card_box(screen: plan_page.Screen, survey: Any,
+             variables: Sequence[str]) -> None:
+    """The title box of one card. The first card on a screen gets the survey
+    box before its title box.
+
+    One harmonization command passes one screen to every card, so the survey
+    box shows once per command. A resumed run is a new command with a new
+    screen, so it shows the survey box again. Added (2026-10-02, card
+    titles)."""
+    if not getattr(screen, "survey_shown", False):
+        screen.box(SURVEY_BOX.format(survey=_terminal_text(survey).strip()
+                                     or "survey"))
+        screen.survey_shown = True
+    screen.box(card_title(variables))
 
 
 def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
@@ -1726,22 +1811,6 @@ def _labels_differ(stored: str | None, answer: str | None) -> bool:
         and second not in first
 
 
-def _questionnaire_names(root: Path) -> list[str]:
-    """The questionnaire files that the model received, by file name."""
-    held = _shared_payload(root)
-    if held is None:
-        return []
-    shared = held[0]
-    holder = shared.get("questionnaires")
-    holder = holder if isinstance(holder, Mapping) else {}
-    names: list[str] = []
-    for key in ("documents", "files"):
-        for item in holder.get(key) or []:
-            if isinstance(item, Mapping) and isinstance(item.get("ref"), str):
-                names.append(_terminal_text(Path(item["ref"]).name))
-    return names
-
-
 def _document_files(root: Path) -> dict[str, str]:
     """The file name of each questionnaire document of the shared payload
     manifest, by its id. Added (2026-10-01, B4b item 14) for the code label
@@ -1800,8 +1869,10 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
         if isinstance(construction, Mapping) else None
     if isinstance(detail, str) and detail:
         lines.append(f"{_cut(detail, 15):<16}{'approved GLD':<16}{'-':<36}-")
-    for name in _questionnaire_names(root):
-        lines.append(f"questionnaire  {name}")
+    # CHANGED (2026-10-02, card cuts): SOURCE has no "questionnaire <file>"
+    # rows. The plan page and the questionnaire prompt name the same files
+    # (option C6 of the screens brainstorm). Owner, 2026-10-02: "Yes to the
+    # four options in screen report".
     return lines
 
 
@@ -1811,7 +1882,11 @@ def _universe_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     scope = scope if isinstance(scope, Mapping) else {}
     text = _condition_text(scope.get("applies_if"))
     period = _terminal_text(scope.get("reference_period")).strip()
-    lines = [text + (f"{screen.sep}recall period: {period}" if period else "")]
+    # CHANGED (2026-10-02, one fact a line): the recall period has its own
+    # lines under the universe, in place of " · recall period: ..." at the
+    # end of the universe line. Owner, 2026-10-02: "Card universe line two
+    # lines yes".
+    lines = [text] + (_fold(f"recall period: {period}") if period else [])
     if age_gate.get("status") == "applied":
         lines.append(_flagged(
             screen, "done",
@@ -2446,14 +2521,37 @@ _UNIVERSE_WIDEST = 46
 _OTHER_VALUES = "Other values (not a GLD code)"
 _NOT_ASKED = "not asked (outside the universe)"
 _ANSWERED_WORDS = "of which answered anyway"
+# CHANGED (2026-10-02, one fact a line): a card line holds one fact. The
+# name of the fact fills this column, and its value follows, as in
+# "universe       everyone" and "people asked   121,665". Owner, 2026-10-02:
+# "Card universe line two lines yes".
+FACT_WIDTH = 15
+
+
+def _fact(name: str, value: Any, width: int | None = None) -> list[str]:
+    """One fact: the name in the fact column, then the value. A long value
+    folds under its first line, within ``width`` (the NUMBERS table width
+    by default)."""
+    room = (_TABLE_WIDTH if width is None else width) - FACT_WIDTH
+    pieces = _fold(_terminal_text(value), max(room, 10))
+    return [f"{name:<{FACT_WIDTH}}{pieces[0]}"] + [
+        " " * FACT_WIDTH + piece for piece in pieces[1:]]
+
+
+def _everyone(proposal: Mapping[str, Any]) -> bool:
+    """True when the scope of the proposal is always, the universe
+    "everyone"."""
+    scope = proposal.get("scope")
+    condition = scope.get("applies_if") if isinstance(scope, Mapping) else None
+    return isinstance(condition, Mapping) and condition.get("always") is True
 
 
 def _universe_words(proposal: Mapping[str, Any]) -> str:
     """The scope in Stata-like words, or "everyone" for the scope always."""
+    if _everyone(proposal):
+        return "everyone"
     scope = proposal.get("scope")
     condition = scope.get("applies_if") if isinstance(scope, Mapping) else None
-    if isinstance(condition, Mapping) and condition.get("always") is True:
-        return "everyone"
     codes, columns = _stata_codes(proposal)
     return _stata_text(condition, codes, columns)[0]
 
@@ -2468,15 +2566,17 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       missing: int, blank_label: str,
                       between: Sequence[str] = (),
                       head: Sequence[str] = ()) -> list[str]:
-    """The universe block: the universe line, the rows inside the universe,
-    the ``between`` lines, the line, "not asked" and "answered anyway".
+    """The universe block: the fact lines of the universe and the people
+    asked, the rows inside the universe, the ``between`` lines, then the
+    line, "not asked" and "answered anyway" (not on a card whose universe
+    is everyone when both counts are zero).
 
     ``categories`` holds the label and the count of each category row.
     ``other`` counts the values outside the GLD codes. ``missing`` is the
     Missing count of the summary, which also holds the rows outside the
     universe and the undecided rows. A count below 0, or rows inside the
     universe that do not add up to the people asked, give 0 and one fail
-    line. ``head`` lines come right after the universe line.
+    line. ``head`` lines come right after the people asked line.
     """
     outside = _count(diagnostics.get("out_of_scope_rows"))
     undecided = _count(diagnostics.get("scope_unknown_rows"))
@@ -2495,26 +2595,34 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
              else min(longest + 2, _UNIVERSE_WIDEST))
     words = _terminal_text(_universe_words(proposal)).strip() or "unknown"
-    glyph = f" {_SEP_GLYPH} " if screen.styled else ", "
-    first = (f"universe: {words}{glyph}"
-             f"{_people(asked, proposal)} asked")
-    skip = f"universe: {words}".count(_SEP_GLYPH)
-    lines = _dimmed(screen, _fold(first, _TABLE_WIDTH), skip)
+    # CHANGED (2026-10-02, one fact a line): the universe and the people
+    # asked are two lines, "universe       everyone" and "people asked
+    # 121,665", in place of "universe: everyone · 121,665 people asked".
+    # Owner, 2026-10-02: "Card universe line two lines yes".
+    lines = _fact("universe", words) + _fact(_asked_name(proposal), f"{asked:,}")
     lines += list(head)
     for label, count in rows:
         # A label keeps at least one space before its count column.
         lines.append(f"{_cut(label, width - 1):<{width}}{count:>10,}  "
                      f"{_share(count, asked):>5.1f}%")
     lines += list(between)
-    lines.append("-" * (width + 19))
-    lines.append(f"{_NOT_ASKED}{outside:>8,}")
     answered = diagnostics.get(_ANSWERED_ANYWAY)
-    if not _summary_count(answered):
-        lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
-    elif answered:
-        lines.append(_flagged(screen, "flag", f"{_ANSWERED_WORDS}{answered:>14,}"))
-    else:
-        lines.append(f"  {_ANSWERED_WORDS}{answered:>14,}")
+    # CHANGED (2026-10-02, card cuts): on a card whose universe is everyone,
+    # the line, "not asked" and "of which answered anyway" do not show when
+    # both counts are zero (CARD-RULES.md section 1, rules 3 and 4). A count
+    # that is not zero, or a count that was not counted, always shows.
+    # Owner, 2026-10-02: "Yes to the four options in screen report".
+    if not (_everyone(proposal) and outside == 0 and answered == 0
+            and _summary_count(answered)):
+        lines.append("-" * (width + 19))
+        lines.append(f"{_NOT_ASKED}{outside:>8,}")
+        if not _summary_count(answered):
+            lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
+        elif answered:
+            lines.append(_flagged(screen, "flag",
+                                  f"{_ANSWERED_WORDS}{answered:>14,}"))
+        else:
+            lines.append(f"  {_ANSWERED_WORDS}{answered:>14,}")
     if broken:
         lines.append(_flagged(screen, "fail", "The saved counts do not add up"))
     return lines
@@ -2537,10 +2645,16 @@ def _condition_sources(condition: Any) -> set[str]:
 
 def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                       checker: Mapping[str, Any] | None) -> list[str]:
-    """One line: the result compared by code with the provided variables.
+    """The result compared by code with the provided variables.
 
     CHANGED (2026-09-29, data logic): the checker computes the comparison.
-    The line holds counts and column names only."""
+    The lines hold counts and column names only.
+
+    CHANGED (2026-10-02, one fact a line): one fact a line, in place of one
+    line that joined the groups with " · ": the names compared, the rows
+    that agree, the rows that disagree and, under them, the rows of each
+    group. Owner, 2026-10-02: "Card universe line two lines yes", and the
+    brief applies the split to every card line that joins two facts."""
     report = checker.get("report") if isinstance(checker, Mapping) else None
     findings = report.get("findings") if isinstance(report, Mapping) else None
     finding = next((finding for finding in findings or []
@@ -2556,17 +2670,16 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     limit = metrics.get("maximum_disagreements_per_group")
     limit = limit if isinstance(limit, int) and not isinstance(limit, bool) \
         else checker_layer.PROVIDED_GROUP_MAX_DISAGREEMENTS
+    flagged = any(_count(groups.get(group)) > limit for group in groups)
+    # A flagged first line has the mark and a space before it, so every line
+    # of a flagged comparison is 4 columns shorter.
+    width = LINE_LIMIT - CARD_LABEL - (8 if flagged else 4)
     names = ", ".join(_terminal_text(name) for name in metrics.get("sources") or [])
-    head = (f"compared with {names}: {_count(metrics.get('agree_rows')):,} agree, "
-            f"{_count(metrics.get('disagree_rows')):,} disagree (")
-    # CHANGED (2026-09-30, fix 5): the line joins the groups with the plain
-    # separator. _fold cleans the text, and the cleaner turned the escape
-    # byte of a dim separator into a space, so the screen showed "[2m· [0m".
-    # _dimmed paints the separators after the fold.
-    text = (head + (f" {_SEP_GLYPH} " if screen.styled else ", ").join(
-        f"{group} {_count(groups.get(group)):,}"
-        for group in ("employed", "unemployed", "outside", "missing")) + ")")
-    skip = _terminal_text(head).count(_SEP_GLYPH)
+    lines = _fact("compared with", names, width)
+    lines += _fact("agree", f"{_count(metrics.get('agree_rows')):,}", width)
+    lines += _fact("disagree", f"{_count(metrics.get('disagree_rows')):,}", width)
+    lines += [f"  {group:<{FACT_WIDTH - 2}}{_count(groups.get(group)):,}"
+              for group in ("employed", "unemployed", "outside", "missing")]
     provided = {item.get("id") for item in proposal.get("sources") or []
                 if isinstance(item, Mapping)
                 and item.get("kind") == "provided_classification"}
@@ -2579,41 +2692,20 @@ def _comparison_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                    for item in route.get("substitutes") or []))
         for route in routes or [])
     if by_construction:
-        text += " (routes that use a provided variable agree by construction)"
-    if not any(_count(groups.get(group)) > limit for group in groups):
-        return _dimmed(screen, _fold(text), skip)
+        lines += _fold("(routes that use a provided variable agree by construction)",
+                       width)
+    if not flagged:
+        return lines
     # CHANGED (2026-10-02, lighter checks): more than the limit in a group is
     # a flag with the counts of each group, never a fail. Owner, 2026-10-02:
     # "It should just show me the numbers rather than deny the coding
     # proposal." A record from before keeps its fail mark.
     mark = "fail" if finding.get("status") == "fail" else "flag"
-    pieces = _dimmed(screen, _fold(text, LINE_LIMIT - CARD_LABEL - 8), skip)
-    return [_flagged(screen, mark, pieces[0])] + ["  " + piece for piece in pieces[1:]]
+    return [_flagged(screen, mark, lines[0])] + ["  " + line for line in lines[1:]]
 
 
-# The separator glyph of Screen.sep on a styled screen.
-_SEP_GLYPH = "·"
-
-
-def _dimmed(screen: plan_page.Screen, lines: Sequence[str],
-            skip: int = 0) -> list[str]:
-    """Folded lines with each separator glyph dim on a styled screen.
-
-    The lines are folded and cleaned first, so a color code never passes
-    through the cleaner and never counts in the width. The first ``skip``
-    glyphs belong to the text, for example a column name, and keep their
-    form. A plain screen gets the lines as they are."""
-    if not screen.styled:
-        return list(lines)
-    painted: list[str] = []
-    for line in lines:
-        pieces = line.split(_SEP_GLYPH)
-        text = pieces[0]
-        for piece in pieces[1:]:
-            text += (_SEP_GLYPH if skip > 0 else screen.c("dim", _SEP_GLYPH)) + piece
-            skip -= 1
-        painted.append(text)
-    return painted
+# CHANGED (2026-10-02, one fact a line): no card line joins two facts with
+# the separator glyph, so _dimmed and _SEP_GLYPH are gone.
 
 
 def _people(count: int, proposal: Mapping[str, Any]) -> str:
@@ -2622,6 +2714,16 @@ def _people(count: int, proposal: Mapping[str, Any]) -> str:
     if isinstance(scope, Mapping) and scope.get("row_unit") == "person":
         return f"{count:,} {'person' if count == 1 else 'people'}"
     return f"{count:,} {'row' if count == 1 else 'rows'}"
+
+
+def _asked_name(proposal: Mapping[str, Any]) -> str:
+    """"people asked" when the payload row unit is person, else "rows
+    asked". Added (2026-10-02, one fact a line) for the fact line of the
+    people asked."""
+    scope = proposal.get("scope")
+    if isinstance(scope, Mapping) and scope.get("row_unit") == "person":
+        return "people asked"
+    return "rows asked"
 
 
 def _rows(count: int, kind: str = "") -> str:
@@ -3690,13 +3792,17 @@ def _number_text(value: Any) -> str:
     return f"{number:,.2f}"
 
 
-def _stats_line(screen: plan_page.Screen, stats: Mapping[str, Any]) -> str:
-    """"mean · median · min · max · SD" of the numbers card. Min and max are
-    the owner's exception to the data rule ("min and max")."""
+def _stats_lines(stats: Mapping[str, Any]) -> list[str]:
+    """The mean, median, min, max and SD of the numbers card. Min and max are
+    the owner's exception to the data rule ("min and max").
+
+    CHANGED (2026-10-02, one fact a line): one statistic a line, in place of
+    one line that joined the five with " · ". Owner, 2026-10-02: "Card
+    universe line two lines yes"."""
     words = {"mean": "mean", "median": "median", "min": "min", "max": "max",
              "sd": "SD"}
-    return screen.sep.join(f"{words[name]} {_number_text(stats.get(name))}"
-                           for name in _NUMBER_STATS)
+    return [line for name in _NUMBER_STATS
+            for line in _fact(words[name], _number_text(stats.get(name)))]
 
 
 def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -3744,7 +3850,7 @@ def _numbers_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                 f"{_rows(_count(item['rows']))}"))
     stats = summary.get("stats")
     if isinstance(stats, Mapping):
-        lines.append(_stats_line(screen, stats))
+        lines += _stats_lines(stats)
     return lines
 
 
@@ -4037,6 +4143,25 @@ def unexpected_mark(checker: Mapping[str, Any] | None) -> str:
     return "fail"
 
 
+# CHANGED (2026-10-02, card cuts): the words of a code-built card in WHAT.
+COMPUTED_BY_CODE = "computed by code"
+
+
+def proposal_lines(proposal: Mapping[str, Any], *, by_code: bool = False) -> list[str]:
+    """The proposal line of WHAT: "proposal: partial" or "proposal:
+    unknown", and "computed by code" for a result that code built.
+
+    CHANGED (2026-10-02, card cuts): a proposed result has no "proposal:
+    proposed" line, because almost every card is proposed. A partial result
+    keeps its line, because on a partial card it is the only partial signal
+    (option C6 of the screens brainstorm). Owner, 2026-10-02: "Yes to the
+    four options in screen report"."""
+    status = _words(proposal.get("status")) or "unknown"
+    if status == "proposed":
+        return [COMPUTED_BY_CODE] if by_code else []
+    return [f"proposal: {status}" + (f", {COMPUTED_BY_CODE}" if by_code else "")]
+
+
 def _verdict(screen: plan_page.Screen, checker: Mapping[str, Any], *,
              blocking: Sequence[str] | None = None) -> None:
     """The verdict under the rule, then its check lines.
@@ -4061,15 +4186,15 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
                             variable: str) -> None:
     """Print the review card of one checked result of another variable."""
     proposal, result, checker = _display_records(root)
-    survey = _terminal_text(proposal.get("survey_id") or "survey")
-    screen.box(f"GLD HARMONIZATION · {survey} · {_terminal_text(variable)}")
-    status = _words(proposal.get("status")) or "unknown"
+    # CHANGED (2026-10-02, card titles): the survey box shows once; the
+    # title box names the template section, the agent, k/n and the variable.
+    card_box(screen, proposal.get("survey_id") or "survey", [variable])
     # CHANGED (2026-10-01, B2 new constructions): WHAT of a result that code
     # built ends with "computed by code", and NOTES gives its basis.
     task = _task_record(root)
     by_code = task.get("origin") == CODE_BUILT
-    _block(screen, "WHAT", [_what_line(variable), f"proposal: {status}"
-                            + (", computed by code" if by_code else "")])
+    _block(screen, "WHAT", [_what_line(variable)]
+           + proposal_lines(proposal, by_code=by_code))
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
                                                   result=result, checker=checker))
@@ -4241,9 +4366,9 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
         raise ProposalReviewError(
             f"The {_attempt_variable(root)} result is not ready for human review")
     task = _task_record(root)
-    survey = _terminal_text(proposal.get("survey_id") or "survey")
-    name = "labor status" if variable == VARIABLE else _terminal_text(variable)
-    screen.box(f"GLD HARMONIZATION · {survey} · {name}")
+    # CHANGED (2026-10-02, card titles): the short title, for example
+    # "Labour (LS) 2/3 · lstatus" in place of "labor status".
+    card_box(screen, proposal.get("survey_id") or "survey", [variable])
     what = _WHAT if variable == VARIABLE else _what_line(variable)
     _block(screen, "WHAT", [what, "proposal: unresolved"])
     if any(isinstance(source, Mapping) for source in proposal.get("sources") or []):
@@ -4304,8 +4429,8 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
         _render_variable_review(screen, root, variable)
         return
     proposal, result, checker = _display_records(root)
-    survey = _terminal_text(proposal.get("survey_id") or "survey")
-    screen.box(f"GLD HARMONIZATION · {survey} · labor status")
+    # CHANGED (2026-10-02, card titles): "Labour (LS) 2/3 · lstatus".
+    card_box(screen, proposal.get("survey_id") or "survey", [variable])
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
     age_gate = diagnostics.get("labor_age_gate")
@@ -4313,8 +4438,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
     construction = proposal.get("construction")
     construction = construction if isinstance(construction, Mapping) else {}
 
-    status = _words(proposal.get("status")) or "unknown"
-    _block(screen, "WHAT", [_WHAT, f"proposal: {status}"])
+    _block(screen, "WHAT", [_WHAT] + proposal_lines(proposal))
     _block(screen, "SOURCE", _source_lines(proposal, root))
     _block(screen, "UNIVERSE", _universe_lines(screen, proposal, age_gate))
     _block(screen, "LOGIC", _logic_lines(screen, construction, proposal, root))
@@ -4705,10 +4829,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
         raise ProposalReviewError(
             "The local failure is not ready for human review"
         )
-    survey = _terminal_text(proposal.get("survey_id") or "survey")
     variable = _attempt_variable(root)
-    name = "labor status" if variable == VARIABLE else _terminal_text(variable)
-    screen.box(f"GLD HARMONIZATION · {survey} · {name}")
+    # CHANGED (2026-10-02, card titles): the short title of the variable.
+    card_box(screen, proposal.get("survey_id") or "survey", [variable])
     screen.rule("local failure")
     screen.mark(
         "fail",

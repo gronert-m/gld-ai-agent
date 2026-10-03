@@ -269,7 +269,12 @@ class TheFirstRunTests(FreshCase):
         self.assertNotIn("replaying, free", text)
         self.assertEqual(["SUR", "DEM", "GEO"], script.sections("section_find_task"))
         self.assertEqual(["DEM", "GEO"], script.sections("section_fill_task"))
-        self.assertIn(f"GLD HARMONIZATION - {SURVEY} - age", text)
+        # CHANGED (2026-10-02, card titles): the card title is
+        # rf.plain_title([...]), for example "Demography (DEM) 1/5 - age", and
+        # was "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
+        # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        # variable?".
+        self.assertIn(rf.plain_title(["age"]), text)
 
     def test_without_fresh_the_rerun_replays_for_free(self) -> None:
         """The other direction: the same rerun without --fresh."""
@@ -280,7 +285,12 @@ class TheFirstRunTests(FreshCase):
         self.assertIn("Continue where you left off at subnatid1?", text)
         self.assertIn("SUR, replaying, free, loading the saved payload", text)
         self.assertEqual([], script.sessions)
-        self.assertNotIn(f"GLD HARMONIZATION - {SURVEY} - age", text)
+        # CHANGED (2026-10-02, card titles): the card title is
+        # rf.plain_title([...]), for example "Demography (DEM) 1/5 - age", and
+        # was "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner,
+        # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        # variable?".
+        self.assertNotIn(rf.plain_title(["age"]), text)
 
 
 class TheResumeAnswerTests(FreshCase):

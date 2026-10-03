@@ -34,13 +34,18 @@ import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
 import survey_run  # noqa: E402
 
-BOX = "GLD HARMONIZATION - TST_2024_LFS - "
 # Invented education codes 1 to 7 of four people.
 EDUC = [1, 3, 5, 7]
 
 
 def boxes(lines):
-    return [line[len(BOX):] for line in lines if line.startswith(BOX)]
+    """The card titles in the order the run shows them.
+
+    CHANGED (2026-10-02, card titles): read with rf.shown_cards, because no
+    card title holds "GLD HARMONIZATION - TST_2024_LFS - " now. Owner,
+    2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+    variable?"."""
+    return rf.shown_cards(lines)
 
 
 class AutomaticRunCase(rf.RunCase):
@@ -101,6 +106,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual(["ed_mod_age", "educat7", "educat5", "educat4", "educat_orig",
                           "literacy", "school"], boxes(lines))
+        # Added (2026-10-02, card titles): an automatic variable is not in
+        # the agent, so its title has the agent of its parent and no k/n.
+        self.assertIn("Education (EDU) 2/5 - educat7", lines)
+        self.assertIn("Education (EDU) - educat5", lines)
+        self.assertIn("Education (EDU) - educat4", lines)
         self.assertIn("computed by code from the approved educat7", text)
         self.assertIn("educat5 approved", text)
         self.assertIn("educat4 approved", text)

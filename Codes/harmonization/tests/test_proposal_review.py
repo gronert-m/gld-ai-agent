@@ -446,8 +446,15 @@ class ProposalReviewTests(unittest.TestCase):
         lines = review._number_lines(screen, self.proposal, result,
                                      self.comparison_checker())
         text = " ".join(" ".join(lines).split())
-        self.assertIn("compared with emp, unemp, olf: 70,816 agree, 0 disagree "
-                      "(employed 0, unemployed 0, outside 0, missing 0)", text)
+        # CHANGED (2026-10-02, one fact a line): one fact a line, in place of
+        # "compared with emp, unemp, olf: 70,816 agree, 0 disagree (employed
+        # 0, unemployed 0, outside 0, missing 0)" on one line. Owner,
+        # 2026-10-02: "Card universe line two lines yes". The names and
+        # every count stay.
+        self.assertIn("\n".join([
+            "compared with  emp, unemp, olf", "agree          70,816",
+            "disagree       0", "  employed     0", "  unemployed   0",
+            "  outside      0", "  missing      0"]), "\n".join(lines))
         self.assertNotIn("agree by construction", text)
         self.assertFalse(any(line.startswith(screen.marks["fail"]) for line in lines))
 
@@ -458,7 +465,11 @@ class ProposalReviewTests(unittest.TestCase):
         lines = review._number_lines(screen, self.proposal, result,
                                      self.comparison_checker(11))
         text = " ".join(" ".join(lines).split())
-        self.assertIn("70,805 agree, 11 disagree (employed 11,", text)
+        # CHANGED (2026-10-02, one fact a line): the counts are fact lines,
+        # in place of "70,805 agree, 11 disagree (employed 11,". The lines
+        # after the marked first line keep an indent of 2.
+        self.assertIn("\n".join(["  agree          70,805", "  disagree       11",
+                                 "    employed     11"]), "\n".join(lines))
         self.assertIn("(routes that use a provided variable agree by construction)",
                       text)
         self.assertTrue(any(line.startswith(screen.marks["fail"]) for line in lines))
@@ -716,8 +727,13 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertEqual("approve", decision.decision)
         self.assertTrue((self.root / "approval.json").is_file())
         text = "\n".join(lines)
-        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - labor status",
-                      text)
+        # CHANGED (2026-10-02, card titles): the survey box, then the title
+        # "Labour (LS) 2/3 - lstatus". The title was "GLD HARMONIZATION -
+        # SYNTHETIC_SCHEMA_EXAMPLE - labor status". Owner, 2026-10-02: "can
+        # we remove GLD HARMONIZATIOn GHA 2025 QLFS in every variable?".
+        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE", lines)
+        self.assertIn("Labour (LS) 2/3 - lstatus", lines)
+        self.assertNotIn("labor status", text.split("WHAT", 1)[0])
         self.assertIn("Employed", text)
         self.assertIn("2   40.0%", text)
         # CHANGED (2026-09-29, lstatus MVP): the review is the card of the

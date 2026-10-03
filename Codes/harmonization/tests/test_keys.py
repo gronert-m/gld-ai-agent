@@ -282,14 +282,19 @@ class KeysRunCase(rf.RunCase):
         return self.work / pointer["attempt_ref"]
 
     def card(self, lines):
-        start = next(index for index, line in enumerate(lines)
-                     if line.endswith(" - hhid and pid"))
+        # CHANGED (2026-10-02, card titles): the keys card title is
+        # "Survey & ID (SUR) 7-8/14 - hhid, pid" and ended " - hhid and pid".
+        # Owner, 2026-10-02: "it should jsut be Survey (SUR -- whatever SUR
+        # (say 1/10) whatever space dot space WAVE is in the do file
+        # template".
+        start = lines.index(KEYS_CARD)
         end = next(index for index, line in enumerate(lines)
                    if line.startswith("hhid and pid >"))
         return "\n".join(lines[start:end])
 
 
 KEY = ["hhid", "quarter", "pid"]
+KEYS_CARD = "Survey & ID (SUR) 7-8/14 - hhid, pid"
 ROLES = {"hhid": "household", "quarter": "period", "pid": "person line"}
 # The constants card (5 members), countrycode, then the keys card, then the
 # six SUR model variables.
@@ -321,6 +326,11 @@ class TheKeysCardTests(KeysRunCase):
         self.assertIn("[a] approve all   [k] skip   [c] show the harmonization code",
                       text)
         self.assertNotIn("spawn", card)
+        # Added (2026-10-02, card cuts): "computed by code" on a line of its
+        # own, with no "proposal: proposed". Owner, 2026-10-02: "Yes to the
+        # four options in screen report".
+        self.assertRegex(card, r"\n {11}computed by code\n")
+        self.assertNotIn("proposal: proposed", card)
         for variable in ("hhid", "pid"):
             with self.subTest(variable=variable):
                 attempt = self.attempt(variable)
@@ -347,6 +357,9 @@ class TheKeysCardTests(KeysRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("hhid and pid", text)
+        # Added (2026-10-02, card titles): the title of the keys card does
+        # not hold "hhid and pid" now, so check the title too.
+        self.assertNotIn(KEYS_CARD, lines)
         for variable in ("hhid", "pid"):
             with self.subTest(variable=variable):
                 attempt = self.attempt(variable)

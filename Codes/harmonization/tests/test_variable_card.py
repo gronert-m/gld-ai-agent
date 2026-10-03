@@ -162,7 +162,15 @@ class VariableCardTests(unittest.TestCase):
         self.assertEqual(["GLD", "WHAT", "SOURCE", "LOGIC", "NUMBERS",
                           "NOTES"], labels)
         text = "\n".join(lines)
-        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - subnatid1", text)
+        # CHANGED (2026-10-02, card titles): the survey box, then the card
+        # title "Geography (GEO) 1/2 - subnatid1". The title was "GLD
+        # HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - subnatid1". Owner,
+        # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        # variable? Because we just want that at the very first...". The
+        # first label "GLD" above is now the survey box.
+        self.assertEqual(lines.index("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE") + 2,
+                         lines.index("Geography (GEO) 1/2 - subnatid1"))
+        self.assertNotIn("SYNTHETIC_SCHEMA_EXAMPLE - subnatid1", text)
         self.assertIn("Subnational ID - first level (GLD: text)", text)
         self.assertNotIn("UNIVERSE", text)
         self.assertNotIn("labor", text.casefold())
@@ -224,7 +232,10 @@ class VariableCardTests(unittest.TestCase):
         # universe line, and the shares are of the people asked. The scope
         # here is everyone, so the numbers stay the same.
         codes = "\n".join(self.card(self.attempt(geo.urban_recode())))
-        self.assertIn("universe: everyone, 5 people asked", codes)
+        # CHANGED (2026-10-02, one fact a line): two fact lines in place of
+        # "universe: everyone, 5 people asked". Owner, 2026-10-02: "Card
+        # universe line two lines yes".
+        self.assertRegex(codes, r"universe       everyone\n.*people asked   5\n")
         self.assertNotIn("rows checked", codes)
         self.assertRegex(codes, r"0 Rural\s+2\s+40.0%")
         self.assertRegex(codes, r"Blank\s+1\s+20.0%")
@@ -422,7 +433,12 @@ class VariableCardTests(unittest.TestCase):
         screen, lines = self.screen("k")
         decision = review.review_failed_attempt(root, screen=screen)
         text = "\n".join(lines)
-        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE - urban", text)
+        # CHANGED (2026-10-02, card titles): the failure card has the short
+        # title too; it was "GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE -
+        # urban". Owner, 2026-10-02: "can we remove GLD HARMONIZATIOn GHA
+        # 2025 QLFS in every variable?".
+        self.assertIn("GLD HARMONIZATION - SYNTHETIC_SCHEMA_EXAMPLE", lines)
+        self.assertIn("Geography (GEO) 2/2 - urban", lines)
         self.assertIn("restricted interpreter", text)
         self.assertNotIn("labor", text.casefold())
         self.assertIn("urban > k", text)

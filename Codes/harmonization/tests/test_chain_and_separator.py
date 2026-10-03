@@ -15,6 +15,14 @@ removes that cut, so a chain shows whole, folded over as many lines as it
 needs. Owner, 2026-10-01: "the logic in the questionnaire is not complete
 because the characters are also truncated... can we just show as many
 lines". The test of the long chain now asserts the whole chain.
+
+CHANGED (2026-10-02, one fact a line): no card line joins two facts with a
+dim separator now. The universe line is two fact lines, and the comparison
+gives the names, agree, disagree and each group on its own line. Owner,
+2026-10-02: "Card universe line two lines yes". The three separator tests
+now assert that no card line holds a dim separator or loses an escape byte,
+that each count still shows, and that a separator glyph in a column name
+keeps its form.
 """
 from __future__ import annotations
 
@@ -189,19 +197,26 @@ class SeparatorTests(CardFixture, unittest.TestCase):
                 lines = self.numbers(True, self.comparison_checker(employed))
                 text = "\n".join(lines)
                 self.assertFalse(ORPHAN.search(text), text)
-                # CHANGED (2026-09-30, universe rule): the universe line of
-                # NUMBERS holds one dim separator. The comparison keeps 3.
-                self.assertEqual(1, lines[0].count(DIM_SEP))
-                self.assertTrue(ESCAPE.sub("", lines[0]).startswith("universe: "))
-                self.assertEqual(3, "\n".join(lines[1:]).count(DIM_SEP))
-                shown = " ".join(ESCAPE.sub("", text).split())
-                self.assertIn(f"(employed {employed} · unemployed 0 · outside 0 · "
-                              "missing 0)", shown)
+                # CHANGED (2026-10-02, one fact a line): the universe line was
+                # one line with one dim separator, and the comparison had 3.
+                # Now the universe is two fact lines, the groups have a line
+                # each, and no line holds a separator.
+                self.assertNotIn(DIM_SEP, text)
+                self.assertNotIn("·", text)
+                self.assertEqual(["universe       everyone", "people asked   70,816"],
+                                 [ESCAPE.sub("", line) for line in lines[:2]])
+                shown = ESCAPE.sub("", text)
+                # A flagged comparison (11 is above the limit of 10) indents
+                # the lines after its marked first line by 2.
+                pad = "  " if employed > 10 else ""
+                self.assertIn(f"{pad}  employed     {employed}\n{pad}  unemployed   0\n"
+                              f"{pad}  outside      0\n{pad}  missing      0", shown)
                 # The color codes do not count in the fold width.
                 self.assertTrue(all(len(ESCAPE.sub("", line)) <= 88 for line in lines))
                 plain = "\n".join(self.numbers(False, self.comparison_checker(employed)))
                 self.assertNotIn("\x1b", plain)
-                self.assertIn(f"(employed {employed}, unemployed 0,", " ".join(plain.split()))
+                self.assertIn(f"{pad}  employed     {employed}\n{pad}  unemployed   0",
+                              plain)
 
     def test_a_separator_glyph_in_a_column_name_keeps_its_form(self):
         checker = self.comparison_checker()
@@ -209,10 +224,12 @@ class SeparatorTests(CardFixture, unittest.TestCase):
         lines = self.numbers(True, checker)
         text = "\n".join(lines)
         self.assertIn("emp·a, unemp", text)
-        # CHANGED (2026-09-30, universe rule): the universe line holds one
-        # dim separator. The comparison keeps 3.
-        self.assertEqual(1, lines[0].count(DIM_SEP))
-        self.assertEqual(3, "\n".join(lines[1:]).count(DIM_SEP))
+        # CHANGED (2026-10-02, one fact a line): before, the universe line
+        # held one dim separator and the comparison 3. No line holds a dim
+        # separator now, so the glyph of the column name is the only glyph,
+        # and it keeps its form.
+        self.assertEqual(1, text.count("·"))
+        self.assertNotIn(DIM_SEP, text)
 
     def test_no_card_line_loses_an_escape_byte(self):
         result = self.checked("review")
@@ -228,7 +245,10 @@ class SeparatorTests(CardFixture, unittest.TestCase):
         review.render_review(styled, self.root)
         text = "\n".join(lines)
         self.assertIn("compared with", text)
-        self.assertIn(DIM_SEP, text)
+        # CHANGED (2026-10-02, one fact a line): this asserted a dim
+        # separator on the card. No card line joins two facts with a
+        # separator now, so the card holds none. The escape bytes stay whole.
+        self.assertNotIn(DIM_SEP, text)
         self.assertFalse(ORPHAN.search(text), text)
         plain, lines = self.screen()
         review.render_review(plain, self.root)

@@ -182,10 +182,14 @@ class TheNumbersFormTests(unittest.TestCase):
 class TheNumbersLinesTests(unittest.TestCase):
     def test_the_value_rows_of_a_short_number(self):
         lines = numbers_lines("int_month", [1.0, 1.0, 2.0, None])
-        self.assertEqual("universe: everyone, 4 people asked", lines[0])
-        self.assertRegex(lines[1], r"^1 +2   50\.0%$")
-        self.assertRegex(lines[2], r"^2 +1   25\.0%$")
-        self.assertRegex(lines[3], r"^Blank +1   25\.0%$")
+        # CHANGED (2026-10-02, one fact a line): the universe line is two
+        # fact lines, so the value rows start at line 3, not line 2. Before,
+        # lines[0] was "universe: everyone, 4 people asked". Owner,
+        # 2026-10-02: "Card universe line two lines yes".
+        self.assertEqual(["universe       everyone", "people asked   4"], lines[:2])
+        self.assertRegex(lines[2], r"^1 +2   50\.0%$")
+        self.assertRegex(lines[3], r"^2 +1   25\.0%$")
+        self.assertRegex(lines[4], r"^Blank +1   25\.0%$")
         self.assertFalse(any(line.startswith("mean") for line in lines))
 
     def test_the_bands_the_flags_and_the_statistics(self):
@@ -206,7 +210,13 @@ class TheNumbersLinesTests(unittest.TestCase):
         self.assertNotIn("FAIL 168+", text)
         self.assertIn("flag 112-167 (implausible): 1 row", text)
         self.assertNotIn("1 rows", text)
-        self.assertIn("mean 60.46, median 45, min 10, max 168, SD 43.23", text)
+        # CHANGED (2026-10-02, one fact a line): one statistic a line, in
+        # place of "mean 60.46, median 45, min 10, max 168, SD 43.23" on one
+        # line. Owner, 2026-10-02: "Card universe line two lines yes".
+        self.assertIn("\n".join(["mean           60.46", "median         45",
+                                 "min            10", "max            168",
+                                 "SD             43.23"]), text)
+        self.assertNotIn("mean 60.46,", text)
         # No flag line for a flag with no row.
         self.assertNotIn("below 0 (impossible):", text)
 

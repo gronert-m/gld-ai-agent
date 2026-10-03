@@ -40,15 +40,15 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 11:23:45 labor status, checking, running checks, 0:00, 375 tokens
 11:23:45 ok    labor status, proposal checked, 3 requests, 0:00, 375 tokens
 
-11:23:45 GLD HARMONIZATION - TST_2024_LFS - labor status
+11:23:45 GLD HARMONIZATION - TST_2024_LFS
+
+11:23:45 Labour (LS) 2/3 - lstatus
 
 11:23:45 WHAT       Labor status (GLD: 1 employed, 2 unemployed, 3 outside the labor force)
 11:23:45            proposal: partial
 ------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q_work          raw answer      Q1 "Did you work for pay or prof... 1
-11:23:45            questionnaire  ISIC Questionnaire.pdf
-11:23:45            questionnaire  Labor Form.pdf
 ------------------------------------------------------------------
 11:23:45 UNIVERSE   always
 11:23:45            flag labor-age rule pending, so approval applies to routing logic only
@@ -81,14 +81,12 @@ Type yes to build the payload, start one billable lstatus session when needed fo
 ------------------------------------------------------------------
 11:23:45 MAP        Every stored label agrees with the questionnaire.
 ------------------------------------------------------------------
-11:23:45 NUMBERS    universe: everyone, 4 people asked
+11:23:45 NUMBERS    universe       everyone
+11:23:45            people asked   4
 11:23:45            Employed                           2   50.0%
 11:23:45            Unemployed                         0    0.0%
 11:23:45            Outside the labor force            2   50.0%
 11:23:45            No status (no route fits)          0    0.0%
-11:23:45            ---------------------------------------------
-11:23:45            not asked (outside the universe)       0
-11:23:45              of which answered anyway             0
            
 11:23:45            route  result                   people
 11:23:45            1      employed                      2

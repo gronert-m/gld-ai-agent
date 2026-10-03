@@ -47,7 +47,6 @@ import test_audit_fix_regressions as audit  # noqa: E402
 import test_section_fill as fill_tests  # noqa: E402
 import test_section_run as geo_run  # noqa: E402
 
-BOX = "GLD HARMONIZATION - TST_2024_LFS - "
 
 
 class GatewayError(Exception):
@@ -280,8 +279,12 @@ class TheWholeRunTests(rf.RunCase):
         self.assertEqual(["GEO"], rerun.sections("section_fill_task"))
         for code_name in ("SUR", "DEM", "GEO"):
             self.assertNotIn(code_name, rerun.sections("section_find_task"))
-        self.assertIn(BOX + "subnatid1", text)
-        self.assertIn(BOX + "urban", text)
+        # CHANGED (2026-10-02, card titles): the card titles are
+        # "Geography (GEO) 1/2 - subnatid1" and "... 2/2 - urban", and were
+        # "GLD HARMONIZATION - TST_2024_LFS - <variable>". Owner, 2026-10-02:
+        # "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every variable?".
+        self.assertIn(rf.plain_title(["subnatid1"]), lines)
+        self.assertIn(rf.plain_title(["urban"]), lines)
         self.assertIn("subnatid1 approved", text)
         self.assertIn("urban approved", text)
         self.assertNotIn("the fill gave no valid proposal", text)

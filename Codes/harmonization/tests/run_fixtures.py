@@ -38,11 +38,23 @@ with RunScript.talk. By default a turn submits the proposal of the card's
 variable (a change). ``record["openings"]`` keeps every turn;
 ``record["opening"]``, ``record["kind"]`` and ``record["section"]`` keep the
 first, so kinds() and sections() name each session once.
+
+CHANGED (2026-10-02, card titles): a card title no longer holds "GLD
+HARMONIZATION" and the survey. The box "GLD HARMONIZATION - TST_2024_LFS"
+(SURVEY_BOX) shows once, before the first card of a command, and each card
+title is "<template name> (<agent>) <k>/<n> - <variables>" in the plain
+form. Owner, 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in
+every variable? Because we just want that at the very first... then in the
+succedding ones, it should jsut be Survey (SUR -- whatever SUR (say 1/10)
+whatever space dot space WAVE is in the do file template". shown_cards()
+replaces the BOX prefix of the run tests. It checks each title in full, so
+a wrong agent, template name or k/n fails.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -52,8 +64,11 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import code_built  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
+import proposal_review  # noqa: E402
 import schema_catalog  # noqa: E402
+import theme  # noqa: E402
 import test_front_door_lstatus_integration as front  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 from test_schema_catalog import base  # noqa: E402
@@ -65,6 +80,55 @@ CONSTANTS_CARD = "survey constants"
 FIXTURE_CONSTANTS = ("harmonization", "year", "survname", "vermast", "veralt")
 UNIVERSE = "For the household members aged 15 years and above"
 FIXED = {"minlaborage": 15, "icls_v": "ICLS-13"}
+# CHANGED (2026-10-02, card titles): the box before the first card.
+SURVEY_BOX = "GLD HARMONIZATION - TST_2024_LFS"
+# A plain card title: the template section, the agent, the places and the
+# names. An automatic card has no places.
+_TITLE = re.compile(
+    r"(?:" + "|".join(sorted({re.escape(name) for name in
+                               schema_catalog.TEMPLATE_SECTIONS.values()}))
+    + r") \((?P<code>[A-Z]+)\)(?: (?P<places>[0-9,-]+)/[0-9]+)? - (?P<names>.+)\Z")
+
+
+def plain_title(variables) -> str:
+    """The plain form of the card title of these variables."""
+    return theme.plain_box(proposal_review.card_title(list(variables)))
+
+
+def _places(text: str) -> list[int]:
+    numbers: list[int] = []
+    for part in text.split(","):
+        first, _dash, last = part.partition("-")
+        numbers += range(int(first), int(last or first) + 1)
+    return numbers
+
+
+def shown_cards(lines) -> list[str]:
+    """The cards that the plain lines show, in order: the variable of a card
+    of one variable, CONSTANTS_CARD for the constants card, and the names
+    joined with ", " for another card of several variables (the keys card).
+
+    A line counts when it has the form of a card title. It must then be the
+    exact plain title of its variables, or the call fails."""
+    shown = []
+    for line in lines:
+        match = _TITLE.match(line)
+        if match is None:
+            continue
+        if match["places"]:
+            members = schema_catalog.agent_variables(match["code"])
+            variables = [members[number - 1] for number in _places(match["places"])]
+        else:
+            variables = match["names"].split(", ")
+        if line != plain_title(variables):
+            raise AssertionError(f"{line!r} is not the title of {variables}")
+        if len(variables) == 1:
+            shown.append(variables[0])
+        elif set(variables) <= set(code_built.CONSTANTS):
+            shown.append(CONSTANTS_CARD)
+        else:
+            shown.append(", ".join(variables))
+    return shown
 
 
 def fixed_value(variable: str, value) -> dict:

@@ -826,7 +826,11 @@ class CodeBuiltCardTests(unittest.TestCase):
         code, lines = self.case.run_section(None, "s", "spawn", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn("proposal: proposed, computed by code", text)
+        # CHANGED (2026-10-02, card cuts): "computed by code" on its own line,
+        # with no "proposal: proposed". Owner, 2026-10-02: "Yes to the four
+        # options in screen report".
+        self.assertRegex(text, r"(?m)^ {11}computed by code$")
+        self.assertNotIn("proposal: proposed", text)
         self.assertIn("basis: from the invented value labels of Urban_Rural", text)
         self.assertIn("[a] approve   [k] skip   [c] show the harmonization code", text)
         self.assertNotIn("spawn agent", text)

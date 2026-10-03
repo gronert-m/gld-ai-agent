@@ -17,6 +17,63 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: blue block labels and short card titles (hash: pending)
+
+What changed: four changes to the look of each card of **harmonization**.
+
+1. **Blue block labels.** The block labels of every card (WHAT, SOURCE,
+   UNIVERSE, LOGIC, MAP, NUMBERS, NOTES) are blue again in the colored
+   screen: the same blue as the title box and the line above the verdict.
+   They were magenta from build B4b. The plain screen does not change.
+2. **Short card titles.** The box "GLD HARMONIZATION · <survey>" shows once,
+   before the first card of a harmonization command. Each card then has a
+   short title (the **card title**): the section of the do-file template,
+   the agent, the place of the variable in its agent and the variable, for
+   example "Survey & ID (SUR) 9/14 · wave" or "Labour (LS) 2/3 · lstatus".
+   The section names are the ones of the do-file template: Survey & ID,
+   Geography, Demography, Education and Labour. A card of several variables
+   shows their places and names, for example "Survey & ID (SUR) 7-8/14 ·
+   hhid, pid". A long title is cut with "...". An **automatic variable** has
+   no place in its agent, so its title has no place, for example
+   "Education (EDU) · educat5".
+3. **One fact a line.** A card line holds one fact (a **fact line**). The
+   universe line of NUMBERS is two lines, "universe       everyone" and
+   "people asked   121,665", in place of "universe: everyone · 121,665
+   people asked". The recall period of the lstatus UNIVERSE block has its own line. The
+   comparison with the provided variables gives the names, the rows that
+   agree, the rows that disagree and each group on its own line. The mean,
+   median, min, max and SD of a number have one line each. The title box
+   keeps its " · ".
+4. **Card cuts.** SOURCE no longer lists the questionnaire files, because
+   the plan page and the questionnaire prompt name them. WHAT no longer says
+   "proposal: proposed". A partial card keeps "proposal: partial", and an
+   unresolved card keeps "proposal: unresolved". A card that code built says
+   "computed by code". On a card whose universe is everyone, NUMBERS no
+   longer shows "not asked (outside the universe) 0" and "of which answered
+   anyway 0" with the line above them. A count that is not zero always
+   shows, and so does "not counted".
+
+Why: the owner said, "Change the color -- i dont think we used magenta for
+that i the harmonization consople? i think we used blue or something?", and
+then "no i like the blue". On the titles: "can we remove GLD HARMONIZATIOn
+GHA 2025 QLFS in every variable? Because we just want that at the very
+first... then in the succedding ones, it should jsut be Survey (SUR --
+whatever SUR (say 1/10) whatever space dot space WAVE is in the do file
+template". Asked where the names come from, he answered "Ys the so file
+trmplate names". On items 3 and 4, after the build started: "Card universe
+line two lines yes" and "Yes to the four options in screen report" (the
+card cuts of the screens brainstorm).
+
+What you will see: the survey name shows once, in the **survey box** above
+the first card. A resumed run shows it again above its first card. Each
+card title tells you the template section, the agent and how far you are
+in that agent. The labels have the blue of the title box. Each card is
+shorter: one fact a line, no questionnaire file rows, no "proposal:
+proposed" and no zero "not asked" lines when everyone is asked. The cards
+keep their blocks, rules, verdicts and keys.
+
+---
+
 ## 2026-10-02: Escape stops one message of the [s] conversation (hash: pending)
 
 What changed: in the `[s]` **card conversation**, the Escape key now stops

@@ -1127,6 +1127,23 @@ the automatic variables equal the 51 coded variables and the 4 automatic
 variables of the catalog, with no variable in two places. A drift stops the
 run before any request.
 
+**Card title.** The title box of each card of the **whole run** and the
+**section run**: `<template name> (<agent>) <k>/<n> · <variable>`, for
+example `Survey & ID (SUR) 9/14 · wave` or `Labour (LS) 2/3 · lstatus`. The
+template name is the section title of the do-file template that holds the
+**agent** (`schema_catalog.TEMPLATE_SECTIONS`). k is the place of the
+variable in its agent, counted from 1, and n is the number of variables of
+the agent. A card of several variables shows their places and names, for
+example `Survey & ID (SUR) 7-8/14 · hhid, pid`. An **automatic variable**
+has the agent of its parent and no k/n. The survey is not in the card
+title; it is in the **survey box**. Added on 2026-10-02 (owner: "Ys the so
+file trmplate names").
+
+**Survey box.** The box `GLD HARMONIZATION · <survey>` that shows once,
+before the first card of one harmonization command. A resumed run shows it
+again before its first card. Added on 2026-10-02 (owner: "we just want that
+at the very first").
+
 **Waiting list.** The variables that wait for a later build. They get no
 model call and no card, and the **summary line** names them. Build D:
 `hsize`, `nlfreason`, `potential_lf` and `underemployment`. The list of
@@ -1728,7 +1745,17 @@ data-entry errors. The rule is section 1 of
 `Codes/harmonization/CARD-RULES.md`. Build B4b (the scope rule, item 19):
 a data condition never goes into the scope, and the review check
 `scope_printed` flags a scope that tests an answer column that no printed
-filter of the cited questions tests.
+filter of the cited questions tests. Since 2026-10-02 NUMBERS opens with two
+**fact lines**, "universe" and "people asked", and a card whose universe is
+everyone does not show the **not asked** and **answered anyway** lines when
+both counts are zero (owner: "Yes to the four options in screen report").
+
+**Fact line.** A card line that holds one fact: the name of the fact in a
+column of 15, then its value, for example `universe       everyone` and
+`people asked   121,665`. No line inside a card block joins two facts with
+" · ". The universe, the recall period, the comparison with the provided
+variables and the statistics of a number use fact lines. Added on
+2026-10-02 (owner: "Card universe line two lines yes").
 
 ## The review loop and the simulator
 

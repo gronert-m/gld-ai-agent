@@ -319,9 +319,14 @@ class FrontDoorLstatusIntegrationTests(unittest.TestCase):
         self.assertIn("Labor-status proposal received", shown)
         # CHANGED (2026-09-29, lstatus MVP): the review is the card. The
         # SOURCE block lists each questionnaire file the model received.
+        # CHANGED (2026-10-02, card cuts): SOURCE has no questionnaire rows
+        # now. The plan page and the questionnaire prompt name the same
+        # files. Owner, 2026-10-02: "Yes to the four options in screen
+        # report".
         self.assertTrue(any(line.startswith("MAP") for line in lines))
-        self.assertTrue(any(line.strip().startswith("questionnaire  ")
-                            and line.strip().endswith(".pdf") for line in lines))
+        self.assertTrue(any(line.startswith("SOURCE") for line in lines))
+        self.assertFalse(any(line.strip().startswith("questionnaire  ")
+                             and line.strip().endswith(".pdf") for line in lines))
         self.assertIn("approval applies to routing logic only", shown)
         self.assertIn(
             "Labor-status routing approved; the labor-age rule remains pending",

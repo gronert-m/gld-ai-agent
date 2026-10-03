@@ -44,7 +44,6 @@ from test_schema_catalog import base  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
 from test_unresolved_card import calculation  # noqa: E402
 
-BOX = "GLD HARMONIZATION - TST_2024_LFS - "
 NOTE = "Use the approved labor status."
 SHA = "d" * 64
 # The invented columns of the job tests.
@@ -58,7 +57,14 @@ COPIES = {"whours": "hours", "firmsize_l": "firm_lo", "firmsize_u": "firm_hi"}
 
 
 def boxes(lines):
-    return [line[len(BOX):] for line in lines if line.startswith(BOX)]
+    """The card titles in the order the run shows them.
+
+    CHANGED (2026-10-02, card titles): read with rf.shown_cards, because no
+    card title holds "GLD HARMONIZATION - TST_2024_LFS - " now. Owner,
+    2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+    variable?". The lstatus card is "lstatus" and was "labor status", the
+    name that the do-file template writes."""
+    return rf.shown_cards(lines)
 
 
 def job_copy(variable: str, column: str, *, scope_lstatus: bool = False) -> dict:
@@ -331,7 +337,8 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual([], held)
         self.assertEqual(["questionnaire_read_task", "section_fill_task"],
                          script.kinds())
-        self.assertEqual(2, boxes(lines).count("labor status"))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        self.assertEqual(2, boxes(lines).count("lstatus"))
         self.assertIn("waits for age", text)
         task = self.record("lstatus", "task.json")
         self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
@@ -379,7 +386,8 @@ class TheResumeTests(JobRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertNotIn("labor status", boxes(lines))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        self.assertNotIn("lstatus", boxes(lines))
         self.assertIn("0 requests", text)
         # whours ran in the second pass with the replayed lstatus.
         self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
@@ -442,7 +450,8 @@ class TheResumeTests(JobRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertEqual(["labor status", "icls_v", "firmsize_l", "firmsize_u",
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        self.assertEqual(["lstatus", "icls_v", "firmsize_l", "firmsize_u",
                           "whours"], boxes(lines))
         self.assertIn("the approved result changed", text)
         self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
@@ -741,7 +750,8 @@ class TheFailedSessionTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertEqual(1, script.kinds().count("harmonization_specialist_task"))
-        self.assertIn("labor status", boxes(lines))
+        # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        self.assertIn("lstatus", boxes(lines))
         task = self.record("lstatus", "task.json")
         self.assertEqual("fill_failed", task["origin"])
         # The failed model attempt stays in its folder.

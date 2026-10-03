@@ -202,7 +202,13 @@ class GeoConversationTests(unittest.TestCase):
         self.assertTrue((attempts[0] / proposal_review.APPROVAL_RECORD).is_file())
         self.assertFalse((attempts[0] / proposal_review.RETRY_RECORD).exists())
         # The card is shown once, and the key row comes back after the talk.
-        self.assertEqual(1, text.count("GLD HARMONIZATION - TST_2024_LFS - subnatid1"))
+        # CHANGED (2026-10-02, card titles): the card title is "Geography
+        # (GEO) 1/2 - subnatid1"; it was "GLD HARMONIZATION - TST_2024_LFS -
+        # subnatid1". The survey box shows once, before the first card. Owner,
+        # 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
+        # variable? Because we just want that at the very first...".
+        self.assertEqual(1, lines.count("Geography (GEO) 1/2 - subnatid1"))
+        self.assertEqual(1, lines.count("GLD HARMONIZATION - TST_2024_LFS"))
         self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
                          [line for line in lines if line.startswith("subnatid1 > ")])
         self.assertEqual([ASK + QUESTION, ASK],
@@ -250,7 +256,12 @@ class GeoConversationTests(unittest.TestCase):
         first, revised = self.attempts("subnatid1")
         self.assertEqual(revised, self.case.current("subnatid1"))
         self.assertIn("Revised subnatid1 proposal received", text)
-        self.assertEqual(2, text.count("GLD HARMONIZATION - TST_2024_LFS - subnatid1"))
+        # CHANGED (2026-10-02, card titles): the revised card shows its title
+        # again, but the survey box shows once in the command. The title was
+        # "GLD HARMONIZATION - TST_2024_LFS - subnatid1". Owner, 2026-10-02:
+        # "we just want that at the very first".
+        self.assertEqual(2, lines.count("Geography (GEO) 1/2 - subnatid1"))
+        self.assertEqual(1, lines.count("GLD HARMONIZATION - TST_2024_LFS"))
         self.assertTrue((revised / proposal_review.APPROVAL_RECORD).is_file())
         for name in proposal_review.DECISION_RECORDS:
             self.assertFalse((first / name).exists(), name)

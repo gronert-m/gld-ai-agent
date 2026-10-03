@@ -394,8 +394,9 @@ def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
     """Print the card of one automatic variable. Returns the checker status."""
     result = _read(folder / RESULT)
     checker = _read(folder / CHECKER)
-    screen.box(f"GLD HARMONIZATION · {proposal_review._terminal_text(survey_id)} "
-               f"· {variable}")
+    # CHANGED (2026-10-02, card titles): the survey box shows once, and the
+    # title box names the template section and the agent of the parent.
+    proposal_review.card_box(screen, survey_id, [variable])
     proposal_review._block(screen, "WHAT", _what(variable, parent.name))
     proposal_review._block(screen, "SOURCE", [
         f"{'source variable':<16}{'kind':<16}",
@@ -414,8 +415,8 @@ def render_waits(screen: plan_page.Screen, survey_id: str, variable: str,
                  parent: ParentState) -> None:
     """Print the "waits for <parent>" card, in the layout of the B1
     unresolved card."""
-    screen.box(f"GLD HARMONIZATION · {proposal_review._terminal_text(survey_id)} "
-               f"· {variable}")
+    # CHANGED (2026-10-02, card titles): the short title.
+    proposal_review.card_box(screen, survey_id, [variable])
     proposal_review._block(screen, "WHAT", _what(variable, parent.name)
                            + ["proposal: unresolved"])
     proposal_review._block(screen, "LOGIC", [f"waits for {parent.name}"])
@@ -611,10 +612,17 @@ def render_constants_card(screen: plan_page.Screen,
     The value of a survey constant is a setting of the survey, so the card
     shows it. A constant whose folder name does not fit is not a member:
     NOTES names it, and the SUR fill proposes it."""
-    survey = proposal_review._terminal_text(records[0][2].get("survey_id") or "survey")
-    screen.box(f"GLD HARMONIZATION · {survey} · {CONSTANTS_TITLE}")
+    # CHANGED (2026-10-02, card titles): the title holds the places and the
+    # names of the members, for example "Survey & ID (SUR) 1-6/14 ·
+    # harmonization, countrycode, ...", cut to the box width.
+    proposal_review.card_box(screen, records[0][2].get("survey_id") or "survey",
+                             [name for name, *_rest in records])
+    # CHANGED (2026-10-02, card cuts): WHAT says "computed by code", with
+    # no "proposal: proposed" (proposal_review.proposal_lines). Owner,
+    # 2026-10-02: "Yes to the four options in screen report".
     proposal_review._block(screen, "WHAT", proposal_review._fold(CONSTANTS_WHAT)
-                           + ["proposal: proposed, computed by code"])
+                           + proposal_review.proposal_lines(
+                               {"status": "proposed"}, by_code=True))
     rows = []
     for name, _root, proposal, _result, _checker in records:
         construction = proposal.get("construction") or {}
@@ -676,10 +684,15 @@ def render_keys_card(screen: plan_page.Screen,
     """The keys card: the parts with their prep roles and widths, the
     separator, the household count, the uniqueness of pid and the blank
     keys (spec S2). Names, roles, widths and counts only."""
-    survey = proposal_review._terminal_text(records[0][2].get("survey_id") or "survey")
-    screen.box(f"GLD HARMONIZATION · {survey} · {KEYS_TITLE}")
+    # CHANGED (2026-10-02, card titles): "Survey & ID (SUR) 7-8/14 · hhid,
+    # pid".
+    proposal_review.card_box(screen, records[0][2].get("survey_id") or "survey",
+                             [name for name, *_rest in records])
+    # CHANGED (2026-10-02, card cuts): "computed by code", with no
+    # "proposal: proposed".
     proposal_review._block(screen, "WHAT", proposal_review._fold(KEYS_WHAT)
-                           + ["proposal: proposed, computed by code"])
+                           + proposal_review.proposal_lines(
+                               {"status": "proposed"}, by_code=True))
     parts: dict[str, dict[str, Any]] = {}
     joins = []
     for name, root, proposal, _result, _checker in records:
