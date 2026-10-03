@@ -20,6 +20,15 @@ Both directions are tested: the screens of the pilot, and the by-hand
 screens that stay as they were. No test makes a model call or a network
 call: the classification adapter, the label proposals, the key agent,
 the duplicate agent and Stata are fakes.
+
+CHANGED (2026-10-02, screens build): the short form of the pilot is the
+vertical screen of blocks.py now, by hand and in the pilot. The owner,
+2026-10-02: "can we please make it minialist sure, but it has to eb
+organized and colored... i like how we organized the harmonization
+console, maybe we can align", and "can we make this less horizontal,
+more veritcal.?". Each assertion that changed has its own CHANGED note.
+The by-hand tests at the end run with GLD_SCREEN=long (conftest.py), the
+long screens that stay behind that switch.
 """
 from __future__ import annotations
 
@@ -170,21 +179,33 @@ class TestTheRunOfPartOne(ThaCase):
         ran = self.run_it()
         self.assertEqual(0, ran["code"], ran["screen"])
         self.assertTrue((self.prep / "assembly" / "assembled.dta").is_file())
+        # CHANGED (2026-10-02, screens build): one prompt form (option C2),
+        # so the profile question asks "Type yes to build it", and the
+        # label question "Type yes to add labels" (owner, 2026-10-02: "Yes
+        # label fill should say this is billable. Thats it no need to
+        # detail."). The keep prompt names the merge in the block above it.
         self.assertEqual([
-            "Type y or n:",                            # the profile workbook
-            "Type yes to run it (Enter skips):",       # the label proposals
+            "Type yes to build it (Enter skips):",     # the profile workbook
+            "Type yes to add labels (Enter skips):",   # the label proposals
             "Type yes to run it (Enter skips):",       # the classification
             "Type yes to run it (Enter skips):",       # the key search
             "Type yes to run Stata (Enter skips):",    # the check run
-            "Type what to keep after step 1 (3, 1 3, 2 3 or 1 2 3):",
+            "Type what to keep (3, 1 3, 2 3 or 1 2 3):",
             "Type yes to run Stata (Enter skips):",    # the final run
         ], ran["prompts"])
 
     def test_each_billable_step_has_the_yellow_box_and_no_red(self):
         text = self.run_it()["screen"]
-        for title in ("propose the missing labels", "describe the 2 datasets",
-                      "find the ID key and the join of each dataset"):
+        # CHANGED (2026-10-02, screens build): the label proposals have no
+        # box. Owner, 2026-10-02: "Yes label fill should say this is
+        # billable. Thats it no need to detail." The key box has a shorter
+        # title, so it fits the box of a block (56 columns).
+        for title in ("describe the 2 datasets",
+                      "find the unique IDs and the joins"):
             self.assertIn(YELLOW + "╭─ billable step: " + title, text, title)
+        self.assertNotIn("billable step: propose the missing labels", text)
+        self.assertIn("Add the labels from the documents? It is billable",
+                      visible(text))
         # Red marks a contradiction or a stop only. This run has neither,
         # and no box border is ever red.
         self.assertNotIn(RED, text)
@@ -193,13 +214,17 @@ class TestTheRunOfPartOne(ThaCase):
     def test_the_profile_is_two_questions(self):
         shown = visible(self.run_it()["screen"])
         workbook = shown.index("Build the variable profile workbook?")
-        check = shown.index("label check: 13 variables")
-        proposals = shown.index("billable step: propose the missing labels")
+        # CHANGED (2026-10-02, screens build): the label check is the
+        # LABELS block, one fact a line (owner: "more veritcal"), and the
+        # label proposals ask one billable line in place of the box.
+        check = shown.index("variables       13")
+        proposals = shown.index("Add the labels from the documents? It is "
+                                "billable")
         self.assertLess(workbook, check)
         self.assertLess(check, proposals)
         self.assertIn("It is free. It reads the 2 datasets on this machine.",
                       shown)
-        self.assertIn("It gets each name, its label and up to 40 observed "
+        self.assertIn("It sends each name, its label and up to 40 observed "
                       "values.", shown)
 
     def test_the_label_check_prints_its_table(self):
@@ -208,12 +233,24 @@ class TestTheRunOfPartOne(ThaCase):
         # "text codes". The owner read it as a label problem: "Maybe it
         # just means there is no label?". It is "stored as text" now, and
         # the note under the table says it is not a missing label.
-        self.assertRegex(shown, r"dataset\s+no label\s+no value labels\s+"
-                                r"stored as text")
-        self.assertIn("is a note, not a missing label", " ".join(shown.split()))
-        self.assertRegex(shown, r"lfs461\s+4\s+3\s+0")
-        self.assertIn("Details: " + str(Path("Work/harmonization-prep/"
-                                             "label-summary.md")), shown)
+        # CHANGED (2026-10-02, screens build, option A2): the screen shows
+        # the counts, one a line, and the preview of the variables with no
+        # variable label (owner: "I completely agree with having a preview
+        # of the variables needing the label... thats a good idea"). The
+        # table of each dataset and its note are in label-summary.md, and
+        # the counts of each dataset in the prep log.
+        self.assertRegex(shown, r"variables\s+13\n\s+complete\s+5\n"
+                                r"\s+not complete\s+8")
+        self.assertRegex(shown, r"remark\s+lfs461\.dta")
+        self.assertNotIn("no value labels", shown)
+        summary = (self.prep / "label-summary.md").read_text(encoding="utf-8")
+        self.assertIn("Text", summary)
+        rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
+                .read_text(encoding="utf-8").splitlines() if line.strip()]
+        detail = [line for row in rows if row.get("kind") == "step"
+                  for line in row.get("detail") or []]
+        self.assertIn("lfs461: 4 no label, 3 no value labels, 0 stored as "
+                      "text", detail)
 
     def test_the_stata_runs_are_free_questions_with_no_box(self):
         shown = visible(self.run_it()["screen"])
@@ -225,26 +262,33 @@ class TestTheRunOfPartOne(ThaCase):
         self.assertIn("It is free and local.", lines[index + 1])
         self.assertIn("Stata stops after 20 minutes at most.", shown)
         self.assertIn("Stata counted 1 merge", shown)
-        self.assertRegex(shown, r"1,140 rows match\s+_merge == 3")
+        # CHANGED (2026-10-02, screens build): the _merge counts are a
+        # table of the ASSEMBLY block, and the saved dataset gives its
+        # rows and columns one a line (owner: "more veritcal").
+        self.assertRegex(shown, r"_merge\s+rows\s+meaning")
+        self.assertRegex(shown, r"3\s+1,140\s+matched")
         self.assertIn("Run assembly.do in Stata to save the assembled "
                       "dataset?", shown)
-        self.assertIn("assembled dataset: 1,140 rows, 12 columns", shown)
+        self.assertIn("saved assembled.dta", shown)
+        self.assertRegex(shown, r"rows\s+1,140\n\s+columns\s+12")
 
     def test_part_one_ends_with_its_done_block(self):
         shown = visible(self.run_it()["screen"])
-        self.assertIn("── part 1 done: prepare the data ─", shown)
-        done = shown[shown.index("part 1 done"):]
-        for line in ("✓ profile workbook: 2 datasets",
-                     "✓ 2 datasets described · master lfs461.dta",
-                     "✓ assembled dataset: 1,140 rows, 12 columns",
-                     "⚑ Check 1 point. 8 variables need a label, a value "
-                     "label or a code mapping.",
-                     "The reports are in "
-                     + str(Path("Work/harmonization-prep")) + "."):
+        # CHANGED (2026-10-02, screens build): the run ends on one verdict
+        # with the numbered open items, next and details, in place of the
+        # "part 1 done" block (section 10, item 3 of the brainstorm: the
+        # pilot words go). The steps that worked are no item.
+        self.assertNotIn("part 1 done", shown)
+        done = shown[shown.index("✓ READY for harmonization"):]
+        for line in ("1  labels      8 variables are not complete in the "
+                     "profile workbook. label-summary.md lists them.",
+                     'next     harmonization "THA_2004_LFS"',
+                     "details  THA_2004_LFS_V01_M_V01_A_GLD/Work/"
+                     "harmonization-prep/"):
             self.assertIn(line, done)
-        # The pilot prints the run line and the choice of the prep agent
-        # after the block (it starts the child with --no-chat).
-        self.assertNotIn("[a]", done)
+        # The run started with --no-chat, so the agent question is not
+        # asked.
+        self.assertNotIn("prep agent", done)
 
     def test_no_internal_word_reaches_the_screen(self):
         self.assert_no_internal_word(self.run_it()["screen"])
@@ -263,10 +307,14 @@ class TestTheRunOfPartOne(ThaCase):
         self.assertEqual(0, ran["code"])
         for glyph in ("\x1b", "\r", "╭", "│", "✓", "⚑", "▶", "█"):
             self.assertNotIn(glyph, text, repr(glyph))
-        self.assertIn("-- billable step: describe the 2 datasets ---", text)
-        self.assertRegex(text, r"\d\d:\d\d:\d\d ok    2 datasets described")
-        self.assertRegex(text, r"\d\d:\d\d:\d\d flag  Check 1 point\.")
-        self.assertIn("-- part 1 done: prepare the data ---", text)
+        # CHANGED (2026-10-02, screens build): the plain form of the
+        # vertical screen. A block label starts the line after the clock,
+        # and the verdict replaces the "part 1 done" block.
+        self.assertIn("billable step: describe the 2 datasets ---", text)
+        self.assertRegex(text, r"\d\d:\d\d:\d\d DATASETS    2 datasets to "
+                               r"describe")
+        self.assertRegex(text, r"\d\d:\d\d:\d\d {13}classified      2")
+        self.assertRegex(text, r"\d\d:\d\d:\d\d READY for harmonization")
         self.assert_no_internal_word(text)
 
     def test_the_prep_log_keeps_each_answer_and_no_data_value(self):
@@ -296,8 +344,16 @@ class TestTheStopsOfPartOne(ThaCase):
         ran = self.run_it(["y", "no", "no"])
         shown = visible(ran["screen"])
         self.assertEqual(0, ran["code"])
-        self.assertTrue(shown.rstrip().endswith(
-            "You said no. The step made no model call."), shown[-300:])
+        # CHANGED (2026-10-02, screens build, option F3): the run no longer
+        # ends on the dim line. Each step that did not run prints its NOT
+        # RUN block, and the run ends on NOT READY with the item of the
+        # classification. Until then the run printed nothing more.
+        self.assertIn("You said no. The step made no model call.", shown)
+        self.assertRegex(shown, r"KEYS\s+○ NOT RUN")
+        self.assertRegex(shown, r"ASSEMBLY\s+○ NOT RUN")
+        self.assertIn("✗ NOT READY for harmonization", shown)
+        self.assertIn("The dataset classification did not run: you said no.",
+                      shown)
         self.assertNotIn("part 1 done", shown)
         self.assertFalse((self.prep / "dataset-classification.json").exists())
         self.assertFalse(self.stop_file().exists(),
@@ -319,10 +375,18 @@ class TestTheStopsOfPartOne(ThaCase):
         ran = self.run_it(["n", "n"])
         shown = visible(ran["screen"])
         self.assertIn("⚑ 6 variables have no variable label", shown)
-        self.assertIn("changwad_subnatid2_prev.dta: subnatid2, subnatid2_prev",
+        # CHANGED (2026-10-02, screens build): the preview lists one
+        # variable a line with its dataset (owner: "I completely agree
+        # with having a preview of the variables needing the label...
+        # thats a good idea"), and the question is the one billable line
+        # (owner: "Yes label fill should say this is billable. Thats it no
+        # need to detail.").
+        self.assertRegex(shown, r"subnatid2_prev\s+changwad_subnatid2_prev"
+                                r"\.dta")
+        for name in ("sex", "age", "weight", "remark"):
+            self.assertRegex(shown, rf"\n\s+{name}\s+lfs461\.dta\n")
+        self.assertIn("Add the labels from the documents? It is billable",
                       shown)
-        self.assertIn("lfs461.dta: sex, age, weight, remark", shown)
-        self.assertIn("Do you want to add labels?", shown)
         self.assertIn(prep.LABELS_NO, " ".join(shown.split()))
         self.assertIn("billable step: describe the 2 datasets", shown)
         rows = [json.loads(line) for line in (self.prep / "prep_log.jsonl")
@@ -337,15 +401,24 @@ class TestTheStopsOfPartOne(ThaCase):
     def test_no_answer_at_the_label_question_writes_no_stop_reason(self):
         ran = self.run_it(["n"])
         shown = visible(ran["screen"])
-        self.assertIn("Do you want to add labels?", shown)
+        # CHANGED (2026-10-02, screens build): the one billable line of
+        # the label question (owner: "Yes label fill should say this is
+        # billable. Thats it no need to detail.").
+        self.assertIn("Add the labels from the documents? It is billable",
+                      shown)
         self.assertIn("billable step: describe the 2 datasets", shown)
         self.assertFalse(self.stop_file().exists())
 
     def test_a_yes_at_the_label_question_builds_the_workbook(self):
         ran = self.run_it(["n", "y"])
         shown = visible(ran["screen"])
-        self.assertIn("Do you want to add labels?", shown)
-        self.assertIn("profile workbook: 2 datasets", shown)
+        # CHANGED (2026-10-02, screens build): the one billable line of
+        # the label question, and the PROFILE block of the vertical screen
+        # with one fact a line (owner: "more veritcal").
+        self.assertIn("Add the labels from the documents? It is billable",
+                      shown)
+        self.assertRegex(shown, r"PROFILE\s+2 datasets to profile")
+        self.assertRegex(shown, r"✓ OK\n\s+datasets\s+2")
 
     def test_an_enter_at_the_stata_check_run_skips_it(self):
         ran = self.run_it(["y", "no", "yes", "yes", ""])
@@ -406,9 +479,16 @@ class TestTheStopsOfPartOne(ThaCase):
         ran = run_pilot(survey, [], exe=self.exe, env=env)
         shown = visible(ran["screen"])
         self.assertEqual(1, ran["code"])
-        self.assertIn("✗ Readiness has not cleared", shown)
-        self.assertIn("data-check: the last run said REVIEW. It must say OK.",
-                      shown)
+        # CHANGED (2026-10-02, screens build): the gate and the closing of
+        # readiness use the same words (the mock "Prep: the readiness
+        # check stops"): the READINESS block with each check one a line,
+        # then NOT READY for harmonization-prep, "Nothing ran.", the next
+        # steps as numbered items, next and "or pass --force".
+        self.assertRegex(shown, r"READINESS\s+⚑ REVIEW")
+        self.assertRegex(shown, r"data\s+⚑ REVIEW")
+        self.assertIn("✗ NOT READY for harmonization-prep", shown)
+        self.assertIn("Nothing ran.", shown)
+        self.assertIn("or pass --force", shown)
         self.assertNotIn("not run:", shown)
 
 
@@ -463,12 +543,22 @@ class TestTheLabelChoiceInThePilot(unittest.TestCase):
         code, text, proposals = self.run_it(["y", "yes", "all", "all", "yes",
                                              "no"])
         shown = visible(text)
-        self.assertIn(YELLOW + "╭─ billable step: propose the missing labels",
-                      text)
-        self.assertIn("Now running the label proposals (2 datasets)...", shown)
-        self.assertRegex(shown, r"✓ 5 labels proposed · \d+\.\d s")
+        # CHANGED (2026-10-02, screens build): the label question is the
+        # one billable line with the line of the observed values that this
+        # proposer sends (owner: "Yes label fill should say this is
+        # billable. Thats it no need to detail."; the disclosure of the
+        # observed values stays). No "Now running" line stays on the
+        # screen (section 10, item 6), the result is one fact a line, and
+        # each proposed label is a row of a table.
+        self.assertIn("Add the labels from the documents? It is billable",
+                      shown)
+        self.assertIn("It sends each name, its label and up to 40 observed "
+                      "values.", shown)
+        self.assertNotIn("Now running", shown)
+        self.assertRegex(shown, r"proposed\s+5\n")
         self.assertIn("hh.dta: 4 proposed labels", shown)
-        self.assertRegex(shown, r" 2  hsize\s+Number of household members")
+        self.assertRegex(shown, r"\n\s+2\s+hsize\s+Number of household "
+                                r"members")
         self.assertIn("Write the 5 chosen labels into the profile workbook?",
                       shown)
         self.assertIn("✓ 5 labels written into the profile workbook", shown)
@@ -539,10 +629,13 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
         shown = visible(text)
         self.assertIn(YELLOW + "╭─ billable step: resolve the duplicates of "
                                "4 datasets", text)
-        self.assertRegex(shown, r"✓ 4 keys found · ⚑ 45 rows share a key")
+        # CHANGED (2026-10-02, screens build): the key result is one fact
+        # a line under its word, and the result of the duplicate step too
+        # (owner: "can we make this less horizontal, more veritcal.?").
+        self.assertRegex(shown, r"⚑ REVIEW\n(.*\n)*\s+duplicates\s+45\n")
         self.assertIn("It makes at most 128 model calls.", shown)
         self.assertIn("It aims to stop at 32 model calls or 480 s.", shown)
-        self.assertIn("✓ 0 duplicates left", shown)
+        self.assertRegex(shown, r"✓ OK\n\s+duplicates left\s+0\n")
         self.assertIn("exact.dta: drop the exact copies, which drops 6 rows",
                       shown)
         self.assertIn("persons.dta: add round to the key", shown)
@@ -553,10 +646,13 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
     def test_a_no_keeps_the_duplicates_and_says_so(self):
         text, result = self.run_four("no")
         shown = visible(text)
-        self.assertIn("⚑ You said no. persons.dta keeps 30 rows that share "
-                      "its key.", shown)
-        self.assertIn("The step made no model call. The ID table marks the "
-                      "duplicates.", shown)
+        # CHANGED (2026-10-02, screens build): the no is one dim line, and
+        # each dataset that keeps duplicates its own flag line, one fact a
+        # line (owner: "more veritcal").
+        self.assertIn("You said no. The step made no model call. The ID "
+                      "table marks the duplicates.", " ".join(shown.split()))
+        self.assertIn("⚑ persons.dta keeps 30 rows that share its key.",
+                      shown)
         self.assertIn("⚑ exact.dta has no join to the master", shown)
         self.assertIn("The measured reasons are in "
                       + str(Path("Work/harmonization-prep/"
@@ -636,8 +732,12 @@ class TestOneDatasetInThePilot(unittest.TestCase):
     def test_the_check_question_names_the_one_dataset(self):
         self.assertIn("Run assembly.do in Stata to check the one dataset?",
                       self.shown)
-        self.assertIn("It is free and local. One dataset: nothing to merge. "
-                      "The assembled dataset is everything.dta.", self.shown)
+        # CHANGED (2026-10-02, screens build): one fact a line under the
+        # question (owner: "more veritcal").
+        self.assertRegex(self.shown, r"It is free and local\. It saves no "
+                                     r"dataset\.\n\s+One dataset: nothing "
+                                     r"to merge\. The assembled dataset is "
+                                     r"everything\.dta\.")
         self.assertNotIn("count the merges", self.shown)
         self.assertNotIn("0 steps", self.shown)
 

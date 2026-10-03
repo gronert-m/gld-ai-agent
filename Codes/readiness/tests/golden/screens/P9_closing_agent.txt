@@ -1,0 +1,10 @@
+==================================================================
+READY for harmonization
+
+  1  labels      8 variables are not complete in the profile workbook. label-summary.md lists them.
+
+  next     harmonization "THA_2004_LFS"
+  details  THA_2004_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/
+------------------------------------------------------------------
+AGENT       prep agent
+            Type yes to open it (Enter skips): y

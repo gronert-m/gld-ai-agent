@@ -1,0 +1,39 @@
+GLD PREP - THA_2004_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+  flag The model connection is not set up on this machine. Run harmonization-readiness --configure.
+
+READINESS   REVIEW
+            data            OK
+            documents       REVIEW
+            recheck         Courtesy check: a recorded state was not clean, so prep ran the checks
+                            again: data-check still OK; the doc check stays REVIEW.
+                            The doc check could not run again: no Doc folder was found. Prep
+                            decides on the old doc check record.
+            flag You gave --force. Readiness has not cleared THA_2004_LFS, and the run goes on.
+------------------------------------------------------------------
+PROFILE     2 datasets to profile
+
+            Build the variable profile workbook?
+            It is free. It reads the 2 datasets on this machine.
+            Type yes to build it (Enter skips): no
+            You said no. The run goes on without the workbook.
+------------------------------------------------------------------
+LABELS      NOT RUN
+            It needs the profile.
+------------------------------------------------------------------
+DATASETS    NOT RUN
+            No model connection.
+------------------------------------------------------------------
+KEYS        NOT RUN
+            No model connection.
+------------------------------------------------------------------
+ASSEMBLY    NOT RUN
+            It needs the unique ID.
+==================================================================
+NOT READY for harmonization
+
+  1  model steps  Run harmonization-readiness --configure, then run harmonization-prep again.
+  2  readiness    You gave --force. doc-review was not clean.
+
+  next     harmonization-prep "THA_2004_LFS"
+  details  THA_2004_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/

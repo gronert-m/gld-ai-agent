@@ -385,6 +385,22 @@ def sentence(entry: dict[str, Any]) -> str:
         return (f"Hypothesis {get('number', '?')} for "
                 f"{get('pair', '?')}: {get('hypothesis', '?')} "
                 f"Evidence: {get('evidence', 'none recorded')}")
+    # CHANGED (2026-10-02, screens build, option F4): the entries of the
+    # vertical screen of harmonization-prep.
+    if kind == "answer":
+        return f"{get('question', 'A question')} Answer: {get('answer', '')}."
+    if kind == "step":
+        return " / ".join(str(line).strip() for line in get("lines") or [])
+    if kind == "closing":
+        return " / ".join(str(line).strip() for line in get("lines") or [])
+    if kind == "force":
+        reasons = "; ".join(str(r) for r in get("reasons") or [])
+        return ("You gave --force, and the run went past the readiness "
+                "rule" + (f": {reasons}" if reasons else "") + ".")
+    if kind == "files_written":
+        files = get("files") or []
+        return (f"{get('count', len(files))} file(s) written: "
+                + ", ".join(str(name) for name in files) + ".")
     if kind == "conversion_failed":
         return (f"The Stata conversion failed"
                 + (f" (exit {get('returncode')})" if get("returncode") is not None else "")
@@ -414,6 +430,9 @@ def render_markdown(path: Path | str, title: str, survey_id: str) -> str:
     for entry in entries:
         runs.setdefault(str(entry.get("run", "")), []).append(entry)
 
+    if title == KINDS["prep"]:
+        return "\n".join(lines + _prep_runs(runs))
+
     for run_id in sorted(runs, reverse=True):
         group = runs[run_id]
         started = group[0].get("at", "")
@@ -437,6 +456,95 @@ def render_markdown(path: Path | str, title: str, survey_id: str) -> str:
             lines += journeys
             lines.append("")
     return "\n".join(lines)
+
+
+# The kinds of the four parts of a prep run (BRAINSTORM section 5).
+_PREP_PARTS = {"closing": "result", "answer": "answers", "consent": "answers",
+               "force": "answers", "step": "steps",
+               "files_written": "files"}
+
+
+def _prep_runs(runs: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """The runs of the prep log, newest first, each in four parts.
+
+    CHANGED (2026-10-02, screens build, option F4): one heading for each
+    run, then 1. the result (the closing, word for word), 2. the answers
+    (each full question, the answer and the time), 3. the steps (each
+    block of the screen and the detail that left the screen), 4. the
+    files written. An entry of another kind, for example a change of the
+    prep agent, goes with the steps. A consent of a person whose question
+    also has an answer entry is not said twice."""
+    lines: list[str] = []
+    for run_id in sorted(runs, reverse=True):
+        group = runs[run_id]
+        lines += [f"## {group[0].get('at', '')} — run {run_id}", ""]
+        parts: dict[str, list[dict[str, Any]]] = {
+            "result": [], "answers": [], "steps": [], "files": []}
+        for entry in group:
+            parts[_PREP_PARTS.get(str(entry.get("kind")), "steps")].append(
+                entry)
+        if not any(entry.get("kind") in ("closing", "answer", "step")
+                   for entry in group):
+            # A run of the prep agent or of the earlier screens: the
+            # table of before.
+            lines += ["| Time | What | Outcome |", "|---|---|---|"]
+            for entry in group:
+                clock = str(entry.get("at", ""))[11:16]
+                outcome = _OUTCOME_WORDS.get(
+                    str(entry.get("outcome", "done")),
+                    str(entry.get("outcome")))
+                lines.append(f"| {clock} | {sentence(entry)} | {outcome} |")
+            lines.append("")
+            continue
+        typed = {str(entry.get("question") or "").split("?")[0]
+                 for entry in parts["answers"] if entry.get("kind") == "answer"}
+        lines += ["### 1. The result", ""]
+        for entry in parts["result"]:
+            lines += ["```", *[str(line) for line in entry.get("lines") or []],
+                      "```", ""]
+        if not parts["result"]:
+            lines += ["The run ended before its closing.", ""]
+        lines += ["### 2. The answers", ""]
+        shown = 0
+        for entry in parts["answers"]:
+            kind = entry.get("kind")
+            if kind == "consent" and entry.get("actor") == "person" and (
+                    str(entry.get("question") or "").split("?")[0] in typed):
+                continue
+            clock = str(entry.get("at", ""))[11:19]
+            if kind == "answer":
+                lines.append(f"- {clock} {entry.get('question')} "
+                             f"Answer: `{entry.get('answer')}`")
+            else:
+                lines.append(f"- {clock} {sentence(entry)}"
+                             + (f" ({entry.get('how')})"
+                                if entry.get("how") else ""))
+            shown += 1
+        if not shown:
+            lines.append("No question was asked.")
+        lines += ["", "### 3. The steps", ""]
+        for entry in parts["steps"]:
+            if entry.get("kind") == "step":
+                lines += ["```", *[str(line) for line in
+                                   entry.get("lines") or []], "```"]
+                detail = entry.get("detail") or []
+                if detail:
+                    lines += ["", "Detail that left the screen:", ""]
+                    lines += [f"- {line}" for line in detail]
+                lines.append("")
+            else:
+                clock = str(entry.get("at", ""))[11:16]
+                lines += [f"- {clock} {sentence(entry)}", ""]
+        lines += ["### 4. The files written", ""]
+        for entry in parts["files"]:
+            files = entry.get("files") or []
+            lines += [f"- {name}" for name in files]
+            if int(entry.get("count") or 0) > len(files):
+                lines.append(f"- and {int(entry['count']) - len(files)} more")
+        if not parts["files"]:
+            lines.append("No list of the files was recorded.")
+        lines.append("")
+    return lines
 
 
 def _journeys(group: list[dict[str, Any]]) -> list[str]:

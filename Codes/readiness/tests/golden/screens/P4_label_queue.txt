@@ -1,0 +1,15 @@
+LABELS
+
+            #  dataset     variable  label                    page  check
+            1  person.dta  age       Age in completed years   p.8   exact
+            2  person.dta  region    Region of residence      p.8   exact
+            3  person.dta  sex       Sex of respondent        p.8   exact
+            4  work.dta    job       Description of main job  p.8   to review
+            work.dta / other: the proposals disagree. It stays open.
+            Type exact to accept the 3 exact labels (Enter reviews each): exact
+            work.dta / job: [a]ccept, [e]dit, [r]eject, or Enter to defer: a
+            Ready to record 4 accepted, 0 edited, 0 rejected, and 0 deferred label(s).
+
+            Write these label decisions into the profile workbook?
+            It is free and local. It fills blank cells only.
+            Type yes to write them (Enter skips): yes

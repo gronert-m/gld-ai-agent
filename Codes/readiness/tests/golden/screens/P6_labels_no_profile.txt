@@ -1,0 +1,33 @@
+GLD PREP - THA_2004_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+
+READINESS   READY
+            data            OK
+            documents       OK
+------------------------------------------------------------------
+SIGN-IN     Desktop
+            No person is at the keyboard, so the gateway sign-in is Desktop, the default, because
+            WB_AUTH_METHOD is not set.
+------------------------------------------------------------------
+PROFILE     2 datasets to profile
+
+            Build the variable profile workbook?
+            It is free. It reads the 2 datasets on this machine.
+            Type yes to build it (Enter skips): no
+            You said no. The run goes on without the workbook.
+------------------------------------------------------------------
+LABELS      flag 6 variables have no variable label
+
+            variable        dataset
+            subnatid2       changwad_subnatid2_prev.dta
+            subnatid2_prev  changwad_subnatid2_prev.dta
+            sex             lfs461.dta
+            age             lfs461.dta
+            weight          lfs461.dta
+            remark          lfs461.dta
+
+            Add the labels from the documents? It is billable, and back cannot undo it.
+            Type yes to add labels (Enter skips): no
+            You said no. The run goes on without new labels. The dataset classification reads the
+            variable names and the labels that the files have.
+------------------------------------------------------------------

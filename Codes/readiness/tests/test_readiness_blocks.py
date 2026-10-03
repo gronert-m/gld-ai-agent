@@ -1,0 +1,781 @@
+"""harmonization-readiness on the vertical screen (readiness_blocks).
+
+The screens of BRAINSTORM section 3 (scratchpad/minimal of session
+9c95aadc), in the layout of mockups-vertical.html, as goldens: the messy
+survey (M4), the clean survey (C1), no model connection (G1), the
+doc-review box (M3), the blocked doc-review (M2), and the conversion flow
+with back. The owner's words that each test holds:
+
+* "can we make this less horizontal, more veritcal.?" - one fact a line;
+* "ok no need semd cost gateway, sends, can change...  just say type yes
+  to open it...." - the agent questions;
+* "it should ask, would you like to convert income.csv to Stata? If no,
+  then it should say, would you like to put this file to
+  Data/Original/Archive? Then yes would do that. No, then would ask to
+  spawn the agent." - the conversion flow;
+* "we need a back feature so if we make a mistake, we can go back.".
+
+Both directions are tested: the screen says what it must, and a line
+that must stay (a consent fact, a stop) is still there. No test calls a
+model: the fixture classifier replays invented answers, and the agents
+and the chat are refused. data-check and the converter run as the real
+commands; the conversion tests need Stata (GLD_STATA_EXE).
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+import readiness_blocks as rb  # noqa: E402
+import run_readiness  # noqa: E402
+import runlog  # noqa: E402
+import screen_fixtures as sf  # noqa: E402
+
+TOOLS = ("preview_rows", "tabulate_column", "describe_dataset",
+         "value_shapes", "read_document", "inspect_file")
+
+
+def run(case, survey_kind: str, answers, *flags, backend="wb_gateway",
+        responses=None, styled=False, extra=None):
+    """One run of harmonization-readiness. Returns (screen, script, root,
+    survey)."""
+    holder = tempfile.TemporaryDirectory()
+    case.addCleanup(holder.cleanup)
+    root = Path(holder.name)
+    if survey_kind == "clean":
+        survey = sf.clean_survey(root)
+    elif survey_kind == "renamed":
+        survey = sf.renamed_survey(root)
+    else:
+        survey = sf.messy_survey(root, readme=survey_kind == "messy+readme")
+    if extra is not None:
+        extra(survey)
+    stream = sf.Tty() if styled else None
+    with sf.readiness_run(answers, responses=(sf.MSY_RESPONSES
+                                              if responses is None
+                                              else responses),
+                          root=root, backend=backend,
+                          stream=stream) as (out, script):
+        argv = ["run_readiness.py", str(survey), *flags]
+        if backend is not None and "--sign-in" not in flags:
+            argv += ["--sign-in", "desktop"]
+        sys.argv = argv
+        try:
+            run_readiness.main()
+            code = 0
+        except SystemExit as exc:
+            code = exc.code
+    case.assertIn(code, (0, None), out.getvalue())
+    return out.getvalue(), script, root, survey
+
+
+def master(survey: Path) -> Path:
+    return next(survey.glob("*_V01_M"))
+
+
+class TestTheMessySurvey(unittest.TestCase):
+    """M4: --docs-live, --no-convert, a ReadMe, two filings, one memo."""
+
+    ANSWERS = ["no", "no", "y", "y"]
+
+    def test_the_screen_matches_the_golden(self):
+        # CHANGED (2026-10-03, verifier round 1, item 3): the golden gets
+        # the line "sent            3 (billable)" in the DOCUMENTS block.
+        # The owner kept the cost word of a paid step: "Yes label fill
+        # should say this is billable. Thats it no need to detail.", and
+        # the brief keeps "every consent fact that the owner did not
+        # remove". The M4 mock says "3 sent (billable, --docs-live)".
+        screen, _, root, _ = run(self, "messy+readme", self.ANSWERS,
+                                 "--docs-live", "--no-convert")
+        sf.golden(self, "R1_messy_M4", sf.normalize(screen, root))
+
+    def test_docs_live_keeps_the_billable_fact(self):
+        screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
+                              "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        block = shown[shown.index("DOCUMENTS"):shown.index("NOT READY")]
+        self.assertIn("sent            3 (billable)", block)
+        self.assertIn("You gave --docs-live, so doc-review runs with no "
+                      "question.", block)
+
+    def test_the_blocks_come_in_the_order_of_the_mockup(self):
+        screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
+                              "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        order = [shown.index(text) for text in (
+            "GLD READINESS - MSY_2024_LFS", "SIGN-IN", "DATA        REVIEW",
+            "DOCUMENTS", "NOT READY for harmonization-prep", "details  ")]
+        self.assertEqual(sorted(order), order)
+
+    def test_the_data_agent_shows_with_a_finding_and_says_no_tool(self):
+        screen, script, _, _ = run(self, "messy+readme", self.ANSWERS,
+                                   "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        self.assertIn("data agent", shown)
+        # Option B3: the tool list stays in SECURITY.md only.
+        for tool in TOOLS:
+            self.assertNotIn(tool, shown)
+        for word in ("BILLABLE", "World Bank gateway", "confirmation "
+                     "required", "Yes, y or yeah"):
+            self.assertNotIn(word, shown)
+        self.assertEqual("Type yes to open it (Enter skips):",
+                         script.prompts[0])
+
+    def test_the_actions_come_before_the_doc_agent_question(self):
+        screen, script, _, _ = run(self, "messy+readme", self.ANSWERS,
+                                   "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        # Option B5.
+        self.assertLess(shown.index("1  Doc/annual report.pdf"),
+                        shown.index("doc agent"))
+        self.assertLess(shown.index("doc agent"), shown.index("File 1?"))
+        self.assertEqual(["Type yes to open it (Enter skips):",
+                          "Type yes to open it (Enter skips):",
+                          "File 1? (y/n):", "File 2? (y/n):"],
+                         script.prompts)
+
+    def test_each_filing_says_its_outcome_once_and_no_recap_follows(self):
+        screen, _, _, survey = run(self, "messy+readme", self.ANSWERS,
+                                   "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        self.assertEqual(1, shown.count("filed annual report.pdf as "
+                                        "MSY_2024_LFS_AR-Main.pdf"))
+        for old in ("Done this session:", "Still pending:",
+                    "=== GLD document-review", "Review table (md)",
+                    "Doc check for MSY_2024_LFS"):
+            self.assertNotIn(old, shown)
+        self.assertTrue((master(survey) / "Doc" / "Technical"
+                         / "MSY_2024_LFS_AR-Main.pdf").is_file())
+
+    def test_the_closing_lists_every_open_item_and_nothing_settled(self):
+        screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
+                              "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        closing = shown[shown.index("NOT READY for harmonization-prep"):]
+        self.assertIn("Keep one of hh_roster.dta and hh_roster (1).dta.",
+                      closing)
+        self.assertIn("Convert income.csv. Run again without --no-convert.",
+                      closing)
+        self.assertIn("Decide what memo.pdf is.", closing)
+        # The filed documents are settled, so they are no item.
+        self.assertNotIn("annual report.pdf", closing)
+        self.assertIn("details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/"
+                      "harmonization-readiness/", closing)
+
+    def test_one_fact_a_line_and_no_dot_join_in_the_blocks(self):
+        screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
+                              "--docs-live", "--no-convert", styled=True)
+        for line in sf.visible(screen).splitlines():
+            if line.startswith(("GLD READINESS", "│")):
+                continue
+            self.assertNotIn(" · ", line, line)
+
+    def test_the_styled_screen_has_the_blue_labels_and_box(self):
+        screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
+                              "--docs-live", "--no-convert", styled=True)
+        # CHANGED (2026-10-02, landing of the screens build): the blue is
+        # "\x1b[36m", the theme color "c" of the harmonization card, in
+        # place of "\x1b[94m". The test still asserts the labels and the box
+        # in that blue, and that the old code is gone. Owner, 2026-10-02:
+        # "no i like the blue" and "i like how we organized the harmonization
+        # console, maybe we can align".
+        self.assertIn("\x1b[36mDATA        \x1b[0m", screen)
+        self.assertIn("\x1b[36mDOCUMENTS   \x1b[0m", screen)
+        self.assertIn("\x1b[36m╭", screen)
+        self.assertNotIn("\x1b[94m", screen)
+        # Red marks a stop: the verdict NOT READY here.
+        self.assertIn("\x1b[31m✗ NOT READY", screen)
+
+
+class TestBackInDocReview(unittest.TestCase):
+    """Back between the questions of doc-review (run_full)."""
+
+    def test_back_at_file_2_asks_file_1_again(self):
+        screen, script, _, survey = run(
+            self, "messy+readme", ["no", "no", "y", "back", "y", "y"],
+            "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        self.assertIn("back to action 1", shown)
+        self.assertEqual(["File 1? (y/n):", "File 2? (y/n):", "File 1? (y/n):",
+                          "File 2? (y/n):"], script.prompts[2:])
+        self.assertTrue((master(survey) / "Doc" / "Questionnaires"
+                         / "MSY_2024_LFS_Q-Household.pdf").is_file())
+
+    def test_a_no_then_back_files_the_document_after_all(self):
+        screen, _, _, survey = run(
+            self, "messy+readme", ["no", "no", "n", "back", "y", "y"],
+            "--docs-live", "--no-convert")
+        self.assertTrue((master(survey) / "Doc" / "Technical"
+                         / "MSY_2024_LFS_AR-Main.pdf").is_file())
+        self.assertNotIn("annual report.pdf", sf.visible(screen)[
+            sf.visible(screen).index("NOT READY"):])
+
+    def test_back_at_file_1_asks_the_doc_agent_again(self):
+        screen, script, _, _ = run(
+            self, "messy+readme", ["no", "no", "back", "no", "y", "y"],
+            "--docs-live", "--no-convert")
+        self.assertIn("back to the doc agent question", sf.visible(screen))
+        self.assertEqual(["Type yes to open it (Enter skips):",
+                          "Type yes to open it (Enter skips):",
+                          "File 1? (y/n):",
+                          "Type yes to open it (Enter skips):",
+                          "File 1? (y/n):", "File 2? (y/n):"], script.prompts)
+
+    def test_back_at_the_doc_agent_returns_to_the_data_agent(self):
+        screen, script, _, _ = run(
+            self, "messy+readme", ["no", "back", "no", "no", "y", "y"],
+            "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        self.assertIn("back to the data agent question", shown)
+        self.assertEqual(2, shown.count("data agent\n"))
+        self.assertEqual("File 2? (y/n):", script.prompts[-1])
+
+    def test_back_at_the_doc_agent_after_the_box_asks_the_box_again(self):
+        screen, script, _, _ = run(
+            self, "messy+readme", ["no", "yes", "back", "no"],
+            "--no-convert")
+        shown = sf.visible(screen)
+        self.assertIn("back to the doc-review question", shown)
+        self.assertEqual(2, shown.count("billable step: classify the "
+                                        "documents"))
+
+
+class TestTheCleanSurvey(unittest.TestCase):
+    def test_the_screen_matches_the_golden_and_is_ready(self):
+        screen, script, root, survey = run(self, "clean", ["y"],
+                                           "--no-chat", responses={})
+        sf.golden(self, "R2_clean_C1", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertIn("READY for harmonization-prep", shown)
+        self.assertNotIn("NOT READY", shown)
+        self.assertIn('next     harmonization-prep "CLN_2024_LFS"', shown)
+        # Option B2: no finding, so no data agent question.
+        self.assertNotIn("data agent", shown)
+        self.assertEqual(["Type yes to copy (Enter skips):"], script.prompts)
+        self.assertTrue((survey / "CLN_2024_LFS_V01_M_V01_A_GLD" / "Doc"
+                         / "Questionnaires"
+                         / "CLN_2024_LFS_Q-Household.pdf").is_file())
+
+    def test_an_unread_subfolder_shows_in_the_block_and_the_closing(self):
+        # Verifier round 1, item 1: the DOCUMENTS block said REVIEW with
+        # no reason, and the closing listed the data item only.
+        def extra(survey: Path) -> None:
+            other = master(survey) / "Doc" / "Other"
+            other.mkdir()
+            shutil.copy2(sf.DOCS / "mystery_document.pdf",
+                         other / "notes.pdf")
+            stata = master(survey) / "Data" / "Stata"
+            shutil.copy2(stata / "hh_roster.dta", stata / "hh_roster (1).dta")
+
+        screen, _, _, _ = run(self, "clean", [], "--no-chat", responses={},
+                              extra=extra)
+        shown = sf.visible(screen)
+        said = ("1 Doc subfolder(s) were not read: Doc/Other. Move their "
+                "files to the top of Doc, so that doc-review reads them.")
+        block = shown[shown.index("DOCUMENTS"):shown.index("NOT READY")]
+        self.assertIn("REVIEW", block)
+        self.assertIn(said, " ".join(block.split()))
+        closing = shown[shown.index("NOT READY"):]
+        self.assertIn("Keep one of hh_roster.dta and hh_roster (1).dta.",
+                      closing)
+        self.assertIn(said, " ".join(closing.split()))
+
+    def test_a_filed_folder_runs_doc_review_free_and_asks_nothing(self):
+        screen, _, _, _ = run(self, "clean", [""], "--no-chat",
+                              responses={})
+        shown = sf.visible(screen)
+        self.assertIn("doc-review sends nothing to the model, so it asks "
+                      "nothing.", shown)
+        self.assertNotIn("billable step: classify the documents", shown)
+
+
+class TestNoModelConnection(unittest.TestCase):
+    """G1: the free run of this machine."""
+
+    def test_the_screen_matches_the_golden(self):
+        screen, script, root, _ = run(self, "messy", [], "--no-convert",
+                                      backend=None)
+        sf.golden(self, "R3_no_connection_G1", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertEqual(1, shown.count("The model connection is not set up"))
+        self.assertIn("DOCUMENTS   NOT RUN", shown)
+        self.assertIn("Classify the documents. Run harmonization-readiness "
+                      "--configure first.", shown)
+        self.assertEqual([], script.prompts)
+
+
+class TestTheDocReviewBox(unittest.TestCase):
+    """M3: the billable box of doc-review, and F2: the subfolder files it
+    sends are counted."""
+
+    @staticmethod
+    def misnamed(survey: Path) -> None:
+        shutil.copy2(sf.DOCS / "GEO_2024_LFS_occupation_codes.pdf",
+                     master(survey) / "Doc" / "Technical"
+                     / "occupation codes.pdf")
+
+    def test_the_box_counts_every_file_it_sends(self):
+        screen, script, root, _ = run(self, "messy+readme", ["no", "no"],
+                                      "--no-convert", "--no-chat",
+                                      extra=self.misnamed)
+        sf.golden(self, "R6_consent_box_M3", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertIn("4 documents to classify", shown)
+        self.assertIn("It sends the 3 documents at the top of Doc, and 1",
+                      shown)
+        self.assertIn("file in its subfolders whose names do not follow the",
+                      shown)
+        self.assertIn("for each document, 24 at most.", shown)
+        self.assertIn("Filing asks its own yes. Nothing is filed before", shown)
+        self.assertIn("Back cannot undo this step: the model calls are spent.",
+                      shown)
+        self.assertEqual("Type yes to run it (Enter skips):",
+                         script.prompts[-1])
+        # A no: nothing was classified, and the closing says why.
+        self.assertIn("Classify the documents. You said no to doc-review "
+                      "this run.", shown)
+
+    def test_with_no_misnamed_file_the_box_names_the_top_only(self):
+        screen, _, _, _ = run(self, "messy+readme", ["no", "no"],
+                              "--no-convert", "--no-chat")
+        shown = sf.visible(screen)
+        self.assertIn("It sends the 3 documents at the top of Doc.", shown)
+        self.assertNotIn("subfolders", shown)
+
+    def test_the_box_has_no_second_billable_fact(self):
+        # The box says billable in its title. The fact line of
+        # --docs-live does not repeat it.
+        screen, _, _, _ = run(self, "messy+readme", ["no", "no"],
+                              "--no-convert", "--no-chat")
+        shown = sf.visible(screen)
+        self.assertIn("billable step: classify the documents", shown)
+        self.assertNotIn("(billable)", shown)
+
+    def test_documents_sent_follows_the_rule_of_intake(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        survey = sf.messy_survey(Path(holder.name), readme=True)
+        self.misnamed(survey)
+        doc = master(survey) / "Doc"
+        # A file filed under its convention name is not sent.
+        shutil.copy2(sf.DOCS / "GEO_2024_LFS_annual_report_2024.pdf",
+                     doc / "Technical" / "MSY_2024_LFS_AR-Old.pdf")
+        self.assertEqual((3, 1), rb.documents_sent(doc))
+
+
+class TestTheBlockedDocReview(unittest.TestCase):
+    """M2: no ReadMe. The fix stays on the screen and in the closing."""
+
+    def test_the_screen_matches_the_golden(self):
+        # CHANGED (2026-10-03, verifier round 1, item 3): the golden gets
+        # the line "sent            3 (billable)", as R1_messy_M4 does.
+        screen, _, root, _ = run(self, "messy", ["no", "no"], "--docs-live",
+                                 "--no-convert", "--no-chat")
+        sf.golden(self, "R4_blocked_M2", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertIn("DOCUMENTS", shown)
+        self.assertIn("BLOCKED", shown)
+        self.assertIn("No ReadMe. Write Where is this data from - ReadMe.txt "
+                      "and put it in Doc/Technical.", shown)
+        self.assertIn("Write Where is this data from - ReadMe.txt in "
+                      "Doc/Technical. Then run again to file the 2 "
+                      "document(s).", " ".join(shown.split()))
+
+
+class TestTheRenamesAndTheCopy(unittest.TestCase):
+    """G2 of BRAINSTORM section 3.3: four renames in the Doc subfolders,
+    then the copy into the adaptation folder. The copy never deletes, so
+    the adaptation folder keeps the old names, and the closing says so.
+    Verifier round 1, item 4."""
+
+    ANSWERS = ["no", "y", "y", "y", "y", "y"]
+    OLD = ("The adaptation folder keeps the 4 documents under their old "
+           "names too. Remove the old names by hand.")
+
+    def renamed(self, answers, extra=None):
+        return run(self, "renamed", answers, "--docs-live", "--no-chat",
+                   responses=sf.GEO_RESPONSES, extra=extra)
+
+    def test_the_screen_matches_the_golden(self):
+        screen, script, root, survey = self.renamed(self.ANSWERS)
+        sf.golden(self, "R8_renames_copy_G2", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertEqual(["Type yes to open it (Enter skips):",
+                          "File 1? (y/n):", "File 2? (y/n):",
+                          "File 3? (y/n):", "File 4? (y/n):",
+                          "Type yes to copy (Enter skips):"], script.prompts)
+        block = shown[shown.index("Copy Doc into"):shown.index("READY for")]
+        self.assertIn("copied 4", block)
+        self.assertEqual(1, " ".join(block.split()).count(self.OLD))
+        closing = shown[shown.index("READY for harmonization-prep"):]
+        self.assertIn(self.OLD, " ".join(closing.split()))
+        self.assertNotIn("in the adaptation only", shown)
+        # The copy deletes nothing: both names are in the adaptation.
+        kept = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
+        for old, (folder, _, _, _) in sf.GEO_RENAMES.items():
+            self.assertTrue((kept / folder / old).is_file(), old)
+        self.assertTrue((kept / "Questionnaires"
+                         / "GEO_2024_LFS_Q-Main.pdf").is_file())
+
+    def test_a_no_to_the_copy_has_no_old_names_item(self):
+        screen, _, _, _ = self.renamed(["no", "y", "y", "y", "y", "no"])
+        shown = " ".join(sf.visible(screen).split())
+        self.assertNotIn("under their old names", shown)
+        self.assertIn("Copy the settled Doc into the _A_GLD folder.", shown)
+
+    def test_a_file_there_only_that_is_no_old_name_keeps_its_line(self):
+        def extra(survey: Path) -> None:
+            shutil.copy2(sf.DOCS / "mystery_document.pdf",
+                         survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc"
+                         / "Technical" / "extra.pdf")
+
+        screen, _, _, _ = self.renamed(self.ANSWERS, extra=extra)
+        shown = sf.visible(screen)
+        self.assertIn("in the adaptation only, left untouched: "
+                      "Technical/extra.pdf", shown)
+        self.assertEqual(1, shown.count("in the adaptation only"))
+        self.assertIn(self.OLD, " ".join(shown.split()))
+
+    def test_a_run_after_the_copy_keeps_the_item(self):
+        _, _, root, survey = self.renamed(self.ANSWERS)
+        with sf.readiness_run([], responses=sf.GEO_RESPONSES,
+                              root=root) as (out, script):
+            sys.argv = ["run_readiness.py", str(survey), "--docs-live",
+                        "--no-chat", "--sign-in", "desktop"]
+            with self.assertRaises(SystemExit) as ended:
+                run_readiness.main()
+        self.assertIn(ended.exception.code, (0, None))
+        shown = sf.visible(out.getvalue())
+        # Every document is filed and copied, so the run asks nothing.
+        self.assertEqual([], script.prompts)
+        self.assertNotIn("Copy Doc into", shown)
+        closing = shown[shown.index("READY for harmonization-prep"):]
+        self.assertIn(self.OLD, " ".join(closing.split()))
+
+
+@unittest.skipUnless(sf.stata_exe(), "the conversion needs Stata")
+class TestTheConversionFlowAndBack(unittest.TestCase):
+    """The conversion flow of the owner, and back with its undo."""
+
+    def test_no_yes_back_no_and_the_undo(self):
+        # convert: no; archive: yes; data agent: back (undoes the move);
+        # archive: no; data agent: no; doc-review: no.
+        screen, script, root, survey = run(
+            self, "messy+readme", ["no", "yes", "back", "no", "no", "no"])
+        sf.golden(self, "R5_conversion_back", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertIn("Convert income.csv to Stata?", shown)
+        self.assertIn("Back cannot undo the conversion: Stata writes a new "
+                      ".dta.", shown)
+        self.assertIn("moved to Data/Original/Archive/income.csv", shown)
+        self.assertIn("undone: income.csv is back in Data/Original", shown)
+        self.assertIn("data agent about income.csv", shown)
+        original = master(survey) / "Data" / "Original"
+        self.assertTrue((original / "income.csv").is_file())
+        self.assertFalse((original / "Archive" / "income.csv").exists())
+        entries = list(runlog.read_entries(
+            survey / "MSY_2024_LFS_V01_M_V01_A_GLD" / "Work"
+            / "harmonization-readiness" / "metadata" / "data_log.jsonl"))
+        moves = [entry for entry in entries if entry.get("kind") == "moved"]
+        self.assertEqual(2, len(moves))
+        self.assertEqual("undone with back", moves[1]["why"])
+        self.assertTrue(moves[0]["to"].endswith("Archive/income.csv"))
+        self.assertIn("Convert income.csv, or move it to Data/Original/"
+                      "Archive.", shown)
+        self.assertEqual(["Type yes to convert (Enter skips):",
+                          "Type yes to move it (Enter skips):",
+                          "Type yes to open it (Enter skips):",
+                          "Type yes to move it (Enter skips):",
+                          "Type yes to open it (Enter skips):",
+                          "Type yes to run it (Enter skips):"],
+                         script.prompts)
+
+    def test_a_conversion_and_a_blocked_doc_review_match_the_golden(self):
+        # M2 of BRAINSTORM section 3.3: the conversion, then doc-review
+        # BLOCKED for the ReadMe.
+        # CHANGED (2026-10-03, verifier round 1, item 3): the golden gets
+        # the line "sent            3 (billable)", as R1_messy_M4 does.
+        screen, _, root, _ = run(self, "messy", ["yes", "no"], "--docs-live",
+                                 "--no-chat")
+        sf.golden(self, "R7_convert_blocked_M2", sf.normalize(screen, root))
+        shown = sf.visible(screen)
+        self.assertIn("converted to Data/Stata/income.dta", shown)
+        self.assertIn("No ReadMe.", shown)
+
+    def test_a_yes_converts_and_back_cannot_undo_it(self):
+        screen, _, _, survey = run(self, "messy+readme",
+                                   ["yes", "back", "no", "no"])
+        shown = sf.visible(screen)
+        self.assertIn("converted to Data/Stata/income.dta", shown)
+        self.assertIn("data-check agrees", shown)
+        self.assertIn("Back cannot go before this question: income.csv was "
+                      "converted", shown)
+        self.assertTrue((master(survey) / "Data" / "Stata"
+                         / "income.dta").is_file())
+        closing = shown[shown.index("NOT READY"):]
+        self.assertNotIn("Convert income.csv", closing)
+
+    def test_an_archived_file_leaves_the_closing(self):
+        screen, _, _, survey = run(self, "messy+readme",
+                                   ["no", "yes", "no", "no"])
+        shown = sf.visible(screen)
+        closing = shown[shown.index("NOT READY"):]
+        self.assertNotIn("income.csv", closing)
+        self.assertTrue((master(survey) / "Data" / "Original" / "Archive"
+                         / "income.csv").is_file())
+
+    def test_back_at_the_first_question_stays_there(self):
+        screen, script, _, _ = run(self, "messy+readme",
+                                   ["back", "no", "no", "no", "no"])
+        self.assertIn("Back cannot go before this question.",
+                      sf.visible(screen))
+        self.assertEqual("Type yes to convert (Enter skips):",
+                         script.prompts[1])
+
+
+class TestTheClosingHoldsEveryFinding(unittest.TestCase):
+    """BRAINSTORM section 7: each REVIEW, BLOCKED and NOT RUN finding of
+    the run shows in the closing."""
+
+    def run_for(self, report: dict, screen: dict | None, *,
+                ran_docs: bool = True, docs_skip: str = "",
+                doc_dir: Path | None = None) -> list[str]:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        root = Path(holder.name)
+        docs = root / "docreview"
+        docs.mkdir()
+        if screen is not None:
+            (docs / "doc_check_screen.json").write_text(json.dumps(screen))
+        args = run_readiness.argparse.Namespace(convert=None, docs_live=None,
+                                                no_chat=True)
+        state = rb.Run(args, root, root, root, docs, view=None)
+        state.report = report
+        state.ran_docs = ran_docs
+        state.docs_skip = docs_skip
+        state.docs_started = 0.0
+        return [text for _, text in rb.data_items(state)
+                + rb.doc_items(state, doc_dir)]
+
+    def test_every_data_finding_has_an_item(self):
+        report = {
+            "status": "completed_with_findings",
+            "harmonization_can_begin": True,
+            "counts": {"conversions_needed": 1, "duplicate_file_groups": 1,
+                       "names_disagreed": 1, "names_not_checked": 1},
+            "conversions_needed": ["/x/Data/Original/income.csv"],
+            "duplicate_files": [{"files": [{"name": "a.dta"},
+                                           {"name": "a (1).dta"}]}],
+            "names": [{"filename": "b", "comparisons": [
+                {"file": "b.sav", "verdict": "disagrees",
+                 "reason": "hard: rows: 10 against 12"}]},
+                {"filename": "c", "comparisons": [
+                    {"file": "c.csv", "verdict": "not_checked",
+                     "reason": "unverified_column_identity"}]}],
+            "possible_variant_groups": [{"files": [{"name": "d.dta"},
+                                                   {"name": "d_v2.dta"}]}],
+        }
+        items = self.run_for(report, {"state": "PROCEED", "rows": []})
+        joined = "\n".join(items)
+        for text in ("Keep one of a.dta and a (1).dta.",
+                     "Convert income.csv, or move it to Data/Original/Archive.",
+                     "b.sav disagrees on rows: 10 against 12. Keep the right "
+                     "copy, and move the other to Data/Archive.",
+                     "c.csv could not be checked: variable names differ, and "
+                     "their conversion mapping is unverified. Check it against "
+                     "c.",
+                     "d.dta"):
+            self.assertIn(text, joined)
+
+    def test_every_document_finding_has_an_item(self):
+        screen = {"state": "BLOCKED", "reasons": ["two files would get one "
+                                                 "name"],
+                  "answers": [{"label": "ReadMe", "text": "in Doc/Technical"}],
+                  "rows": [{"file": "memo.pdf", "action": "HR", "note": 1},
+                           {"file": "x.pdf", "action": "WA", "note": 2}],
+                  "notes": {"1": "memo.pdf: classified unknown.",
+                            "2": "x.pdf: waived: it is the old cover"},
+                  "promotion": None}
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        items = self.run_for(clean, screen)
+        joined = "\n".join(items)
+        self.assertIn("Two files would get one name.", joined)
+        self.assertIn("Decide what memo.pdf is.", joined)
+        self.assertIn("x.pdf: it is the old cover", joined)
+
+    # Verifier round 2, item 1: a missing ReadMe dropped the other batch
+    # codes of a BLOCKED doc check, and its item said that a second run
+    # files the documents.
+    README = {"label": "ReadMe", "text": "MISSING", "note": 1}
+    README_NOTE = "Where is this data from - ReadMe.txt does not exist."
+    WRITE = "Write Where is this data from - ReadMe.txt in Doc/Technical."
+
+    def blocked(self, reasons: list[str], readme: dict, rows: list[dict],
+                notes: dict) -> list[str]:
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        return self.run_for(clean, {"state": "BLOCKED", "reasons": reasons,
+                                    "answers": [readme], "rows": rows,
+                                    "notes": notes})
+
+    def test_a_missing_readme_keeps_the_other_batch_codes(self):
+        rows = [{"file": "annual report.pdf", "action": "BL", "note": 2},
+                {"file": "q.pdf", "action": "AF"}]
+        notes = {"1": self.README_NOTE,
+                 "2": "annual report.pdf: target filename exists. Titled "
+                      "Annual Report 2024."}
+        self.assertEqual(
+            [self.WRITE, "Target filename exists: annual report.pdf."],
+            self.blocked(["readme missing, target filename exists"],
+                         self.README, rows, notes))
+
+    def test_each_batch_code_is_one_item(self):
+        rows = [{"file": "a.pdf", "action": "BL", "note": 2},
+                {"file": "b.pdf", "action": "BL", "note": 3},
+                {"file": "c.pdf", "action": "BL", "note": 4}]
+        notes = {"1": self.README_NOTE,
+                 "2": "a.pdf: duplicate proposed filename.",
+                 "3": "b.pdf: duplicate proposed filename, target filename "
+                      "exists.",
+                 "4": "c.pdf: readme would be renamed."}
+        self.assertEqual(
+            [self.WRITE, "Duplicate proposed filename: a.pdf, b.pdf.",
+             "Readme would be renamed: c.pdf.",
+             "Target filename exists: b.pdf."],
+            self.blocked(["duplicate proposed filename, readme missing, "
+                          "readme would be renamed, target filename exists"],
+                         self.README, rows, notes))
+
+    def test_a_present_readme_names_the_blocked_file(self):
+        rows = [{"file": "annual report.pdf", "action": "BL", "note": 2}]
+        notes = {"2": "annual report.pdf: target filename exists."}
+        self.assertEqual(
+            ["Target filename exists: annual report.pdf."],
+            self.blocked(["target filename exists"],
+                         {"label": "ReadMe", "text": "in Doc/Technical"},
+                         rows, notes))
+
+    def test_a_blocked_file_that_no_code_names_is_an_item(self):
+        rows = [{"file": "odd.pdf", "action": "BL", "note": 2}]
+        notes = {"2": "odd.pdf: schema validation failed. The answer was "
+                      "cut."}
+        self.assertEqual(
+            ["A batch condition fired.",
+             "odd.pdf: schema validation failed. It stops the filing."],
+            self.blocked(["a batch condition fired"],
+                         {"label": "ReadMe", "text": "in Doc/Technical"},
+                         rows, notes))
+
+    def test_a_missing_readme_alone_still_says_run_again(self):
+        # The other direction: with no second code, the next run files
+        # the documents, so the item keeps that sentence.
+        rows = [{"file": "q.pdf", "action": "AF"},
+                {"file": "r.pdf", "action": "AF"}]
+        self.assertEqual(
+            [self.WRITE + " Then run again to file the 2 document(s)."],
+            self.blocked(["readme missing"], self.README, rows,
+                         {"1": self.README_NOTE}))
+
+    def test_every_review_reason_has_an_item(self):
+        # Verifier round 1, item 1: the REVIEW reasons that no row covers
+        # had no item. "need a person" stays covered by the HR row, so it
+        # adds no second item.
+        screen = {"state": "REVIEW",
+                  "reasons": ["the folders do not follow the GLD structure",
+                              "1 file(s) need a person",
+                              "1 Doc subfolder(s) were not read",
+                              "1 subfolder file(s) share a name with a "
+                              "top-of-Doc file and were not classified"],
+                  "answers": [{"label": "folders",
+                               "text": "NOT the GLD structure", "note": 2}],
+                  "rows": [{"file": "memo.pdf", "action": "HR", "note": 1}],
+                  "notes": {"1": "memo.pdf: classified unknown.",
+                            "2": "Doc/Technical does not exist. The two Doc "
+                                 "subfolders are the only places a document "
+                                 "may be filed."},
+                  "not_looked_in": ["Doc/Other"]}
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        self.assertEqual([
+            "The folders do not follow the GLD structure: Doc/Technical "
+            "does not exist.",
+            "1 Doc subfolder(s) were not read: Doc/Other. Move their files "
+            "to the top of Doc, so that doc-review reads them.",
+            "1 subfolder file(s) share a name with a top-of-Doc file and "
+            "were not classified. Settle the top-of-Doc file first.",
+            "Decide what memo.pdf is."], self.run_for(clean, screen))
+
+    def test_a_reason_with_no_row_is_never_dropped(self):
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        self.assertEqual(["2 file(s) need a person."], self.run_for(
+            clean, {"state": "REVIEW", "reasons": ["2 file(s) need a person"],
+                    "rows": []}))
+        self.assertEqual(["The classifier did not run, so no file was "
+                          "typed and no table was built."], self.run_for(
+            clean, {"state": "NOT RUN", "rows": [],
+                    "reasons": ["the classifier did not run, so no file "
+                                "was typed and no table was built"]}))
+
+    def test_the_old_names_of_the_adaptation_are_an_item(self):
+        # Verifier round 1, item 4: an old name is a file of the
+        # adaptation that the master does not have, with the bytes of a
+        # master file that the adaptation has under its new name.
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        survey = sf.renamed_survey(Path(holder.name))
+        doc = master(survey) / "Doc"
+        kept = survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Doc" / "Technical"
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        screen = {"state": "PROCEED", "rows": [], "answers": []}
+        # The adaptation holds the names of the master: no item.
+        self.assertEqual([], self.run_for(clean, screen, doc_dir=doc))
+        new = doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf"
+        (doc / "Technical" / "GEO_2024_report.pdf").rename(new)
+        # A rename with no copy yet: the old name is the only copy there.
+        self.assertEqual([], self.run_for(clean, screen, doc_dir=doc))
+        shutil.copy2(new, kept / new.name)
+        said = ["The adaptation folder keeps the 1 document under its old "
+                "name too. Remove the old name by hand."]
+        self.assertEqual(said, self.run_for(clean, screen, doc_dir=doc))
+        # A file there only with other bytes is no old name, also when
+        # its size is the size of a master file.
+        shutil.copy2(sf.DOCS / "mystery_document.pdf", kept / "extra.pdf")
+        (kept / "same size.pdf").write_bytes(b"x" * new.stat().st_size)
+        self.assertEqual(said, self.run_for(clean, screen, doc_dir=doc))
+
+    def test_a_doc_review_that_did_not_run_is_an_item(self):
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        for skip, said in (
+                ("no model backend", "Run harmonization-readiness "
+                                     "--configure first."),
+                ("--no-docs was given", "Run again without --no-docs."),
+                ("not confirmed", "You said no to doc-review this run.")):
+            items = self.run_for(clean, None, ran_docs=False, docs_skip=skip)
+            self.assertTrue(any(said in item for item in items), skip)
+
+    def test_a_clean_run_has_no_item(self):
+        clean = {"status": "success", "harmonization_can_begin": True,
+                 "counts": {}}
+        self.assertEqual([], self.run_for(
+            clean, {"state": "PROCEED", "rows": [], "answers": []}))
+
+    def test_a_failed_data_check_is_an_item(self):
+        self.assertIn("data-check wrote no fresh report this run. Run "
+                      "harmonization-readiness again.",
+                      self.run_for(None, {"state": "PROCEED", "rows": []}))
+
+
+if __name__ == "__main__":
+    unittest.main()

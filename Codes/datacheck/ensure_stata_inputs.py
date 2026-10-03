@@ -1394,6 +1394,16 @@ def main() -> None:
              "--dry-run; a caller reads it to see whether any conversion is "
              "needed at all.",
     )
+    # CHANGED (2026-10-02, screens build): harmonization-readiness asks
+    # one question for each file that needs converting (owner, 2026-10-02:
+    # "it should ask, would you like to convert income.csv to Stata?"), so
+    # a run can convert the files of its yes answers only.
+    parser.add_argument(
+        "--only", action="append", default=None, metavar="NAME",
+        help="Convert only the source file of this name in Data/Original. "
+             "Repeat it for more files. The plan JSON still lists every "
+             "file that needs converting.",
+    )
     args = parser.parse_args()
 
     survey_dir = args.survey_dir.resolve()
@@ -1507,6 +1517,15 @@ def main() -> None:
         }
         args.plan_json.parent.mkdir(parents=True, exist_ok=True)
         args.plan_json.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+
+    if args.only and not args.dry_run:
+        # The files of the person's yes answers. The others wait for the
+        # next run. The plan JSON above still lists every file.
+        wanted = {str(name).casefold() for name in args.only}
+        to_convert = [path for path in to_convert
+                      if path.name.casefold() in wanted]
+        nesstar_to_convert = [path for path in nesstar_to_convert
+                              if path.name.casefold() in wanted]
 
     conversion_dofile = ""
     returncode = 0

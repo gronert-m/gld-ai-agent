@@ -32,6 +32,15 @@ in order. Nothing else belongs in it.
                      the doc check run again, and the closing prints the
                      verdict of the readiness rule on the fresh records
 
+THE VERTICAL SCREEN. CHANGED (2026-10-02, screens build): the run prints
+the vertical screen of readiness_blocks.py by default: a blue title box,
+the blocks SIGN-IN, DATA and DOCUMENTS with one fact a line, and one
+verdict over data and documents. For each file that needs converting, it
+asks to convert it, then to move it to Data/Original/Archive, and the data
+agent question names a file that stays. The data agent question shows only
+when data-check has a finding. The answer "back" returns to the question
+before. GLD_SCREEN=long keeps the long screens that main() prints below.
+
 A change is read from the change records of the session (fresh_checks):
 a move, rename, copy, waiver, filing, conversion, archive or note write
 of the agent. The doc check runs again free from the answer cache. When
@@ -1382,6 +1391,15 @@ def main() -> None:
     metadata_dir = out_root / "metadata"
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
+
+    # CHANGED (2026-10-02, screens build, option B1): the vertical screen
+    # of readiness_blocks is the default. The long screens below stay
+    # behind GLD_SCREEN=long.
+    if os.environ.get("GLD_SCREEN", "").strip().casefold() != "long":
+        import readiness_blocks  # noqa: PLC0415
+
+        raise SystemExit(readiness_blocks.run_blocks(
+            args, survey, out_root, metadata_dir, docreview_dir))
 
     def data_consent(question: str, approved: bool) -> None:
         """One consent entry in the data log. Never stops the run.

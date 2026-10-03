@@ -1,0 +1,49 @@
+GLD READINESS - MSY_2024_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+
+SIGN-IN     Desktop
+            Gateway sign-in: Desktop (--sign-in desktop).
+------------------------------------------------------------------
+DATA        REVIEW
+            datasets        3
+            duplicates      1
+            to convert      1
+            time            <t> s
+
+            file               finding
+            hh_roster (1).dta  same bytes as hh_roster.dta
+            income.csv         no .dta in Data/Stata
+
+            Convert income.csv to Stata?
+            It is free and local. It writes Data/Stata/income.dta and a do-file in Programs/.
+            Nothing existing is overwritten.
+            Back cannot undo the conversion: Stata writes a new .dta.
+            Type yes to convert (Enter skips): yes
+            ok converted to Data/Stata/income.dta
+            ok data-check agrees
+            time            <t> s
+------------------------------------------------------------------
+DOCUMENTS   3 documents to classify
+            sent            3 (billable)
+            You gave --docs-live, so doc-review runs with no question.
+
+            BLOCKED
+            documents       3
+            to file         2
+            to decide       1
+            classifier      fixture answers, no model was called
+            ReadMe          missing
+            No ReadMe. Write Where is this data from - ReadMe.txt and put it in Doc/Technical.
+            Nothing is filed until it is there.
+
+            memo.pdf  classified unknown, you decide
+            time            <t> s
+==================================================================
+NOT READY for harmonization-prep
+
+  1  data        Keep one of hh_roster.dta and hh_roster (1).dta.
+  2  documents   Write Where is this data from - ReadMe.txt in Doc/Technical. Then run again to
+                 file the 2 document(s).
+  3  documents   Decide what memo.pdf is.
+
+  details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/

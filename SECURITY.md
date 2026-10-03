@@ -163,6 +163,41 @@ later gain an approval or retry record that supersedes the skip for current use.
 The command stops after labor status; it does not run other variables or build
 the final do-file.
 
+**What the questions on the screen say (2026-10-02).** The vertical
+screens of harmonization-readiness and harmonization-prep keep the facts of
+each question short, and this document holds the rest. The owner,
+2026-10-02, about the agent questions: "ok no need semd cost gateway,
+sends, can change... just say type yes to open it....".
+
+- **The agent questions** (the data agent, the doc agent, the prep agent)
+  show the agent name and `Type yes to open it (Enter skips):`. Each agent
+  is billable and has no request cap for its session: one question pauses
+  after 24 tool rounds (`readiness_chat.MAX_TOOL_ROUNDS`), and the session
+  has no total cap. Each agent sends report text to the World Bank gateway,
+  and some of its tools send data values, as the table above shows:
+  `preview_rows` sends raw microdata rows, and `tabulate_column`,
+  `analyze_gld_classification`, `profile_dataset`, `compare_datasets`,
+  `variable_profile`, `read_document`, `search_document` and `inspect_file`
+  send what the table says. Each agent can waive a finding, rename, move or
+  convert a file, and the prep agent can change the keys, the joins and the
+  assembly plan. Every change asks its own typed yes and goes into the run
+  log. Nothing is deleted. The data agent question shows only when
+  data-check has a finding.
+- **The label question** of harmonization-prep says in one line that the
+  label fill is billable. The label fill sends the names, the labels and the
+  labelled codes of the variables with no variable label, the document list
+  of Doc/Questionnaires and Doc/Technical, and the pages it reads. It sends
+  no observed value. The earlier proposer, which runs when the fill lists
+  no document, sends up to 40 distinct observed values of each variable,
+  and its question says so in one more line.
+- **The doc-review box** counts every file it sends: the files at the top
+  of Doc, and the files of Doc/Questionnaires and Doc/Technical whose names
+  do not follow the naming convention. It gives the cap: 1 to 6 model calls
+  for each document (2 repair rounds times 3 transient attempts).
+- **The billable boxes** of the dataset classification, the key search and
+  the duplicate step keep what they send and their caps. A paid step and a
+  Stata save say in one dim line that back cannot undo them.
+
 The benchmark fetch (`Codes/benchmarks/benchmarks.py`) makes a free
 network call after a plain yes or `--yes`. It sends the country code
 and the year of the survey inside a URL to api.worldbank.org and

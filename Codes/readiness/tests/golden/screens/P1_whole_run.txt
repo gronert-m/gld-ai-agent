@@ -1,0 +1,129 @@
+GLD PREP - THA_2004_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+
+READINESS   READY
+            data            OK
+            documents       OK
+------------------------------------------------------------------
+SIGN-IN     Desktop
+            No person is at the keyboard, so the gateway sign-in is Desktop, the default, because
+            WB_AUTH_METHOD is not set.
+------------------------------------------------------------------
+PROFILE     2 datasets to profile
+
+            Build the variable profile workbook?
+            It is free. It reads the 2 datasets on this machine.
+            Type yes to build it (Enter skips): y
+            OK
+            datasets        2
+            workbook        tha_2004_lfs_raw_harmonizer_workbook.xlsx
+            time            <t> s
+------------------------------------------------------------------
+LABELS      flag 6 variables have no variable label
+            variables       13
+            complete        5
+            not complete    8
+            time            <t> s
+
+            variable        dataset
+            subnatid2       changwad_subnatid2_prev.dta
+            subnatid2_prev  changwad_subnatid2_prev.dta
+            sex             lfs461.dta
+            age             lfs461.dta
+            weight          lfs461.dta
+            remark          lfs461.dta
+
+            Add the labels from the documents? It is billable, and back cannot undo it.
+            It sends each name, its label and up to 40 observed values.
+            Type yes to add labels (Enter skips): yes
+
+            OK
+            proposed        0
+            time            <t> s
+            tha_2004_lfs_raw_harmonizer_workbook.xlsx: no blank label cell matches a proposed
+            label. The workbook stays unchanged; its reviewed labels were republished.
+------------------------------------------------------------------
+DATASETS    2 datasets to describe
+
+            billable step: describe the 2 datasets -----------------
+              The model says what each dataset holds, and if GLD
+              needs it.
+              It reads names, labels, value labels and row counts
+              only.
+              It makes 1 model call, or 6 at most with retries.
+            Back cannot undo this step: the model calls are spent.
+            Type yes to run it (Enter skips): yes
+
+            OK
+            classified      2
+            time            <t> s
+
+            dataset                      holds      role
+            changwad_subnatid2_prev.dta  crosswalk  join
+            lfs461.dta                   labor      master
+
+            lfs461.dta: It is the master because it is a survey file, and the lookup, crosswalk and
+            aggregate tables are joined onto it.
+------------------------------------------------------------------
+KEYS        2 datasets need a unique ID
+
+            billable step: find the unique IDs and the joins -------
+              The model proposes keys, and the code measures each
+              key.
+              It sends column names, labels and counts. No data
+              value is sent.
+              It makes at most 92 model calls. It aims to stop at
+              20 or 240 s.
+            Back cannot undo this step: the model calls are spent.
+            Type yes to run it (Enter skips): yes
+
+            OK
+            unique on       2 of 2 datasets
+            duplicates      0
+            joins           1
+            model calls     11
+            time            <t> s
+
+            dataset                      key             join
+            changwad_subnatid2_prev.dta  subnatid2       cwd = subnatid2 (m:1)
+            lfs461.dta                   ea hhno mem_no  master
+------------------------------------------------------------------
+ASSEMBLY    1 merge to count
+
+            Run assembly.do in Stata to count the merges?
+            It is free and local. It saves no dataset.
+            It merges changwad_subnatid2_prev.dta m:1 on the key.
+            Stata stops after 20 minutes at most.
+            Type yes to run Stata (Enter skips): yes
+            ok Stata counted 1 merge
+
+            merge 1
+            using           changwad_subnatid2_prev.dta
+            join            m:1 on cwd = subnatid2
+
+            _merge   rows  meaning
+            1           0  master only
+            2           1  using only
+            3       1,140  matched
+            Suggested: 1 3. changwad_subnatid2_prev.dta is a crosswalk table. 1 3 keeps every
+            survey row and drops the rows of changwad_subnatid2_prev.dta that match no survey row.
+            Type what to keep (3, 1 3, 2 3 or 1 2 3): 1 3
+
+            Run assembly.do in Stata to save the assembled dataset?
+            It is free and local.
+            It replaces Work/harmonization-prep/assembly/assembled.dta.
+            Stata stops after 20 minutes at most.
+            Back cannot undo the save: Stata replaces the assembled dataset.
+            Type yes to run Stata (Enter skips): yes
+
+            ok saved assembled.dta
+            rows            1,140
+            columns         12
+            time            <t> s
+==================================================================
+READY for harmonization
+
+  1  labels      8 variables are not complete in the profile workbook. label-summary.md lists them.
+
+  next     harmonization "THA_2004_LFS"
+  details  THA_2004_LFS_V01_M_V01_A_GLD/Work/harmonization-prep/

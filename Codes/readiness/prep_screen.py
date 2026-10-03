@@ -1,54 +1,60 @@
-"""The data preparation inside the pilot: the short form of part 1.
+"""The screen of harmonization-prep: the vertical blocks.
 
-The harmonization-2 branch removed the pilot on 2026-09-25. The short
-form stays: GLD_PILOT=1 still selects it, and the words below still
-say "the pilot" for the caller that sets it. The screen modules
-(progress, child_screen, theme) are in this folder now.
+CHANGED (2026-10-02, screens build): this module prints the vertical
+screen of blocks.py for every run of harmonization-prep, by hand and as a
+child (GLD_PILOT=1). The owner, 2026-10-02: "can we please make it
+minialist sure, but it has to eb organized and colored... i like how we
+organized the harmonization console, maybe we can align", and "can we
+make this less horizontal, more veritcal.?". Until then a run by hand
+printed the long screens of the readiness family, and only GLD_PILOT=1
+printed the short form of 2026-09-25. The long screens stay only behind
+GLD_SCREEN=long (``long_form``).
 
-The pilot starts harmonization-prep as a child with GLD_PILOT=1
-(progress.quiet()). The child then prints the short form of part 1 in
-the mock of the redesigned run (version 3, screens 4.1 to 4.3), which
-the owner approved on 2026-09-25:
+The screen of one run, in order:
 
-* A free step asks one bold question with at most two dim facts. It
-  gets no box. The Stata runs of assembly.do are free questions.
-* A billable step shows the yellow box of theme.billable_box (the
-  owner's ruling 4), with at most three lines, and asks "Type yes to
-  run it (Enter skips):".
-* The profile is two questions: the free workbook first, then the
-  billable label proposals in their own box.
-* Each step prints the cyan "Now running ..." line, its live lines and
-  one result line. The label check, the dataset classification and the
-  key search print their tables in the words of the mock.
-* The end of part 1 prints the "part 1 done" block. The pilot starts
-  the data preparation with --no-chat and prints the run line and the
-  choice of the prep agent after the block. With --chat-only, the
-  child opens the prep agent and prints no text of its own before it.
+* the blue title box "GLD PREP · <survey> · <time>" and the back line;
+* SIGN-IN, by hand, when the run can make a model call;
+* READINESS: the readiness rule's answer, with data and documents;
+* PROFILE: the free profile workbook, after its question;
+* LABELS: the label check, the variables with no variable label (at most
+  15, with their dataset), the label question that says it is billable,
+  the proposals and the review, one line for each item;
+* DATASETS: the billable box, then the classification table with the
+  master reason and the reason of a dataset that GLD does not need;
+* KEYS: the billable box, the key, one column a line, and the joins;
+* ASSEMBLY: the free Stata questions, the _merge counts of each merge and
+  the keep rule, and the saved dataset;
+* the verdict, READY or NOT READY for harmonization, the numbered open
+  items, next and details, then the prep agent question.
+
+A step that does not run prints one block with ○ NOT RUN and the reason.
+A stop prints its reason on the screen and ends on NOT READY. A run that
+used --force keeps the --force point in its closing.
+
+A billable step keeps the yellow box of the owner's ruling of 2026-09-25,
+with "Type yes to run it (Enter skips):". The label question is one line
+that says it is billable (owner, 2026-10-02: "Yes label fill should say
+this is billable. Thats it no need to detail."). Every agent question
+shows the agent name and "Type yes to open it (Enter skips):" only; the
+facts stay in SECURITY.md. A paid step and a Stata save say in one dim
+line that back cannot undo them.
 
 The words follow the word table of the mock. No internal name of the
-code reaches the screen: the text says "the World Bank gateway",
-"billable" and "model call". The counts use the one plural helper
-(progress.count). The plain form (a pipe, a log, GLD_PLAIN) prints the
-same words with the mark words ok, FAIL and flag, no color, no box
-glyph and no live line.
-
-When part 1 stops, the pilot prints the stop block, so the child prints
-nothing more. For a cause that the reports of the data preparation do
-not name, the child writes the stop reason for the pilot
-(progress.record_stop).
-
-A run by hand (no GLD_PILOT) keeps the screens of the readiness family.
+code reaches the screen. The plain form (a pipe, a log, GLD_PLAIN) prints
+the same words with no color and no box glyph.
 
 No model call and no network call happens here. The one file write is
-the stop reason, outside the survey folder.
+the stop reason for a pilot that asks for it (GLD_STOP_FILE), outside the
+survey folder.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
-import textwrap
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -59,52 +65,48 @@ CODES = HERE.parent
 # run_harmonization_prep.NO_KEYBOARD, so the prep log skips it.
 NO_KEYBOARD = "no person at the keyboard"
 
-# The questions the prep log keeps for the two profile questions of the
-# pilot. The label question keeps the words of
-# run_harmonization_prep.LABELS_QUESTION.
+# The questions the prep log keeps for the two profile questions.
 PROFILE_QUESTION = "Build the variable profile workbook? It is free."
-PROPOSALS_QUESTION = "Propose the missing labels? It is billable."
+PROPOSALS_QUESTION = "Add the labels from the documents? It is billable."
 
-# The prompts of the mock.
+# The prompts. One form for a question: "Type yes to <verb> (Enter
+# skips):" (option C2).
 BILLABLE_PROMPT = "Type yes to run it (Enter skips):"
 STATA_PROMPT = "Type yes to run Stata (Enter skips):"
+PROFILE_PROMPT = "Type yes to build it (Enter skips):"
+LABELS_PROMPT = "Type yes to add labels (Enter skips):"
 CHOICE_PROMPT = "Type all, numbers like 1-3,7, or press Enter to skip:"
 WRITE_PROMPT = "Type yes to write them (Enter skips):"
 YES_NO_PROMPT = "Type y or n:"
+# The one dim line of a paid step and of a Stata save (the back feature).
+PAID_KEPT = "Back cannot undo this step: the model calls are spent."
+SAVE_KEPT = "Back cannot undo the save: Stata replaces the assembled dataset."
 
-# The last lines of the "part 1 done" block. The assembly plan keeps
-# the sha256 of each do-file that Stata ran (stata_run, do_sha256).
-REPORTS_LINES = ("The reports are in {folder}.",
-                 "The assembly plan keeps the sha256 of each do-file that "
-                 "Stata ran.")
-
-# The two lines before the prep agent opens. The plan page of the
-# harmonization command prints them too, with "planning agent".
+# The two lines before an agent opens. The plan page of the harmonization
+# command prints them with "planning agent" (harmonize.AGENT_COST). The
+# prep agent question of this screen shows the name and the prompt only.
 AGENT_COST = ("The prep agent is billable, and some of its answers send "
               "data values.")
 AGENT_CAN = "It can explain or change the keys and the joins."
 
-# The phrases of the classification notes that the screen says in the
-# words of the mock. The report keeps the words of the code.
-_NOTE_WORDS = (("It is not relevant to GLD (X): ", "GLD does not need it: "),)
-
 # The role of each dataset position of the classification.
-ROLE_WORDS = {"M": "master", "U": "to join", "X": "not needed"}
+ROLE_WORDS = {"M": "master", "U": "join", "X": "not needed"}
 
 # The Stata time limit of assembly.do, in minutes (stata_run).
 STATA_MINUTES = 20
+# The number of variables the label preview lists (label_gate.LIST_LIMIT).
+PREVIEW_LIMIT = 15
+# The environment switch of the long screens of a run by hand.
+ENV_SCREEN = "GLD_SCREEN"
 
 
 # ---------------------------------------------------------------------------
-# the modules of the pilot
+# the modules
 # ---------------------------------------------------------------------------
 
 
 def modules():
-    """(progress, child_screen, theme) of Codes/readiness.
-
-    The three modules moved here from Codes/harmonization on the
-    harmonization-2 branch (2026-09-25)."""
+    """(progress, child_screen, theme) of Codes/readiness."""
     if str(HERE) not in sys.path:
         sys.path.append(str(HERE))
     import progress  # noqa: PLC0415
@@ -114,6 +116,14 @@ def modules():
     return progress, child_screen, theme
 
 
+def _blocks():
+    if str(HERE) not in sys.path:
+        sys.path.append(str(HERE))
+    import blocks  # noqa: PLC0415
+
+    return blocks
+
+
 def pilot_mode() -> bool:
     """True inside the pilot: progress.quiet(), that is GLD_PILOT=1."""
     try:
@@ -121,6 +131,16 @@ def pilot_mode() -> bool:
     except Exception:  # noqa: BLE001 - without the modules, a run by hand
         return False
     return bool(progress.quiet())
+
+
+def long_form() -> bool:
+    """True when a run by hand keeps the long screens: GLD_SCREEN=long.
+
+    CHANGED (2026-10-02, screens build, option A1): the vertical screen is
+    the default by hand. The pilot (GLD_PILOT=1) always gets it."""
+    if pilot_mode():
+        return False
+    return os.environ.get(ENV_SCREEN, "").strip().casefold() == "long"
 
 
 def read_line(shown: str) -> str:
@@ -152,8 +172,7 @@ _SCREEN_WORDS = (("wb_gateway", "the World Bank gateway"),
 
 
 def screen_words(text: Any) -> str:
-    """One text in the words of the screen: an internal word of an error
-    text becomes the word of the mock."""
+    """One text in the words of the screen."""
     said = str(text)
     for old, new in _SCREEN_WORDS:
         said = said.replace(old, new)
@@ -169,15 +188,13 @@ def _cell(value: Any) -> str:
 
 
 def _number(value: Any) -> int | None:
-    """The whole number at the start of a cell ("30", "30 FLAGGED",
-    "1,140"), or None."""
+    """The whole number at the start of a cell ("30", "1,140"), or None."""
     text = str(value if value is not None else "").replace(",", "").strip()
     matched = re.match(r"-?\d+", text)
     return int(matched.group(0)) if matched else None
 
 
-# The rules of the duplicate step in the words of the screen. The
-# reports keep the rule names of the code.
+# The rules of the duplicate step in the words of the screen.
 _RULE = re.compile(r"^(\d+)\. (\w+)(.*?)(?: \(-(\d+)\))?$")
 
 
@@ -222,18 +239,26 @@ def and_words(items: Iterable[str]) -> str:
     return ", ".join(held[:-1]) + " and " + held[-1]
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _plain(text: str) -> str:
+    return _ANSI.sub("", str(text))
+
+
 # ---------------------------------------------------------------------------
 # the view
 # ---------------------------------------------------------------------------
 
 
 class PilotView:
-    """The screen of part 1 inside the pilot.
+    """The screen of one prep run: the vertical blocks (blocks.Blocks).
 
     ``survey`` is the survey folder. ``durable_prep`` is the durable
-    Work/harmonization-prep. ``ask`` reads one typed line (the tests
-    give their own); the default is ``read_line``. The view collects the
-    lines of the "part 1 done" block while the steps run.
+    Work/harmonization-prep. ``ask`` reads one typed line (the tests give
+    their own); the default is ``read_line``. The view keeps the open
+    items of the closing, the stop reasons, the blocks it printed and the
+    plain lines of each block for the prep log.
     """
 
     def __init__(self, survey: Path | str, durable_prep: Path | str, *,
@@ -247,7 +272,22 @@ class PilotView:
         self.survey = Path(survey)
         self.durable_prep = Path(durable_prep)
         self._reader = ask
+        self.b = _blocks().Blocks(self.screen, ask=self._read,
+                                  on_answer=self._answered)
         self.live: Any = None
+        # The open items of the closing: (area, text).
+        self.items: list[tuple[str, str]] = []
+        self.stops: list[str] = []
+        self.forced: str = ""
+        self.no_model = False
+        self.shown: list[str] = []
+        self.log: Any = None
+        self.asked = 0
+        self._lines: list[str] = []
+        self._block = ""
+        self._detail: list[str] = []
+        self._capture()
+        # Kept for a caller of the earlier short form.
         self.summary: list[str] = []
         self.points: list[str] = []
 
@@ -264,7 +304,8 @@ class PilotView:
         return self.progress.count(int(n), noun, plural)
 
     def join(self, *parts: str | None) -> str:
-        return self.screen.join(*parts)
+        """The parts as sentences on one line (for a log text only)."""
+        return " ".join(part for part in parts if part)
 
     def path_text(self, path: Path | str) -> str:
         """A path from the Work folder, in its durable spelling."""
@@ -276,95 +317,142 @@ class PilotView:
             path = str(path)
         return self.cs.display_path(path)
 
-    def line(self, text: str = "", indent: int = 2) -> None:
-        self.stop_live()
-        self.screen.line(screen_words(text), indent)
+    def _capture(self) -> None:
+        """Keep the plain text of every line, for the prep log."""
+        emit = self.screen.emit
 
-    def dim(self, text: str, indent: int = 2) -> None:
+        def capture(text: str = "") -> None:
+            for line in str(text).split("\n"):
+                self._lines.append(_plain(line))
+            emit(text)
+
+        self.screen.emit = capture  # type: ignore[method-assign]
+
+    def _read(self, shown: str) -> str:
+        # The questions of the current step, for the back feature of
+        # run_harmonization_prep._run_blocks.
+        self.asked += 1
+        reader = self._reader or read_line
+        return reader(shown)
+
+    def _answered(self, question: str, answer: str | None) -> None:
+        if self.log is None:
+            return
+        said = ("(no answer: the input ended)" if answer is None
+                else answer if answer else "(Enter)")
+        self.log.record("answer", actor="person", question=_plain(question),
+                        answer=said, block=self._block or None)
+
+    def attach_log(self, log: Any) -> None:
+        """The prep log of this run. The lines printed before it are kept
+        and written with the first block entry."""
+        self.log = log
+
+    def _flush(self) -> None:
+        """Write the plain lines of the block that ends into the log."""
+        if self.log is not None and self._block and self._lines:
+            lines = [line for line in self._lines if line.strip()
+                     and line.strip().strip("-─━═") != ""]
+            self.log.record("step", block=self._block, lines=lines,
+                            detail=self._detail or None)
+        self._lines = []
+        self._detail = []
+
+    def detail(self, lines: Iterable[str]) -> None:
+        """Lines that left the screen and go to the prep log only."""
+        self._detail.extend(str(line) for line in lines)
+
+    def open(self, label: str, text: str = "") -> None:
+        """Open a block: its label and its first text."""
         self.stop_live()
-        self.screen.dim(screen_words(text), indent)
+        self._flush()
+        self._block = label
+        if label not in self.shown:
+            self.shown.append(label)
+        self.b.label(label, screen_words(text))
+
+    def line(self, text: str = "", indent: int = 2) -> None:  # noqa: ARG002
+        self.stop_live()
+        self.b.line(screen_words(text))
+
+    def dim(self, text: str, indent: int = 2) -> None:  # noqa: ARG002
+        self.stop_live()
+        self.b.dim(screen_words(text))
 
     def blank(self) -> None:
         self.stop_live()
-        self.screen.blank()
+        self.b.blank()
 
     def done(self, text: str, detail: Iterable[str | None] = (), *,
-             indent: int = 2) -> None:
+             indent: int = 2) -> None:  # noqa: ARG002
         self.stop_live()
-        self.screen.mark("done", text, [part for part in detail if part],
-                         indent=indent)
+        self.b.done(screen_words(text))
+        for part in detail:
+            if part:
+                self.b.dim(screen_words(part))
 
     def flag(self, text: str, detail: Iterable[str | None] = (), *,
-             indent: int = 2) -> None:
+             indent: int = 2) -> None:  # noqa: ARG002
         self.stop_live()
-        self.screen.mark("flag", screen_words(text),
-                         [part for part in detail if part], indent=indent)
+        if not self._block:
+            self.notice(text)
+            return
+        self.b.flag(screen_words(text))
+        for part in detail:
+            if part:
+                self.b.dim(screen_words(part))
 
-    def running(self, text: str) -> None:
+    def fail(self, text: str) -> None:
         self.stop_live()
-        self.screen.running(text)
+        self.b.fail(screen_words(text))
 
-    def wrapped(self, text: str, indent: int = 5, hang: int = 0) -> None:
-        """One long sentence, wrapped to the window, with a hanging
-        indent for the lines after the first."""
+    def fact(self, name: str, value: Any, color: str | None = None) -> None:
         self.stop_live()
-        width = max(self.screen.columns() - 1 - indent, 30)
-        lines = textwrap.wrap(str(text), width,
-                              subsequent_indent=" " * hang) or [""]
-        for line in lines:
-            self.screen.line(line, indent)
+        self.b.fact(name, screen_words(value), color)
+
+    def state(self, word: str, tail: str = "") -> None:
+        self.stop_live()
+        self.b.state(word, tail)
+
+    def notice(self, text: str, kind: str = "flag") -> None:
+        """A line under the title box, before the first block."""
+        self.stop_live()
+        said = screen_words(text)
+        if kind == "dim":
+            self.screen.emit(self.c("dim", "  " + said))
+        else:
+            self.screen.emit("  " + self.b.mark_text(kind, said))
+
+    def running(self, text: str) -> None:  # noqa: ARG002
+        """The "Now running" line of the earlier short form. CHANGED
+        (2026-10-02, screens build, section 10 item 6): it prints nothing.
+        The live line shows the work, and the result replaces it."""
+        self.stop_live()
 
     def table(self, columns: list[str], rows: list[list[str]], *,
-              indent: int = 7, right: Iterable[str] = (),
-              colors: list[list[str | None]] | None = None) -> None:
-        """A table with no rule: the header, then one line per row. The
-        columns are 3 spaces apart. ``colors`` paints a cell."""
+              indent: int = 7, right: Iterable[str] = (),  # noqa: ARG002
+              colors: Any = None) -> None:  # noqa: ARG002
         self.stop_live()
-        if not rows:
-            return
-        right = set(right)
-        widths = [max([len(col)] + [len(row[i]) for row in rows])
-                  for i, col in enumerate(columns)]
+        self.b.table(columns, rows, right=right)
 
-        def fmt(cells: list[str], paints: list[str | None] | None) -> str:
-            parts = []
-            last = len(cells) - 1
-            for i, cell in enumerate(cells):
-                if columns[i] in right:
-                    text = cell.rjust(widths[i])
-                elif i == last:
-                    text = cell
-                else:
-                    text = cell.ljust(widths[i])
-                paint = paints[i] if paints and i < len(paints) else None
-                if paint and text.strip():
-                    # Only the words take the color, not the padding.
-                    start = len(text) - len(text.lstrip())
-                    end = len(text.rstrip())
-                    text = (text[:start] + self.c(paint, text[start:end])
-                            + text[end:])
-                parts.append(text)
-            return "   ".join(parts).rstrip()
+    def title(self, stamp: str | None = None) -> None:
+        """The title box of the run."""
+        stamp = stamp or datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.b.title(f"GLD PREP · {self.survey.name} · {stamp}")
 
-        self.screen.line(fmt(columns, None), indent)
-        for index, row in enumerate(rows):
-            paints = colors[index] if colors and index < len(colors) else None
-            self.screen.line(fmt(row, paints), indent)
-
-    def rule(self, title: str) -> None:
-        self.stop_live()
-        self.screen.blank()
-        self.screen.emit(self.theme.rule(title) if self.styled
-                         else self.theme.plain_rule(title))
+    def not_run(self, label: str, reason: str) -> None:
+        """One block for a step that does not run."""
+        self.open(label, self.b.state_text(_blocks().NOT_RUN))
+        self.b.line(screen_words(reason))
 
     # -- the live lines ------------------------------------------------
 
     def start_live(self, task: Callable[[Any], list[str]]) -> Any:
-        """Live line 1 is the run line, live line 2 the task line. The
-        plain form draws nothing."""
+        """The live line of a task. In the pilot, live line 1 is the run
+        line. The plain form draws nothing."""
         self.stop_live()
         live = self.cs.Live(self.screen, task, survey=self.survey,
-                            run_line=True)
+                            run_line=pilot_mode())
         self.live = live.start()
         return live
 
@@ -375,25 +463,27 @@ class PilotView:
 
     # -- the questions -------------------------------------------------
 
-    def ask(self, prompt: str) -> str | None:
-        """One typed line, or None at the end of input. The prompt ends
-        with one space, so the answer does not touch it."""
+    def ask(self, prompt: str, *, back: bool = True,
+            why_not: str = "") -> str | None:
+        """One typed line, or None at the end of input. The answer
+        "back" raises blocks.Back when ``back`` is True."""
         self.stop_live()
-        reader = self._reader or read_line
-        return self.screen.ask(prompt.rstrip() + " ", ask=reader)
+        return self.b.prompt(prompt.rstrip(), back=back, why_not=why_not)
 
-    def yes_no(self, prompt: str = YES_NO_PROMPT) -> tuple[bool, str]:
+    def yes_no(self, prompt: str = YES_NO_PROMPT, *, back: bool = True,
+               why_not: str = "") -> tuple[bool, str]:
         """(yes, how) for a y or n question."""
-        answer = self.ask(prompt)
+        answer = self.ask(prompt, back=back, why_not=why_not)
         if answer is None:
             return False, NO_KEYBOARD
         return ((True, "confirmed") if self.cs.is_yes(answer)
                 else (False, "not confirmed"))
 
-    def typed_yes(self, prompt: str) -> tuple[bool, str]:
+    def typed_yes(self, prompt: str, *, back: bool = True,
+                  why_not: str = "") -> tuple[bool, str]:
         """(yes, how) for a "Type yes ... (Enter skips)" prompt. how is
         confirmed, not confirmed, skipped (an Enter) or no keyboard."""
-        answer = self.ask(prompt)
+        answer = self.ask(prompt, back=back, why_not=why_not)
         if answer is None:
             return False, NO_KEYBOARD
         if not answer.strip():
@@ -402,25 +492,32 @@ class PilotView:
                 else (False, "not confirmed"))
 
     def question(self, text: str, facts: Iterable[str] = (), *,
-                 blank: bool = True) -> None:
-        """A free question: one bold line and at most two dim facts.
-        ``blank`` puts a blank line before it."""
+                 blank: bool = True) -> None:  # noqa: ARG002
+        """A question at the bottom of its block, with its dim facts."""
         self.stop_live()
-        if blank:
-            self.screen.question(text, list(facts)[:2])
-            return
-        self.screen.line(self.screen.bold(text))
-        for fact in list(facts)[:2]:
-            self.screen.dim(fact)
+        self.b.question(screen_words(text),
+                        [screen_words(fact) for fact in facts])
 
     def billable(self, title: str, lines: list[str],
-                 after: Iterable[str] = ()) -> tuple[bool, str]:
-        """The yellow box of a billable step and its typed yes."""
+                 after: Iterable[str] = (), *, back: bool = True,
+                 why_not: str = "") -> tuple[bool, str]:
+        """The yellow box of a billable step, its dim lines, the back line
+        and its typed yes."""
         self.stop_live()
-        self.screen.box(title, list(lines)[:3])
+        self.b.blank()
+        self.b.box(title, list(lines)[:3])
         for fact in after:
-            self.screen.dim(fact)
-        return self.typed_yes(BILLABLE_PROMPT)
+            self.b.dim(fact)
+        self.b.dim(PAID_KEPT)
+        self.b._last_question = f"billable step: {title}"
+        return self.typed_yes(BILLABLE_PROMPT, back=back, why_not=why_not)
+
+    def declined_step(self, area: str, step: str, how: str) -> None:
+        """The open item of a step that the person did not run."""
+        said = {"skipped": "you skipped it", NO_KEYBOARD: "no person "
+                "answered"}.get(how, "you said no")
+        self.items.append((area, f"{step} did not run: {said}. Run "
+                                 "harmonization-prep again and answer yes."))
 
     def declined(self, how: str, what: str) -> None:
         """The dim line after a no, an Enter or no answer."""
@@ -431,87 +528,166 @@ class PilotView:
         else:
             self.dim(f"You said no. {what}")
 
+    def agent(self, name: str = "prep agent") -> bool:
+        """The agent question: the name and "Type yes to open it (Enter
+        skips):". Owner, 2026-10-02: "just say type yes to open it"."""
+        self.stop_live()
+        self.open("AGENT", name)
+        # The prep log joins this question to the answer. Without it the
+        # answer goes under the question before (the Stata save).
+        self.b._last_question = f"Open the {name}?"
+        answer = self.b.prompt(_blocks().AGENT_PROMPT, back=False,
+                               why_not="the run is done")
+        return answer is not None and self.cs.is_yes(answer)
+
     def stop(self, lines: list[Any]) -> None:
-        """The stop reason for the pilot's stop block (value-free)."""
+        """A stop: each line on the screen in red, and the stop reason for
+        a pilot that asks for it (GLD_STOP_FILE).
+
+        CHANGED (2026-10-02, screens build, option F3): the stop lines
+        print on the screen. Until then they went only to the stop file,
+        so a run by hand ended with no reason."""
+        said = [screen_words(line[1] if isinstance(line, tuple) else line)
+                for line in lines]
+        self.stop_live()
+        for index, text in enumerate(said):
+            if index == 0:
+                self.b.fail(text)
+            else:
+                self.b.line(text)
+        self.stops.extend(said)
         try:
-            self.progress.record_stop(
-                [(line[0], screen_words(line[1]))
-                 if isinstance(line, tuple) else screen_words(line)
-                 for line in lines])
-        except Exception:  # noqa: BLE001 - the pilot then names the cause
+            self.progress.record_stop(said)
+        except Exception:  # noqa: BLE001 - the screen already says it
             pass
 
-    # -- the start of part 1 -------------------------------------------
+    # -- the start -----------------------------------------------------
 
     def long_paths(self) -> None:
-        self.dim("Long paths are off in Windows on this machine. The run "
-                 "works through a short drive letter,")
-        self.dim("and the files stay in "
-                 + self.path_text(self.durable_prep) + ".")
-
-    @staticmethod
-    def _state_words(which: str, state: str | None, clean: str) -> str:
-        if not state:
-            return f"{which}: never run"
-        return f"{which}: the last run said {state}. It must say {clean}."
-
-    def readiness(self, result: Any, *, forced: bool) -> None:
-        """The readiness rule's answer, in the words of screen 1.
-
-        ``result`` is readiness_rule.Readiness. Each check that is not
-        clean keeps its state words, with the rule's detail after them.
-        The other reasons and the next steps follow, one line each.
-        """
-        details = getattr(result, "details", {}) or {}
-        unclean = getattr(result, "unclean", []) or []
-        states = []
-        for which, name, clean, state in (
-                ("data", "data-check", "OK", result.data_state),
-                ("doc", "doc-review", "PROCEED", result.doc_state)):
-            if which not in unclean:
-                continue
-            words = self._state_words(name, state, clean)
-            if details.get(which):
-                words += f" {details[which]}."
-            states.append(words)
-        others = [f"{reason[0].upper()}{reason[1:]}."
-                  for reason in getattr(result, "other_reasons", [])
-                  if reason]
-        steps = list(getattr(result, "next_steps", []) or [])
-        if forced:
-            self.flag("You gave --force, so the run goes on. "
-                      + self.join(*states, *others))
-            return
-        self.screen.mark("fail", f"Readiness has not cleared "
-                                 f"{self.survey.name}.", whole=True)
-        for text in (*states, *others, *steps):
-            self.line(text, 4)
-        self.line(f'Run harmonization-readiness "{self.survey.name}" first. '
-                  "Nothing ran.", 4)
-        self.stop([f"Readiness has not cleared {self.survey.name}.",
-                   *states, *others, *steps,
-                   f'Run harmonization-readiness "{self.survey.name}" '
-                   "first. Nothing ran."])
+        self.notice("Long paths are off in Windows on this machine. The run "
+                    "works through a short drive letter, and the files stay "
+                    "in " + self.path_text(self.durable_prep) + ".", "dim")
 
     def no_connection(self) -> None:
-        self.flag(self.cs.NO_CONNECTION)
+        self.no_model = True
+        self.notice(self.cs.NO_CONNECTION)
+        try:
+            # The stop reason for a pilot that asks for it (GLD_STOP_FILE).
+            self.progress.record_stop([self.cs.NO_CONNECTION])
+        except Exception:  # noqa: BLE001 - the screen already says it
+            pass
+
+    def sign_in(self, settle: Callable[..., tuple[str, str]],
+                flag: str | None) -> tuple[str, str]:
+        """The SIGN-IN block around gateway_sign_in.settle: the method on
+        the label line, and the warning as a dim line."""
+        return sign_in_block(self.b, settle, flag, self.open)
+
+    @staticmethod
+    def _state_word(state: str | None) -> str:
+        return _blocks().state_word(state)
+
+    def readiness(self, result: Any, *, forced: bool,
+                  recheck: Iterable[str] = ()) -> None:
+        """The READINESS block: the rule's answer, with data and documents.
+
+        A gate stop ends the run with the NOT READY verdict, its reasons
+        and the next steps (the mock "Prep: the readiness check stops").
+        With --force the run goes on, and the --force point stays an open
+        item of the closing."""
+        b = _blocks()
+        details = getattr(result, "details", {}) or {}
+        ready = bool(getattr(result, "ready", False))
+        data_word = self._state_word(result.data_state)
+        doc_word = self._state_word(result.doc_state)
+        unclean = getattr(result, "unclean", []) or []
+        worst = (b.OK if ready else
+                 b.BLOCKED if b.BLOCKED in (data_word, doc_word)
+                 else b.REVIEW if b.REVIEW in (data_word, doc_word)
+                 else b.NOT_RUN if b.NOT_RUN in (data_word, doc_word)
+                 else b.REVIEW)
+        self.open("READINESS", self.b.state_text(
+            b.READY if ready else worst))
+        for name, which, word in (("data", "data", data_word),
+                                  ("documents", "doc", doc_word)):
+            self.b.fact(name, self.b.state_text(word))
+            if which in unclean and details.get(which):
+                self.b.fact("", details[which])
+        others = [f"{reason[0].upper()}{reason[1:]}"
+                  for reason in getattr(result, "other_reasons", []) or []
+                  if reason]
+        for text in others:
+            self.b.fact("", text)
+        for index, text in enumerate([t for t in recheck if t]):
+            self.b.fact("recheck" if index == 0 else "", text)
+        if ready:
+            return
+        reasons = [f"data-check {data_word}" if "data" in unclean else "",
+                   f"doc-review {doc_word}" if "doc" in unclean else ""]
+        if forced:
+            said = (f"You gave --force. Readiness has not cleared "
+                    f"{self.survey.name}, and the run goes on.")
+            self.b.flag(said)
+            names = [name for which, name in (("data", "data-check"),
+                                              ("doc", "doc-review"))
+                     if which in unclean]
+            self.forced = ("You gave --force. "
+                           + (" and ".join(names) + (" was" if len(names) == 1
+                                                     else " were")
+                              + " not clean." if names else
+                              "Readiness had not cleared the survey."))
+            return
+        steps = list(getattr(result, "next_steps", []) or [])
+        self.stops.append(f"Readiness has not cleared {self.survey.name}.")
+        try:
+            self.progress.record_stop(
+                [f"Readiness has not cleared {self.survey.name}.",
+                 *[r for r in reasons if r], *others, *steps])
+        except Exception:  # noqa: BLE001
+            pass
+        items = [(step_area(step), step) for step in steps] or [
+            ("readiness", "Run harmonization-readiness first.")]
+        self.finish_verdict(False, "harmonization-prep", items,
+                            next_command=("harmonization-readiness "
+                                          + b.survey_argument(self.survey)),
+                            lines=["Nothing ran."], more=["or pass --force"])
+
+    def finish_verdict(self, ready: bool, target: str,
+                       items: list[tuple[str, str]], *,
+                       next_command: str = "", details: str = "",
+                       lines: Iterable[str] = (),
+                       more: Iterable[str] = ()) -> list[str]:
+        """The verdict, its items, next and details. The plain lines go
+        into the prep log when the log is open."""
+        self.stop_live()
+        self._flush()
+        plain = self.b.verdict(ready, target, items,
+                               next_command=next_command, details=details,
+                               lines=lines, more=more)
+        if self.log is not None:
+            self.log.record("closing", lines=plain, ready=bool(ready))
+        self._lines = []
+        self._block = ""
+        return plain
 
     # -- the profile ---------------------------------------------------
 
     def profile_question(self, datasets: int) -> tuple[bool, str]:
         where = ("the dataset" if datasets == 1
                  else f"the {datasets:,} datasets")
+        self.open("PROFILE", self.count(datasets, "dataset") + " to profile")
         self.question("Build the variable profile workbook?",
                       [f"It is free. It reads {where} on this machine."])
-        return self.yes_no()
+        return self.typed_yes(PROFILE_PROMPT, back=True)
 
     def profile_start(self, datasets: int) -> "ProfileEcho":
-        """The running line and the live line of the profile. Returns
-        the stream for the lines of the profile build: it moves the live
-        line to each dataset and keeps the other lines off the screen."""
+        """The live line of the profile. Returns the stream for the lines
+        of the profile build: it moves the live line to each dataset and
+        keeps the other lines off the screen."""
         now = {"index": 0, "name": ""}
-        self.running(f"Now running the variable profile "
-                     f"({self.count(datasets, 'dataset')})...")
+        if self._block != "PROFILE":
+            self.open("PROFILE", self.count(datasets, "dataset")
+                      + " to profile")
 
         def task(live) -> list[str | None]:
             if not now["index"]:
@@ -525,108 +701,143 @@ class PilotView:
 
     def profile_end(self, result: dict | None, seconds: float,
                     reason: str = "") -> None:
+        b = _blocks()
+        if self._block != "PROFILE":
+            self.open("PROFILE", "the variable profile workbook")
         if result and result.get("status") == "built":
             datasets = len(result.get("datasets") or [])
-            text = "profile workbook: " + self.count(datasets, "dataset")
-            self.done(text, [took(seconds)])
+            self.state(b.OK)
+            self.fact("datasets", f"{datasets:,}")
             if result.get("workbook"):
-                self.dim(self.path_text(result["workbook"]), 4)
-            self.summary.append(text)
+                self.fact("workbook", Path(str(result["workbook"])).name)
+            self.fact("time", took(seconds))
+            self.summary.append("profile workbook: "
+                                + self.count(datasets, "dataset"))
             return
-        self.flag("The profile workbook was not built.",
-                  [took(seconds)])
+        self.state(b.REVIEW)
+        self.flag("The profile workbook was not built.")
         if reason:
-            self.dim(reason, 4)
-        self.dim("The earlier workbook, if any, stays as it is.", 4)
+            self.dim(reason)
+        self.dim("The earlier workbook, if any, stays as it is.")
+        self.fact("time", took(seconds))
 
     # -- the label list ------------------------------------------------
-    # The label gate went on 2026-10-02 (the owner: "don't make labels
-    # mandatory"). The list and its question are in
-    # run_harmonization_prep._pilot_labels_decision.
 
     def gate_passed(self, datasets: int) -> None:
-        if datasets == 1:
-            self.done("labels: the dataset carries its variable labels")
-        else:
-            self.done(f"labels: the {datasets:,} datasets carry their "
-                      "variable labels")
+        self.open("LABELS", self.b.state_text(_blocks().OK))
+        self.fact("datasets", f"{datasets:,}")
+        self.fact("no label", "0")
 
     def gate_unreadable(self, name: str, error: str) -> None:
-        self.flag(f"labels: the labels of {name} cannot be read "
-                  f"({error}).")
+        if self._block != "LABELS":
+            self.open("LABELS")
+        self.flag(f"The labels of {name} cannot be read ({error}).")
 
     def gate_error(self, error: str) -> None:
-        self.flag(f"labels: the label list cannot run: {error}.")
+        self.open("LABELS", self.b.state_text(_blocks().REVIEW))
+        self.flag(f"The label list cannot run: {error}.")
+
+    def label_preview(self, names: list[tuple[str, str]], total: int,
+                      summary: str = "") -> None:
+        """The variables with no variable label, one a line with its
+        dataset, at most 15, then "and N more". Owner, 2026-10-02: "I
+        completely agree with having a preview of the variables needing
+        the label... thats a good idea"."""
+        self.stop_live()
+        shown = names[:PREVIEW_LIMIT]
+        if not shown:
+            return
+        self.b.blank()
+        self.b.table(["variable", "dataset"], [[n, d] for n, d in shown])
+        left = max(total - len(shown), 0)
+        if left:
+            self.b.dim(f"and {left:,} more"
+                       + (f" ({summary})" if summary else ""))
+
+    def label_question(self, total: int, values: int = 0
+                       ) -> tuple[bool, str]:  # noqa: ARG002
+        """The label question: one line that says it is billable, then the
+        prompt. Owner, 2026-10-02: "Yes label fill should say this is
+        billable. Thats it no need to detail.".
+
+        ``values`` is the number of observed values that the earlier
+        proposer sends for each variable (Way B). That path keeps its one
+        dim line, because the disclosure of the observed values stays
+        (BRAINSTORM section 2, "These items stay"). The label fill sends
+        no observed value, so its question has no such line."""
+        self.b.blank()
+        self.b.line("Add the labels from the documents? It is billable, and "
+                    "back cannot undo it.", "y")
+        if values:
+            self.b.dim(f"It sends each name, its label and up to {values:,} "
+                       "observed values.")
+        self.b._last_question = PROPOSALS_QUESTION
+        return self.typed_yes(LABELS_PROMPT)
 
     # -- the label check -----------------------------------------------
 
     def label_check(self, totals: dict, entries: list[dict],
-                    seconds: float, summary_path: Path | str) -> None:
-        """The label check line and its table (the mock, 4.1)."""
+                    seconds: float, summary_path: Path | str,
+                    gaps: list[tuple[str, str]] | None = None) -> None:
+        """The LABELS block: the counts of the label check and the preview
+        of the variables with no variable label."""
+        b = _blocks()
         variables = int(totals.get("variables") or 0)
         complete = int(totals.get("complete") or 0)
         open_ = int(totals.get("unresolved") or 0)
         failed = int(totals.get("failed") or 0)
-        need = (self.c("y", f"{open_:,} need a label, a value label or a "
-                            "code mapping") if open_ else None)
-        self.done(self.join("label check: " + self.count(variables,
-                                                          "variable"),
-                            f"{complete:,} complete", need),
-                  [took(seconds)])
-        rows, colors = [], []
+        gaps = list(gaps or [])
+        if gaps:
+            head = self.b.mark_text(
+                "flag", f"{self.count(len(gaps), 'variable')} "
+                        f"{'has' if len(gaps) == 1 else 'have'} no variable "
+                        "label")
+        elif open_ or failed:
+            head = self.b.state_text(b.REVIEW)
+        else:
+            head = self.b.state_text(b.OK)
+        self.open("LABELS", head)
+        self.fact("variables", f"{variables:,}")
+        self.fact("complete", f"{complete:,}")
+        if open_:
+            self.fact("not complete", f"{open_:,}")
+        if failed:
+            self.fact("check failed", self.count(failed, "dataset"))
+        self.fact("time", took(seconds))
+        rows = []
         for entry in entries:
             if entry.get("error"):
-                rows.append([entry["dataset"], "-", "-", "-"])
-                colors.append([None, None, None, None])
+                rows.append(f"{entry['dataset']}: the label check failed")
                 continue
-            counts = [int(entry.get(key) or 0) for key in
-                      ("no_label", "no_value_labels", "text_codes")]
-            rows.append([entry["dataset"]] + [f"{n:,}" for n in counts])
-            colors.append([None] + ["y" if n else None for n in counts])
-        if open_ or failed:
-            # The owner, 2026-10-02, read "text codes" as a label problem:
-            # "Maybe it just means there is no label?". The column says
-            # where the values are stored, and the note says what to do.
-            self.table(["dataset", "no label", "no value labels",
-                        "stored as text"], rows,
-                       right={"no label", "no value labels", "stored as text"},
-                       colors=colors)
-            self.dim("A variable can count in two columns. Stored as text "
-                     "is a note, not a missing label: destring the values "
-                     "that look like numbers, and encode text codes such as "
-                     "M/F.", 4)
-        if failed:
-            self.flag(f"The label check failed on "
-                      f"{self.count(failed, 'dataset')}. A dash marks "
-                      "each one.", indent=4)
-        self.dim("Details: " + self.path_text(summary_path), 4)
+            rows.append(f"{entry['dataset']}: {entry.get('no_label', 0)} no "
+                        f"label, {entry.get('no_value_labels', 0)} no value "
+                        f"labels, {entry.get('text_codes', 0)} stored as text")
+        self.detail(rows)
+        self.label_preview(gaps, len(gaps),
+                           Path(str(summary_path)).name)
         if open_:
-            self.points.append(f"{self.count(open_, 'variable')} "
-                               f"{'needs' if open_ == 1 else 'need'} a "
-                               "label, a value label or a code mapping.")
+            self.items.append((
+                "labels",
+                f"{self.count(open_, 'variable')} "
+                f"{'is' if open_ == 1 else 'are'} not complete in the "
+                f"profile workbook. {Path(str(summary_path)).name} lists "
+                "them."))
 
     # -- the label proposals -------------------------------------------
 
     def proposals_box(self, gaps: int, values: int,
-                      limit: int | None) -> tuple[bool, str]:
-        first = (f"{self.count(gaps, 'variable')} "
-                 + ("has no label. The model proposes a label for it."
-                    if gaps == 1 else
-                    "have no label. The model proposes a label for each."))
-        calls = (f"It makes at most {self.count(limit, 'model call')}."
-                 if limit else
-                 "It makes one model call or more for each dataset.")
-        return self.billable("propose the missing labels", [
-            first,
-            f"It gets each name, its label and up to {values:,} observed "
-            "values.", calls])
+                      limit: int | None) -> tuple[bool, str]:  # noqa: ARG002
+        """The label question of the label proposals (billable).
+        ``values`` is 0 for the label fill, which sends no observed
+        value."""
+        if self._block != "LABELS":
+            self.open("LABELS")
+        return self.label_question(gaps, values)
 
     def proposals_start(self, datasets: int, adapter: Any) -> dict:
-        """The running line and the live line of the label proposals.
-        Returns the holder that ``proposing`` fills."""
+        """The live line of the label proposals. Returns the holder that
+        ``proposing`` fills."""
         now = {"index": 0, "name": ""}
-        self.running(f"Now running the label proposals "
-                     f"({self.count(datasets, 'dataset')})...")
 
         def task(live) -> list[str]:
             used = _calls_of(adapter)
@@ -641,49 +852,117 @@ class PilotView:
     def proposals_end(self, sure: int, unsure: int, failed: int,
                       datasets: int, seconds: float, calls: int | None,
                       reasons: list[str], unreadable: int) -> None:
-        said = self.join(self.count(sure + unsure, "label") + " proposed",
-                         self.c("y", f"{unsure:,} unsure") if unsure
-                         else None)
-        cost = [took(seconds),
-                self.count(calls, "model call") if calls is not None
-                else None]
+        b = _blocks()
+        self.stop_live()
+        self.b.blank()
+        self.state(b.REVIEW if (unsure or failed or unreadable) else b.OK)
+        self.fact("proposed", f"{sure + unsure:,}")
+        if unsure:
+            self.fact("unsure", f"{unsure:,}", "y")
         if failed:
-            self.flag(said, cost)
-            self.dim(f"The step failed on {failed} of "
-                     f"{self.count(datasets, 'dataset')}.", 4)
+            self.fact("failed", f"{failed} of "
+                      + self.count(datasets, "dataset"))
             for reason in reasons[:1]:
-                self.dim("The error: " + reason, 4)
-            return
-        self.done(said, cost)
+                self.dim("The error: " + reason)
         if unreadable:
-            self.dim(f"The step found no readable document for "
-                     f"{self.count(unreadable, 'dataset')}.", 4)
+            self.fact("no document", self.count(unreadable, "dataset"))
+        if calls is not None:
+            self.fact("model calls", f"{calls:,}")
+        self.fact("time", took(seconds))
 
-    # -- the chosen labels ---------------------------------------------
+    def fill_start(self) -> None:
+        def task(live) -> list[str]:
+            return [self.cs.WAITING, live.clock()]
+
+        self.start_live(task)
+
+    def fill_end(self, proposed: int, asked: int, conflicts: int,
+                 unresolved: int, seconds: float, failed_text: str = ""
+                 ) -> None:
+        """The result of the label fill: proposed, conflicts, open."""
+        b = _blocks()
+        self.stop_live()
+        self.b.blank()
+        self.state(b.REVIEW if (conflicts or unresolved or failed_text
+                                or proposed) else b.OK)
+        self.fact("proposed", f"{proposed:,} of {asked:,}")
+        if conflicts:
+            self.fact("conflicts", f"{conflicts:,}")
+        if unresolved:
+            self.fact("open", f"{unresolved:,}")
+        if failed_text:
+            self.fact("batches", failed_text.lstrip("; "))
+        self.fact("time", took(seconds))
+
+    # -- the review queue ----------------------------------------------
+
+    def review_items(self, items: list[dict], issues: list[list[str]]
+                     ) -> None:
+        """One line for each item of the review queue (option A5), then
+        one line for each conflict or open variable."""
+        self.stop_live()
+        rows = []
+        for item in items:
+            subject = str(item.get("source_variable") or "")
+            if item.get("kind") == "category":
+                subject += f" = {item.get('raw_value')}"
+            page = (f"p.{item['page']}" if item.get("page") is not None
+                    else "")
+            rows.append([str(item.get("number")),
+                         str(item.get("source_dataset") or ""), subject,
+                         str(item.get("candidate_text") or ""), page,
+                         "exact" if item.get("bulk_exact") else "to review"])
+        if rows:
+            self.b.blank()
+            self.b.table(["#", "dataset", "variable", "label", "page",
+                          "check"], rows)
+        # A conflict is one line. An open variable is counted in the
+        # result above and named in the prep log, so it adds no line.
+        for issue in issues:
+            dataset, variable, kind = issue[0], issue[1], issue[2]
+            if kind == "conflict":
+                self.b.line(f"{dataset} / {variable}: the proposals "
+                            "disagree. It stays open.")
+
+    def review_ask(self, prompt: str) -> str:
+        """One prompt of the review queue, in the one prompt form (option
+        C2). The answer "back" raises blocks.Back, which the queue
+        handles. The words of each answer stay the words of the queue."""
+        said = " ".join(str(prompt).split())
+        matched = re.match(r"Type exact to accept all (\d+) exact", said)
+        if matched:
+            count = int(matched.group(1))
+            said = (f"Type exact to accept the {count} exact "
+                    f"{'label' if count == 1 else 'labels'} (Enter reviews "
+                    "each):")
+        elif said == "Type yes to write these label decisions:":
+            self.b.question("Write these label decisions into the profile "
+                            "workbook?", ["It is free and local. It fills "
+                                          "blank cells only."])
+            said = WRITE_PROMPT
+        answer = self.b.prompt(said)
+        if answer is None:
+            raise EOFError
+        return answer
+
+    # -- the chosen labels (the earlier proposer) ------------------------
 
     def label_groups(self, groups: list[dict],
                      choose: Callable[[str, set[int]], tuple[str, set[int]]]
                      ) -> list[tuple[dict, set[int]]] | None:
-        """Show each dataset group and read the numbers. ``choose`` reads
-        one answer (run_harmonization_prep.read_group_choice). None at
-        the end of input."""
+        """Show each dataset group and read the numbers. None at the end
+        of input."""
         picked: list[tuple[dict, set[int]]] = []
         for group in groups:
             items = group["items"]
-            unsure = [str(item["n"]) for item in items
-                      if item.get("word") == "unsure"]
-            head = (f"{group['dataset']}: "
-                    + self.count(len(items), "proposed label"))
-            if unsure:
-                head += ", " + self.c("y", f"{len(unsure)} unsure "
-                                           f"({and_words(unsure)})")
-            self.blank()
-            self.line(head)
-            width = max(len(str(item.get("variable") or "")) for item in items)
-            for item in items:
-                name = str(item.get("variable") or "")
-                self.line(f"{item['n']:>2}  {name.ljust(width)}   "
-                          f"{item.get('label') or ''}".rstrip(), 5)
+            self.b.blank()
+            self.b.line(f"{group['dataset']}: "
+                        + self.count(len(items), "proposed label"))
+            self.b.table(["#", "variable", "label", "check"],
+                         [[str(item["n"]), str(item.get("variable") or ""),
+                           str(item.get("label") or ""),
+                           "unsure" if item.get("word") == "unsure" else ""]
+                          for item in items])
             valid = {item["n"] for item in items}
             while True:
                 answer = self.ask(CHOICE_PROMPT)
@@ -709,8 +988,7 @@ class PilotView:
         self.done(self.count(written, "label") + " written into the "
                   "profile workbook")
         for held in held_back:
-            self.flag(f"The label file holds back one label: {held}",
-                      indent=4)
+            self.flag(f"The label file holds back one label: {held}")
 
     # -- the dataset classification ------------------------------------
 
@@ -722,13 +1000,14 @@ class PilotView:
                  "only." if profiled else
                  "It reads file names, row counts, variable names and "
                  "labels only.")
+        self.open("DATASETS", self.count(datasets, "dataset")
+                  + " to describe")
         return self.billable(title, [
             "The model says what each dataset holds, and if GLD needs it.",
-            reads, "It makes 1 model call, or 6 at most with retries."])
+            reads, "It makes 1 model call, or 6 at most with retries."],
+            back=True)
 
     def classification_start(self, adapter: Any) -> None:
-        self.running("Now running the dataset classification...")
-
         def task(live) -> list[str]:
             used = _calls_of(adapter)
             return [self.cs.WAITING,
@@ -739,79 +1018,154 @@ class PilotView:
 
     def classification_end(self, result: dict, seconds: float,
                            calls: int | None) -> None:
-        """The result line, the table and the notes (the mock, 4.1)."""
+        """The result, the table, the master reason and the reason of a
+        dataset that GLD does not need.
+
+        CHANGED (2026-10-02, screens build, options A3 and A4): the other
+        notes and the words outside the GLD vocabulary go to the report
+        (dataset-classification.md) and the prep log only. The person has
+        no action to take on them."""
+        b = _blocks()
         rows = result.get("rows") or []
+        self.stop_live()
         if result.get("status") != "classified":
-            self.stop_live()
             return
-        cost = ([took(seconds), "the saved answer, no model call"]
-                if result.get("cache_hits") else
-                [took(seconds), self.count(calls, "model call")
-                 if calls is not None else None])
-        text = self.count(len(rows), "dataset") + " described"
-        self.done(text, cost)
-        table, colors = [], []
-        for row in rows:
-            role = ROLE_WORDS.get(str(row.get("position")),
-                                  str(row.get("position") or ""))
-            table.append([str(row.get("dataset")),
-                          str(row.get("classification") or ""),
-                          role, f"[{row.get('note')}]"])
-            colors.append([None, None, "dim" if role == "not needed"
-                           else None, "dim"])
-        self.table(["dataset", "holds", "role", ""], table, colors=colors)
-        notes = list(result.get("notes") or [])
-        own = result.get("own_words") or []
-        for number, note in enumerate(notes, 1):
-            note = _screen_note(note, own)
-            if not note:
-                continue
-            self.wrapped(f"[{number}] {note}", indent=7,
-                         hang=len(f"[{number}] "))
-        words = sorted({str(item.get("word")) for item in own
-                        if item.get("word")})
-        if words:
-            self.dim(f"{self.count(len(words), 'word')} that "
-                     f"{'describes' if len(words) == 1 else 'describe'} the "
-                     "datasets "
-                     f"{'is' if len(words) == 1 else 'are'} outside the GLD "
-                     f"vocabulary: {', '.join(words)}.", 7)
-            self.points.append(
-                f"{self.count(len(words), 'word')} that "
-                f"{'describes' if len(words) == 1 else 'describe'} the "
-                f"datasets {'is' if len(words) == 1 else 'are'} outside the "
-                "GLD vocabulary.")
+        if self._block != "DATASETS":
+            self.open("DATASETS")
+        self.b.blank()
+        self.state(b.REVIEW if result.get("no_relevant_dataset") else b.OK)
+        self.fact("classified", f"{len(rows):,}")
+        outside = [row for row in rows if row.get("position") == "X"]
+        if outside:
+            self.fact("not needed", f"{len(outside):,}")
+        if result.get("cache_hits"):
+            self.fact("model calls", "0, the saved answer")
+        elif calls is not None:
+            self.fact("model calls", f"{calls:,}")
+        self.fact("time", took(seconds))
+        table = [[str(row.get("dataset")),
+                  str(row.get("classification") or ""),
+                  ROLE_WORDS.get(str(row.get("position")),
+                                 str(row.get("position") or ""))]
+                 for row in rows]
+        if table:
+            self.b.blank()
+            self.b.table(["dataset", "holds", "role"], table)
         master = result.get("master")
+        if master and result.get("master_rule"):
+            self.b.blank()
+            self.b.line(f"{master}: {result['master_rule']}")
+        for gone in result.get("not_relevant") or []:
+            reason = " ".join(str(gone.get("reason") or "").split()).rstrip(".")
+            self.b.line(f"{gone.get('dataset')}: GLD does not need it"
+                        + (f": {reason}." if reason else "."))
+        self.detail([f"[{number}] {note}" for number, note in
+                     enumerate(result.get("notes") or [], 1) if note])
         if master:
-            self.summary.append(self.join(text, f"master {master}"))
+            self.summary.append(f"master {master}")
         elif result.get("no_relevant_dataset"):
             self.flag("No dataset holds GLD data, so the run has no master.")
+            self.items.append(("datasets", "No dataset holds GLD data, so "
+                               "the run has no master."))
 
     # -- the key search ------------------------------------------------
 
     def keys_box(self, datasets: int, joins: int, not_needed: int,
                  caps: Any) -> tuple[bool, str]:
-        title = ("find the ID key of the dataset" if datasets == 1
-                 else "find the ID key and the join of each dataset")
+        title = ("find the unique ID of the dataset" if datasets == 1
+                 else "find the unique IDs and the joins")
         worst = ((caps.REQUESTS_PER_DATASET + caps.MAX_TOOL_ROUNDS_PER_TURN)
                  * datasets + caps.MAX_TOOL_ROUNDS_PER_TURN * joins)
         calls, aim = _cap_sentences(
             worst, caps.REQUESTS_PER_DATASET * datasets,
             int(caps.SECONDS_PER_DATASET) * datasets, self)
+        self.open("KEYS", self.count(datasets, "dataset")
+                  + (" needs" if datasets == 1 else " need")
+                  + " a unique ID")
+        # The aim of the session stays: the owner did not remove it
+        # (BRAINSTORM section 9, question 3, is open).
         after = aim + ([f"The key search skips "
                         f"{self.count(not_needed, 'dataset')} that GLD does "
                         "not need."] if not_needed else [])
         return self.billable(title, [
             "The model proposes keys, and the code measures each key.",
-            "It reads column names, labels and counts, and no data value.",
-            *calls], after)
+            "It sends column names, labels and counts. No data value is "
+            "sent.", *calls], after, back=True)
+
+
+def sign_in_block(b: Any, settle: Callable[..., tuple[str, str]],
+                  flag: str | None,
+                  open_block: Callable[[str, str], None] | None = None
+                  ) -> tuple[str, str]:
+    """The SIGN-IN block of readiness and prep around
+    gateway_sign_in.settle.
+
+    With no question (a flag, the answer of the parent launch, or no
+    person at the keyboard), the block is "SIGN-IN  Desktop" and the
+    reason in one dim line. With the question, the block holds the
+    warning, the question and the prompt, then the method."""
+    opened = {"done": False}
+    said: list[str] = []
+
+    def opening(text: str) -> None:
+        if open_block is not None:
+            open_block("SIGN-IN", text)
+        else:
+            b.label("SIGN-IN", text)
+        opened["done"] = True
+
+    def say(text: str) -> None:
+        if text:
+            said.append(str(text))
+        if opened["done"] and text:
+            b.dim(text)
+
+    def ask(prompt: str) -> str:
+        if not opened["done"]:
+            opening("App or Desktop")
+            for text in said:
+                b.dim(text)
+        answer = b.prompt(prompt.strip(), back=False,
+                          why_not="it is the first question")
+        if answer is None:
+            raise EOFError
+        return answer
+
+    method, stop = settle(flag, ask=ask, say=say)
+    names = {"app": "App", "desktop": "Desktop"}
+    if not opened["done"]:
+        opening(names.get(method, method or "not set"))
+        for text in said:
+            b.dim(text)
+    elif method and not stop:
+        b.done(names.get(method, method))
+    if stop:
+        b.fail(stop)
+    return method, stop
+
+
+def step_area(step: str) -> str:
+    """The area of one next step of the readiness rule: data, documents
+    or readiness."""
+    try:
+        import readiness_rule as rule  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - the plain area
+        return "readiness"
+    data = set(rule.STEP_BY_STOP.values()) | {
+        rule.STEP_NO_DTA, rule.STEP_DATA_WAIVERS, rule.STEP_RERUN_DATA}
+    docs = {rule.STEP_BLOCKED, rule.STEP_REVIEW, rule.STEP_FILE,
+            rule.STEP_RERUN_DOC, rule.STEP_REPAIR_STORE}
+    if step in data:
+        return "data"
+    if step in docs:
+        return "documents"
+    return "readiness"
 
 
 class ProfileEcho:
-    """The stream of the profile build inside the pilot. The build prints
-    one line per dataset ("Profiling 1/2: name"); the line moves the
-    live line to that dataset. The other lines of the build are the
-    developer echo, so they stay off the screen."""
+    """The stream of the profile build. The build prints one line per
+    dataset ("Profiling 1/2: name"); the line moves the live line to that
+    dataset. The other lines of the build stay off the screen."""
 
     _DATASET = re.compile(r"Profiling (\d+)/(\d+): (.+)$")
 
@@ -846,9 +1200,8 @@ def _cap_sentences(worst: int, aim: int, seconds: int, view: "PilotView"
     """(the box line of the caps, the dim lines under the box).
 
     The box line is "It makes at most 92 model calls. It aims to stop at
-    20 or 240 s." (the mock, 4.1). A box line is 64 columns at most, so
-    a longer one keeps the first sentence in the box and puts the second
-    one under the box."""
+    20 or 240 s." A box line is 64 columns at most, so a longer one keeps
+    the first sentence in the box and puts the second one under the box."""
     first = f"It makes at most {view.count(worst, 'model call')}."
     second = f"It aims to stop at {aim:,} model calls or {seconds:,} s."
     both = f"{first} It aims to stop at {aim:,} or {seconds:,} s."
@@ -863,20 +1216,6 @@ def _calls_of(adapter: Any) -> int | None:
     budget = getattr(adapter, "budget", None)
     used = getattr(budget, "used", None)
     return int(used) if isinstance(used, int) else None
-
-
-def _screen_note(note: Any, own_words: list[dict]) -> str:
-    """One classification note in the words of the screen. The sentences
-    about the words outside the vocabulary go into one dim line under
-    the notes, so they leave the note."""
-    text = " ".join(str(note or "").split())
-    for item in own_words:
-        word = str(item.get("word") or "")
-        text = text.replace(f'The word "{word}" is the model\'s own; the '
-                            "vocabulary does not hold it.", "")
-    for old, new in _NOTE_WORDS:
-        text = text.replace(old, new)
-    return " ".join(text.split())
 
 
 # ---------------------------------------------------------------------------
@@ -930,18 +1269,16 @@ class KeyMeter:
 
 
 class AssemblyView:
-    """The ``ui`` of assembly.run inside the pilot, with its ``say``,
-    ``ask`` and ``confirm`` callbacks.
+    """The ``ui`` of assembly.run, with its ``say``, ``ask`` and
+    ``confirm`` callbacks.
 
-    assembly.run prints through a ``ui`` object: the step titles, the
-    tables and the dim lines of the readiness family. Inside the pilot
-    this object prints the short form of the mock instead: the result
-    line and the table of the key search, the duplicate box and its
-    result, the free Stata questions and their result lines, and the
-    keep questions. It reads the uniqueness findings that assembly.run
-    writes before the duplicate step (unique-id-findings.json), the
-    joins that the key session accepted, and the model calls of the
-    runner. It prints no step title and no developer table.
+    assembly.run prints through a ``ui`` object. This object prints the
+    KEYS and ASSEMBLY blocks: the key, one column a line, the joins, the
+    duplicate box and its result, the free Stata questions, the _merge
+    counts of each merge and the keep rule, and the saved dataset. It
+    reads the uniqueness findings that assembly.run writes before the
+    duplicate step (unique-id-findings.json), the joins that the key
+    session accepted, and the model calls of the runner.
     """
 
     def __init__(self, view: PilotView, module: Any, prep_dir: Path, *,
@@ -967,6 +1304,8 @@ class AssemblyView:
         self.stata_started = 0.0
         self.buffer: list[str] = []
         self.kept_duplicates: list[str] = []
+        self.assembly_open = False
+        self.merge_steps = 0
 
     # -- the counts ----------------------------------------------------
 
@@ -981,13 +1320,13 @@ class AssemblyView:
         except Exception:  # noqa: BLE001 - the number is left out
             return None
 
-    def cost(self, since: float) -> list[str | None]:
+    def cost_facts(self, since: float) -> None:
         calls = self.calls()
-        return [took(time.monotonic() - since),
-                self.v.count(calls, "model call") if calls is not None
-                else None,
-                self.v.count(self.meter.tokens, "token")
-                if self.meter.tokens else None]
+        if calls is not None:
+            self.v.fact("model calls", f"{calls:,}")
+        if self.meter.tokens:
+            self.v.fact("tokens", f"{self.meter.tokens:,}")
+        self.v.fact("time", took(time.monotonic() - since))
 
     # -- the live line of the key search -------------------------------
 
@@ -1023,13 +1362,13 @@ class AssemblyView:
         elif title == "assembly":
             self.after_joins()
 
-    def styled(self, text: Any, style: str = "", wrap: bool = True) -> None:
+    def styled(self, text: Any, style: str = "", wrap: bool = True) -> None:  # noqa: ARG002
         said = " ".join(str(text or "").split())
         if "yellow" in str(style) and said:
             self.flags.append(said)
 
     def flat_table(self, columns: list[str], rows: list[list[Any]],
-                   justify: Any = None) -> None:
+                   justify: Any = None) -> None:  # noqa: ARG002
         module = self.module
         if columns == list(module.JOIN_COLUMNS):
             self.joins = [(_cell(row[0]), _cell(row[1])) for row in rows]
@@ -1038,7 +1377,7 @@ class AssemblyView:
         elif columns == list(module.duplicate_agent.COLUMNS):
             self.duplicates_done(rows)
 
-    def footnotes(self, title: str, notes: list[str]) -> None:
+    def footnotes(self, title: str, notes: list[str]) -> None:  # noqa: ARG002
         return None
 
     def __getattr__(self, name: str):
@@ -1058,10 +1397,28 @@ class AssemblyView:
         datasets = held.get("datasets") if isinstance(held, dict) else None
         return [item for item in datasets or [] if isinstance(item, dict)]
 
+    def _key_facts(self, unique: int, dups: int) -> None:
+        """The key, one column a line, when every dataset shares it; else
+        a table of each dataset and its key."""
+        v = self.v
+        keys = {" ".join(item.get("candidate_key") or [])
+                for item in self.findings}
+        if len(keys) == 1 and "" not in keys and self.findings:
+            columns = list(self.findings[0].get("candidate_key") or [])
+            for index, column in enumerate(columns):
+                v.fact("key" if index == 0 else "", column)
+            v.fact("unique on", f"{unique} of {len(self.findings)} "
+                   f"{'dataset' if len(self.findings) == 1 else 'datasets'}")
+        else:
+            v.fact("unique on", f"{unique} of {len(self.findings)} "
+                   f"{'dataset' if len(self.findings) == 1 else 'datasets'}")
+        v.fact("duplicates", f"{dups:,}")
+
     def after_keys(self) -> None:
         """The keys are measured: the duplicate step comes next. With
-        duplicates, the key line and its table print now, so the person
-        sees why the duplicate box asks."""
+        duplicates, the key result prints now, so the person sees why the
+        duplicate box asks."""
+        b = _blocks()
         self.findings = self.read_findings()
         rows = sum(int(item.get("duplicate_rows_on_key") or 0)
                    for item in self.findings)
@@ -1069,22 +1426,18 @@ class AssemblyView:
             return
         v = self.v
         v.stop_live()
-        v.done(v.join(v.count(len(self.findings), "key") + " found",
-                      v.c("y", f"{v.screen.marks['flag']} {rows:,} "
-                               f"{'row shares' if rows == 1 else 'rows share'}"
-                               " a key")),
-               self.cost(self.started))
-        table, colors = [], []
-        for item in self.findings:
-            dups = int(item.get("duplicate_rows_on_key") or 0)
-            table.append([str(item.get("dataset")),
-                          " ".join(item.get("candidate_key") or [])
-                          or "(none)",
-                          f"{v.screen.marks['flag']} {dups:,}" if dups
-                          else "0"])
-            colors.append([None, None, "y" if dups else None])
-        v.table(["dataset", "best key", "duplicates"], table,
-                right={"duplicates"}, colors=colors)
+        v.b.blank()
+        v.state(b.REVIEW)
+        unique = sum(1 for item in self.findings
+                     if str(item.get("verdict", "")).startswith("unique"))
+        self._key_facts(unique, rows)
+        self.cost_facts(self.started)
+        v.b.blank()
+        v.b.table(["dataset", "best key", "duplicates"],
+                  [[str(item.get("dataset")),
+                    " ".join(item.get("candidate_key") or []) or "(none)",
+                    f"{int(item.get('duplicate_rows_on_key') or 0):,}"]
+                   for item in self.findings], right={"duplicates"})
         self.keys_said = True
 
     def duplicates_box(self, targets: list[str], caps: Any
@@ -1100,10 +1453,12 @@ class AssemblyView:
                  "It reads names, labels, value shapes and counts only."]
         return v.billable(
             "resolve the duplicates of " + v.count(count, "dataset"),
-            lines + calls, aim)
+            lines + calls, aim, back=True)
 
     def duplicates_declined(self, how: str) -> None:
         v = self.v
+        v.declined(how, "The step made no model call. The ID table marks "
+                        "the duplicates.")
         for item in self.findings:
             dups = int(item.get("duplicate_rows_on_key") or 0)
             if dups:
@@ -1111,10 +1466,7 @@ class AssemblyView:
                         f"{'row that shares' if dups == 1 else 'rows that share'}"
                         " its key.")
                 self.kept_duplicates.append(said)
-                v.flag(("You skipped it. " if how == "skipped" else
-                        "You said no. ") + said)
-        v.dim("The step made no model call. The ID table marks the "
-              "duplicates.", 4)
+                v.flag(said)
 
     def duplicates_start(self, targets: list[str], runner: Any) -> None:
         v = self.v
@@ -1122,8 +1474,6 @@ class AssemblyView:
         self.duplicates_started = time.monotonic()
         meter = KeyMeter()
         self.duplicate_meter = meter if meter.attach(runner) else None
-        v.running("Now running the duplicate rules "
-                  f"({v.count(len(targets), 'dataset')})...")
 
         def task(live) -> list[str | None]:
             calls = meter.calls if self.duplicate_meter else None
@@ -1136,9 +1486,10 @@ class AssemblyView:
     def duplicates_done(self, rows: list[list[Any]]) -> None:
         if not self.duplicates_ran:
             return
+        b = _blocks()
         v = self.v
         left = 0
-        rules: list[str] = []
+        rules: list[tuple[str, str]] = []
         kept: list[str] = []
         for row in rows:
             name = _cell(row[0])
@@ -1151,25 +1502,22 @@ class AssemblyView:
             words = rule_words(_cell(row[3])) if len(row) > 3 else ""
             if words:
                 rules.append((name, words))
-        meter = self.duplicate_meter
-        cost = [took(time.monotonic() - self.duplicates_started),
-                v.count(meter.calls, "model call") if meter else None]
-        said = v.count(left, "duplicate") + " left"
-        if len(rules) == 1 and len(rows) == 1:
-            cost = ["rule: " + rules[0][1], *cost]
-            rules = []
-        if left:
-            v.flag(said, cost)
-        else:
-            v.done(said, cost)
+        v.stop_live()
+        v.b.blank()
+        v.state(b.REVIEW if left else b.OK)
+        v.fact("duplicates left", f"{left:,}")
         for name, words in rules:
-            v.dim(f"{name}: {words}", 4)
-        for line in kept:
-            self.kept_duplicates.append(line)
+            v.fact("rule", f"{name}: {words}")
+        meter = self.duplicate_meter
+        if meter:
+            v.fact("model calls", f"{meter.calls:,}")
+        v.fact("time", took(time.monotonic() - self.duplicates_started))
+        self.kept_duplicates.extend(kept)
         self.start_keys()
 
     def after_joins(self) -> None:
         """The joins are measured: the plan and Stata come next."""
+        b = _blocks()
         v = self.v
         v.stop_live()
         if not self.findings:
@@ -1177,90 +1525,83 @@ class AssemblyView:
         joined = dict(self.joins)
         joins = sum(1 for cell in joined.values()
                     if cell and cell != "NO JOIN")
-        # A dataset with no join is a doubt, so its line is a flag.
-        mark = (v.flag if any(cell == "NO JOIN" for cell in joined.values())
-                else v.done)
+        no_join = [name for name, cell in joined.items() if cell == "NO JOIN"]
         if not self.keys_said:
             unique = sum(1 for item in self.findings
                          if str(item.get("verdict", "")).startswith("unique"))
             dups = sum(int(item.get("duplicate_rows_on_key") or 0)
                        for item in self.findings)
-            parts = [v.count(unique, "unique ID")]
-            if unique < len(self.findings):
-                parts.append(v.c("y", f"{len(self.findings) - unique:,} "
-                                      "without a unique ID"))
-            parts.append(v.count(dups, "duplicate"))
+            v.b.blank()
+            v.state(b.OK if unique == len(self.findings) and not no_join
+                    else b.REVIEW)
+            self._key_facts(unique, dups)
             if joined:
-                parts.append(v.count(joins, "join"))
-            if unique < len(self.findings):
-                mark = v.flag
-            mark(v.join(*parts), self.cost(self.started))
-            all_unique = unique == len(self.findings)
-            table, colors = [], []
+                v.fact("joins", f"{joins:,}")
+            self.cost_facts(self.started)
+            keys = {" ".join(item.get("candidate_key") or [])
+                    for item in self.findings}
+            table = []
             for item in self.findings:
                 name = str(item.get("dataset"))
                 cell = joined.get(name) or _position_words(item)
                 table.append([name, " ".join(item.get("candidate_key") or [])
                               or "(none)", _join_words(cell)])
-                colors.append([None, None if all_unique else "y",
-                               "y" if cell == "NO JOIN" else None])
-            v.table(["dataset", "unique ID" if all_unique else "best key",
-                     "join to the master"], table, colors=colors)
-            keys = {" ".join(item.get("candidate_key") or [])
-                    for item in self.findings}
-            if (all_unique and len(keys) == 1 and len(self.findings) > 1
-                    and "" not in keys):
-                where = ("both datasets" if len(self.findings) == 2
-                         else f"all {len(self.findings)} datasets")
-                v.summary.append(v.join(
-                    f"unique ID {next(iter(keys))} on {where}",
-                    v.count(dups, "duplicate")))
-            else:
-                v.summary.append(v.join(v.count(unique, "unique ID"),
-                                        v.count(dups, "duplicate")))
+            # One key for every dataset and each join on it: the key says
+            # it all. Otherwise the table gives each dataset, its key and
+            # its join.
+            shared = (len(keys) == 1 and "" not in keys and not no_join
+                      and all(row[2] in ("master", "")
+                              or row[2].startswith(row[1] + " (")
+                              for row in table))
+            if not shared:
+                v.b.blank()
+                v.b.table(["dataset", "key", "join"], table)
         elif joined:
-            mark(v.count(joins, "join"), self.cost(self.started))
-            v.table(["dataset", "join to the master"],
-                    [[name, _join_words(cell)]
-                     for name, cell in joined.items()],
-                    colors=[[None, "y" if cell == "NO JOIN" else None]
-                            for cell in joined.values()])
+            v.fact("joins", f"{joins:,}")
+            v.b.table(["dataset", "join"],
+                      [[name, _join_words(cell)]
+                       for name, cell in joined.items()])
         self.flag_lines()
+        for name in no_join:
+            v.flag(f"{name} has no join to the master")
+            v.items.append(("keys", f"{name} has no join to the master. "
+                            "unique-id-findings.md gives the reasons."))
+        if no_join:
+            v.dim("The measured reasons are in "
+                  + v.path_text(Path(v.path_text(self.prep_dir))
+                                / "unique-id-findings.md") + ".")
 
     def flag_lines(self) -> None:
-        """The yellow lines of the key search, in short. A dataset with
-        no join gets one flag line, and one dim line names the report
-        that holds the measured reasons. The reason of a duplicate step
-        that did not run printed with its box."""
+        """The yellow lines of the key search, in short."""
         v = self.v
         shown: list[str] = []
-        no_join: list[str] = []
         for text in self.flags:
-            matched = _NO_JOIN.match(text)
-            if matched:
-                if matched.group(1) not in no_join:
-                    no_join.append(matched.group(1))
+            if _NO_JOIN.match(text):
                 continue
             if text in shown or "duplicate step" in text:
                 continue
             shown.append(text)
             if text.startswith("no dataset received a key finding"):
                 v.flag("The key search found no key")
+                v.items.append(("keys", "The key search found no key."))
             else:
                 v.flag(text.rstrip("."))
         self.flags = []
-        for name in no_join:
-            v.flag(f"{name} has no join to the master")
-        if no_join:
-            v.dim("The measured reasons are in "
-                  + v.path_text(Path(v.path_text(self.prep_dir))
-                                / "unique-id-findings.md") + ".", 4)
 
     # -- Stata ---------------------------------------------------------
 
+    def _open_assembly(self, steps: int) -> None:
+        if self.assembly_open:
+            return
+        self.assembly_open = True
+        self.merge_steps = steps
+        self.v.open("ASSEMBLY", (self.v.count(steps, "merge") + " to count")
+                    if steps else "one dataset")
+
     def confirm(self, lines: list[str]) -> bool:
-        """A free Stata question (the mock, 4.1). ``lines`` are the panel
-        lines of assembly.stata_run_lines."""
+        """A free Stata question. ``lines`` are the panel lines of
+        assembly.stata_run_lines. The answer "back" raises blocks.Back,
+        which assembly.run_in_stata handles."""
         v = self.v
         v.stop_live()
         head = str(lines[0]) if lines else ""
@@ -1270,60 +1611,63 @@ class AssemblyView:
                  if str(line).startswith("    - ")]
         final = head.startswith("RUN the final")
         again = "again" in head
-        # The one-dataset line of the panel, read by the words of the
-        # assembly module, so the two never drift.
         marker = str(getattr(self.module, "ONE_DATASET", "") or "")
         alone = next((str(line).strip() for line in lines
                       if marker and marker in str(line)), "")
+        merges = sum(1 for step in steps if step[1] == "merge")
+        self._open_assembly(merges)
         limit = f"Stata stops after {STATA_MINUTES} minutes at most."
+        kept = ""
         if final:
-            keeps = [f"Step {n} keeps {keep}." for n, op, _, _, _, keep
-                     in steps if op == "merge" and keep]
-            said = " ".join(["It is free and local.", *keeps[:3], limit])
             question = "Run assembly.do in Stata to save the assembled dataset?"
-            facts = [said, "Stata replaces "
-                     + v.path_text(self.durable_save()) + "."]
+            facts = ["It is free and local.",
+                     "It replaces " + v.path_text(self.durable_save()) + ".",
+                     limit]
             kind = "final run"
+            kept = SAVE_KEPT
         elif again:
             question = ("Run assembly.do in Stata again to count the next "
                         "merge with your keep rules?")
-            facts = ["It is free and local. A keep rule drops rows before "
-                     "this merge, so its counts change.",
-                     f"This run saves no dataset. {limit}"]
+            facts = ["It is free and local. It saves no dataset.",
+                     "A keep rule drops rows before this merge, so its "
+                     "counts change.", limit]
             kind = "a second check run"
         elif not steps and alone:
-            # A one-dataset plan: nothing to merge, so nothing to count.
-            question = ("Run assembly.do in Stata to check the one "
-                        "dataset?")
-            facts = [f"It is free and local. {alone}",
-                     f"This run saves no dataset. {limit}"]
+            question = "Run assembly.do in Stata to check the one dataset?"
+            facts = ["It is free and local. It saves no dataset.", alone,
+                     limit]
             kind = "check run"
         else:
             question = "Run assembly.do in Stata to count the merges?"
             if len(steps) == 1:
-                n, op, name, key, expected, _ = steps[0]
-                what = (f"Stata merges {name} on {key} ({expected})."
+                _, op, name, key, expected, _ = steps[0]
+                what = (f"It merges {name} {expected} on the key."
                         if op == "merge" else
-                        f"Stata appends {name} on {key} ({expected}).")
+                        f"It appends {name} on the key.")
             else:
-                what = (f"Stata runs the {len(steps)} steps of the "
-                        "assembly plan.")
-            facts = [f"It is free and local. {what}",
-                     f"This run saves no dataset. {limit}"]
+                what = f"It runs the {len(steps)} steps of the assembly plan."
+            facts = ["It is free and local. It saves no dataset.", what,
+                     limit]
             kind = "check run"
         for item in flags:
-            v.flag(item.rstrip("."), indent=2)
+            v.flag(item.rstrip("."))
         v.question(question, facts)
-        approved, how = v.typed_yes(STATA_PROMPT)
+        if kept:
+            v.dim(kept)
+        try:
+            approved, how = v.typed_yes(STATA_PROMPT, back=True)
+        except _blocks().Back:
+            if final or again:
+                v.b.blank()
+                v.b.undone("back to the keep rule of the merge before")
+            raise
         if not approved:
             v.declined(how, "Stata did not run.")
             return False
         self.stata_kind = kind
         self.stata_started = time.monotonic()
-        v.running(f"Now running assembly.do in Stata ({kind})...")
         v.start_live(lambda live: [
-            "Stata", kind,
-            f"{live.clock()} of {STATA_MINUTES}:00"])
+            "Stata", kind, f"{live.clock()} of {STATA_MINUTES}:00"])
         return True
 
     def durable_save(self) -> Path:
@@ -1342,13 +1686,11 @@ class AssemblyView:
         counted = None
         if not merges and not appends and rows and len(rows[0]) > 7 \
                 and _cell(rows[0][1]) == "master":
-            # A one-dataset plan: Stata counted the rows of the master.
             counted = _number(rows[0][7])
         said = ("Stata counted " + v.count(counted, "row") + " in "
                 + _cell(rows[0][2]) if counted is not None else
                 "Stata counted " + v.count(merges, "merge"))
-        v.done(said, [took(time.monotonic() - self.stata_started)
-                      if self.stata_started else None])
+        v.done(said)
 
     def say(self, line: str) -> None:
         """One line of assembly.run_in_stata. The keep question lines wait
@@ -1363,8 +1705,7 @@ class AssemblyView:
         matched = _NOT_ONE_OF.match(text)
         if matched:
             typed = matched.group(1)
-            first = ("An empty answer" if typed is None
-                     else f'"{typed}"')
+            first = ("An empty answer" if typed is None else f'"{typed}"')
             self.v.flag(f"{first} is not one of {matched.group(2)}. Type it "
                         "again." if "Type it again" in text else
                         f"{first} is not one of {matched.group(2)}.")
@@ -1376,21 +1717,23 @@ class AssemblyView:
                         + " differently from the counts of its keep rule. "
                         "The assembly plan names the reason.")
             return
-        # The other lines say what the pilot's stop block says, or what
-        # the do-file holds. They stay off the screen.
 
     def keep_block(self) -> None:
-        """The counts of one merge and the suggestion, from the lines
-        that assembly.ask_keep said (the mock, 4.1)."""
+        """The counts of one merge and the suggestion, from the lines that
+        assembly.ask_keep said (the mock, "Prep: the whole GEO run")."""
         v = self.v
         lines, self.buffer = self.buffer, []
         head = _KEEP_HEAD.match(lines[0]) if lines else None
         if head is None:
             for line in lines:
-                v.line(line.strip(), 5)
+                v.line(line.strip())
             return
         number, op, name, key, expected = head.groups()
-        v.line(f"step {number}: {op} {name} on {key} ({expected})", 5)
+        v.b.blank()
+        v.b.line(f"{op} {number}")
+        v.b._last_question = f"What to keep after {op} {number}?"
+        v.fact("using", name)
+        v.fact("join", f"{expected} on {key}")
         counts: dict[str, int | None] = {}
         rest: list[str] = []
         for line in lines[1:]:
@@ -1399,48 +1742,53 @@ class AssemblyView:
                 counts[matched.group(1)] = _number(matched.group(2))
             else:
                 rest.append(line.strip())
-        said = {"1": "rows of the master have no match",
-                "2": f"rows of {name} have no match",
-                "3": "rows match"}
-        width = max([len(f"{n:,}") for n in counts.values()
-                     if n is not None] or [1])
-        text_width = max(len(said[k]) for k in counts) if counts else 0
+        meaning = {"1": "master only", "2": "using only", "3": "matched"}
+        table = []
         for which in ("1", "2", "3"):
             if which not in counts:
                 continue
             n = counts[which]
-            number = f"{n:,}" if n is not None else "?"
-            shown = " " * (width - len(number)) + (
-                v.c("y", number) if n and which in ("1", "2") else number)
-            words = said[which]
-            if n == 1:
-                words = words.replace("rows of", "row of").replace(
-                    "rows match", "row matches").replace(
-                    "have no match", "has no match")
-            v.line(f"{shown} {words.ljust(text_width)}   "
-                   + v.c("dim", f"_merge == {which}"), 7)
+            table.append([which, f"{n:,}" if n is not None else "?",
+                          meaning[which]])
+        if table:
+            v.b.blank()
+            v.b.table(["_merge", "rows", "meaning"], table, right={"rows"})
         for item in rest:
             if item.startswith("- "):
-                v.flag(item[2:].rstrip("."), indent=5)
+                v.flag(item[2:].rstrip("."))
             elif item.startswith("Suggested:"):
-                v.wrapped(item, indent=5)
+                v.dim(item)
             elif item and not item.startswith("Flagged key columns"):
-                v.wrapped(item, indent=5)
+                v.dim(item)
 
     def ask(self, prompt: str) -> str:
         """The keep rule that the person types. The end of input is an
-        empty answer."""
+        empty answer. The answer "back" raises blocks.Back, which
+        assembly.run_in_stata handles."""
         if self.buffer:
             self.v.stop_live()
             self.keep_block()
-        answer = self.v.ask(str(prompt).strip())
+        text = " ".join(str(prompt).split())
+        matched = re.match(r"Type what to keep after step \d+ \((.+)\):", text)
+        shown = (f"Type what to keep ({matched.group(1)}):" if matched
+                 else text)
+        try:
+            answer = self.v.ask(shown, back=True)
+        except _blocks().Back:
+            self.v.b.blank()
+            number = re.search(r"after step (\d+)", text)
+            self.v.b.undone(
+                "back to the check run of Stata"
+                if number is None or number.group(1) == "1" else
+                "back to the keep rule of the merge before")
+            raise
         return "" if answer is None else answer
 
     # -- the end -------------------------------------------------------
 
     def finish(self, result: dict) -> None:
-        """The last lines of the key search and Stata, after
-        assembly.run returned."""
+        """The last lines of Stata, after assembly.run returned."""
+        b = _blocks()
         v = self.v
         v.stop_live()
         status = result.get("status")
@@ -1449,26 +1797,24 @@ class AssemblyView:
             final = ((stata.get("final_run") or {}).get("final") or {})
             rows = _number(final.get("rows"))
             columns = _number(final.get("columns"))
-            said = ("assembled dataset: "
-                    + (f"{v.count(rows, 'row')}, "
-                       f"{v.count(columns, 'column')}"
-                       if rows is not None and columns is not None
-                       else "saved"))
-            v.done(said, [took(time.monotonic() - self.stata_started)
-                          if self.stata_started else None])
-            v.summary.append(said)
-        for step in result.get("steps") or []:
-            if step.get("operation") != "merge":
-                continue
-            keep = step.get("keep") or []
-            counts = step.get("keep_counts") or {}
-            unmatched = _number(counts.get("merge1"))
-            if 1 in keep and unmatched:
-                v.points.append(
-                    f"{v.count(unmatched, 'row')} of the master "
-                    f"{'has' if unmatched == 1 else 'have'} no match in "
-                    f"{step.get('input')}.")
-        v.points.extend(self.kept_duplicates)
+            v.b.blank()
+            v.done("saved " + self.module.DATA_NAME)
+            if rows is not None:
+                v.fact("rows", f"{rows:,}")
+            if columns is not None:
+                v.fact("columns", f"{columns:,}")
+            if self.stata_started:
+                v.fact("time", took(time.monotonic() - self.stata_started))
+            v.summary.append("assembled dataset")
+        elif self.assembly_open:
+            v.b.blank()
+            v.state(b.REVIEW)
+            v.b.line("Stata saved no assembled dataset.")
+            v.items.append(("assembly", "Stata saved no assembled dataset. "
+                            "Run harmonization-prep again, or ask the prep "
+                            "agent to run assembly.do."))
+        for line in self.kept_duplicates:
+            v.items.append(("keys", line))
 
 
 def _position_words(item: dict) -> str:
@@ -1487,69 +1833,59 @@ def _join_words(cell: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# the end of part 1
+# the closing
 # ---------------------------------------------------------------------------
+
+
+def closing(view: PilotView, *, done: bool,
+            not_run: Iterable[tuple[str, str]] = (),
+            open_agent: Callable[[], int] | None = None) -> int:
+    """The verdict of the run, its open items, next and details, and the
+    prep agent question. Returns the exit code of the prep agent, or 0.
+
+    ``done`` is progress.prep_done: harmonization can use the run. The
+    stops of the run, the steps that did not run (``not_run``, as (area,
+    reason) pairs), the --force point and the open items of the steps are
+    the numbered items. The verdict and the items go into the prep log
+    word for word."""
+    b = _blocks()
+    v = view
+    v.stop_live()
+    v._flush()
+    items: list[tuple[str, str]] = []
+    for text in v.stops:
+        items.append(("stop", text))
+    for area, reason in not_run:
+        items.append((area, reason))
+    if v.forced:
+        items.append(("readiness", v.forced))
+    for item in v.items:
+        if item not in items:
+            items.append(item)
+    # A step that did not run because an earlier step did not run adds no
+    # item of its own when the earlier step has one.
+    causes = {area for area, _ in items} & {"stop", "model steps", "datasets",
+                                            "keys"}
+    items = [(area, text) for area, text in items
+             if not ("It needs the" in text and causes - {area})]
+    v.finish_verdict(
+        bool(done), "harmonization", items,
+        next_command=("harmonization " + b.survey_argument(v.survey)
+                      if done else
+                      "harmonization-prep " + b.survey_argument(v.survey)),
+        details=b.details_path(v.durable_prep))
+    if open_agent is None:
+        return 0
+    if v.agent("prep agent"):
+        return int(open_agent() or 0)
+    return 0
 
 
 def part_done(view: PilotView, *,
               open_agent: Callable[[], int] | None = None) -> int:
-    """The "part 1 done" block (the mock, 4.1). Returns the exit code of
-    the prep agent, or 0.
-
-    The pilot starts the data preparation with --no-chat, and it prints
-    the run line and the choice of the prep agent itself, after this
-    block. A child with no --no-chat (``open_agent`` given) prints the
-    run line and the choice here."""
-    v = view
-    v.rule("part 1 done: prepare the data")
-    for line in v.summary:
-        v.done(line)
-    points = [point for index, point in enumerate(v.points)
-              if point not in v.points[:index]]
-    if points:
-        # "⚑ Check 3 points." in yellow, then the points on the same
-        # line, wrapped under it (the mock, 4.1).
-        head = ("Check 1 point." if len(points) == 1
-                else f"Check {len(points)} points.")
-        mark = v.screen.marks["flag"]
-        lead = f"{mark} {head}" if v.styled else f"{mark:<6}{head}"
-        width = max(v.screen.columns() - 1 - 4, 30)
-        lines = textwrap.wrap(lead + " " + " ".join(points), width) or [lead]
-        v.stop_live()
-        first = lines[0]
-        if first.startswith(lead) and v.styled:
-            first = v.c("y", lead) + first[len(lead):]
-        v.screen.line(first)
-        for line in lines[1:]:
-            v.screen.line(line, 4)
-    for line in REPORTS_LINES:
-        v.dim(line.format(folder=v.path_text(v.durable_prep)))
-    if open_agent is None:
-        return 0
-    run_line = _run_line(v)
-    if run_line:
-        v.blank()
-        v.line(run_line)
-    v.blank()
-    v.line(v.c("y", AGENT_COST))
-    v.line(AGENT_CAN)
-    if v.styled:
-        v.line(f"{v.c('b', '[Enter]')} go on to the questionnaires   "
-               f"{v.c('b', '[a]')} open the prep agent first")
-        answer = v.ask(v.screen.marks["live"] + " ")
-    else:
-        answer = v.ask("Press Enter to go on to the questionnaires, or "
-                       "type a to open the prep agent first:")
-    if answer is None or answer.strip().casefold() != "a":
-        return 0
-    v.line(v.c("y", "Some answers send data values, for example a preview "
-                    "of rows.") + " Each change asks for its own yes.")
-    v.line(v.c("y", "Answers can send report text, up to 40,000 characters "
-                    "for each file."))
-    v.line("Ask about the datasets, the keys or the joins. Type tools to "
-           "see what the agent can do.")
-    v.line("Type exit to go on to the questionnaires.")
-    return int(open_agent() or 0)
+    """The closing of a run that the sections can use. The name of the
+    earlier "part 1 done" block stays for a caller that knows it."""
+    return closing(view, done=True, open_agent=open_agent)
 
 
 def _run_line(view: PilotView) -> str | None:

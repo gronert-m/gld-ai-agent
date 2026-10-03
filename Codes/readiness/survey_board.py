@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -470,6 +471,91 @@ def render_board(rows: list[dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
+# --- the short screen -----------------------------------------------------
+# CHANGED (2026-10-02, screens build): the command prints a short table,
+# and board.md keeps the full board with its legend (BRAINSTORM section
+# 4.3). Owner, 2026-10-02: "can we please make it minialist sure, but it
+# has to eb organized and colored". The screen says the words of the
+# ladder (OK, REVIEW, BLOCKED, NOT RUN), the stored words stay in the logs
+# and in board.md, and the time is local. GLD_SCREEN=long prints the full
+# board as before.
+
+_SCREEN_COLUMNS = [("survey", "survey"), ("data", "data"), ("doc", "doc"),
+                   ("labels", "labels"), ("waived", "waived [1]"),
+                   ("activity", "last activity")]
+FOOTNOTE = ("[1] As of the last doc run. A waiver whose file changed later "
+            "is void, and this count cannot see it.")
+
+
+def _ladder(word: str) -> str:
+    """A stored state word in the words of the screen."""
+    text = str(word or "").strip()
+    folded = text.casefold()
+    if folded in ("ok", "proceed"):
+        return "OK"
+    if folded in ("never run", "-", "run recorded, no state"):
+        return "NOT RUN"
+    return text
+
+
+def _doc_cell(row: dict[str, str]) -> str:
+    """The doc state, with the documents a person decides and the open
+    actions: "REVIEW, 1 to decide"."""
+    said = _ladder(row.get("doc", ""))
+    counts: dict[str, str] = {}
+    for piece in row.get("actions", "").split(", "):
+        number, _, kind = piece.partition(" ")
+        if number.isdigit() and number != "0":
+            counts[kind] = number
+    parts = [said]
+    if "HR" in counts:
+        parts.append(f"{counts['HR']} to decide")
+    if "proposed" in counts:
+        parts.append(f"{counts['proposed']} proposed")
+    return ", ".join(parts)
+
+
+def _labels_cell(row: dict[str, str]) -> str:
+    text = row.get("unresolved", "")
+    if text in ("", "-"):
+        return "NOT RUN"
+    number = text.split(" ")[0]
+    if number.isdigit():
+        return f"{number} not complete"
+    return text
+
+
+def render_screen(rows: list[dict[str, str]], board_path: Path | str | None
+                  = None, now: datetime | None = None) -> str:
+    """The short board of the screen: one line for each survey."""
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M")
+    count = len(rows)
+    lines = [f"Survey board · {count} {'survey' if count == 1 else 'surveys'}"
+             f" · {stamp}"]
+    if not rows:
+        lines.append(" No surveys found. A folder counts as a survey when it "
+                     "holds a *_M or *_A_GLD child, or a Work folder.")
+        return "\n".join(lines)
+    cells = [{"survey": row.get("survey", ""), "data": _ladder(row.get("data",
+                                                                     "")),
+              "doc": _doc_cell(row), "labels": _labels_cell(row),
+              "waived": row.get("waived", ""),
+              "activity": row.get("activity", "")} for row in rows]
+    widths = {key: max(len(header), *(len(cell[key]) for cell in cells))
+              for key, header in _SCREEN_COLUMNS}
+    lines.append(" " + "   ".join(header.ljust(widths[key])
+                                   for key, header in _SCREEN_COLUMNS).rstrip())
+    for cell in cells:
+        lines.append(" " + "   ".join(cell[key].ljust(widths[key])
+                                       for key, _ in _SCREEN_COLUMNS).rstrip())
+    lines.append(" " + FOOTNOTE)
+    where = (f"{BOARD_FILENAME} in this folder"
+             if board_path is None or Path(board_path).parent.resolve()
+             == Path.cwd().resolve() else str(board_path))
+    lines.append(f" The legend and the other notes: {where}.")
+    return "\n".join(lines)
+
+
 # --- the CLI --------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
@@ -496,12 +582,16 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = build_board(args.path)
     text = render_board(rows)
-    print(text)
-
     args.out.mkdir(parents=True, exist_ok=True)
     board_path = args.out / BOARD_FILENAME
+    long = os.environ.get("GLD_SCREEN", "").strip().casefold() == "long"
+    if long:
+        print(text)
     board_path.write_text(text, encoding="utf-8")
-    print(f"Board written to {board_path}")
+    if long:
+        print(f"Board written to {board_path}")
+    else:
+        print(render_screen(rows, board_path))
     return 0
 
 

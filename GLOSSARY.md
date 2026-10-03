@@ -448,6 +448,23 @@ records, never from comparing screens.
 
 ## Proposals and consent
 
+**Vertical screen.** The screen of harmonization-readiness and
+harmonization-prep since 2026-10-02: a blue title box, then one **block**
+for each step, then one verdict. A block has a blue label in a left
+column (DATA, DOCUMENTS, PROFILE, LABELS, DATASETS, KEYS, ASSEMBLY and the
+others), the mark and the word of its state (OK, REVIEW, BLOCKED or NOT
+RUN), and one fact a line. A thin rule separates two blocks. The verdict
+is READY or NOT READY for the next command, with the numbered open items,
+`next` and `details`. `GLD_SCREEN=long` prints the long screens of before.
+
+**Back.** The answer `back` at a question of harmonization-readiness or
+harmonization-prep. It returns to the question before and undoes its
+answer when it can: a move to an archive goes back, an approval to file a
+document is dropped, a label review answer is removed. A paid step and a
+Stata save cannot be undone; their question says so in one dim line
+before it runs. A question where back cannot go further says why and asks
+again.
+
 **Proposal.** Everything the pipeline suggests. A proposal never
 changes anything by itself; a person reads it and agrees or not.
 

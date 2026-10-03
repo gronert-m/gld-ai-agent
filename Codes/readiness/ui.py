@@ -592,10 +592,17 @@ def _drop_pending_input() -> None:
 
 
 def ask(prompt: str) -> str:
+    """One typed answer after the prompt.
+
+    CHANGED (2026-10-02, screens build, option F5): the styled prompt
+    escapes rich markup. rich read "[a]ccept, [e]dit, [r]eject" as three
+    markup tags, so the label review showed "ccept, dit, eject"."""
     _drop_pending_input()
     c = _rich()
     if c:
-        return c.input(f"[bold magenta]{prompt}[/bold magenta]")
+        from rich.markup import escape  # noqa: PLC0415
+
+        return c.input(f"[bold magenta]{escape(prompt)}[/bold magenta]")
     return input(prompt)
 
 

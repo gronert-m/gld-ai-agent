@@ -1,0 +1,58 @@
+GLD READINESS - MSY_2024_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+
+SIGN-IN     Desktop
+            Gateway sign-in: Desktop (--sign-in desktop).
+------------------------------------------------------------------
+DATA        REVIEW
+            datasets        3
+            duplicates      1
+            to convert      1
+            time            <t> s
+
+            file               finding
+            hh_roster (1).dta  same bytes as hh_roster.dta
+            income.csv         no .dta in Data/Stata
+            You gave --no-convert, so the run converts nothing.
+
+            data agent
+            Type yes to open it (Enter skips): no
+------------------------------------------------------------------
+DOCUMENTS   3 documents to classify
+            sent            3 (billable)
+            You gave --docs-live, so doc-review runs with no question.
+
+            REVIEW
+            documents       4
+            filed           1
+            to file         2
+            to decide       1
+            classifier      fixture answers, no model was called
+
+            1  Doc/annual report.pdf
+               → Technical/MSY_2024_LFS_AR-Main.pdf
+            2  Doc/questionnaire final v2.pdf
+               → Questionnaires/MSY_2024_LFS_Q-Household.pdf
+
+            memo.pdf  classified unknown, you decide
+
+            doc agent
+            Type yes to open it (Enter skips): no
+            File 1? (y/n): y
+            File 2? (y/n): y
+            ok filed annual report.pdf as MSY_2024_LFS_AR-Main.pdf (verified)
+            ok filed questionnaire final v2.pdf as MSY_2024_LFS_Q-Household.pdf (verified)
+            time            <t> s
+==================================================================
+NOT READY for harmonization-prep
+
+  1  data        Keep one of hh_roster.dta and hh_roster (1).dta.
+  2  data        Convert income.csv. Run again without --no-convert.
+  3  documents   Decide what memo.pdf is.
+
+  details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/
+
+------------------------------------------------------------------
+CHAT        readiness chat
+            Type exit to leave.
+            The chat changed nothing, so no check runs again.

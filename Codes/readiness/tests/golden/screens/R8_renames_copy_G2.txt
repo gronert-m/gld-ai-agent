@@ -1,0 +1,56 @@
+GLD READINESS - GEO_2024_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+
+SIGN-IN     Desktop
+            Gateway sign-in: Desktop (--sign-in desktop).
+------------------------------------------------------------------
+DATA        OK
+            datasets        1
+            to convert      0
+            time            <t> s
+------------------------------------------------------------------
+DOCUMENTS   4 documents to classify
+            sent            4 (billable)
+            You gave --docs-live, so doc-review runs with no question.
+
+            OK
+            documents       5
+            filed           1
+            to file         4
+            classifier      fixture answers, no model was called
+
+            1  Doc/Technical/GEO_2024_report.pdf
+               → Technical/GEO_2024_LFS_AR-Main.pdf
+            2  Doc/Questionnaires/LFS--Main-Questionnaire.pdf
+               → Questionnaires/GEO_2024_LFS_Q-Main.pdf
+            3  Doc/Questionnaires/LFS-Demographic-Questionnarie.pdf
+               → Questionnaires/GEO_2024_LFS_Q-Demographic.pdf
+            4  Doc/Questionnaires/LFS-Refusal-Sheet.pdf
+               → Questionnaires/GEO_2024_LFS_Q-Refusal-Sheet.pdf
+
+            doc agent
+            Type yes to open it (Enter skips): no
+            File 1? (y/n): y
+            File 2? (y/n): y
+            File 3? (y/n): y
+            File 4? (y/n): y
+            ok filed GEO_2024_report.pdf as GEO_2024_LFS_AR-Main.pdf (verified)
+            ok filed LFS--Main-Questionnaire.pdf as GEO_2024_LFS_Q-Main.pdf (verified)
+            ok filed LFS-Demographic-Questionnarie.pdf as GEO_2024_LFS_Q-Demographic.pdf (verified)
+            ok filed LFS-Refusal-Sheet.pdf as GEO_2024_LFS_Q-Refusal-Sheet.pdf (verified)
+
+            Copy Doc into the adaptation folder? 4 document(s). The master does not change.
+            1 already there and identical.
+            Type yes to copy (Enter skips): y
+            ok copied 4
+            flag The adaptation folder keeps the 4 documents under their old names too. Remove the old
+              names by hand.
+            time            <t> s
+==================================================================
+READY for harmonization-prep
+
+  1  documents   The adaptation folder keeps the 4 documents under their old names too. Remove the
+                 old names by hand.
+
+  next     harmonization-prep "GEO_2024_LFS"
+  details  GEO_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/

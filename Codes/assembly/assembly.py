@@ -3593,7 +3593,9 @@ def _outcome_record(outcome: dict, plan: dict) -> dict:
 def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
                  save_path: Path, stata_dir: Path, confirm, ask, say,
                  roles: dict[str, str] | None, show_table,
-                 keys: list[dict] | None = None) -> dict[str, Any]:
+                 keys: list[dict] | None = None,
+                 back_errors: tuple[type[BaseException], ...] = ()
+                 ) -> dict[str, Any]:
     """The check runs, the keep questions and the final run.
 
     Returns ``{"status", "check_run", "check_runs", "final_run",
@@ -3612,91 +3614,133 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
 
     ``keys`` are the key records. Each panel before a typed yes and each
     keep question lists the flagged key columns of the steps involved.
+
+    CHANGED (2026-10-02, screens build): ``back_errors`` are the
+    exceptions that ``confirm`` and ``ask`` raise when the person types
+    back (blocks.Back). Back returns to the question before: a keep rule
+    or a recount question to the keep rule of the merge before, the first
+    keep rule to the question of the check run, and the question of the
+    final run to the last keep rule. The keep rule that back passes is
+    removed. Back at the question of the first check run goes to the
+    caller. The final run saves the dataset, so no question comes after
+    it here.
     """
-    state: dict[str, Any] = {"status": "declined", "check_run": None,
-                             "check_runs": 0, "final_run": None, "saved": ""}
+    catch = tuple(back_errors) or ()
     do_text = do_path.read_text(encoding="utf-8")
-    if not confirm(stata_run_lines(plan, do_path, do_text,
-                                   survey_id=survey_id, keys=keys)):
-        return state
-    # The folders the do-file must name: the survey's Data/Stata folder,
-    # and the durable Work/harmonization-prep above the save folder.
-    folders = {"stata_dir": stata_dir, "prep_dir": save_path.parent.parent}
-    check = _outcome_record(stata_run.run_do_file(stata, do_text, **folders),
-                            plan)
-    state["check_run"] = check
-    state["check_runs"] = 1
-    first = check
-    if not check["ok"]:
-        state["status"] = "failed"
-        return state
-    state["status"] = "checked"
-    show_table(check, "The check run of Stata counted:")
+    merges = [step for step in plan.get("steps") or []
+              if step["operation"] == "merge"]
+
+    def drop_keep(step: dict) -> None:
+        for name in ("keep", "keep_counts", "first_check_counts"):
+            step.pop(name, None)
 
     def write_do() -> str:
         text = do_file_text(plan, stata_dir, save_path.parent, survey_id)
         do_path.write_text(text, encoding="utf-8")
         return text
 
-    merges = [step for step in plan.get("steps") or []
-              if step["operation"] == "merge"]
-    index = 0
-    while index < len(merges):
-        step = merges[index]
-        if not counts_hold(plan, check, step["n"]):
-            say("")
-            reason = recount_lines(plan, check, step["n"])
-            do_text = write_do()
-            if not confirm(stata_run_lines(plan, do_path, do_text,
-                                           survey_id=survey_id,
-                                           recount=reason, keys=keys)):
-                say(f"  Stata did not count step {step['n']} again, so no "
-                    "keep rule is asked for it and nothing is saved.")
-                state["status"] = "keep_not_chosen"
-                state["stopped_at_step"] = step["n"]
-                state["recount_declined"] = True
-                return state
-            check = _outcome_record(stata_run.run_do_file(stata, do_text,
-                                                          **folders), plan)
-            state["check_run"] = check
-            state["check_runs"] += 1
-            if not check["ok"]:
-                state["status"] = "failed"
-                return state
-            show_table(check, "Stata counted again with the keep rules "
-                              "typed so far:")
-            continue
-        say("")
-        counts = run_counts(check, step["n"])
-        keep = ask_keep(step, counts, roles, ask, say,
-                        flag_lines(plan, keys, [step["n"]]))
-        if keep is None:
-            say(f"  No keep rule was typed for step {step['n']}, so Stata "
-                "does not run again and nothing is saved.")
-            # The rules typed so far stay, in the plan and in the do-file
-            # alike, so the two still agree. The prep chat sets the rest
-            # with set_merge_keep.
-            write_do()
-            state["status"] = "keep_not_chosen"
-            state["stopped_at_step"] = step["n"]
+    # The folders the do-file must name: the survey's Data/Stata folder,
+    # and the durable Work/harmonization-prep above the save folder.
+    folders = {"stata_dir": stata_dir, "prep_dir": save_path.parent.parent}
+    while True:
+        state: dict[str, Any] = {"status": "declined", "check_run": None,
+                                 "check_runs": 0, "final_run": None,
+                                 "saved": ""}
+        if not confirm(stata_run_lines(plan, do_path, do_text,
+                                       survey_id=survey_id, keys=keys)):
             return state
-        step["keep"] = list(keep)
-        step["keep_counts"] = merge_counts(counts)
-        before = merge_counts(run_counts(first, step["n"]))
-        if check is not first and before and before != step["keep_counts"]:
-            step["first_check_counts"] = before
-        else:
-            step.pop("first_check_counts", None)
-        index += 1
-    do_text = write_do()
-    if merges:
-        say("")
-        say(f"  {DO_NAME} now carries the keep rule of every merge.")
-    if not confirm(stata_run_lines(plan, do_path, do_text,
-                                   survey_id=survey_id,
-                                   save_path=save_path, keys=keys)):
-        state["status"] = "keep_chosen"
-        return state
+        check = _outcome_record(stata_run.run_do_file(stata, do_text,
+                                                      **folders), plan)
+        state["check_run"] = check
+        state["check_runs"] = 1
+        first = check
+        if not check["ok"]:
+            state["status"] = "failed"
+            return state
+        state["status"] = "checked"
+        show_table(check, "The check run of Stata counted:")
+
+        index = 0
+        restart = False
+        while True:
+            try:
+                if index < len(merges):
+                    step = merges[index]
+                    if not counts_hold(plan, check, step["n"]):
+                        say("")
+                        reason = recount_lines(plan, check, step["n"])
+                        do_text = write_do()
+                        if not confirm(stata_run_lines(
+                                plan, do_path, do_text, survey_id=survey_id,
+                                recount=reason, keys=keys)):
+                            say(f"  Stata did not count step {step['n']} "
+                                "again, so no keep rule is asked for it and "
+                                "nothing is saved.")
+                            state["status"] = "keep_not_chosen"
+                            state["stopped_at_step"] = step["n"]
+                            state["recount_declined"] = True
+                            return state
+                        check = _outcome_record(stata_run.run_do_file(
+                            stata, do_text, **folders), plan)
+                        state["check_run"] = check
+                        state["check_runs"] += 1
+                        if not check["ok"]:
+                            state["status"] = "failed"
+                            return state
+                        show_table(check, "Stata counted again with the "
+                                          "keep rules typed so far:")
+                        continue
+                    say("")
+                    counts = run_counts(check, step["n"])
+                    keep = ask_keep(step, counts, roles, ask, say,
+                                    flag_lines(plan, keys, [step["n"]]))
+                    if keep is None:
+                        say(f"  No keep rule was typed for step {step['n']}, "
+                            "so Stata does not run again and nothing is "
+                            "saved.")
+                        # The rules typed so far stay, in the plan and in
+                        # the do-file alike, so the two still agree. The
+                        # prep chat sets the rest with set_merge_keep.
+                        write_do()
+                        state["status"] = "keep_not_chosen"
+                        state["stopped_at_step"] = step["n"]
+                        return state
+                    step["keep"] = list(keep)
+                    step["keep_counts"] = merge_counts(counts)
+                    before = merge_counts(run_counts(first, step["n"]))
+                    if check is not first and before \
+                            and before != step["keep_counts"]:
+                        step["first_check_counts"] = before
+                    else:
+                        step.pop("first_check_counts", None)
+                    index += 1
+                    continue
+                do_text = write_do()
+                if merges:
+                    say("")
+                    say(f"  {DO_NAME} now carries the keep rule of every "
+                        "merge.")
+                if not confirm(stata_run_lines(plan, do_path, do_text,
+                                               survey_id=survey_id,
+                                               save_path=save_path,
+                                               keys=keys)):
+                    state["status"] = "keep_chosen"
+                    return state
+                break
+            except catch:
+                if index == 0:
+                    # Back to the question of the check run.
+                    restart = True
+                    break
+                index -= 1
+                drop_keep(merges[index])
+                continue
+        if restart:
+            for step in merges:
+                drop_keep(step)
+            do_text = write_do()
+            continue
+        break
     final = _outcome_record(stata_run.run_do_file(stata, do_text,
                                                   save_to=save_path,
                                                   **folders), plan)
@@ -3726,7 +3770,8 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         reader=None, session=None, survey_root: Path | None = None,
         ui: Any = None,
         proposed_labels: dict[str, dict[str, str]] | None = None,
-        duplicates=None, say=None) -> dict[str, Any]:
+        duplicates=None, say=None,
+        back_errors: tuple[type[BaseException], ...] = ()) -> dict[str, Any]:
     """The whole step for one survey: the keys, the duplicates, the joins,
     the plan, the do-file, Stata.
 
@@ -4023,7 +4068,8 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
             plan, stata, do_path, survey_id=survey_id,
             save_path=save_dir / DATA_NAME, stata_dir=raw_dir,
             confirm=confirm, ask=ask, say=say or printed, roles=roles,
-            show_table=show_table, keys=agent["datasets"])
+            show_table=show_table, keys=agent["datasets"],
+            back_errors=back_errors)
         _copy_plan(plan, result)
         result["stata"] = {"status": state["status"],
                            "check_run": state["check_run"],

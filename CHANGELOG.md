@@ -17,6 +17,82 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-02: the vertical screens of readiness and prep, and back (hash: pending)
+
+What changed: **harmonization-readiness** and **harmonization-prep** print
+a short screen that is organized like the harmonization card, and the answer
+`back` returns to the question before.
+
+1. **The vertical screen.** A blue title box, then one **block** for each
+   step with a blue label in a left column (SIGN-IN, DATA, DOCUMENTS for
+   readiness; READINESS, PROFILE, LABELS, DATASETS, KEYS, ASSEMBLY for prep).
+   Each block starts with its state (OK, REVIEW, BLOCKED or NOT RUN) and gives
+   one fact a line, with no dots between facts. A thin rule separates two
+   blocks. A question sits at the bottom of its block. The run ends on one
+   verdict, READY or NOT READY for the next command, with the numbered open
+   items, `next`, and one `details` line that names the report folder. Yellow
+   marks a cost or a decision, red a stop, and blue the labels and the box.
+   The blue is the blue of the harmonization card.
+   A run by hand of prep gets this screen too. `GLD_SCREEN=long` keeps the
+   long screens of before. The words that the logs store do not change.
+2. **Prep.** The label check is a few counts and a preview of the variables
+   with no variable label: at most 15, each with its dataset, then "and N
+   more". The label question is one line that says it is billable. The
+   earlier proposer, which sends up to 40 observed values, keeps one more
+   line that says so. The table of each dataset, the classification notes
+   and the words outside the GLD vocabulary go to the reports and the prep
+   log; the master reason and the reason of a dataset that GLD does not
+   need stay. The label review shows one line for each item, and its prompt
+   shows `[a]ccept` as written. A step that does not run prints one NOT RUN
+   block with its reason, a stop prints its reason, and the closing keeps
+   the `--force` point. The prep log has one heading for each run, with the
+   closing, every full question and its answer, the blocks and the files
+   written.
+3. **Readiness.** data-check runs quiet, and the DATA block names each file
+   with a finding. For each file that needs converting, the run asks to
+   convert it; on a no, to move it to Data/Original/Archive (recorded); on a
+   no again, the data agent question names the file, and the file stays an
+   open item. The data agent question shows only when data-check has a
+   finding. The doc-review box counts every file it sends, the misnamed
+   files of the Doc subfolders too, with its cap. doc-review prints its
+   result, its numbered actions before the agent question, and one short
+   question for each action, inside the DOCUMENTS block. A folder whose
+   documents are all filed runs doc-review free, with no question. With
+   `--docs-live`, the block says how many files it sends and that the step
+   is billable. Each reason of a doc check that ends REVIEW, for example a
+   Doc subfolder that was not read, shows in the block and in the closing.
+   After a copy into the adaptation folder, one line says that the
+   adaptation folder keeps the old names of renamed documents, and the
+   closing keeps it as an item until a person removes them.
+4. **The agent questions.** The data agent, the doc agent and the prep agent
+   show the agent name and `Type yes to open it (Enter skips):` only.
+   SECURITY.md keeps what each agent sends and can change.
+5. **Back.** The answer `back` returns to the question before and undoes
+   its answer when it can: a move to an archive goes back, an approval to
+   file is dropped, a label review answer or a keep rule is removed. A paid
+   step and a Stata save cannot be undone, and their question says so in one
+   dim line before it runs. At a question where back cannot go further, one
+   line says why.
+6. **The survey board** prints a short table in the words of the screen,
+   with local time. board.md keeps the full board.
+
+Why: the owner asked, "can we please make it minialist sure, but it has to
+eb organized and colored... i like how we organized the harmonization
+console, maybe we can align", "can we make this less horizontal, more
+veritcal.?", "I completely agree with having a preview of the variables
+needing the label... thats a good idea", "Yes label fill should say this is
+billable. Thats it no need to detail.", "ok no need semd cost gateway,
+sends, can change... just say type yes to open it....", and "we need a back
+feature so if we make a mistake, we can go back.". The doc-review consent
+said that the filed documents were not sent, but the run sent the misnamed
+subfolder files.
+
+What you will see: a shorter screen with one fact a line and one verdict at
+the end, one question for each file to convert, and `back` at any question.
+The terms **vertical screen**, **block** and **back** are in GLOSSARY.md.
+
+---
+
 ## 2026-10-02: the run fetches the benchmarks, the agents look up WDI and ILOSTAT values, and educat7 is compared with published figures (hash: pending)
 
 What changed: **harmonization** now gets its benchmarks itself, and its

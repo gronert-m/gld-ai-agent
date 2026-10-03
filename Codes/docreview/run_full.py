@@ -346,12 +346,23 @@ def run_full(
         # One sentence, one question, once per session. A step that was
         # already asked (yes or no) never comes back in a later phase.
         asked_sentences: set[str] = set()
+        # The back feature of the vertical screen: the answers of the
+        # action questions so far, and whether the agent question was the
+        # first question of this run of doc-review.
+        flow = {"actions": 0, "agent_first": False}
+        # Every answered action of the session, in order, for back across
+        # the phases: (step, effect).
+        session_answers: list[tuple[dict[str, Any], str]] = []
 
-        def offer_agent() -> None:
+        def offer_agent(again: bool = False) -> None:
             nonlocal result, agent_ran, first_offer
             if not out_dir:
                 return
-            opened = doc_check.ask_agent_first(confirm, brief=not first_offer)
+            first = doc_check._ASKED[0] == 0 or again
+            opened = doc_check.ask_agent_first(confirm, brief=not first_offer,
+                                               first=first)
+            if first_offer and first:
+                flow["agent_first"] = True
             first_offer = False
             # BOTH answers are logged, unlike a plan action's yes: an
             # agent session leaves no action record in this log to serve
@@ -431,15 +442,27 @@ def run_full(
                     "asked. The files wait for the next run.")
                 session["pending_classify"] = list(missing)
                 return
-            print()
-            print(f"{len(missing)} file(s) are not classified yet: "
-                  + ", ".join(missing) + ".")
-            print("Classifying them makes billable model calls. A no "
-                  "defers them to the next run.")
-            try:
-                answer = str(confirm("  Type yes to classify them now: "))
-            except EOFError:
-                answer = ""
+            if doc_check.blocks_mode():
+                # CHANGED (2026-10-02, screens build): the question in the
+                # DOCUMENTS block, with the one prompt form. The typed-yes
+                # rule of this gate stays: only "yes".
+                view = doc_check.block_view()
+                view.question(f"Classify the {len(missing)} new file(s)? "
+                              "It is billable, and back cannot undo it.",
+                              [", ".join(missing)])
+                answer = view.prompt("Type yes to run it (Enter skips):",
+                                     back=False,
+                                     why_not="the conversion ran") or ""
+            else:
+                print()
+                print(f"{len(missing)} file(s) are not classified yet: "
+                      + ", ".join(missing) + ".")
+                print("Classifying them makes billable model calls. A no "
+                      "defers them to the next run.")
+                try:
+                    answer = str(confirm("  Type yes to classify them now: "))
+                except EOFError:
+                    answer = ""
             yes = answer.strip().lower() == "yes"
             if log is not None:
                 log.record("consent", actor="person",
@@ -481,6 +504,58 @@ def run_full(
             session["classified"] += sum(
                 1 for name in missing if name not in after)
 
+        def undo_step(step: dict[str, Any], effect: str) -> str | None:
+            """Put back what one answer of this session did, for back.
+
+            Returns the line that says what back undid, "" when the answer
+            changed nothing on disk, or None when back cannot undo it (a
+            conversion, which wrote a new file). CHANGED (2026-10-02,
+            screens build): the owner, 2026-10-02: "we need a back feature
+            so if we make a mistake, we can go back."."""
+            nonlocal archive_refused
+            kind = str(step.get("kind") or "")
+            name = str(step.get("file") or "")
+            if effect == "declined":
+                sentence = str(step.get("sentence") or "")
+                if sentence in session["declined"]:
+                    session["declined"].remove(sentence)
+                if kind == "archive_duplicate":
+                    archive_refused = False
+                return ""
+            if effect == "approved":
+                approved_renames.pop(name, None)
+                return ""
+            if effect != "executed":
+                return ""
+            if kind == "convert":
+                return None
+            doc = Path(doc_dir)
+            if kind == "archive_duplicate":
+                source = doc_check.archive_dir(doc) / name
+                target = doc / name
+                where = f"Doc/{doc_check.ARCHIVE_DIRNAME}/{name}"
+            elif kind == "move_readme":
+                source = doc / Path(doc_check.TECHNICAL).name / name
+                came = str(step.get("_came_from") or "Doc")
+                target = (doc / name if came == "Doc"
+                          else doc / Path(doc_check.QUESTIONNAIRES).name / name)
+                where = f"Doc/{Path(doc_check.TECHNICAL).name}/{name}"
+            else:
+                return ""
+            if target.exists() or not source.is_file():
+                return None
+            source.replace(target)
+            if log is not None:
+                log.record("moved", actor="person",
+                           **{"from": where,
+                              "to": str(target.relative_to(doc.parent))
+                              .replace("\\", "/"),
+                              "why": "undone with back"})
+            if kind == "archive_duplicate" and name in session["archived"]:
+                session["archived"].remove(name)
+            return (f"undone: {name} is back in "
+                    f"{target.parent.relative_to(doc.parent).as_posix()}")
+
         def run_steps(steps: list[dict[str, Any]],
                       kinds: set[str] | None = None) -> dict[str, int]:
             """Ask and run the given plan steps, one question each.
@@ -490,6 +565,13 @@ def run_full(
             the exact sentence the yes covered. A decline is logged as a
             consent entry; the action's own record is the proof of a
             yes. A sentence already asked this session is skipped.
+
+            CHANGED (2026-10-02, screens build): the answer "back" at a
+            question returns to the question before in this list and
+            undoes its answer: an approval is dropped, an archive or a
+            ReadMe move goes back. A conversion cannot be undone, so back
+            stops there with one line. At the first question of the list,
+            back goes to the caller.
             """
             nonlocal executed, executed_any, archive_refused
             counts = {"convert": 0, "archive_duplicate": 0,
@@ -497,8 +579,15 @@ def run_full(
             chosen = [s for s in steps
                       if kinds is None or s.get("kind") in kinds]
             total = len(chosen)
-            for index, step in enumerate(chosen, 1):
+            # (position, step, effect) of each question answered here.
+            answered: list[tuple[int, dict[str, Any], str]] = []
+            catch = _back_error()
+            position = 0
+            while position < len(chosen):
+                index = position + 1
+                step = chosen[position]
                 if step.get("sentence") in asked_sentences:
+                    position += 1
                     continue
                 stale = doc_check.step_stale(step, doc_dir)
                 if stale:
@@ -507,6 +596,7 @@ def run_full(
                     # nothing and then log a false failure.
                     doc_check.say_skipped(f"[{index}/{total}] {stale}; "
                                           "not asked.")
+                    position += 1
                     continue
                 if (step.get("kind") == "rename" and archive_refused
                         and (result.summary or {}).get("halted")):
@@ -516,9 +606,41 @@ def run_full(
                     doc_check.say_skipped(
                         f"[{index}/{total}] the batch is still blocked, "
                         "so filing would refuse this rename; not asked.")
+                    position += 1
+                    continue
+                try:
+                    approved_now = doc_check.ask_action(step, index, total,
+                                                        confirm)
+                except catch:
+                    if not answered:
+                        raise
+                    before, held, effect = answered[-1]
+                    said = undo_step(held, effect)
+                    if said is None:
+                        doc_check.block_view().dim(
+                            "Back cannot go before this question: "
+                            f"{held.get('file')} was converted, and back "
+                            "does not remove a new file.")
+                        continue
+                    answered.pop()
+                    if session_answers:
+                        session_answers.pop()
+                    flow["actions"] -= 1
+                    if effect == "approved":
+                        counts["rename"] -= 1
+                    elif effect == "executed" and held.get("kind") in counts:
+                        counts[str(held.get("kind"))] -= 1
+                    asked_sentences.discard(str(held.get("sentence") or ""))
+                    sentence = str(held.get("sentence") or "")
+                    shown = (doc_check._SHOWN_PLAN.index(sentence) + 1
+                             if sentence in doc_check._SHOWN_PLAN
+                             else before + 1)
+                    doc_check.block_view().undone(
+                        said or f"back to action {shown}")
+                    position = before
                     continue
                 asked_sentences.add(str(step.get("sentence") or ""))
-                if not doc_check.ask_action(step, index, total, confirm):
+                if not approved_now:
                     if log is not None:
                         log.record("consent", actor="person",
                                    outcome="declined", answer="no",
@@ -527,19 +649,37 @@ def run_full(
                     session["declined"].append(str(step["sentence"]))
                     if step.get("kind") == "archive_duplicate":
                         archive_refused = True
+                    answered.append((position, step, "declined"))
+                    session_answers.append((step, "declined"))
+                    flow["actions"] += 1
+                    position += 1
                     continue
                 if step.get("kind") in ("convert", "archive_duplicate",
                                         "move_readme"):
+                    if step.get("kind") == "move_readme":
+                        step = dict(step, _came_from=(
+                            "Doc" if (Path(doc_dir) / str(step["file"]))
+                            .is_file() else "Questionnaires"))
                     outcome = doc_check.execute_plan([step], doc_dir, log)
                     if outcome.get("failed"):
                         doc_check.say_failed(outcome["failed"][0][1])
                         if step.get("kind") == "archive_duplicate":
                             archive_refused = True
                         offer_agent()
+                        answered.append((position, step, "failed"))
+                        session_answers.append((step, "failed"))
+                        flow["actions"] += 1
                     else:
                         done = (outcome.get("converted") or
                                 outcome.get("archived") or
                                 outcome.get("moved") or [step["file"]])[0]
+                        if doc_check.blocks_mode():
+                            # The vertical screen names what happened.
+                            done = {"convert": "converted",
+                                    "archive_duplicate": "archived",
+                                    "move_readme": "moved"}.get(
+                                        str(step["kind"]), "done") \
+                                + " " + str(done)
                         doc_check.say_done(done)
                         for name, why in outcome.get("archive_failed", []):
                             # The conversion landed; only the tidy-up
@@ -556,13 +696,55 @@ def run_full(
                                  str(step.get("target") or "")))
                         elif step["kind"] == "archive_duplicate":
                             session["archived"].append(step["file"])
+                        answered.append((position, step, "executed"))
+                        session_answers.append((step, "executed"))
+                        flow["actions"] += 1
                     executed = outcome if executed is None else executed
                 else:
                     approved_renames[step["file"]] = (
                         str(step.get("target") or ""),
                         str(step.get("destination") or "Doc"))
                     counts["rename"] += 1
+                    answered.append((position, step, "approved"))
+                    session_answers.append((step, "approved"))
+                    flow["actions"] += 1
+                position += 1
             return counts
+
+        def phase(steps: list[dict[str, Any]],
+                  kinds: set[str] | None = None) -> dict[str, int]:
+            """run_steps, and back at its first question. Back goes to
+            the agent question when no question came between them. After
+            an action of an earlier phase, back undoes it (_PhaseBack),
+            and a conversion stops back with one line."""
+            catch = _back_error()
+            while True:
+                try:
+                    return run_steps(steps, kinds)
+                except catch:
+                    if flow["actions"] == 0 and flow["agent_first"]:
+                        doc_check.block_view().undone(
+                            "back to the doc agent question")
+                        offer_agent(again=True)
+                        continue
+                    if not session_answers:
+                        doc_check.block_view().dim(
+                            "Back cannot go before this question.")
+                        continue
+                    held, effect = session_answers[-1]
+                    said = undo_step(held, effect)
+                    if said is None:
+                        doc_check.block_view().dim(
+                            "Back cannot go before this question: "
+                            f"{held.get('file')} was converted, and back "
+                            "does not remove a new file.")
+                        continue
+                    session_answers.pop()
+                    flow["actions"] -= 1
+                    asked_sentences.discard(str(held.get("sentence") or ""))
+                    doc_check.block_view().undone(
+                        said or "back to the action before")
+                    raise _PhaseBack()
 
         if plan:
             offer_agent()
@@ -576,79 +758,91 @@ def run_full(
             if not plan:
                 doc_check.say_skipped("the agent settled every proposed "
                                       "action.")
-        # Phase 1: the conversions, asked first and in ONE place. Every
-        # in-session conversion meets the classify gate that follows.
-        converted_count = run_steps(plan, {"convert"})["convert"]
-        # Phase 2: the classify gate for the files the conversions made.
-        if converted_count:
-            classify_gate()
-            # Rebuild point R1: the re-read can add steps for the new
-            # files; they join before phase 3.
-            plan = rebuild_plan()
-        # Phase 3: the archives (filed-keep copies and twins).
-        if run_steps(plan, {"archive_duplicate"})["archive_duplicate"]:
-            # Rebuild point R2: duplicate copies left for the archive,
-            # so the collision that halted the batch is gone. Read the
-            # survey again rather than hand-editing rows, so the filing
-            # judges what is there through the same path as always.
-            # Cached, so an untouched document costs nothing.
-            refresh_after("archive")
+        # CHANGED (2026-10-02, screens build): back at the first question
+        # of a phase can undo the last action of an earlier phase (an
+        # archive or a ReadMe move goes back, a decline is asked again).
+        # The phases then run again from the first one; a question already
+        # answered this session is not asked again.
+        while True:
+            try:
+                # Phase 1: the conversions, asked first and in ONE place. Every
+                # in-session conversion meets the classify gate that follows.
+                converted_count = phase(plan, {"convert"})["convert"]
+                # Phase 2: the classify gate for the files the conversions made.
+                if converted_count:
+                    classify_gate()
+                    # Rebuild point R1: the re-read can add steps for the new
+                    # files; they join before phase 3.
+                    plan = rebuild_plan()
+                # Phase 3: the archives (filed-keep copies and twins).
+                if phase(plan, {"archive_duplicate"})["archive_duplicate"]:
+                    # Rebuild point R2: duplicate copies left for the archive,
+                    # so the collision that halted the batch is gone. Read the
+                    # survey again rather than hand-editing rows, so the filing
+                    # judges what is there through the same path as always.
+                    # Cached, so an untouched document costs nothing.
+                    refresh_after("archive")
 
-        # Phase 4: the year conversation, after the mechanical actions,
-        # so a file the person just archived is never asked about. The
-        # agent detour logs the same consent entry as the offer above
-        # and counts as an agent run, so the closing refresh and the
-        # recorded state follow whatever the session changed.
-        waived_before = set(doc_check.load_waivers(waivers_path, doc_dir))
+                # Phase 4: the year conversation, after the mechanical actions,
+                # so a file the person just archived is never asked about. The
+                # agent detour logs the same consent entry as the offer above
+                # and counts as an agent run, so the closing refresh and the
+                # recorded state follow whatever the session changed.
+                waived_before = set(doc_check.load_waivers(waivers_path, doc_dir))
 
-        def spawn_for_year() -> None:
-            nonlocal result, agent_ran
-            if not out_dir:
-                return
-            if log is not None:
-                log.record("consent", actor="person", outcome="done",
-                           answer="yes", question=doc_check.AGENT_QUESTION)
-            agent_ran = True
-            # The agent reads proposed_actions.json; rewrite it from the
-            # current rows first, so it never re-offers an action this
-            # run's loop already executed.
-            save_plan_json(out_dir, result, state,
-                           build_plan(result, contracts, doc_dir,
-                                      doc_check.load_waivers(
-                                          waivers_path, doc_dir)))
-            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
-            result, problem = refresh(result)
-            if problem:
-                doc_check.say_warn("the survey could not be re-read after "
-                                   f"the agent: {problem}")
+                def spawn_for_year() -> None:
+                    nonlocal result, agent_ran
+                    if not out_dir:
+                        return
+                    if log is not None:
+                        log.record("consent", actor="person", outcome="done",
+                                   answer="yes", question=doc_check.AGENT_QUESTION)
+                    agent_ran = True
+                    # The agent reads proposed_actions.json; rewrite it from the
+                    # current rows first, so it never re-offers an action this
+                    # run's loop already executed.
+                    save_plan_json(out_dir, result, state,
+                                   build_plan(result, contracts, doc_dir,
+                                              doc_check.load_waivers(
+                                                  waivers_path, doc_dir)))
+                    subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+                    result, problem = refresh(result)
+                    if problem:
+                        doc_check.say_warn("the survey could not be re-read after "
+                                           f"the agent: {problem}")
 
-        year_changed = False
-        if waivers_path and ask_year_questions(
-                lambda: result.rows, doc_dir, waivers_path,
-                confirm, log, spawn_for_year):
-            executed_any = True
-            year_changed = True
-        session["waived"] = sorted(
-            set(doc_check.load_waivers(waivers_path, doc_dir))
-            - waived_before)
-        # Phase 5, rebuild point R3: the waivers reload and the rows
-        # re-judge through the coverage pass inside the refresh. A row
-        # whose blocking findings are all covered by its waiver rejoins
-        # the flow as a filing candidate.
-        if year_changed:
-            refresh_after("year conversation")
-        # Phase 6: the FULL plan, rebuilt from the refreshed rows. Steps
-        # freed by a waiver and steps for files created this session
-        # join here; a sentence already asked this session is not asked
-        # again.
-        plan = rebuild_plan()
-        late = run_steps(plan)
-        if late["convert"]:
-            # A conversion that only appeared in the full plan meets the
-            # same gate as a phase-1 conversion.
-            classify_gate()
-        if late["archive_duplicate"]:
-            refresh_after("archive")
+                year_changed = False
+                if waivers_path and ask_year_questions(
+                        lambda: result.rows, doc_dir, waivers_path,
+                        confirm, log, spawn_for_year):
+                    executed_any = True
+                    year_changed = True
+                session["waived"] = sorted(
+                    set(doc_check.load_waivers(waivers_path, doc_dir))
+                    - waived_before)
+                # Phase 5, rebuild point R3: the waivers reload and the rows
+                # re-judge through the coverage pass inside the refresh. A row
+                # whose blocking findings are all covered by its waiver rejoins
+                # the flow as a filing candidate.
+                if year_changed:
+                    refresh_after("year conversation")
+                # Phase 6: the FULL plan, rebuilt from the refreshed rows. Steps
+                # freed by a waiver and steps for files created this session
+                # join here; a sentence already asked this session is not asked
+                # again.
+                plan = rebuild_plan()
+                late = phase(plan)
+                if late["convert"]:
+                    # A conversion that only appeared in the full plan meets the
+                    # same gate as a phase-1 conversion.
+                    classify_gate()
+                if late["archive_duplicate"]:
+                    refresh_after("archive")
+                break
+            except _PhaseBack:
+                refresh_after("back")
+                plan = rebuild_plan()
+                continue
         live = bool(approved_renames)
 
     rows_to_file = result.rows
@@ -741,7 +935,8 @@ def run_full(
         # rebuild point (R4) is the closing read, cached-only like every
         # refresh.
         result, refresh_problem = refresh(result)
-        print()
+        if not doc_check.blocks_mode():
+            print()
         if refresh_problem:
             # The disk changed and the re-read could not follow. The
             # closing screen shows the survey as last read, says so, and
@@ -759,7 +954,8 @@ def run_full(
             result.manifest, result.rows, result.summary, contracts,
             doc_dir, report_path=None,
             history=_history(_log_home(out_dir, metadata_dir)),
-            save_to=out_dir, waivers_path=waivers_path, plan=remaining)
+            save_to=out_dir, waivers_path=waivers_path, plan=remaining,
+            closing=True)
         if not refresh_problem:
             save_plan_json(out_dir, result, state, remaining)
     recap = ""
@@ -790,8 +986,13 @@ def run_full(
             remaining if remaining is not None else plan,
             result.rows,
             doc_check.load_waivers(waivers_path, doc_dir))
-        print()
-        print(recap)
+        if not doc_check.blocks_mode():
+            # CHANGED (2026-10-02, screens build): the vertical screen of
+            # harmonization-readiness has no recap. Each action said its
+            # outcome when it ran, and the closing of readiness lists
+            # what stays open.
+            print()
+            print(recap)
     audit_entries = build_audit(
         pre_filing.render.audit_entries,
         filing_report,
@@ -969,7 +1170,8 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
     if target is None:
         # The offer is replaced by one plain line naming what was
         # looked for, or which candidates are ambiguous.
-        print()
+        if not doc_check.blocks_mode():
+            print()
         doc_check.say_warn(f"the settled Doc was not offered for "
                            f"copying: {problem}")
         _save_promotion_block(out_dir, {"target": None,
@@ -985,28 +1187,48 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
     }
     if not manifest.to_copy:
         if manifest.already_there:
-            print()
+            if not doc_check.blocks_mode():
+                print()
             doc_check.say_skipped(
                 f"the settled Doc is already in {target.name}/Doc "
                 f"({len(manifest.already_there)} file(s) identical); "
                 "nothing to copy.")
+        _adaptation_only(doc_dir, manifest, gld_dir, others=False)
         _save_promotion_block(out_dir, dict(block,
                                             outcome="already there"))
         return
-    print()
+    if not doc_check.blocks_mode():
+        print()
     for shown, why in manifest.held:
         doc_check.say_warn(f"held, not copied: {shown}: {why}")
-    for shown in manifest.target_only:
+    for shown in ([] if doc_check.blocks_mode() else manifest.target_only):
         doc_check.say_skipped(
             f"in the adaptation only, left untouched: {shown}")
-    print(doc_check.promotion_question(manifest))
     try:
-        answer = confirm("  Copy them now? (y/n): ")
+        if doc_check.blocks_mode():
+            # CHANGED (2026-10-02, screens build): the question in the
+            # DOCUMENTS block, with the one prompt form.
+            view = doc_check.block_view()
+            view.question(
+                f"Copy Doc into the adaptation folder? "
+                f"{len(manifest.to_copy)} document(s). The master does not "
+                "change.", [f"{len(manifest.already_there)} already there "
+                            "and identical."
+                            if manifest.already_there else ""])
+            answer = view.prompt("Type yes to copy (Enter skips):",
+                                 back=False,
+                                 why_not="the documents are settled")
+            if answer is None:
+                raise EOFError
+        else:
+            print(doc_check.promotion_question(manifest))
+            answer = confirm("  Copy them now? (y/n): ")
     except EOFError:
         if log is not None:
             log.record("doc_promotion", outcome="skipped",
                        target=target.name, why="no keyboard")
         session["promotion_pending"] = doc_check.PROMOTION_PENDING_REASON
+        _adaptation_only(doc_dir, manifest, gld_dir)
         _save_promotion_block(out_dir, dict(block, outcome="skipped"))
         return
     if not doc_check._yes(answer):
@@ -1017,10 +1239,15 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
         doc_check.say_skipped("not copied. The offer returns on the "
                               "next settled run.")
         session["promotion_pending"] = doc_check.PROMOTION_PENDING_REASON
+        _adaptation_only(doc_dir, manifest, gld_dir)
         _save_promotion_block(out_dir, dict(block, outcome="declined"))
         return
     summary = doc_check.run_promotion(manifest, log=log)
-    for record in summary["records"]:
+    if doc_check.blocks_mode() and summary["records"]:
+        # The vertical screen says the count. The document log keeps each
+        # copy with its sha256.
+        doc_check.say_done(f"copied {len(summary['records'])}")
+    for record in ([] if doc_check.blocks_mode() else summary["records"]):
         shown = doc_check._container_rel(Path(str(record["to"])),
                                          target.parent)
         doc_check.say_done(f"copied {record['from_name']} to {shown} "
@@ -1028,6 +1255,7 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
     for shown, why in summary["held_now"]:
         doc_check.say_failed(f"{shown}: {why}")
     session["promoted"] = (len(summary["records"]), target.name)
+    _adaptation_only(doc_dir, manifest, gld_dir)
     # After the run every to_copy file was either copied or held, so
     # to_copy is 0 on this snapshot. The next run recomputes it fresh,
     # which is how a cleared lock brings a held file back.
@@ -1035,6 +1263,30 @@ def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
         block, outcome="copied", to_copy=0,
         copied=len(summary["records"]),
         held=len(summary["held_files"])))
+
+
+def _adaptation_only(doc_dir: Path | str, manifest: Any,
+                     gld_dir: Path | str | None = None, *,
+                     others: bool = True) -> None:
+    """The files in the adaptation folder only, on the vertical screen.
+
+    CHANGED (2026-10-03, screens build, verifier round 1): the old names
+    get one flag after the copy question (BRAINSTORM section 3.3: "The
+    copy never deletes, so the closing gets the same item.").
+    harmonization-readiness reads the same old names from the disk for its
+    closing (doc_check.old_names). Each other file there only keeps its
+    dim line when the copy question was asked (``others``). The long
+    screen prints its lines before the question, as before, and nothing
+    here."""
+    if not doc_check.blocks_mode():
+        return
+    old = doc_check.old_names(doc_dir, Path(gld_dir) if gld_dir else None)
+    if old:
+        doc_check.say_warn(doc_check.old_names_sentence(len(old)))
+    for shown in (manifest.target_only if others else []):
+        if shown not in old:
+            doc_check.say_skipped(
+                f"in the adaptation only, left untouched: {shown}")
 
 
 def runlog_module() -> Any:
@@ -1210,6 +1462,18 @@ def _local_screen(doc_dir: Path | str, contracts: Any, reason: str) -> None:
     except Exception as exc:  # noqa: BLE001 - never mask the real failure
         print(f"(the local checks could not run either: {type(exc).__name__}: {exc})",
               file=sys.stderr)
+
+
+class _PhaseBack(Exception):
+    """Back undid an action of an earlier phase: run the phases again."""
+
+
+def _back_error() -> tuple[type[BaseException], ...]:
+    """The exception of the answer "back" in the vertical screen, or none
+    when the screen is the long one."""
+    if not doc_check.blocks_mode():
+        return ()
+    return (doc_check.block_module().Back,)
 
 
 def _ui_or_none() -> Any:
@@ -1699,6 +1963,12 @@ def main(argv: list[str] | None = None) -> int:
                              "answers only: a cache miss refuses the run (exit 2) instead "
                              "of calling.")
     args = parser.parse_args(argv)
+    if doc_check.blocks_mode():
+        # The vertical screen of harmonization-readiness prints its own
+        # lines. Any line of the ui layer prints plainly.
+        ui = _ui_or_none()
+        if ui is not None:
+            ui.force_plain()
 
     contracts = load_contracts(args.contracts_dir)
     try:
@@ -1737,6 +2007,13 @@ def main(argv: list[str] | None = None) -> int:
             max_model_calls=args.max_model_calls,
             gld_dir=args.gld_dir,
         )
+    except _back_error() as back:
+        # CHANGED (2026-10-02, screens build): the person typed back at
+        # the first question of doc-review. Nothing moved and nothing is
+        # recorded; harmonization-readiness asks its question before
+        # again. The answers of the classifier stay in its cache.
+        del back
+        return doc_check.BACK_EXIT
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.
         print(f"REFUSED: {exc}", file=sys.stderr)
@@ -1766,7 +2043,11 @@ def main(argv: list[str] | None = None) -> int:
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.
-    _print_summary(bundle, paths, live=bundle["filing"].mode == "live")
+    if not doc_check.blocks_mode():
+        # CHANGED (2026-10-02, screens build): the vertical screen of
+        # harmonization-readiness has no footer. Its details line names
+        # the report folder.
+        _print_summary(bundle, paths, live=bundle["filing"].mode == "live")
     # A live per-file failure is a nonzero exit, but only AFTER outputs (audit
     # log + review table) are written, so the failure is never silent.
     if bundle["filing"].failed:

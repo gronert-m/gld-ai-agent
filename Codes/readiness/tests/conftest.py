@@ -40,6 +40,28 @@ def _keep_out_of_the_real_home():
                     os.environ[name] = value
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _the_long_screens_for_the_earlier_tests():
+    """CHANGED (2026-10-02, screens build): harmonization-readiness and
+    harmonization-prep print the vertical screen by default now. Owner,
+    2026-10-02: "can we please make it minialist sure, but it has to eb
+    organized and colored... i like how we organized the harmonization
+    console, maybe we can align". The long screens stay behind
+    GLD_SCREEN=long, and the tests written for them keep running on them,
+    with their assertions unchanged. The tests of the vertical screen
+    (test_screen_blocks.py and the files beside it) clear GLD_SCREEN
+    themselves."""
+    held = os.environ.get("GLD_SCREEN")
+    os.environ["GLD_SCREEN"] = "long"
+    try:
+        yield
+    finally:
+        if held is None:
+            os.environ.pop("GLD_SCREEN", None)
+        else:
+            os.environ["GLD_SCREEN"] = held
+
+
 @pytest.fixture(autouse=True)
 def _no_sign_in_from_another_test():
     """A launch puts its sign-in answer in GLD_GATEWAY_SIGN_IN for its

@@ -694,6 +694,8 @@ def review_and_apply(
         is_yes: Callable[[Any], bool] | None = None,
         validate_current: Callable[[], None] | None = None,
         receipt_dir: Path | str | None = None,
+        show_items: Callable[[list[dict], list[list[str]]], None] | None = None,
+        back_errors: tuple[type[BaseException], ...] = (),
 ) -> dict[str, Any]:
     """Review questionnaire labels and apply only the confirmed decisions.
 
@@ -703,6 +705,16 @@ def review_and_apply(
     it is the authorization and therefore does not ask a second question.
     When ``receipt_dir`` is set, a confirmed review cannot return until its
     immutable evidence receipt has been published there.
+
+    CHANGED (2026-10-02, screens build, option A5): ``show_items(items,
+    issues)`` replaces the two tables of each dataset and the issue table
+    with one line for each item. ``back_errors`` are the exceptions that
+    ``ask`` raises when the person types back (blocks.Back). Back returns
+    to the question before: an item to the item before, the first item to
+    the "exact" question, the write question to the last item. Each answer
+    that back passes is removed, and nothing is written before the typed
+    yes of the write question, so back changes no file. At the first
+    question of the queue, back goes to the caller.
     """
     if validate_current is not None:
         validate_current()
@@ -720,26 +732,29 @@ def review_and_apply(
     render = render_table or _default_render
     yes = is_yes or _default_yes
 
-    for group in group_review_items(items):
-        flat = [item for variable in group["variables"]
-                for item in variable["items"]]
-        render(
-            f"Questionnaire labels — {group['dataset']}",
-            ["#", "variable", "label for", "proposed label", "confidence"],
-            review_table_rows(flat),
-        )
-        render(
-            f"Questionnaire evidence — {group['dataset']}",
-            ["#", "exact question", "source", "match", "issues / evidence"],
-            review_evidence_rows(flat),
-        )
     issues = issue_table_rows(artifact)
-    if issues:
-        render(
-            "Questionnaire labels needing investigation",
-            ["dataset", "variable", "status", "reason", "needed evidence"],
-            issues,
-        )
+    if show_items is not None:
+        show_items(items, issues)
+    else:
+        for group in group_review_items(items):
+            flat = [item for variable in group["variables"]
+                    for item in variable["items"]]
+            render(
+                f"Questionnaire labels — {group['dataset']}",
+                ["#", "variable", "label for", "proposed label", "confidence"],
+                review_table_rows(flat),
+            )
+            render(
+                f"Questionnaire evidence — {group['dataset']}",
+                ["#", "exact question", "source", "match", "issues / evidence"],
+                review_evidence_rows(flat),
+            )
+        if issues:
+            render(
+                "Questionnaire labels needing investigation",
+                ["dataset", "variable", "status", "reason", "needed evidence"],
+                issues,
+            )
     if not items:
         return {
             "status": "nothing_to_review", "confirmed": False,
@@ -780,28 +795,48 @@ def review_and_apply(
 
     decisions_by_key: dict[tuple, dict] = {}
     exact = [item for item in items if item["bulk_exact"]]
-    try:
-        if offer_bulk_exact and exact:
-            while True:
-                answer = ask(
-                    f"  Type exact to accept all {len(exact)} exact, "
-                    "conflict-free label(s), or Enter to review every label: "
-                )
-                if not str(answer or "").strip():
-                    break
-                if str(answer).strip().casefold() in {"exact", "all exact"}:
-                    for decision in decisions_for_all(exact):
-                        decisions_by_key[tuple(decision["key"])] = decision
-                    break
-                say("   Type exact or press Enter.")
+    # The questions in the order the person answered them, for back:
+    # ("exact", None) or ("item", key). Back removes the last answer and
+    # asks its question again.
+    answered: list[tuple[str, tuple | None]] = []
+    bulk_keys: list[tuple] = []
 
-        for item in items:
-            key = tuple(item["key"])
-            if key in decisions_by_key:
-                continue
-            subject = item["source_variable"]
-            if item["kind"] == "category":
-                subject += f" = {item['raw_value']}"
+    def go_back() -> bool:
+        """Remove the last answer. False at the first question."""
+        if not answered:
+            return False
+        kind, key = answered.pop()
+        if kind == "exact":
+            for held in bulk_keys:
+                decisions_by_key.pop(held, None)
+            bulk_keys.clear()
+        elif key is not None:
+            decisions_by_key.pop(key, None)
+        return True
+
+    def ask_exact() -> None:
+        while True:
+            answer = ask(
+                f"  Type exact to accept all {len(exact)} exact, "
+                "conflict-free label(s), or Enter to review every label: "
+            )
+            if not str(answer or "").strip():
+                answered.append(("exact", None))
+                return
+            if str(answer).strip().casefold() in {"exact", "all exact"}:
+                for decision in decisions_for_all(exact):
+                    decisions_by_key[tuple(decision["key"])] = decision
+                    bulk_keys.append(tuple(decision["key"]))
+                answered.append(("exact", None))
+                return
+            say("   Type exact or press Enter.")
+
+    def ask_item(item: Mapping[str, Any]) -> None:
+        key = tuple(item["key"])
+        subject = item["source_variable"]
+        if item["kind"] == "category":
+            subject += f" = {item['raw_value']}"
+        while True:
             while True:
                 answer = ask(
                     f"  {item['source_dataset']} / {subject}: "
@@ -813,51 +848,92 @@ def review_and_apply(
                 say("   Type a, e, r, or press Enter to defer.")
             decision = {"key": key, "action": action}
             if action == "edit":
-                while True:
-                    text = ask("    Replacement label (Enter cancels the edit): ")
-                    if not str(text or "").strip():
-                        decision = {"key": key, "action": "defer"}
+                try:
+                    while True:
+                        text = ask("    Replacement label (Enter cancels the edit): ")
+                        if not str(text or "").strip():
+                            decision = {"key": key, "action": "defer"}
+                            break
+                        edited_text = str(text).strip()
+                        problem = _edited_label_problem(item, edited_text)
+                        if problem is not None:
+                            say(f"   {problem}")
+                            continue
+                        decision["label"] = edited_text
                         break
-                    edited_text = str(text).strip()
-                    problem = _edited_label_problem(item, edited_text)
-                    if problem is not None:
-                        say(f"   {problem}")
-                        continue
-                    decision["label"] = edited_text
-                    break
+                except tuple(back_errors) or ():
+                    # Back at the replacement label asks the item again.
+                    continue
             decisions_by_key[key] = decision
-    except (EOFError, OSError):
-        say("   nothing written: no keyboard. The label proposals wait for review.")
-        return {
-            "status": "no_keyboard", "confirmed": False,
-            "items": items, "decisions": [], "counts": decision_counts([]),
-            "workbook_result": None,
-        }
+            answered.append(("item", key))
+            return
 
-    decisions = [decisions_by_key[tuple(item["key"])] for item in items]
-    counts = decision_counts(decisions)
-    if not (counts["accept"] or counts["edit"] or counts["reject"]):
-        say("   nothing written: every label was deferred.")
-        return {
-            "status": "deferred", "confirmed": False,
-            "items": items, "decisions": decisions, "counts": counts,
-            "workbook_result": None,
-        }
+    def next_question() -> tuple[str, Mapping[str, Any] | None] | None:
+        """The first question with no answer, in the order of the queue."""
+        if offer_bulk_exact and exact and not any(
+                kind == "exact" for kind, _ in answered):
+            return ("exact", None)
+        for item in items:
+            if tuple(item["key"]) not in decisions_by_key:
+                return ("item", item)
+        return None
 
-    say(
-        "   Ready to record "
-        f"{counts['accept']} accepted, {counts['edit']} edited, "
-        f"{counts['reject']} rejected, and {counts['defer']} deferred label(s)."
-    )
-    try:
-        answer = ask("  Type yes to write these label decisions: ")
-    except (EOFError, OSError):
-        say("   nothing written: no keyboard. The label proposals wait for review.")
-        return {
-            "status": "no_keyboard", "confirmed": False,
-            "items": items, "decisions": decisions, "counts": counts,
-            "workbook_result": None,
-        }
+    catch = tuple(back_errors) or ()
+    while True:
+        try:
+            while True:
+                question = next_question()
+                if question is None:
+                    break
+                try:
+                    if question[0] == "exact":
+                        ask_exact()
+                    else:
+                        ask_item(question[1])
+                except catch:
+                    # Back: the answer before goes, and its question asks
+                    # again. At the first question, back goes to the
+                    # caller.
+                    if not go_back():
+                        raise
+        except (EOFError, OSError):
+            say("   nothing written: no keyboard. The label proposals wait for review.")
+            return {
+                "status": "no_keyboard", "confirmed": False,
+                "items": items, "decisions": [], "counts": decision_counts([]),
+                "workbook_result": None,
+            }
+
+        decisions = [decisions_by_key[tuple(item["key"])] for item in items]
+        counts = decision_counts(decisions)
+        if not (counts["accept"] or counts["edit"] or counts["reject"]):
+            say("   nothing written: every label was deferred.")
+            return {
+                "status": "deferred", "confirmed": False,
+                "items": items, "decisions": decisions, "counts": counts,
+                "workbook_result": None,
+            }
+
+        say(
+            "   Ready to record "
+            f"{counts['accept']} accepted, {counts['edit']} edited, "
+            f"{counts['reject']} rejected, and {counts['defer']} deferred label(s)."
+        )
+        try:
+            answer = ask("  Type yes to write these label decisions: ")
+        except (EOFError, OSError):
+            say("   nothing written: no keyboard. The label proposals wait for review.")
+            return {
+                "status": "no_keyboard", "confirmed": False,
+                "items": items, "decisions": decisions, "counts": counts,
+                "workbook_result": None,
+            }
+        except catch:
+            # Back at the write question: the last answer goes, and its
+            # question asks again. Nothing was written.
+            go_back()
+            continue
+        break
     if not yes(answer):
         say("   nothing written.")
         return {

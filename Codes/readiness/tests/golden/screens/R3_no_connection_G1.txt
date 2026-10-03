@@ -1,0 +1,25 @@
+GLD READINESS - MSY_2024_LFS - <date> <time>
+  Type back at any question to return to the previous one.
+  flag The model connection is not set up on this machine. Run harmonization-readiness --configure.
+
+DATA        REVIEW
+            datasets        3
+            duplicates      1
+            to convert      1
+            time            <t> s
+
+            file               finding
+            hh_roster (1).dta  same bytes as hh_roster.dta
+            income.csv         no .dta in Data/Stata
+            You gave --no-convert, so the run converts nothing.
+------------------------------------------------------------------
+DOCUMENTS   NOT RUN
+            No model connection.
+==================================================================
+NOT READY for harmonization-prep
+
+  1  data        Keep one of hh_roster.dta and hh_roster (1).dta.
+  2  data        Convert income.csv. Run again without --no-convert.
+  3  documents   Classify the documents. Run harmonization-readiness --configure first.
+
+  details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/

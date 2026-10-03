@@ -55,25 +55,37 @@ _RED = "\x1b[31m"
 # CHANGED (2026-10-02, blue labels): "m" is gone. The block labels are the
 # cyan "c" of the title box and the rules again, which the console shows as
 # blue. Owner, 2026-10-02: "no i like the blue". Only the cards used "m".
+# CHANGED (2026-10-02, landing of the screens build): the readiness and
+# prep screens paint their title box, block labels and heavy rule with "c"
+# too, so the screens and the harmonization cards have one blue. The screens
+# build had its own "bl" (ANSI 94), and it is gone. Owner, 2026-10-02: "no i
+# like the blue" and "i like how we organized the harmonization console,
+# maybe we can align".
 COLORS = {"c": _CYAN, "y": _YELLOW, "g": _GREEN, "r": _RED,
           "dim": _DIM, "b": _BOLD}
 
 # The three glyph sets of the mock. "unicode" is for Windows Terminal
 # and every other platform, "cp437" for the older Windows console,
 # and "plain" for a pipe, a log and GLD_PLAIN.
+# CHANGED (2026-10-02, screens build): three glyphs of the vertical
+# screens: "off" marks NOT RUN, "undo" marks a step that back undid, and
+# "heavy" draws the rule before the verdict.
 GLYPH_SETS: dict[str, dict[str, str]] = {
     "unicode": {"done": "✓", "fail": "✗", "flag": "⚑", "live": "▶",
                 "arrow": "→", "breach": "⚠", "sep": "·",
                 "corners": "╭╮╰╯", "hline": "─", "vline": "│",
-                "bar_full": "█", "bar_empty": "░"},
+                "bar_full": "█", "bar_empty": "░",
+                "off": "○", "undo": "↩", "heavy": "━"},
     "cp437": {"done": "√", "fail": "x", "flag": "!", "live": "►",
               "arrow": "->", "breach": "!", "sep": "·",
               "corners": "┌┐└┘", "hline": "─", "vline": "│",
-              "bar_full": "█", "bar_empty": "░"},
+              "bar_full": "█", "bar_empty": "░",
+              "off": "o", "undo": "<", "heavy": "═"},
     "plain": {"done": "ok", "fail": "FAIL", "flag": "flag", "live": "",
               "arrow": "->", "breach": "⚠", "sep": ",",
               "corners": "", "hline": "-", "vline": "",
-              "bar_full": "#", "bar_empty": "."},
+              "bar_full": "#", "bar_empty": ".",
+              "off": "-", "undo": "<-", "heavy": "="},
 }
 
 
@@ -195,32 +207,40 @@ def plain_box(title: str) -> str:
 
 
 def billable_box(title: str, lines: list[str], *,
-                 glyph_set_name: str | None = None) -> str:
+                 glyph_set_name: str | None = None,
+                 width: int = WIDTH) -> str:
     """The yellow box of a billable step (the owner's ruling of
     2026-09-25), 68 columns wide.
 
     The title reads "billable step: <title>". The box holds at most
     three lines; a longer line wraps inside the box. The plain form is
     an ASCII rule with the same title and the same lines under it.
+
+    CHANGED (2026-10-02, screens build): ``width`` sets the width of the
+    box. A box inside a block of the vertical screens starts at column 12,
+    so it is 56 columns wide and ends at column 68 too.
     """
     import textwrap  # noqa: PLC0415
 
+    width = max(int(width), 30)
     name = glyph_set_name or glyph_set()
     head = "billable step: " + str(title)
     body: list[str] = []
     for line in lines:
-        body += textwrap.wrap(str(line), WIDTH - 4) or [""]
+        body += textwrap.wrap(str(line), width - 4) or [""]
     if name == "plain":
-        return "\n".join([plain_rule(head)] + ["  " + line for line in body])
+        rule_line = (plain_rule(head) if width == WIDTH else
+                     head + " " + "-" * max(4, width - len(head) - 1))
+        return "\n".join([rule_line] + ["  " + line for line in body])
     marks = glyphs(name)
     top_left, top_right, bottom_left, bottom_right = marks["corners"]
     hline, vline = marks["hline"], marks["vline"]
     top = top_left + hline + " " + head + " "
-    top += hline * max(1, WIDTH - len(top) - 1) + top_right
+    top += hline * max(1, width - len(top) - 1) + top_right
     rows = [_YELLOW + top + _RESET]
     for line in body:
         rows.append(_YELLOW + vline + _RESET + " "
-                    + line.ljust(WIDTH - 3) + _YELLOW + vline + _RESET)
-    rows.append(_YELLOW + bottom_left + hline * (WIDTH - 2)
+                    + line.ljust(width - 3) + _YELLOW + vline + _RESET)
+    rows.append(_YELLOW + bottom_left + hline * (width - 2)
                 + bottom_right + _RESET)
     return "\n".join(rows)

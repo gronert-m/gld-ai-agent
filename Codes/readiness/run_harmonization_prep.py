@@ -102,18 +102,22 @@ The steps, in order:
      yes. Pass --chat-only to open it again later on a survey that
      already has the reports, without running a single step.
 
-THE SHORT FORM (GLD_PILOT=1). The harmonization pilot started this
-command with GLD_PILOT=1 and --no-chat. The harmonization-2 branch
-removed the pilot on 2026-09-25, but GLD_PILOT=1 still selects the
-short form. The steps then print the short form of part 1
-in the mock of the redesigned run (prep_screen.py): a yellow box for
-each billable step with "Type yes to run it (Enter skips):", a free
-question with no box for each free step, the profile as two questions
-(the free workbook, then the billable label proposals), the label check
-table, one result line per step and the "part 1 done" block. The board,
-the reports path and the long text of the agent stay off the screen.
-The prep log keeps the same answers, and the label question keeps its
-words there. A run by hand keeps the screens above.
+THE VERTICAL SCREEN. CHANGED (2026-10-02, screens build): every run
+prints the vertical screen of prep_screen.py and blocks.py, by hand and
+with GLD_PILOT=1 (_run_blocks). The owner, 2026-10-02: "can we please
+make it minialist sure, but it has to eb organized and colored... i like
+how we organized the harmonization console, maybe we can align". The
+order of the questions there: the free profile workbook (its own
+question), the label check and the preview of the variables with no
+variable label, the label question in one billable line, the yellow boxes
+of the classification and the key search, the free Stata questions, and
+the prep agent question ("Type yes to open it (Enter skips):"). A step
+that does not run prints a NOT RUN block, a stop prints its reason, and
+the run ends on one verdict with the numbered open items. The answer
+"back" returns to the question before. The prep log keeps every question
+in full with its answer, the --force point, the closing, the blocks and
+the files written. GLD_SCREEN=long keeps the long screens described in
+the steps above.
 
 --profiles-only builds the profile workbook alone. --fresh-workbook
 rebuilds it without the labels and notes of the earlier workbook.
@@ -261,12 +265,24 @@ def read_yes_no(question: str) -> bool | None:
     return ui.is_yes(answer)
 
 
+# The prep log of this run, one for each prep folder. CHANGED (2026-10-02,
+# screens build, option F4): every entry of one run goes under one run
+# heading of prep_log.md. Until then each call made a new log with the run
+# id of its second, so one run could split under two headings.
+_LOGS: dict[str, Any] = {}
+
+
 def _prep_log(prep_dir: Path, survey: Path):
     """The prep log in the prep folder, or None. It never stops a run."""
+    key = str(Path(prep_dir))
+    if key in _LOGS:
+        return _LOGS[key]
     try:
-        return runlog.RunLog(prep_dir, "prep", survey.name)
+        log = runlog.RunLog(prep_dir, "prep", survey.name)
     except Exception:  # noqa: BLE001
         return None
+    _LOGS[key] = log
+    return log
 
 
 def _record_answer(log, question: str, approved: bool, how: str) -> None:
@@ -274,10 +290,12 @@ def _record_answer(log, question: str, approved: bool, how: str) -> None:
     no person: EOF has no person behind it."""
     if log is None or how == NO_KEYBOARD:
         return
+    # CHANGED (2026-10-02, screens build, option F4): the full question.
+    # Until then the log cut it at 120 characters.
     log.record("consent", actor="flag" if how.startswith("--") else "person",
                outcome="done" if approved else "declined",
                answer="yes" if approved else "no",
-               question=question[:120], how=how)
+               question=question, how=how)
 
 
 def profile_decision(args: argparse.Namespace) -> tuple[bool, str]:
@@ -639,8 +657,11 @@ def _ask_about_exports(survey: Path, prep_dir: Path, book: Path, sources,
     question = EXPORTS_QUESTION.format(
         names=", ".join(Path(note.ref).name for note in flagged))
     if view is not None:
-        view.question(question)
-        approved, how = view.yes_no()
+        # CHANGED (2026-10-02, screens build): the one prompt form (option
+        # C2). The typed-yes rule stays: yes, y or yeah.
+        view.question(question.replace(" (y/n)", ""))
+        approved, how = view.typed_yes("Type yes to include them (Enter "
+                                       "skips):")
     else:
         answer = read_yes_no(question)
         approved = answer is True
@@ -724,11 +745,13 @@ def _run_questionnaire_label_proposals(survey: Path, prep_dir: Path,
 
 def _review_questionnaire_label_proposals(
         survey: Path, prep_dir: Path, book: Path, artifact: dict, *,
-        apply_all: bool = False, include=()) -> dict:
+        apply_all: bool = False, include=(), view=None) -> dict:
     """Run the shared review queue; accepted text alone reaches cells.
 
     ``include`` names the flagged files that the person included, so the
-    freshness check rebuilds the same document list."""
+    freshness check rebuilds the same document list. ``view`` is the
+    vertical screen: one line for each item (option A5), the prompts of
+    the block, and back between the questions of the queue."""
     session, review = _questionnaire_label_modules()
     if session is None or review is None:
         raise RuntimeError("the questionnaire-label review modules cannot load")
@@ -738,12 +761,18 @@ def _review_questionnaire_label_proposals(
             survey, book, Path(prep_dir) / LABELS_FOLDER, artifact,
             include=tuple(include))
 
+    screen: dict[str, Any] = {}
+    if view is not None:
+        screen = {"ask": view.review_ask,
+                  "say": lambda line: view.dim(" ".join(str(line).split())),
+                  "show_items": view.review_items,
+                  "back_errors": (prep_screen._blocks().Back,)}
+    else:
+        screen = {"ask": ui.ask, "say": lambda line: print("   " + line)}
     result = review.review_and_apply(
-        book, artifact=artifact, ask=ui.ask,
-        say=lambda line: print("   " + line),
-        is_yes=ui.is_yes, apply_all=apply_all,
+        book, artifact=artifact, is_yes=ui.is_yes, apply_all=apply_all,
         validate_current=validate_current,
-        receipt_dir=Path(prep_dir) / LABELS_FOLDER)
+        receipt_dir=Path(prep_dir) / LABELS_FOLDER, **screen)
     if result.get("confirmed"):
         receipt_path = result.get("review_receipt_path")
         if not receipt_path or not Path(receipt_path).is_file():
@@ -1574,9 +1603,12 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
         approved, how = view.classification_box(len(datasets), categories)
         if not approved:
             view.declined(how, "The step made no model call.")
+            view.declined_step("datasets", "The dataset classification", how)
     else:
         approved = action == "run"
         if approved:
+            view.open("DATASETS", view.count(len(datasets), "dataset")
+                      + " to describe")
             view.dim("You gave --classify-live, so the step runs without "
                      "a question.")
     if not approved:
@@ -2012,9 +2044,13 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                                       len(outside), caps)
         if not approved:
             view.declined(how, "The step made no model call.")
+            view.declined_step("keys", "The search for the unique IDs", how)
     else:
         approved = action == "run"
         if approved:
+            view.open("KEYS", view.count(len(relevant), "dataset")
+                      + (" needs" if len(relevant) == 1 else " need")
+                      + " a unique ID")
             view.dim("You gave --assemble-live, so the step runs without a "
                      "question.")
     if not approved:
@@ -2065,10 +2101,9 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                                          datasets=len(names))
         confirm, ask = shown.confirm, shown.ask
         extra["say"] = shown.say
-        view.running("Now running the search for ID keys and joins "
-                     f"({view.count(len(names), 'dataset')})..."
-                     if len(names) > 1 else
-                     "Now running the search for the ID key (1 dataset)...")
+        # CHANGED (2026-10-02, screens build): back between the questions
+        # of the Stata runs (assembly.run_in_stata).
+        extra["back_errors"] = (prep_screen._blocks().Back,)
         shown.start_keys()
     try:
         result = module.run(survey.name, stata_dir, prep_dir,
@@ -2273,7 +2308,8 @@ def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
                 and not labels)
 
 
-def settle_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
+def settle_sign_in(args: argparse.Namespace, backend: str | None,
+                   view=None) -> bool:
     """Ask the sign-in question when this launch can make a model call.
 
     Returns False when the launch must stop: App was chosen and a value is
@@ -2288,6 +2324,12 @@ def settle_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
     """
     if prep_screen.pilot_mode() or not asks_sign_in(args, backend):
         return True
+    if view is not None:
+        # CHANGED (2026-10-02, screens build): the SIGN-IN block of the
+        # vertical screen.
+        _, stop = view.sign_in(gateway_sign_in.settle,
+                               getattr(args, "sign_in", None))
+        return not stop
     _, stop = gateway_sign_in.settle(getattr(args, "sign_in", None),
                                      ask=ui.ask)
     if stop:
@@ -2459,10 +2501,12 @@ def main(argv: list[str] | None = None) -> int:
     # The prep folder, Work/harmonization-prep. The readiness folder beside
     # it is only read.
     durable_out_root = find_work_folder(survey) / PREP_DIRNAME
-    # Inside the pilot (GLD_PILOT=1) the steps print the short form of
-    # the mock (prep_screen). By hand they keep their own screens.
-    view = (prep_screen.PilotView(survey, durable_out_root)
-            if prep_screen.pilot_mode() else None)
+    # CHANGED (2026-10-02, screens build, option A1): every run prints the
+    # vertical blocks of prep_screen, by hand too. Until then only the
+    # pilot (GLD_PILOT=1) printed the short form. The long screens stay
+    # behind GLD_SCREEN=long (prep_screen.long_form).
+    view = (None if prep_screen.long_form()
+            else prep_screen.PilotView(survey, durable_out_root))
     try:
         with short_output_path(durable_out_root,
                                enabled=not args.no_short_paths) as out_root, \
@@ -2666,9 +2710,16 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                   f"unresolved in {len(label_gaps)} checked dataset(s)")
         label_view.show_checks()
         if datasets and view is not None:
+            # CHANGED (2026-10-02, screens build): the LABELS block shows
+            # the variables with no variable label, with their dataset.
+            gap_names = [(str(record.get("variable") or ""),
+                          Path(entry["dataset"]).name)
+                         for entry in label_view.entries.values()
+                         for record in entry.get("variable_gaps") or []]
             view.label_check(totals, label_view.rows(),
                              time.perf_counter() - completeness_started,
-                             Path(durable_text(prep_dir / "label-summary.md")))
+                             Path(durable_text(prep_dir / "label-summary.md")),
+                             gaps=gap_names)
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
         board_row(mark, "variable completeness", finding,
@@ -2769,6 +2820,10 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
         board_row("FAIL" if args.labels_live is True else "skip",
                   "label proposals", "module could not be imported")
     elif not fill_variables:
+        if view is not None and backend is None:
+            view.b.off("label proposals: no model connection")
+        elif view is not None and args.labels_live is False:
+            view.b.off("label proposals: you gave --no-labels")
         board_row("FAIL" if args.labels_live is True and backend is None else "skip",
                   "label proposals", labels_skip_reason)
     elif view is not None and not variable_gaps and not questionnaire_mode:
@@ -2782,10 +2837,11 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
         if view is None:
             ui.step("questionnaire label proposals")
         run_questionnaire = True
-        if view is not None and getattr(args, "profile_live", None) is not True:
+        if view is not None and getattr(args, "profile_live", None) is not True \
+                and not getattr(args, "labels_consent", False):
+            # The label fill sends no observed value (0).
             approved, how = view.proposals_box(
-                questionnaire_gap_variables,
-                getattr(varproposals, "VALUE_SAMPLE", 40), None)
+                questionnaire_gap_variables, 0, None)
             _record_answer(_prep_log(prep_dir, survey),
                            prep_screen.PROPOSALS_QUESTION, approved, how)
             if not approved:
@@ -2816,6 +2872,8 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                 )
                 return
             try:
+                if view is not None:
+                    view.fill_start()
                 questionnaire_outcome = _run_questionnaire_label_proposals(
                     survey, prep_dir, questionnaire_book, sources=sources,
                     exact_variables=_exact_label_keys(current_label_sources))
@@ -2848,7 +2906,26 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                                 "left out")
                 board_row(mark, "label proposals", finding,
                           format_elapsed(time.perf_counter() - proposals_started))
-                for unresolved in unresolved_questions:
+                if view is not None:
+                    # CHANGED (2026-10-02, screens build): one result with
+                    # its counts. The open variables are one line each in
+                    # the review below, and every reason stays in the
+                    # proposal file and the prep log.
+                    view.fill_end(variable_count, questionnaire_gap_variables,
+                                  len(conflicts), len(unresolved_questions),
+                                  time.perf_counter() - proposals_started,
+                                  failed_batches_text(questionnaire_outcome))
+                    view.detail([_questionnaire_unresolved_text(item)
+                                 for item in unresolved_questions
+                                 if isinstance(item, dict)])
+                    if unresolved_questions:
+                        view.items.append((
+                            "labels",
+                            f"{view.count(len(unresolved_questions), 'variable')} "
+                            "got no label from the documents. prep_log.md "
+                            "gives the reasons."))
+                for unresolved in ([] if view is not None
+                                   else unresolved_questions):
                     if not isinstance(unresolved, dict):
                         continue
                     detail = _questionnaire_unresolved_text(unresolved)
@@ -2872,6 +2949,9 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
         if adapter is not None and view is not None:
             budget = getattr(adapter, "budget", None)
             limit = getattr(budget, "limit", None)
+            # The yes of the label question covers the label fill only:
+            # this proposer sends observed values, so it asks its own
+            # question with the disclosure.
             if getattr(args, "profile_live", None) is True:
                 view.dim(f"You gave {getattr(args, 'profile_how', None) or '--profile'}"
                          ", so the label proposals run without a question.")
@@ -2948,7 +3028,8 @@ def check_and_propose_labels(args: argparse.Namespace, survey: Path,
                 survey, prep_dir, questionnaire_book,
                 questionnaire_outcome["artifact"],
                 apply_all=apply_proposals,
-                include=sources.included if sources is not None else ())
+                include=sources.included if sources is not None else (),
+                view=view)
         except Exception as exc:  # noqa: BLE001 - proposed text remains separate
             say(f"   questionnaire labels were not applied: "
                 f"{type(exc).__name__}: {error_text(exc)}",
@@ -3065,70 +3146,411 @@ def proposed_label_map(prep_dir: Path) -> dict[str, dict[str, str]]:
 
 def _pilot_profile_decision(args: argparse.Namespace, view, datasets: int
                             ) -> tuple[bool, str]:
-    """The first question of the pilot: the free profile workbook. The
-    flags answer it as by hand."""
+    """The profile question of the vertical screen: the free profile
+    workbook. The flags answer it as by hand."""
     given = getattr(args, "profile_live", None)
     if given is True:
         flag = getattr(args, "profile_how", None) or "--profile"
+        view.open("PROFILE", view.count(datasets, "dataset") + " to profile")
         view.dim(f"You gave {flag}, so the run builds the profile workbook.")
         return True, f"{flag} was given"
     if given is False:
+        view.open("PROFILE", view.b.state_text("NOT RUN"))
         view.dim("You gave --no-profile, so the run does not build the "
                  "profile workbook.")
         return False, "--no-profile was given"
     return view.profile_question(datasets)
 
 
+def _gate_names(listed: dict) -> list[tuple[str, str]]:
+    """(variable, dataset) for each variable with no variable label, in
+    the order of the label list."""
+    return [(str(name), str(counts.get("file") or ""))
+            for counts in listed.get("unlabelled") or []
+            for name in counts.get("names") or []]
+
+
 def _pilot_labels_decision(args: argparse.Namespace, view,
                            listed: dict) -> tuple[bool, str]:
-    """The label question in the short form: the flag, the list of names,
-    and the question. A yes builds the free profile workbook, and the label
-    proposals then ask their own typed yes. A no never stops the run."""
-    view.flag(f"{view.count(listed['total'], 'variable')} "
-              f"{'has' if listed['total'] == 1 else 'have'} no variable "
-              "label")
-    for line in listed["lines"]:
-        view.line(line, 7)
-    view.dim(LABELS_OPTIONAL, 4)
+    """The label question of the vertical screen, when the profile did not
+    run: the flag, the preview of the variables with no variable label,
+    and the one line that says the label fill is billable.
+
+    CHANGED (2026-10-02, screens build): a yes builds the free profile
+    workbook and runs the label fill with no second question, because this
+    question already says that the fill is billable (owner, 2026-10-02:
+    "Yes label fill should say this is billable. Thats it no need to
+    detail."). The earlier proposer, which sends observed values, still
+    asks its own question with the line of the values. A no never stops
+    the run."""
+    total = int(listed.get("total") or 0)
+    view.open("LABELS", view.b.mark_text(
+        "flag", f"{view.count(total, 'variable')} "
+                f"{'has' if total == 1 else 'have'} no variable label"))
+    view.label_preview(_gate_names(listed), total)
     if getattr(args, "profile_live", None) is False:
         view.dim("You gave --no-profile, so the run adds no labels.")
         return False, "--no-profile was given"
     if getattr(args, "labels_live", None) is False:
         view.dim("You gave --no-labels, so the run adds no labels.")
         return False, "--no-labels was given"
-    view.question("Do you want to add labels?",
-                  ["A yes builds the profile workbook, which is free. The "
-                   "label proposals then ask their own typed yes."],
-                  blank=False)
-    return view.yes_no()
+    approved, how = view.label_question(total)
+    if approved:
+        args.labels_consent = True
+    return approved, how
 
 
 def _pilot_end(args: argparse.Namespace, view, survey: Path,
                durable_out_root: Path, backend: str | None,
                metadata_dir: Path, docreview_dir: Path,
-               prep_dir: Path) -> int:
-    """The end of part 1 in the pilot. When the sections can use part 1,
-    the "part 1 done" block prints. When part 1 stops, the pilot prints
-    the stop block, so this child prints nothing more."""
+               prep_dir: Path, not_run=()) -> int:
+    """The closing of the vertical screen: the verdict, the numbered open
+    items, next and details, then the prep agent question.
+
+    CHANGED (2026-10-02, screens build, option F3): a run that the
+    sections cannot use ends on NOT READY with its stops, the steps that
+    did not run and the --force point. Until then it printed nothing."""
     # progress.prep_done takes Work/harmonization and reads the prep
     # files in its sibling Work/harmonization-prep (durable_out_root).
-    # Nothing is read or written in Work/harmonization itself. The
-    # harmonization-2 branch (2026-09-25) keeps this call as it was.
+    # Nothing is read or written in Work/harmonization itself.
     work = durable_out_root.parent / "harmonization"
     try:
         done = bool(view.progress.prep_done(work))
-    except Exception:  # noqa: BLE001 - the pilot then reads the disk itself
+    except Exception:  # noqa: BLE001 - the verdict is then NOT READY
         done = False
-    if not done:
-        view.stop_live()
-        return 0
     opener = None
-    if not args.no_chat and backend is not None:
+    if done and not args.no_chat and backend is not None \
+            and not prep_screen.pilot_mode():
         def opener() -> int:
             return subprocess.run(build_chat_command(
                 metadata_dir, docreview_dir, survey, args.provider,
                 prep_dir=prep_dir)).returncode
-    return prep_screen.part_done(view, open_agent=opener)
+    return prep_screen.closing(view, done=done, not_run=not_run,
+                               open_agent=opener)
+
+
+# The block of each step of the board, for the ○ NOT RUN blocks.
+_STEP_BLOCKS = {
+    "variable and categories profile": "PROFILE",
+    "missing labels": "LABELS", "variable completeness": "LABELS",
+    "label proposals": "LABELS", "labels": "LABELS",
+    "dataset classification": "DATASETS",
+    "uniqueness": "KEYS", "duplicates": "KEYS", "assembly": "ASSEMBLY",
+}
+# The words of a NOT RUN block, for a board reason in the words of the
+# code.
+_NOT_RUN_WORDS = (
+    ("no model backend", "no model connection"),
+    ("no classification, so no master", "it needs the classification"),
+    ("not run: no classification", "it needs the classification"),
+    ("the labels run only after the profile", "it needs the profile"),
+)
+
+
+def _not_run_reason(label: str, since: int = 0) -> str:  # noqa: ARG001
+    """The reason of a step that printed no block, from its last board
+    row."""
+    for mark, step, finding, _ in reversed(_PREP_BOARD):
+        if _STEP_BLOCKS.get(step) == label and finding:
+            said = str(finding)
+            for old, new in _NOT_RUN_WORDS:
+                said = said.replace(old, new)
+            return said[0].upper() + said[1:] + ("" if said.endswith(".")
+                                                  else ".")
+    return ""
+
+
+# The reason of a NOT RUN block when its step left no board row.
+_NOT_RUN_FALLBACK = {"PROFILE": "It did not run.",
+                     "LABELS": "It needs the profile.",
+                     "DATASETS": "It did not run.",
+                     "KEYS": "It needs the classification.",
+                     "ASSEMBLY": "It needs the unique ID."}
+
+
+def _blocks_not_run(view, labels: tuple[str, ...], since: int,
+                    fallback: str, not_run: list) -> None:
+    """A ○ NOT RUN block for each step of ``labels`` that printed none.
+    The reason comes from the step's board row, or the fallback of the
+    step."""
+    for label in labels:
+        if label in view.shown:
+            continue
+        reason = (_not_run_reason(label, since)
+                  or _NOT_RUN_FALLBACK.get(label) or fallback)
+        if label == "ASSEMBLY" and "KEYS" in [area.upper() for area, _ in
+                                              not_run]:
+            reason = _NOT_RUN_FALLBACK["ASSEMBLY"]
+        view.not_run(label, reason)
+        not_run.append((label.lower(), reason))
+
+
+def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
+                durable_out_root: Path, view) -> int:
+    """The steps of harmonization-prep on the vertical screen.
+
+    CHANGED (2026-10-02, screens build): the order of the screen of the
+    mockup, with one block for each step, a ○ NOT RUN block for each step
+    that does not run, and one verdict at the end. The answer "back" at a
+    question returns to the question before (blocks.Back): inside a step
+    the step handles it, and at the first question of a step the run goes
+    back to the step before, which asks its questions again."""
+    blocks = prep_screen._blocks()
+    _PREP_BOARD.clear()
+    prep_dir = out_root
+    readiness_root = durable_out_root.parent / OUT_DIRNAME
+    metadata_dir = readiness_root / "metadata"
+    docreview_dir = readiness_root / "docreview"
+    output_roots = ((durable_out_root, out_root)
+                    if durable_out_root != out_root else None)
+    profile_options = ({"fresh_workbook": True}
+                       if getattr(args, "fresh_workbook", False) else {})
+    args.labels_consent = False
+    if not (getattr(args, "chat_only", False) and prep_screen.pilot_mode()):
+        # The pilot printed the warnings and the instruction before it
+        # started a --chat-only child, so the agent opens with no text of
+        # this command.
+        view.title()
+
+    if getattr(args, "chat_only", False):
+        old_place = old_place_sentence(durable_out_root, prep_dir)
+        if old_place:
+            view.notice(old_place)
+        if detect_model_backend() is None:
+            view.no_connection()
+            return 1
+        if not settle_sign_in(args, "wb_gateway", view=view):
+            return 1
+        return subprocess.run(build_chat_command(
+            metadata_dir, docreview_dir, survey, args.provider,
+            prep_dir=prep_dir)).returncode
+
+    if getattr(args, "profiles_only", False):
+        prep_dir.mkdir(parents=True, exist_ok=True)
+        stata_dir = _find_stata_dir(survey)
+        count = len(sorted(stata_dir.glob("*.dta"))) if stata_dir else 0
+        view.open("PROFILE", view.count(count, "dataset") + " to profile")
+        profile = build_the_profiles(survey, out_root, durable_out_root,
+                                     **profile_options, view=view,
+                                     datasets=count)
+        _retire_questionnaire_proposal_for_new_profile(profile, prep_dir)
+        failed = any(mark == "FAIL" for mark, _, _, _ in _PREP_BOARD)
+        view.blank()
+        view.screen.emit(view.c("dim", "  details  "
+                                + blocks.details_path(durable_out_root)))
+        return 1 if failed else 0
+
+    backend = detect_model_backend()
+    if backend is None:
+        view.no_connection()
+    # The courtesy check: a recorded state that is not clean makes both
+    # checks run again first, so the rule decides on fresh records.
+    courtesy = run_courtesy_check(args, survey, metadata_dir, docreview_dir,
+                                  view)
+    readiness = decide_readiness(metadata_dir, survey)
+    view.readiness(readiness, forced=bool(args.force),
+                   recheck=getattr(courtesy, "lines", []) or [])
+    if not readiness.ready and not args.force:
+        return 1
+    if readiness.waivers_used:
+        view.dim(readiness.waiver_line())
+    prep_dir.mkdir(parents=True, exist_ok=True)
+    log = _prep_log(prep_dir, survey)
+    view.attach_log(log)
+    if log is not None and not readiness.ready and args.force:
+        # CHANGED (2026-10-02, screens build, option F4): the prep log
+        # records --force with the reasons it went past.
+        log.record("force", actor="flag", how="--force was given",
+                   reasons=list(readiness.reasons))
+    if backend is not None and not settle_sign_in(args, backend, view=view):
+        return 1
+
+    stata_dir = _find_stata_dir(survey)
+    datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
+    not_run: list[tuple[str, str]] = []
+    if not datasets:
+        view.open("PROFILE", view.b.state_text(blocks.BLOCKED))
+        view.stop(["The survey has no .dta file in its Data/Stata folder, "
+                   "so the run cannot prepare the data.",
+                   "Put the .dta files in Data/Stata, or convert the data "
+                   "with harmonization-readiness."])
+        for label in ("LABELS", "DATASETS", "KEYS", "ASSEMBLY"):
+            view.not_run(label, "There is no .dta in Data/Stata.")
+        return max(_pilot_end(args, view, survey, durable_out_root, backend,
+                              metadata_dir, docreview_dir, prep_dir), 1)
+    if backend is None:
+        not_run.append(("model steps", "no model connection"))
+
+    # The steps, each a region of the back feature. A step that printed a
+    # question keeps the number of its questions, so back at the first
+    # question of a step goes to the nearest step before that asked one.
+    held: dict[str, Any] = {"profiled": False, "profile": None,
+                            "classification": None, "proposed": None}
+
+    def profile_step() -> None:
+        held.update(profiled=False, profile=None)
+        profiled, why = _pilot_profile_decision(args, view, len(datasets))
+        _record_answer(log, prep_screen.PROFILE_QUESTION, profiled, why)
+        if not profiled:
+            if why in ("skipped", "not confirmed", NO_KEYBOARD):
+                view.declined(why, "The run goes on without the workbook.")
+            classifies = (getattr(args, "classify_live", None) is not False
+                          and backend is not None)
+            if classifies:
+                listed = run_label_gate(datasets)
+                if listed.get("error"):
+                    view.gate_error(listed["error"])
+                    board_row("FAIL", "missing labels", "could not run: "
+                              + listed["error"].split(":")[0])
+                else:
+                    for gone in listed["unreadable"]:
+                        view.gate_unreadable(gone["file"], gone["error"])
+                    if not listed["unlabelled"]:
+                        view.gate_passed(len(listed["datasets"]))
+                        board_row("ok", "missing labels",
+                                  f"{len(listed['datasets'])} dataset(s); "
+                                  "every variable has a label")
+                    else:
+                        added, how = _pilot_labels_decision(args, view,
+                                                            listed)
+                        _record_answer(log, LABELS_QUESTION, added, how)
+                        if added:
+                            profiled, why = True, "confirmed at the label question"
+                        else:
+                            view.declined(how, LABELS_NO)
+                            board_row("skip", "missing labels",
+                                      f"{listed['total']} variable(s) have no "
+                                      "label; no labels added")
+            if not profiled:
+                board_row("skip", "variable and categories profile", why, "")
+                board_row("skip", "labels", "--no-labels was given"
+                          if args.labels_live is False
+                          else "the labels run only after the profile", "")
+        held["profiled"] = profiled
+        if profiled:
+            held["profile"] = build_the_profiles(
+                survey, out_root, durable_out_root, **profile_options,
+                view=view, datasets=len(datasets))
+
+    def labels_step() -> None:
+        if not held["profiled"]:
+            return
+        if _retire_questionnaire_proposal_for_new_profile(held["profile"],
+                                                          prep_dir):
+            check_and_propose_labels(args, survey, prep_dir, backend,
+                                     held["profile"], output_roots,
+                                     view=view)
+
+    def classify_step() -> None:
+        held["proposed"] = (proposed_label_map(prep_dir)
+                            if held["profiled"] else None)
+        held["classification"] = classify_the_datasets(
+            survey, stata_dir, prep_dir, backend, args,
+            proposed=held["proposed"], categories=held["profiled"],
+            view=view)
+
+    def assemble_step() -> None:
+        assemble_the_datasets(survey, stata_dir, prep_dir, backend, args,
+                              held["classification"],
+                              proposed=held["proposed"], view=view)
+
+    steps = [("profile", profile_step, ("PROFILE",)),
+             ("labels", labels_step, ("LABELS",)),
+             ("classify", classify_step, ("DATASETS",)),
+             ("assemble", assemble_step, ("KEYS", "ASSEMBLY"))]
+    asked = [0] * len(steps)
+    marks: list[tuple[int, int, int, int, int]] = [(0, 0, 0, 0, 0)] * len(steps)
+    index = 0
+    while index < len(steps):
+        name, run, labels = steps[index]
+        marks[index] = (len(_PREP_BOARD), len(view.items), len(view.stops),
+                        len(view.shown), len(not_run))
+        view.asked = 0
+        try:
+            run()
+        except blocks.Back:
+            here = view.asked
+            target = index
+            if here <= 1:
+                # Back at the first question of this step: the nearest
+                # step before it that asked a question.
+                target = next((j for j in range(index - 1, -1, -1)
+                               if asked[j]), index)
+                if target == index:
+                    view.dim("Back cannot go before this question.")
+            if target != index or here > 1:
+                view.b.blank()
+                view.b.undone(f"back to {_STEP_WORDS[steps[target][0]]}")
+            board, items, stops, shown, gone = marks[target]
+            del _PREP_BOARD[board:]
+            del view.items[items:]
+            del view.stops[stops:]
+            del view.shown[shown:]
+            del not_run[gone:]
+            for later in range(target, len(steps)):
+                asked[later] = 0
+            index = target
+            continue
+        asked[index] = view.asked
+        _blocks_not_run(view, labels, marks[index][0],
+                        "It did not run.", not_run)
+        index += 1
+
+    failed = {row[1] for row in _PREP_BOARD if row[0] == "FAIL"}
+    status = 1 if failed else 0
+    ended = _pilot_end(args, view, survey, durable_out_root, backend,
+                       metadata_dir, docreview_dir, prep_dir,
+                       not_run=_not_run_items(not_run))
+    if log is not None:
+        try:
+            written = sorted(
+                str(path.relative_to(prep_dir)) for path in prep_dir.rglob("*")
+                if path.is_file() and path.stat().st_mtime >= _RUN_STARTED - 2
+                and not path.name.startswith("prep_log."))
+            log.record("files_written", files=written[:200],
+                       count=len(written))
+        except OSError:
+            pass
+    return status or ended
+
+
+def _not_run_items(not_run: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The open items of the steps that did not run.
+
+    A step with no model connection joins the one "model steps" item. A
+    step whose reason is "It needs the ..." is the consequence of an
+    earlier step that did not run, so it adds no item of its own when an
+    earlier item already stands."""
+    items: list[tuple[str, str]] = []
+    def no_model(area: str, reason: str) -> bool:
+        return (area == "model steps"
+                or "no model connection" in reason.casefold())
+
+    model = [area for area, reason in not_run if no_model(area, reason)]
+    for area, reason in not_run:
+        if no_model(area, reason):
+            continue
+        if reason.startswith("It needs the") and (items or model):
+            continue
+        step = _STEP_NAMES.get(area, area.capitalize())
+        items.append((area, f"{step} did not run. {reason}"))
+    if model:
+        items.insert(0, ("model steps", "Run harmonization-readiness "
+                         "--configure, then run harmonization-prep again."))
+    return items
+
+
+# The name of each step, for the item of a step that did not run.
+_STEP_NAMES = {"profile": "The profile workbook", "labels": "The labels",
+               "datasets": "The dataset classification",
+               "keys": "The search for the unique IDs",
+               "assembly": "The assembly"}
+# The words of each step, for the line that back prints.
+_STEP_WORDS = {"profile": "the profile workbook", "labels": "the labels",
+               "classify": "the dataset classification",
+               "assemble": "the unique ID and the assembly"}
+# The start of this process, for the files that a run wrote.
+_RUN_STARTED = time.time()
 
 
 def run_courtesy_check(args: argparse.Namespace, survey: Path,
@@ -3146,15 +3568,23 @@ def run_courtesy_check(args: argparse.Namespace, survey: Path,
     """
     backend = detect_model_backend()
     if view is not None:
-        def confirm(prompt: str) -> str:
-            return view.ask(prompt) or ""
+        # CHANGED (2026-10-02, screens build): the question of a paid doc
+        # check prints in a READINESS block, and the lines of the result
+        # go to the READINESS block of the rule (PilotView.readiness).
+        def confirm(prompt: str) -> str:  # noqa: ARG001
+            return view.ask(prep_screen.BILLABLE_PROMPT, back=False,
+                            why_not="it is the first question") or ""
 
         def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
-            view.blank()
-            for line in lines:
-                view.line(line)
+            view.open("READINESS", "the doc check runs again")
+            view.question("Run the doc check again? It is billable, and "
+                          "back cannot undo it.",
+                          [line.strip() for line in lines[1:]
+                           if line.strip()
+                           and not line.startswith("Yes, y or yeah")])
 
-        say = view.dim
+        def say(text: str) -> None:  # noqa: ARG001
+            return None
     else:
         confirm, panel = ui.ask, None
 
@@ -3171,6 +3601,13 @@ def run_courtesy_check(args: argparse.Namespace, survey: Path,
 
 def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
                durable_out_root: Path, view=None) -> int:
+    # A new run: a new run heading in the prep log.
+    _LOGS.clear()
+    if view is not None:
+        # CHANGED (2026-10-02, screens build): the vertical screen has its
+        # own order of steps (_run_blocks). The rest of this function is
+        # the long form of GLD_SCREEN=long.
+        return _run_blocks(args, survey, out_root, durable_out_root, view)
     run_started = time.perf_counter()
     _PREP_BOARD.clear()
     # prep_dir is where every prep output goes. The readiness folders are

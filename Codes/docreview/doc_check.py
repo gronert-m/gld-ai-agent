@@ -145,6 +145,224 @@ def _yes(answer: Any) -> bool:
         "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
 
 
+# --- the vertical screen of harmonization-readiness ------------------------
+# CHANGED (2026-10-02, screens build): harmonization-readiness runs
+# doc-review with GLD_SCREEN=blocks. The doc check then prints inside the
+# DOCUMENTS block of the vertical screen (Codes/readiness/blocks.py): the
+# state, one fact a line, the numbered actions, the files for a person,
+# then the questions. The long screen, the table, the notes and the legend
+# stay in doc_check_screen.json, review_table.md and the logs. Owner,
+# 2026-10-02: "can we make this less horizontal, more veritcal.?".
+
+ENV_SCREEN = "GLD_SCREEN"
+# The exit code of run_full when the person typed back at its first
+# question. harmonization-readiness then asks its question before again.
+BACK_EXIT = 75
+_BLOCKS: dict[str, Any] = {}
+# The questions the block screen asked in this process, and the sentences
+# of the numbered actions it printed, so a question names the number the
+# person saw.
+_ASKED = [0]
+_SHOWN_PLAN: list[str] = []
+_LAST_SCREEN: dict[str, Any] = {}
+
+
+def blocks_mode() -> bool:
+    """True when harmonization-readiness asked for the vertical screen."""
+    return os.environ.get(ENV_SCREEN, "").strip().casefold() == "blocks"
+
+
+def block_view() -> Any:
+    """The blocks.Blocks of this process, on the standard output."""
+    if "view" not in _BLOCKS:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import blocks  # noqa: PLC0415
+        import child_screen  # noqa: PLC0415
+
+        def counted(shown: str) -> str:
+            _ASKED[0] += 1
+            ui = _ui()
+            if ui is not None:
+                ui._drop_pending_input()
+            return input(shown)
+
+        view = blocks.Blocks(child_screen.Screen(sys.stdout), ask=counted)
+        # The parent printed the label of the DOCUMENTS block.
+        view.opened = True
+        _BLOCKS["view"] = view
+        _BLOCKS["module"] = blocks
+    return _BLOCKS["view"]
+
+
+def block_module() -> Any:
+    block_view()
+    return _BLOCKS["module"]
+
+
+_KIND_VERBS = {"rename": "File", "archive_duplicate": "Archive",
+               "archive_file": "Archive", "convert": "Convert",
+               "move_readme": "Move"}
+
+
+def _action_lines(step: dict[str, Any]) -> list[str]:
+    """One numbered action in two lines: the file, then where it goes."""
+    kind = step.get("kind")
+    name = str(step.get("file") or "")
+    location = str(step.get("location") or "")
+    here = (f"Doc/{Path(location).name}/{name}" if location
+            else f"Doc/{name}")
+    if kind == "rename":
+        target = str(step.get("target") or "")
+        dest = Path(str(step.get("destination") or "")).name
+        return [f"{here}", f"   → {dest + '/' if dest else ''}{target}"]
+    if kind in ("archive_duplicate", "archive_file"):
+        keep = str(step.get("duplicate_of") or "")
+        return [f"{here}", f"   → Doc/{ARCHIVE_DIRNAME}/"
+                + (f", a copy of Doc/{keep}" if keep else "")]
+    if kind == "convert":
+        return [f"{here}", f"   → Doc/{step.get('target') or ''}, and the "
+                           f"original moves to Doc/{ARCHIVE_DIRNAME}"]
+    if kind == "move_readme":
+        return [f"{here}", f"   → Doc/{Path(TECHNICAL).name}/{name}"]
+    return [str(step.get("sentence") or here)]
+
+
+def _first_sentence(text: str) -> str:
+    said = " ".join(str(text or "").split())
+    end = said.find(". ")
+    return said if end < 0 else said[:end + 1]
+
+
+def review_items(screen: dict[str, Any]) -> list[str]:
+    """One sentence, with what to do, for each reason of a REVIEW or NOT
+    RUN doc check that no row of the screen covers. The rows of the files
+    for a person have their own lines, so "N file(s) need a person" adds
+    no sentence.
+
+    CHANGED (2026-10-03, screens build, verifier round 1): the block screen
+    showed REVIEW with no reason for an unread Doc subfolder, folders
+    outside the GLD structure and a subfolder name clash, and the closing
+    of harmonization-readiness dropped them. BRAINSTORM section 7: "A test
+    checks that each REVIEW, BLOCKED and NOT RUN finding shows in the
+    closing." harmonization-readiness uses the same sentences."""
+    if str(screen.get("state") or "") not in ("REVIEW", "NOT RUN"):
+        return []
+    rows = [row for row in screen.get("rows") or [] if isinstance(row, dict)]
+    people = any(row.get("action") == "HR" for row in rows)
+    notes = screen.get("notes") or {}
+    folders = next((item for item in screen.get("answers") or []
+                    if isinstance(item, dict)
+                    and item.get("label") == "folders"), {})
+    items: list[str] = []
+    for reason in screen.get("reasons") or []:
+        said = " ".join(str(reason).split()).rstrip(".")
+        if not said or (people and said.endswith("need a person")):
+            continue
+        said = said[0].upper() + said[1:]
+        if "subfolder(s) were not read" in said:
+            names = [str(name) for name in screen.get("not_looked_in") or []]
+            said += ((": " + ", ".join(names)) if names else "") + (
+                ". Move their files to the top of Doc, so that doc-review "
+                "reads them")
+        elif "share a name with a top-of-Doc file" in said:
+            said += ". Settle the top-of-Doc file first"
+        elif said.startswith("The folders do not follow the GLD structure"):
+            note = str(notes.get(str(folders.get("note"))) or "")
+            first = " ".join(note.split()).split(". ")[0].rstrip(".")
+            said += f": {first}" if first else ""
+        items.append(said + ".")
+    return items
+
+
+def _print_block_report(screen: dict[str, Any],
+                        plan: list[dict[str, Any]] | None) -> None:
+    """The DOCUMENTS block of the vertical screen, from the saved screen."""
+    view = block_view()
+    blocks = block_module()
+    state = str(screen.get("state") or "")
+    word = blocks.state_word(state)
+    rows = [row for row in screen.get("rows") or [] if isinstance(row, dict)]
+    actions = [str(row.get("action") or "") for row in rows]
+    notes = screen.get("notes") or {}
+    answers = {str(item.get("label")): item
+               for item in screen.get("answers") or [] if isinstance(item, dict)}
+    tally = str(screen.get("tally") or "")
+    filed = 0
+    try:
+        filed = int(tally.split(" filed")[0].split(": ")[-1])
+    except (ValueError, IndexError):
+        filed = 0
+    view.blank()
+    view.state(word)
+    view.fact("documents", f"{filed + len(rows):,}")
+    if filed:
+        view.fact("filed", f"{filed:,}")
+    for code, name in (("AF", "to file"), ("HR", "to decide"),
+                       ("BL", "blocked"), ("WA", "waived")):
+        count = actions.count(code)
+        if count:
+            view.fact(name, f"{count:,}")
+    classifier = str((answers.get("classifier") or {}).get("text") or "")
+    if classifier and not classifier.startswith("live"):
+        view.fact("classifier", classifier.replace(
+            "fixture: canned answers, no model was called",
+            "fixture answers, no model was called"))
+    questionnaire = answers.get("questionnaire") or {}
+    text = str(questionnaire.get("text") or "")
+    if text and not text.startswith("yes"):
+        view.fact("questionnaire", text.lower())
+    readme = answers.get("ReadMe") or {}
+    readme_text = str(readme.get("text") or "")
+    readme_note = str(notes.get(str(readme.get("note"))) or "") \
+        if readme.get("note") is not None else ""
+    if readme and readme_text == "MISSING":
+        name = readme_note.split(" does not exist")[0] or "the ReadMe"
+        view.fact("ReadMe", "missing", "r")
+        view.line(f"No ReadMe. Write {name} and put it in Doc/Technical. "
+                  "Nothing is filed until it is there.", "r")
+    elif readme and readme_text != "in Doc/Technical":
+        view.fact("ReadMe", readme_text, "r")
+        if readme_note:
+            view.dim(_first_sentence(readme_note))
+    if word == blocks.BLOCKED:
+        for reason in screen.get("reasons") or []:
+            if "readme" in str(reason).casefold() and readme_text == "MISSING":
+                continue
+            view.line(str(reason)[0].upper() + str(reason)[1:]
+                      + ("" if str(reason).endswith(".") else "."), "r")
+    review = review_items(screen)
+    if review:
+        view.blank()
+    for said in review:
+        view.line(said, "y")
+    _SHOWN_PLAN.clear()
+    if plan:
+        view.blank()
+        for number, step in enumerate(plan, 1):
+            _SHOWN_PLAN.append(str(step.get("sentence") or ""))
+            first, *rest = _action_lines(step)
+            view.line(f"{number}  {first}")
+            for line in rest:
+                view.line(line)
+    held = [row for row in rows if row.get("action") in ("HR", "BL")]
+    if held:
+        view.blank()
+        width = max(len(str(row.get("file") or "")) for row in held) + 2
+        for row in held:
+            note = notes.get(str(row.get("note"))) if row.get("note") else ""
+            reason = _first_sentence(str(note or "").split(": ", 1)[-1])
+            reason = reason.rstrip(".")
+            tail = ("you decide" if row.get("action") == "HR"
+                    else "it stops the filing")
+            view.line(f"{str(row.get('file')).ljust(width)}"
+                      f"{reason + ', ' if reason else ''}{tail}")
+    for row in rows:
+        if row.get("action") == "WA" and row.get("note"):
+            note = str(notes.get(str(row.get("note"))) or "")
+            view.line(f"{row.get('file')}  {note.split(': ', 1)[-1]}")
+
+
 # --- the four answers -----------------------------------------------------
 
 
@@ -899,7 +1117,8 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     return plan
 
 
-def ask_agent_first(confirm: Any = None, brief: bool = False) -> bool:
+def ask_agent_first(confirm: Any = None, brief: bool = False,
+                    first: bool | None = None) -> bool:
     """The question that now comes before any action: open the agent?
 
     Asked INSTEAD of a batch confirmation. A yes opens the doc-check
@@ -908,6 +1127,21 @@ def ask_agent_first(confirm: Any = None, brief: bool = False) -> bool:
     scheduled run has no keyboard and silence is never consent.
     """
     confirm = confirm or input
+    if blocks_mode():
+        # CHANGED (2026-10-02, screens build): the agent name and one
+        # prompt line. Owner, 2026-10-02: "just say type yes to open
+        # it". SECURITY.md keeps the facts. Back works at the first
+        # question of doc-review only.
+        view = block_view()
+        if first is None:
+            first = _ASKED[0] == 0
+        view.blank()
+        view.line("doc agent", "y")
+        view._last_question = "Open the doc agent?"
+        answer = view.prompt(block_module().AGENT_PROMPT, back=first,
+                             first=first,
+                             why_not="the actions before it ran")
+        return answer is not None and _yes(answer)
     ui = _ui()
     line = ("The agent can help with this."
             if brief else
@@ -935,6 +1169,18 @@ def ask_action(step: dict[str, Any], index: int, total: int,
     decline the rename beside it, and both answers land in the log.
     """
     confirm = confirm or input
+    if blocks_mode():
+        # CHANGED (2026-10-02, screens build): one short question for each
+        # numbered action, with the number the person saw. The answer
+        # "back" raises blocks.Back, and run_full goes back.
+        view = block_view()
+        sentence = str(step.get("sentence") or "")
+        number = (_SHOWN_PLAN.index(sentence) + 1 if sentence in _SHOWN_PLAN
+                  else index)
+        verb = _KIND_VERBS.get(str(step.get("kind")), "Do")
+        view._last_question = sentence
+        answer = view.prompt(f"{verb} {number}? (y/n):")
+        return answer is not None and _yes(answer)
     ui = _ui()
     line = f"[{index}/{total}] {step['sentence']}"
     if ui:
@@ -949,6 +1195,9 @@ def ask_action(step: dict[str, Any], index: int, total: int,
 
 
 def say_done(text: str) -> None:
+    if blocks_mode():
+        block_view().done(text)
+        return
     ui = _ui()
     if ui:
         ui.styled(f"   done: {text}", "green")
@@ -958,6 +1207,9 @@ def say_done(text: str) -> None:
 
 def say_warn(text: str) -> None:
     """A partial outcome: something landed, something did not."""
+    if blocks_mode():
+        block_view().flag(text)
+        return
     ui = _ui()
     if ui:
         ui.styled(f"   {text}", "yellow")
@@ -969,6 +1221,9 @@ def say_skipped(text: str) -> None:
     """The quiet acknowledgment: a no, or a step that no longer applies.
     Without it a decline prints nothing at all, and the person cannot
     tell a registered no from a swallowed keystroke."""
+    if blocks_mode():
+        block_view().dim(text)
+        return
     ui = _ui()
     if ui:
         ui.styled(f"   {text}", "dim")
@@ -1048,6 +1303,9 @@ def _replace_with_retry(source: Path, target: Path) -> None:
 
 def say_failed(text: str) -> None:
     """The red line the person asked for, word for word."""
+    if blocks_mode():
+        block_view().fail(f"action cannot be done: {text}")
+        return
     ui = _ui()
     if ui:
         ui.styled(f"   action cannot be done: {text}", "bold red")
@@ -1354,13 +1612,47 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     history: Any = None,
                     save_to: Path | str | None = None,
                     waivers_path: Path | str | None = None,
-                    plan: list[dict[str, Any]] | None = None) -> str:
+                    plan: list[dict[str, Any]] | None = None,
+                    closing: bool = False) -> str:
     """Print the doc-check screen. Returns the state, so a caller can act on it.
 
     Every block goes through the ui layer, which draws it with rich on a
     terminal and prints the same words plainly everywhere else.
+
+    CHANGED (2026-10-02, screens build): with GLD_SCREEN=blocks the long
+    screen is computed and saved as before, and the DOCUMENTS block of the
+    vertical screen prints in its place. ``closing`` is the screen after
+    the actions: the vertical screen prints nothing for it, because the
+    verdict of harmonization-readiness gives the state after the actions.
     """
-    ui = _ui()
+    if not blocks_mode():
+        return _terminal_report_long(
+            manifest, rows, summary, contracts, doc_dir, report_path,
+            history, save_to, waivers_path, plan)
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        state = _terminal_report_long(
+            manifest, rows, summary, contracts, doc_dir, report_path,
+            history, save_to, waivers_path, plan, use_ui=False)
+    if not closing:
+        _print_block_report(dict(_LAST_SCREEN), plan)
+    return state
+
+
+def _terminal_report_long(manifest: IntakeManifest,
+                          rows: list[dict[str, Any]],
+                          summary: dict[str, Any], contracts: Any,
+                          doc_dir: Path, report_path: Path | None = None,
+                          history: Any = None,
+                          save_to: Path | str | None = None,
+                          waivers_path: Path | str | None = None,
+                          plan: list[dict[str, Any]] | None = None,
+                          use_ui: bool = True) -> str:
+    """The long doc-check screen of before. ``use_ui`` False prints it
+    plainly, for the vertical screen that keeps it off the screen."""
+    ui = _ui() if use_ui else None
     folders = folder_report(Path(doc_dir), contracts)
     waivers = load_waivers(waivers_path, doc_dir)
     voided = voided_waivers(waivers_path, doc_dir)
@@ -1576,6 +1868,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         for current, proposed, flag in renames]
     if report_path:
         _say(ui, f"See {report_path}", "dim")
+    _LAST_SCREEN.clear()
+    _LAST_SCREEN.update(screen)
     if save_to:
         # Best effort, never fatal: the screen already printed, and losing
         # the copy of it must not lose the run.
@@ -2701,6 +2995,78 @@ def promotion_outstanding(doc_dir: Path | str,
     except OSError:
         return False
     return bool(manifest.to_copy)
+
+
+def old_names(doc_dir: Path | str,
+              chosen: Path | str | None = None) -> list[str]:
+    """The old names that the adaptation folder keeps, read from the disk.
+
+    An old name is a file of the adaptation Doc (its top, Questionnaires or
+    Technical) whose path the master Doc does not have, and whose bytes
+    are the bytes of a master file that the adaptation has under the
+    master's own path. After a rename in the master and a copy, the
+    adaptation holds both names, because a copy never deletes. Read-only.
+    Nothing is hashed unless the adaptation holds a file that the master
+    does not have, and then only a same-size pair, so a settled survey
+    does not hydrate cloud-only OneDrive files."""
+    from vendored import sha256_file  # noqa: PLC0415
+
+    target, _ = find_promotion_target(doc_dir, chosen)
+    if target is None:
+        return []
+
+    def files(root: Path) -> dict[str, Path]:
+        found: dict[str, Path] = {}
+        spots = [(root, "")] + [(root / Path(rel).name, Path(rel).name + "/")
+                                for rel in (QUESTIONNAIRES, TECHNICAL)]
+        for folder, prefix in spots:
+            if not folder.is_dir():
+                continue
+            for child in sorted(folder.iterdir(), key=lambda p: p.name):
+                if child.is_file() and not child.is_symlink():
+                    found[prefix + child.name] = child
+        return found
+
+    try:
+        master = files(Path(doc_dir))
+        kept = files(Path(target) / "Doc")
+        only = {shown: path for shown, path in kept.items()
+                if shown not in master}
+        if not only:
+            return []
+        by_size: dict[int, list[Path]] = {}
+        for shown, path in master.items():
+            if shown in kept:
+                by_size.setdefault(path.stat().st_size, []).append(path)
+    except OSError:
+        return []
+    hashes: dict[Path, str] = {}
+    found: list[str] = []
+    for shown, path in only.items():
+        try:
+            same = by_size.get(path.stat().st_size) or []
+            if not same:
+                continue
+            digest = sha256_file(path)
+            for source in same:
+                if source not in hashes:
+                    hashes[source] = sha256_file(source)
+                if hashes[source] == digest:
+                    found.append(shown)
+                    break
+        except OSError:
+            continue
+    return found
+
+
+def old_names_sentence(count: int) -> str:
+    """The flag after the copy, and the open item of the closing
+    (BRAINSTORM section 3.3): the copy never deletes."""
+    if count == 1:
+        return ("The adaptation folder keeps the 1 document under its old "
+                "name too. Remove the old name by hand.")
+    return (f"The adaptation folder keeps the {count} documents under their "
+            "old names too. Remove the old names by hand.")
 
 
 def run_promotion(manifest: PromotionManifest, log: Any = None,

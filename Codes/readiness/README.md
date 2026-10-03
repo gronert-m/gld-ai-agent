@@ -28,27 +28,44 @@ different job entirely.
 ## `harmonization-readiness`
 
 Are this survey's data and documents in order? That is the whole question,
-and steps run one at a time, each question asked beside the work:
+and steps run one at a time, each question asked beside the work. The
+screen is the vertical screen of `readiness_blocks.py` (2026-10-02): a blue
+title box, one block for each step with a blue label (SIGN-IN, DATA,
+DOCUMENTS), one fact a line, and one verdict at the end. `GLD_SCREEN=long`
+keeps the long screens of before.
 
-1. **data-check** prints its table of datasets.
-2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
-   Stata, then re-runs data-check, so the table you read last is the one
-   that judged the new `.dta` files.
-3. **the data agent** is offered once the datasets are settled and **before
-   doc-review spends anything**, so you can work on the data without buying
-   document classification first. When the agent changed something,
-   data-check runs again, and the doc check runs again before the closing,
-   so anything you settle counts. With no change, nothing runs again.
-4. **doc-review** asks whether to spend on classifying, prints the doc-check
-   screen with its proposed actions, offers the doc-check agent, and then
-   asks one typed yes per action before anything moves. Each outcome prints
-   on the spot, and the screen prints again at the end so the table shows
-   the survey as it is now.
-5. **the summary** prints the board and the readiness verdict, over data and
-   documents only, followed by a line pointing at `harmonization-prep`.
+1. **DATA**: data-check runs quiet, and the block gives its state (OK,
+   REVIEW, BLOCKED or NOT RUN), its counts one a line, and one line for each
+   file with a finding. `data_check.md` keeps the table.
+2. **conversion**, for each file that needs converting: "Convert income.csv
+   to Stata?" On a yes Stata converts that file (`ensure_stata_inputs.py
+   --only`), and data-check runs again. On a no: "Move income.csv to
+   Data/Original/Archive?" The move is recorded in the data log, and back
+   can undo it. On a no, the file stays an open item, and the data agent
+   question names it.
+3. **the data agent** is offered only when data-check has a finding, and
+   **before doc-review spends anything**: "data agent" and `Type yes to open
+   it (Enter skips):`. `SECURITY.md` keeps what it sends and can change.
+   When the agent changed something, data-check runs again, and the doc
+   check runs again before the closing. With no change, nothing runs again.
+4. **DOCUMENTS**: the billable box of doc-review counts every file it sends,
+   the misnamed files of the Doc subfolders too, and its cap. doc-review
+   then prints its result in the block, the numbered actions, the doc agent
+   question, and one short question for each action (`File 1? (y/n):`).
+   Each outcome prints on the spot. A folder whose documents are all filed
+   runs doc-review free, with no question.
+5. **the verdict** of the readiness rule, over data and documents: READY or
+   NOT READY for harmonization-prep, the numbered open items, `next` and
+   `details`.
 6. **the chat**, over everything this run wrote. When the chat changed
-   something, data-check and the doc check run again after it, and the
-   closing prints the verdict of the readiness rule on the fresh records.
+   something, data-check and the doc check run again after it, and a new
+   verdict prints on the fresh records.
+
+The answer `back` at a question returns to the question before and undoes
+its answer when it can: a move to an archive goes back, an approval to file
+is dropped. A conversion cannot be undone, and its question says so before
+it runs. Back at the first question of doc-review returns to the question
+before doc-review.
 
 A change is read from the change records of the session: a move, rename,
 copy, waiver, filing, conversion, archive or note write of the agent, in the
@@ -162,7 +179,47 @@ There is no point checking the labels of a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
 runs it anyway, and says so.
 
-Prep asks one question first:
+Prep prints the vertical screen (`prep_screen.py` with `blocks.py`): a
+blue title box, then one block for each step with a blue label in a left
+column (READINESS, SIGN-IN, PROFILE, LABELS, DATASETS, KEYS, ASSEMBLY),
+one fact a line, a thin rule between two blocks, and one verdict at the
+end: READY or NOT READY for harmonization, the numbered open items, `next`
+and `details`. A step that does not run prints one NOT RUN block with its
+reason. A stop prints its reason, and a run with `--force` keeps the
+`--force` item in its closing.
+
+The questions, in order:
+
+1. The free profile workbook: "Build the variable profile workbook?" and
+   `Type yes to build it (Enter skips):`. `--profile` answers yes and
+   `--no-profile` answers no.
+2. The label question, after the label check and the preview of the
+   variables with no variable label (at most 15, then "and N more"): one
+   line that says it is billable, and `Type yes to add labels (Enter
+   skips):`. The label fill sends no observed value. The earlier proposer
+   (when the fill lists no document) sends up to 40 observed values of
+   each variable, and its question says so in one more line. The observed
+   values are data values; the owner keeps them (2026-09-19), and
+   `SECURITY.md` lists them. With no profile, the same question follows the
+   preview, and a yes builds the workbook first.
+3. The billable boxes of the dataset classification and the key search,
+   and the free Stata questions. A paid step and the Stata save say in one
+   dim line that back cannot undo them.
+4. The prep agent: "prep agent" and `Type yes to open it (Enter skips):`.
+   `SECURITY.md` keeps what the agent sends and can change.
+
+The answer `back` at a question returns to the question before. Inside the
+label review and between the keep rules of the Stata runs, back undoes the
+answer before. At the first question of a step, the run goes back to the
+step before, which asks its questions again.
+
+The prep log (`prep_log.md`) has one heading for each run, newest first,
+with four parts: the result (the closing, word for word), the answers
+(each full question, the answer and the time, and `--force`), the steps
+(each block and the detail that left the screen), and the files written.
+
+`GLD_SCREEN=long` keeps the long screens of before. There, prep asks one
+question first:
 
 ```
 Run the variable and categories profile and the labels? This builds the
@@ -175,27 +232,10 @@ reads only the pages and rows that it asks for. No document is attached in
 full. (y/n)
 ```
 
-The observed values are data values. The owner keeps them in the label
-proposals (2026-09-19), and `SECURITY.md` lists them.
-
-With `GLD_PILOT=1` in the environment, prep prints the short form of
-part 1 instead. The harmonization run (`harmonization "<survey>"`) set
-it, and the harmonization-2 branch removed that run on 2026-09-25. The
-short form stays, and `progress.py`, `child_screen.py` and `theme.py`
-moved into this folder for it.
-
-The short form prints the free workbook question first, then the label
-check table, then the label proposals in a yellow billable box that
-asks its own yes. Each billable step shows the yellow box and
-"Type yes to run it (Enter skips):". The Stata runs are free questions.
-Part 1 ends with the "part 1 done" block. The words and the prompts are
-the ones of the approved mock; `prep_screen.py` holds them.
-
-By hand, one yes covers the profile, the label check and the label
-proposals; the proposals ask nothing more. `--profile` answers yes and `--no-profile`
-answers no. A run with no person at the keyboard takes no. The labels never
-run without the profile. The owner brought the profile back on 2026-09-19,
-after its removal on 2026-09-18.
+One yes covers the profile, the label check and the label proposals, and
+the proposals ask nothing more. A run with no person at the keyboard takes
+no. The labels never run without the profile. `GLD_PILOT=1` gets the
+vertical screen too.
 
 1. **the variable and categories profile** builds the harmonizer workbook
    in Python: `Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx`,
