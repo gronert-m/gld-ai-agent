@@ -228,10 +228,16 @@ model does the following:
    (the labor-status run only; the privacy gate of the categorical profiles
    decides which columns are admitted, and a table has at most 200 cells);
 5. summarize one column of numbers, such as an age, for each group of one
-   such categorical column with `summarize_by` (added 2026-10-04; a group
-   with fewer than 10 rows with a number gets its counts only);
-6. submit one complete proposal for its assigned variable; and
-7. if local validation rejects that draft, make up to two restricted JSON Patch
+   such categorical column with `summarize_by` (added 2026-10-04; each
+   group with a number gets its statistics, also a group of 1, and the SD
+   needs 2 numbers);
+6. make a temporary variable with `make_variable` (added 2026-10-04): the
+   bands of a column of numbers or the groups of the codes of a column, for
+   example age 0-14, 15-19 and 20 and over. It lives only in the memory of
+   the session, and the cross-tab and `summarize_by` accept it. The
+   cross-tab also takes the bands or groups of a column in the same call;
+7. submit one complete proposal for its assigned variable; and
+8. if local validation rejects that draft, make up to two restricted JSON Patch
    repairs. One answer lists every schema error with its place. The second
    repair is allowed only when the first one left fewer errors.
 

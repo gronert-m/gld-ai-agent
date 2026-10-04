@@ -220,6 +220,19 @@ lstatus-session.txt did not change: its session has no column loader, so
 it gets no summarize_by and its prompt loses the passage. No other golden
 changed.
 
+CHANGED (2026-10-04, temporary variables): lstatus-front-door-say.txt was
+made again once from build_texts(). Owner, 2026-10-04: "also, it should be
+able to create a temporary variable, say i asked the agent to crate an age
+variable by 0 - 14, 15 - 19 and 20 and above, but it cannot do that". The
+lstatus session with a column loader gets make_variable after
+summarize_by, and lstatus-specialist.md names it in a tool-marked passage.
+These lines are new, and no line is gone: in the system prompts of
+sessions 2 and 3, the four lines of the make_variable passage after the
+summarize_by passage (new lines 216 to 219 and 365 to 368), and in the tool
+names of sessions 2 and 3 the line "make_variable" after "summarize_by"
+(new lines 306 and 455). lstatus-session.txt did not change: its session
+has no column loader. No other golden changed.
+
 The texts are the reader session, the lstatus variable session, the cards
 with their keys, the labor-status plan page, and one complete front-door
 run with its saved files. Each temporary path, time stamp and hash becomes

@@ -59,9 +59,20 @@ for the COMPARE block of the card.
 CHANGED (2026-10-04, summarize_by): a session with the cross-tab also gets
 summarize_by (ColumnSummary): the fill, the lstatus session and the [s]
 conversation. It gives the summary numbers of one numeric column for each
-group of one categorical column. A group with fewer than 10 rows with a
-number gets its counts only. Owner, 2026-10-04: "just summarize? its so
-simple".
+group of one categorical column. Owner, 2026-10-04: "just summarize? its
+so simple". The first build gave a group with fewer than 10 rows with a
+number its counts only. The owner removed that rule on 2026-10-04: "yes
+remove that binding". Each group with a number now gets its statistics.
+
+CHANGED (2026-10-04, temporary variables): a session with the cross-tab
+also gets make_variable. It makes a temporary variable (tmp_<name>) from
+the bands of a number column or the groups of the codes of a column. The
+variable lives in the memory of its session only, and no file holds it.
+cross_tabulate_columns takes it as a column, and summarize_by takes it as
+"by". cross_tabulate_columns also takes "groupings", the bands or groups
+of a column in the same call. Owner, 2026-10-04: "also, it should be able
+to create a temporary variable, say i asked the agent to crate an age
+variable by 0 - 14, 15 - 19 and 20 and above, but it cannot do that".
 """
 from __future__ import annotations
 
@@ -1481,6 +1492,49 @@ class CrossTabulator:
         self.profiles = profiles
         self.loader = loader
         self.row_keys = {str(name) for name in row_keys}
+        # CHANGED (2026-10-04, temporary variables): the temporary variables
+        # of the session, by name (make_variable). They live in this memory
+        # only. A new session starts with none.
+        self.temporary: dict[str, TemporaryVariable] = {}
+
+    def identity(self, name: Any) -> str:
+        """The name of a column, and for a temporary variable also its
+        definition, for the progress key of a call (Added 2026-10-04,
+        temporary variables). A replaced variable gets a new key."""
+        variable = self.temporary.get(str(name))
+        return str(name) if variable is None \
+            else f"{variable.name}={variable.definition}"
+
+    def _many_values(self, name: str) -> str | None:
+        """The one-line hint for a column of numbers with more than 40
+        values, or None for another column. A row key, an identifier and a
+        text column get no hint.
+
+        Added (2026-10-04, the named groups). Owner, 2026-10-04: "if i
+        specify the age groups to tabullate, it can do that"."""
+        if name in self.row_keys:
+            return None
+        profile = self.profiles._categories.get(name)
+        record = self.profiles._columns.get(name) or {}
+        if record.get("rule_based_type") in _IDENTIFIER_TYPES \
+                or str(record.get("rule_based_type", "")).endswith("string") \
+                or str(record.get("storage_type", "")).startswith("str"):
+            return None
+        if isinstance(profile, Mapping):
+            if profile.get("withheld_reason") != "more_than_40_distinct_values" \
+                    or profile.get("kind") == "string":
+                return None
+            count = profile.get("distinct_nonmissing")
+        else:
+            count = None
+        if not isinstance(count, int) or isinstance(count, bool):
+            count = record.get("distinct_nonmissing")
+        if not isinstance(count, int) or isinstance(count, bool):
+            return MANY_VALUES.format(name=name, count="more than 40") \
+                if isinstance(profile, Mapping) else None
+        if count <= 40:
+            return None
+        return MANY_VALUES.format(name=name, count=f"{count:,}")
 
     def _category_rows(self, name: str) -> list[Mapping[str, Any]]:
         if name in self.row_keys:
@@ -1525,7 +1579,13 @@ class CrossTabulator:
 
         CHANGED (2026-10-04, summarize_by): the lines came out of table(),
         so the summary tool reads the codes of its "by" column in the same
-        way. No behavior of the cross-tab changes."""
+        way. No behavior of the cross-tab changes.
+
+        CHANGED (2026-10-04, temporary variables): a temporary variable of
+        the session gives its own codes and labels."""
+        variable = self.temporary.get(name)
+        if variable is not None:
+            return dict(variable.labels)
         rows = self._category_rows(name)
         kind = self.profiles._categories[name].get("kind")
         held: dict[Any, str] = {}
@@ -1538,15 +1598,51 @@ class CrossTabulator:
                              or row.get("value_label") or "")
         return held
 
-    def table(self, names: Any) -> dict[str, Any]:
+    def table(self, names: Any, groupings: Any = None) -> dict[str, Any]:
+        """The counts of each combination of 2 to 4 columns.
+
+        CHANGED (2026-10-04, temporary variables and the named groups): a
+        column can be a temporary variable of the session. ``groupings``
+        maps a column of ``names`` to its bands or groups (plan_grouping),
+        so the table shows the groups that the person named. A grouped
+        column can have more than 40 values. A column of numbers with more
+        than 40 values and no grouping gets the one-line hint MANY_VALUES.
+        Owner, 2026-10-04: "if i specify the age groups to tabullate, it
+        can do that"."""
         if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
                 or not 2 <= len(names) <= 4 or len(set(names)) != len(names)
                 or not all(isinstance(name, str) for name in names)):
             raise CrossTabRefused("Name 2 to 4 different assembled columns.")
+        if groupings is None:
+            groupings = {}
+        if not isinstance(groupings, Mapping) \
+                or any(key not in names for key in groupings):
+            raise GroupingRefused("Name each grouped column in columns.")
         labels: list[dict[Any, str]] = []
+        plans: dict[str, GroupingPlan] = {}
         cells = 1
         for name in names:
-            held = self.labels(name)
+            if name in groupings:
+                if name in self.temporary:
+                    raise GroupingRefused(
+                        f"{name} is a temporary variable. Group its source "
+                        "column instead.")
+                plans[name] = plan_grouping(self, name, groupings[name])
+                labels.append({})
+                cells *= plans[name].most + 1
+                continue
+            try:
+                held = self.labels(name)
+            except CrossTabRefused:
+                hint = None if name in self.temporary else self._many_values(name)
+                if hint is not None:
+                    raise CrossTabRefused(hint) from None
+                if _TEMPORARY_NAME.fullmatch(name) \
+                        and name not in self.profiles.names:
+                    raise CrossTabRefused(
+                        f"{name} does not exist in this session. Make it "
+                        "with make_variable first.") from None
+                raise
             labels.append(held)
             cells *= len(held) + 1
         if cells > MAX_CROSSTAB_CELLS:
@@ -1554,11 +1650,24 @@ class CrossTabulator:
                 f"The table could have {cells} cells. The limit is "
                 f"{MAX_CROSSTAB_CELLS}. Name fewer columns.")
         columns = self.loader()
-        data = [columns[name] for name in names]
+        data: list[Sequence[Any]] = []
+        shown_groupings: dict[str, Any] = {}
+        for index, name in enumerate(names):
+            if name in plans:
+                variable = build_grouping(self, plans[name], columns[name])
+                labels[index] = dict(variable.labels)
+                shown_groupings[name] = variable.described()
+                data.append(variable.codes)
+            elif name in self.temporary:
+                data.append(self.temporary[name].codes)
+            else:
+                data.append([self._code(value) for value in columns[name]])
         total = len(data[0]) if data else 0
+        if any(len(column) != total for column in data):
+            raise CrossTabRefused("The columns of the table differ in length.")
         counts: dict[tuple, int] = {}
         for row in range(total):
-            key = tuple(self._code(column[row]) for column in data)
+            key = tuple(column[row] for column in data)
             counts[key] = counts.get(key, 0) + 1
         result = []
         for key in sorted(counts, key=lambda item: [
@@ -1573,10 +1682,16 @@ class CrossTabulator:
                 "rows": count,
                 "percent": round(100.0 * count / total, 1) if total else 0.0,
             })
-        return {"columns": list(names), "total_rows": total, "cells": result}
+        answer = {"columns": list(names), "total_rows": total, "cells": result}
+        if shown_groupings:
+            answer["groupings"] = shown_groupings
+        return answer
 
 
 def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-04, temporary variables and the named groups): a
+    column can be a temporary variable (tmp_<name>), and "groupings" gives
+    the bands or groups of a column in the same call."""
     return {
         "name": CROSSTAB_TOOL,
         "description": (
@@ -1584,15 +1699,27 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
             "of the approved assembled dataset. Missing values count as their "
             "own category. The answer holds counts, percents and value labels. "
             "Row keys, identifiers, free text and columns with more than 40 "
-            "values are refused."
+            "values are refused. A column can be a temporary variable of "
+            "make_variable (tmp_<name>). 'groupings' groups a column in the "
+            "same call, so the table shows the groups that the person named: "
+            "'bands' (sorted cut points of a number column, for example 15 "
+            "and 20 for 0-14, 15-19 and 20 and over) or 'groups' (codes of "
+            "the column with the label of each new group). A grouped column "
+            "may have more than 40 values."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"columns": {
-                "type": "array", "minItems": 2, "maxItems": 4,
-                "uniqueItems": True,
-                "items": {"type": "string", "enum": list(names)},
-            }},
+            "properties": {
+                "columns": {
+                    "type": "array", "minItems": 2, "maxItems": 4,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "anyOf": [
+                        {"enum": list(names)},
+                        {"pattern": TEMPORARY_PATTERN}]},
+                },
+                "groupings": {"type": "object",
+                              "additionalProperties": _grouping_schema()},
+            },
             "required": ["columns"],
             "additionalProperties": False,
         },
@@ -1607,9 +1734,11 @@ def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
 # a column with many values. summarize_by gives the summary numbers of one
 # such column for each group of one categorical column.
 SUMMARY_TOOL = "summarize_by"
-# A group with fewer rows with a number gets its two counts only.
-MIN_SUMMARY_ROWS = 10
-SMALL_GROUP_NOTE = "fewer than 10 people: no statistics"
+# CHANGED (2026-10-04, no 10-person rule): MIN_SUMMARY_ROWS (10) and
+# SMALL_GROUP_NOTE are gone. A group with at least one number gets its
+# statistics. Owner, 2026-10-04, asked "Should I drop it too, so every
+# group shows its full numbers, even a group of 1 person?": "yes remove
+# that binding".
 MAX_SUMMARY_GROUPS = 50
 MAX_SUMMARY_BANDS = 12
 # The profiler types of an identifier column (python_profiles).
@@ -1645,15 +1774,20 @@ def _summary_number(value: float) -> int | float:
 
 def summary_statistics(numbers: Sequence[float]) -> dict[str, int | float]:
     """The mean, the sample SD (n - 1), the minimum, the percentiles and
-    the maximum of at least two numbers, rounded to 2 decimals."""
+    the maximum of at least one number, rounded to 2 decimals.
+
+    CHANGED (2026-10-04, no 10-person rule): one number gives no SD,
+    because the SD needs 2 numbers. One number is its own mean, minimum,
+    maximum and percentiles."""
     ordered = sorted(numbers)
     count = len(ordered)
     mean = math.fsum(ordered) / count
-    spread = math.fsum((number - mean) ** 2 for number in ordered)
-    result = {"mean": _summary_number(mean),
-              "sd": _summary_number(math.sqrt(spread / (count - 1))),
-              "min": _summary_number(ordered[0]),
-              "max": _summary_number(ordered[-1])}
+    result: dict[str, int | float] = {"mean": _summary_number(mean)}
+    if count > 1:
+        spread = math.fsum((number - mean) ** 2 for number in ordered)
+        result["sd"] = _summary_number(math.sqrt(spread / (count - 1)))
+    result.update(min=_summary_number(ordered[0]),
+                  max=_summary_number(ordered[-1]))
     for name, percent in _PERCENTILES:
         result[name] = _summary_number(summary_percentile(ordered, percent))
     return result
@@ -1680,9 +1814,10 @@ class ColumnSummary:
     the cross-tab (CrossTabulator), and its missing values form the group
     "missing". The summarized column must hold numbers; a number stored as
     text counts. A row key, an identifier and free text are refused. A
-    group with fewer than MIN_SUMMARY_ROWS rows with a number gets its row
-    count and its missing count only. The answer holds summary numbers,
-    labels and counts, never a row.
+    group with at least one number gets its statistics, and a group with no
+    number gets its row count and its missing count only (CHANGED
+    2026-10-04: the 10-person rule is gone). The answer holds summary
+    numbers, labels and counts, never a row.
     """
 
     def __init__(self, crosstab: CrossTabulator) -> None:
@@ -1690,17 +1825,11 @@ class ColumnSummary:
         self.profiles = crosstab.profiles
 
     def _admit(self, name: Any) -> None:
-        """Refuse a row key or an identifier before the data is read."""
-        if not isinstance(name, str) or name not in self.profiles.names:
-            raise SummaryRefused("Name one column of the assembled dataset.")
-        if name in self.crosstab.row_keys:
-            raise SummaryRefused(f"{name} is refused: it is a row key.")
-        profile = self.profiles._categories.get(name)
-        record = self.profiles._columns.get(name) or {}
-        if (isinstance(profile, Mapping) and profile.get("withheld_reason")
-                == "row_identifier_values_not_enumerated") \
-                or record.get("rule_based_type") in _IDENTIFIER_TYPES:
-            raise SummaryRefused(f"{name} is refused: it identifies rows.")
+        """Refuse a row key or an identifier before the data is read.
+
+        CHANGED (2026-10-04, temporary variables): the rule is
+        admit_source, which make_variable and a grouping use too."""
+        admit_source(self.crosstab, name, SummaryRefused)
 
     @staticmethod
     def _cuts(bands: Any) -> list[float]:
@@ -1745,12 +1874,15 @@ class ColumnSummary:
     def _line(numbers: Sequence[float | None],
               cuts: Sequence[float]) -> dict[str, Any]:
         """The line of one group: its counts, and its statistics and band
-        counts when it has at least MIN_SUMMARY_ROWS rows with a number."""
+        counts when it has at least one number.
+
+        CHANGED (2026-10-04, no 10-person rule): a group needed 10 rows
+        with a number for its statistics. Owner: "yes remove that
+        binding"."""
         present = [number for number in numbers if number is not None]
         line: dict[str, Any] = {"rows": len(numbers),
                                 "missing": len(numbers) - len(present)}
-        if len(present) < MIN_SUMMARY_ROWS:
-            line["note"] = SMALL_GROUP_NOTE
+        if not present:
             return line
         line.update(summary_statistics(present))
         if cuts:
@@ -1770,8 +1902,18 @@ class ColumnSummary:
         self._admit(column)
         cuts = self._cuts(arguments.get("bands"))
         labels: dict[Any, str] = {}
-        if by is not None:
+        # CHANGED (2026-10-04, temporary variables): "by" can be a
+        # temporary variable of the session. Its codes come from memory.
+        temporary = self.crosstab.temporary.get(by) \
+            if isinstance(by, str) else None
+        if temporary is not None:
+            labels = dict(temporary.labels)
+        elif by is not None:
             if not isinstance(by, str) or by not in self.profiles.names:
+                if isinstance(by, str) and _TEMPORARY_NAME.fullmatch(by):
+                    raise SummaryRefused(
+                        f"{by} does not exist in this session. Make it with "
+                        "make_variable first.")
                 raise SummaryRefused("Name one column of the assembled dataset.")
             if by == column:
                 raise SummaryRefused("Name a by column other than the column.")
@@ -1782,16 +1924,17 @@ class ColumnSummary:
         numbers = self._numbers(column, data[column])
         result: dict[str, Any] = {
             "column": column, "by": by,
-            "rule": (f"A group with fewer than {MIN_SUMMARY_ROWS} rows with a "
-                     "number gets its row and missing counts only. The "
-                     "statistics count rows, with no weight."),
+            "rule": ("A group with no number gets its row and missing counts "
+                     "only. The SD needs 2 numbers. The statistics count "
+                     "rows, with no weight."),
             "all_rows": {"group": "all rows", **self._line(numbers, cuts)},
         }
         if by is None:
             return result
         groups: dict[Any, list[float | None]] = {}
-        for code, number in zip((self.crosstab._code(value)
-                                 for value in data[by]), numbers):
+        codes = temporary.codes if temporary is not None else (
+            self.crosstab._code(value) for value in data[by])
+        for code, number in zip(codes, numbers):
             groups.setdefault(code, []).append(number)
         if len(groups) > MAX_SUMMARY_GROUPS:
             raise SummaryRefused(
@@ -1814,6 +1957,9 @@ class ColumnSummary:
 
 
 def _summary_schema(names: Sequence[str]) -> dict[str, Any]:
+    """CHANGED (2026-10-04, temporary variables): "by" can be a temporary
+    variable of make_variable (tmp_<name>). CHANGED (2026-10-04, no
+    10-person rule): the statistics need one number, and the SD 2."""
     return {
         "name": SUMMARY_TOOL,
         "description": (
@@ -1821,23 +1967,455 @@ def _summary_schema(names: Sequence[str]) -> dict[str, Any]:
             "dataset, for example an age, for each group of one categorical "
             "column ('by'). Missing values of 'by' form the group 'missing'. "
             "Each group gets its rows and its missing count, and with at "
-            f"least {MIN_SUMMARY_ROWS} rows with a number the mean, the "
-            "median, the minimum, the maximum, the SD, the 10th, 25th, 75th "
+            "least one number the mean, the median, the minimum, the "
+            "maximum, the SD (with 2 numbers or more), the 10th, 25th, 75th "
             "and 90th percentiles, and the counts of the bands of 'bands' "
             "(sorted cut points). The answer also holds the line of all "
             "rows. It holds summary numbers, labels and counts, never a row. "
-            "Row keys, identifiers and free text are refused."
+            "Row keys, identifiers and free text are refused. 'by' can be a "
+            "temporary variable of make_variable (tmp_<name>)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "column": {"type": "string", "enum": list(names)},
-                "by": {"type": ["string", "null"], "enum": [*names, None]},
+                "by": {"anyOf": [
+                    {"type": ["string", "null"], "enum": [*names, None]},
+                    {"type": "string", "pattern": TEMPORARY_PATTERN}]},
                 "bands": {"type": ["array", "null"], "minItems": 1,
                           "maxItems": MAX_SUMMARY_BANDS,
                           "items": {"type": "number"}},
             },
             "required": ["column"],
+            "additionalProperties": False,
+        },
+    }
+
+
+# CHANGED (2026-10-04, temporary variables): the tool make_variable and the
+# groupings of the cross-tab. Owner, 2026-10-04: "also, it should be able to
+# create a temporary variable, say i asked the agent to crate an age
+# variable by 0 - 14, 15 - 19 and 20 and above, but it cannot do that". On
+# the cross-tab: "well im not saying create bands automatically, wha ti
+# want is if i specify the age groups to tabullate, it can do that". The
+# tools never pick groups by themselves: the agent names the cut points or
+# the codes. A temporary variable lives in the memory of one session only.
+MAKE_TOOL = "make_variable"
+TEMPORARY_PREFIX = "tmp_"
+TEMPORARY_PATTERN = r"^tmp_[a-z][a-z0-9_]{0,27}$"
+_TEMPORARY_NAME = re.compile(r"tmp_[a-z][a-z0-9_]{0,27}")
+_NAME_REST = re.compile(r"[a-z][a-z0-9_]{0,27}")
+MAX_TEMPORARY_CATEGORIES = 20
+MAX_GROUP_LABEL_CHARS = 60
+MAX_GROUP_CODES = 200
+OTHER_GROUP = "other"
+MANY_VALUES = ("{name} has {count} values. Name the groups, for example "
+               "0-14, 15-19 and 20 and over.")
+TEMPORARY_RULE = ("The variable lives only in this session, and nothing about "
+                  "it is saved. Use it in cross_tabulate_columns, or as by in "
+                  "summarize_by.")
+
+
+class GroupingRefused(CrossTabRefused):
+    """A grouping or a temporary variable that the tools refuse, with one
+    plain reason (Added 2026-10-04, temporary variables)."""
+
+
+def admit_source(crosstab: CrossTabulator, name: Any,
+                 refused: type[CrossTabRefused] = GroupingRefused) -> None:
+    """Refuse an unknown column, a row key or an identifier before the data
+    is read.
+
+    CHANGED (2026-10-04, temporary variables): the rule was
+    ColumnSummary._admit. make_variable and a grouping use it too."""
+    if not isinstance(name, str) or name not in crosstab.profiles.names:
+        raise refused("Name one column of the assembled dataset.")
+    if name in crosstab.row_keys:
+        raise refused(f"{name} is refused: it is a row key.")
+    profile = crosstab.profiles._categories.get(name)
+    record = crosstab.profiles._columns.get(name) or {}
+    if (isinstance(profile, Mapping) and profile.get("withheld_reason")
+            == "row_identifier_values_not_enumerated") \
+            or record.get("rule_based_type") in _IDENTIFIER_TYPES:
+        raise refused(f"{name} is refused: it identifies rows.")
+
+
+def _percent(rows: int, total: int) -> float:
+    return round(100.0 * rows / total, 1) if total else 0.0
+
+
+@dataclass(frozen=True)
+class TemporaryVariable:
+    """One temporary variable, or the grouping of one cross-tab column.
+
+    Added (2026-10-04, temporary variables). ``codes`` holds the new code of
+    each row (1, 2, ...), or None for a missing value. ``labels`` maps each
+    new code to its label, in code order. ``members`` maps the code of a
+    group to the source codes that it holds. The object lives in the memory
+    of its session; no code writes it to a file."""
+
+    name: str | None
+    source: str
+    kind: str
+    codes: tuple[int | None, ...]
+    labels: dict[int, str]
+    members: dict[int, tuple[Any, ...]]
+    cuts: tuple[float, ...]
+    definition: str
+
+    def described(self) -> dict[str, Any]:
+        """The definition and the rows and percent of each category, and of
+        "missing". It holds codes, labels and counts, never a row."""
+        total = len(self.codes)
+        counts: dict[int | None, int] = {}
+        for code in self.codes:
+            counts[code] = counts.get(code, 0) + 1
+        categories = []
+        for code, label in self.labels.items():
+            line: dict[str, Any] = {"code": code, "label": label,
+                                    "rows": counts.get(code, 0),
+                                    "percent": _percent(counts.get(code, 0), total)}
+            if code in self.members:
+                line["codes"] = list(self.members[code])
+            categories.append(line)
+        categories.append({"code": None, "label": "missing",
+                           "rows": counts.get(None, 0),
+                           "percent": _percent(counts.get(None, 0), total)})
+        result: dict[str, Any] = {"from": self.source, "kind": self.kind}
+        if self.name is not None:
+            result = {"name": self.name, **result}
+        if self.kind == "bands":
+            result["cuts"] = [_summary_number(cut) for cut in self.cuts]
+        result.update(total_rows=total, categories=categories)
+        return result
+
+
+@dataclass(frozen=True)
+class GroupingPlan:
+    """A grouping that passed its checks before the data read (Added
+    2026-10-04, temporary variables)."""
+
+    source: str
+    kind: str
+    cuts: tuple[float, ...] = ()
+    labels: tuple[str, ...] | None = None
+    groups: tuple[tuple[str, tuple[Any, ...]], ...] = ()
+    enumerated: dict[Any, str] | None = None
+
+    @property
+    def most(self) -> int:
+        """The most categories that the grouping can give: each band, or
+        each group and "other"."""
+        return len(self.cuts) + 1 if self.kind == "bands" else len(self.groups) + 1
+
+    def definition(self) -> str:
+        return _canonical_json({
+            "from": self.source, "kind": self.kind, "cuts": list(self.cuts),
+            "labels": list(self.labels) if self.labels is not None else None,
+            "groups": [[label, list(codes)] for label, codes in self.groups]})
+
+
+def _too_many(count: int) -> GroupingRefused:
+    return GroupingRefused(
+        f"The new variable would have {count} categories. The limit is "
+        f"{MAX_TEMPORARY_CATEGORIES}.")
+
+
+def _grouping_cuts(bands: Any) -> tuple[float, ...]:
+    """Sorted cut points: 1 to 19 finite numbers in increasing order."""
+    limit = MAX_TEMPORARY_CATEGORIES - 1
+    if (not isinstance(bands, list) or not bands
+            or any(isinstance(cut, bool) or not isinstance(cut, (int, float))
+                   or not math.isfinite(cut) for cut in bands)
+            or any(low >= high for low, high in zip(bands, bands[1:]))):
+        raise GroupingRefused(
+            f"Give 1 to {limit} cut points in increasing order.")
+    if len(bands) > limit:
+        raise _too_many(len(bands) + 1)
+    return tuple(float(cut) for cut in bands)
+
+
+def _label_text(value: Any) -> str | None:
+    """A label of 1 to 60 characters on one line, or None."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > MAX_GROUP_LABEL_CHARS or "\n" in text \
+            or "\r" in text:
+        return None
+    return text
+
+
+def _group_code(crosstab: CrossTabulator, value: Any, string: bool) -> Any:
+    """One code of a group as the column holds it, or None when it is not
+    a code: text for a text column, a number for another column."""
+    if value is None or isinstance(value, bool):
+        return None
+    if string:
+        if isinstance(value, str):
+            return value if value.strip() else None
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            return _band_name(value)
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not _NUMBER_TEXT.fullmatch(text):
+            return None
+        value = float(text)
+    if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        return None
+    return crosstab._code(float(value))
+
+
+def plan_grouping(crosstab: CrossTabulator, source: Any, spec: Any) -> GroupingPlan:
+    """Check one grouping before the data read: the source column, the
+    cut points ("bands") or the groups of codes ("groups"), and the labels.
+
+    A row key, an identifier and a free-text column are refused. Codes of
+    an enumerated column must be its codes. A grouping never needs the
+    40-value gate of the cross-tab, because the answer shows the named
+    groups only."""
+    admit_source(crosstab, source)
+    if not isinstance(spec, Mapping) or set(spec) - {"bands", "groups", "labels"} \
+            or (spec.get("bands") is None) == (spec.get("groups") is None):
+        raise GroupingRefused(f"Give either bands or groups for {source}.")
+    profile = crosstab.profiles._categories.get(source)
+    if isinstance(profile, Mapping) and profile.get("withheld_reason") \
+            == "free_text_values_not_enumerated":
+        raise GroupingRefused(f"{source} is refused: it holds free text.")
+    labels = spec.get("labels")
+    if spec.get("bands") is not None:
+        cuts = _grouping_cuts(spec["bands"])
+        named = None
+        if labels is not None:
+            named = tuple(_label_text(item) or "" for item in labels) \
+                if isinstance(labels, list) else ()
+            if len(named) != len(cuts) + 1 or not all(named):
+                raise GroupingRefused(
+                    f"Give {len(cuts) + 1} labels of 1 to "
+                    f"{MAX_GROUP_LABEL_CHARS} characters, one for each band.")
+        return GroupingPlan(source, "bands", cuts=cuts, labels=named)
+    if labels is not None:
+        raise GroupingRefused("Give the label of each group in the group.")
+    groups = spec["groups"]
+    if not isinstance(groups, list) or not groups:
+        raise GroupingRefused("Give each group as its codes and its label.")
+    if len(groups) > MAX_TEMPORARY_CATEGORIES:
+        raise _too_many(len(groups))
+    enumerated = crosstab.labels(source) if isinstance(profile, Mapping) \
+        and profile.get("status") == "enumerated" else None
+    string = isinstance(profile, Mapping) and profile.get("kind") == "string"
+    seen: set[Any] = set()
+    held: list[tuple[str, tuple[Any, ...]]] = []
+    for group in groups:
+        if not isinstance(group, Mapping) or set(group) - {"codes", "label"}:
+            raise GroupingRefused("Give each group as its codes and its label.")
+        label = _label_text(group.get("label"))
+        if label is None:
+            raise GroupingRefused(
+                f"Give each group a label of 1 to {MAX_GROUP_LABEL_CHARS} "
+                "characters.")
+        codes = group.get("codes")
+        if not isinstance(codes, list) or not 1 <= len(codes) <= MAX_GROUP_CODES:
+            raise GroupingRefused(
+                f"Give each group 1 to {MAX_GROUP_CODES} codes.")
+        members = []
+        for value in codes:
+            code = _group_code(crosstab, value, string)
+            if code is None:
+                raise GroupingRefused(
+                    f"Each code of {source} is "
+                    + ("a text code." if string else "a number."))
+            if enumerated is not None and code not in enumerated:
+                raise GroupingRefused(f"{source} has no code {str(code)[:40]}.")
+            if code in seen:
+                raise GroupingRefused(f"The code {str(code)[:40]} is in two groups.")
+            seen.add(code)
+            members.append(code)
+        held.append((label, tuple(members)))
+    return GroupingPlan(source, "groups", groups=tuple(held), enumerated=enumerated)
+
+
+def band_labels(cuts: Sequence[float],
+                numbers: Sequence[float | None]) -> dict[int, str]:
+    """The labels of the bands of sorted cut points c1 to cn.
+
+    With whole cut points and whole numbers, a band is "15 to 19";
+    otherwise it is "15 to below 20". The last band is "cn and over". The
+    first band is "<minimum> to c1 - 1" when the observed minimum is 0 or
+    more and below c1, else "below c1". The owner's example, cut points 15
+    and 20 on ages from 0: "0 to 14", "15 to 19" and "20 and over"."""
+    present = [number for number in numbers if number is not None]
+    whole = all(float(cut).is_integer() for cut in cuts) \
+        and all(float(number).is_integer() for number in present)
+
+    def span(low: str, high: float) -> str:
+        if whole:
+            top = _band_name(high - 1)
+            return low if low == top else f"{low} to {top}"
+        return f"{low} to below {_band_name(high)}"
+
+    names = [_band_name(cut) for cut in cuts]
+    lowest = min(present) if present else None
+    labels = {1: (span(_band_name(lowest), cuts[0])
+                  if lowest is not None and 0 <= lowest < cuts[0]
+                  else f"below {names[0]}")}
+    for code, (low, high) in enumerate(zip(cuts, cuts[1:]), start=2):
+        labels[code] = span(_band_name(low), high)
+    labels[len(cuts) + 1] = f"{names[-1]} and over"
+    return labels
+
+
+def build_grouping(crosstab: CrossTabulator, plan: GroupingPlan,
+                   values: Sequence[Any], name: str | None = None
+                   ) -> TemporaryVariable:
+    """The new code of each row of one grouping. A column of free text is
+    refused here, after the data read, as summarize_by refuses it. A code
+    that no group names goes to the group "other"."""
+    members: dict[int, tuple[Any, ...]] = {}
+    if plan.kind == "bands":
+        numbers = ColumnSummary._numbers(plan.source, values)
+        codes = tuple(None if number is None
+                      else 1 + sum(1 for cut in plan.cuts if number >= cut)
+                      for number in numbers)
+        labels = dict(enumerate(plan.labels, start=1)) if plan.labels \
+            else band_labels(plan.cuts, numbers)
+    else:
+        if plan.enumerated is None:
+            raw = [None if number is None else crosstab._code(number)
+                   for number in ColumnSummary._numbers(plan.source, values)]
+        else:
+            raw = [crosstab._code(value) for value in values]
+        mapping = {code: index for index, (_label, held) in
+                   enumerate(plan.groups, start=1) for code in held}
+        other = len(plan.groups) + 1
+        codes = tuple(None if code is None else mapping.get(code, other)
+                      for code in raw)
+        labels = {index: label for index, (label, _held) in
+                  enumerate(plan.groups, start=1)}
+        members = {index: held for index, (_label, held) in
+                   enumerate(plan.groups, start=1)}
+        if other in codes:
+            labels[other] = OTHER_GROUP
+            # The codes of an enumerated column are in its profile, so the
+            # answer names them. Other values are never listed.
+            if plan.enumerated is not None:
+                members[other] = tuple(code for code in plan.enumerated
+                                       if code not in mapping)
+    if len(labels) > MAX_TEMPORARY_CATEGORIES:
+        raise _too_many(len(labels))
+    return TemporaryVariable(name=name, source=plan.source, kind=plan.kind,
+                             codes=codes, labels=labels, members=members,
+                             cuts=plan.cuts, definition=plan.definition())
+
+
+def temporary_name(value: Any) -> str:
+    """The name of a temporary variable: the prefix tmp_ and a lowercase
+    letter, then lowercase letters, digits or _ (28 at most)."""
+    text = value.strip() if isinstance(value, str) else ""
+    rest = text[len(TEMPORARY_PREFIX):] if text.startswith(TEMPORARY_PREFIX) \
+        else text
+    if not _NAME_REST.fullmatch(rest):
+        raise GroupingRefused(
+            "Name the variable with a lowercase letter, then lowercase "
+            "letters, digits or _, for example agegroup.")
+    return TEMPORARY_PREFIX + rest
+
+
+def _safe_temporary_name(value: Any) -> str | None:
+    """temporary_name, or None for a name that it refuses."""
+    try:
+        return temporary_name(value)
+    except GroupingRefused:
+        return None
+
+
+def make_temporary(crosstab: CrossTabulator, arguments: Any) -> TemporaryVariable:
+    """Make one temporary variable and keep it in the session
+    (make_variable). A name that exists is replaced only with "replace"
+    true. Every refusal before the data read is one plain line."""
+    if not isinstance(arguments, Mapping):
+        raise GroupingRefused("Name the variable and the column that it comes from.")
+    name = temporary_name(arguments.get("name"))
+    if name in crosstab.profiles.names:
+        raise GroupingRefused(
+            f"{name} is a column of the assembled dataset. Choose another name.")
+    if name in crosstab.temporary and arguments.get("replace") is not True:
+        raise GroupingRefused(
+            f"{name} exists in this session. Send replace true to replace it.")
+    source = arguments.get("from")
+    if isinstance(source, str) and source in crosstab.temporary:
+        raise GroupingRefused(
+            f"{source} is a temporary variable. Make the new variable from "
+            "its source column.")
+    spec = {key: arguments[key] for key in ("bands", "groups", "labels")
+            if arguments.get(key) is not None}
+    plan = plan_grouping(crosstab, source, spec)
+    variable = build_grouping(crosstab, plan, crosstab.loader()[source], name=name)
+    crosstab.temporary[name] = variable
+    return variable
+
+
+def _grouping_schema() -> dict[str, Any]:
+    """The bands or the groups of one column (make_variable and the
+    "groupings" of cross_tabulate_columns)."""
+    return {
+        "type": "object",
+        "properties": {
+            "bands": {"type": "array", "minItems": 1,
+                      "maxItems": MAX_TEMPORARY_CATEGORIES - 1,
+                      "items": {"type": "number"}},
+            "groups": {"type": "array", "minItems": 1,
+                       "maxItems": MAX_TEMPORARY_CATEGORIES,
+                       "items": {"type": "object", "properties": {
+                           "codes": {"type": "array", "minItems": 1,
+                                     "maxItems": MAX_GROUP_CODES,
+                                     "items": {"type": ["number", "string"]}},
+                           "label": {"type": "string", "minLength": 1,
+                                     "maxLength": MAX_GROUP_LABEL_CHARS}},
+                           "required": ["codes", "label"],
+                           "additionalProperties": False}},
+            "labels": {"type": "array", "minItems": 2,
+                       "maxItems": MAX_TEMPORARY_CATEGORIES,
+                       "items": {"type": "string", "minLength": 1,
+                                 "maxLength": MAX_GROUP_LABEL_CHARS}},
+        },
+        "additionalProperties": False,
+    }
+
+
+def _make_schema(names: Sequence[str]) -> dict[str, Any]:
+    grouping = _grouping_schema()["properties"]
+    return {
+        "name": MAKE_TOOL,
+        "description": (
+            "Make a temporary variable of this session from one column of the "
+            "approved assembled dataset, for example age in the groups 0-14, "
+            "15-19 and 20 and over. 'bands' are sorted cut points of a column "
+            "of numbers: 15 and 20 give '0 to 14', '15 to 19', '20 and over' "
+            "and 'missing'. 'labels' can name the bands. 'groups' put codes "
+            "of the column into new groups, each with its label, for example "
+            "marital 1 and 2 as 'in union'; a code that no group names goes "
+            "to 'other'. The name gets the prefix tmp_. The answer gives the "
+            "count and percent of each new category, never a row. Use the "
+            "variable in cross_tabulate_columns, or as 'by' of summarize_by. "
+            "It lives only in this session and is never saved. A name that "
+            "exists is replaced only with 'replace' true. Row keys, "
+            f"identifiers and free text are refused; at most "
+            f"{MAX_TEMPORARY_CATEGORIES} categories."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string",
+                         "pattern": r"^(tmp_)?[a-z][a-z0-9_]{0,27}$"},
+                "from": {"type": "string", "enum": list(names)},
+                "bands": grouping["bands"],
+                "groups": grouping["groups"],
+                "labels": grouping["labels"],
+                "replace": {"type": "boolean"},
+            },
+            "required": ["name", "from"],
             "additionalProperties": False,
         },
     }
@@ -2516,6 +3094,10 @@ class VariableAgentSession:
               if self.crosstab is not None else []),
             *([_summary_schema(self.profiles.names)]
               if self.summary is not None else []),
+            # CHANGED (2026-10-04, temporary variables): make_variable comes
+            # with the cross-tab.
+            *([_make_schema(self.profiles.names)]
+              if self.crosstab is not None else []),
             *(self.benchmark_tools.schemas()
               if self.benchmark_tools is not None else []),
             proposal_transport.tool_schema(variable),
@@ -2708,14 +3290,24 @@ class VariableAgentSession:
             return "reading column profiles"
         if name == CROSSTAB_TOOL:
             asked = arguments.get("columns")
-            names = [str(item) for item in asked if str(item) in self.profiles.names] \
+            names = [str(item) for item in asked if self._shown_name(item)] \
                 if isinstance(asked, list) else []
             return "cross-tabulating " + (" × ".join(names) or "columns")
         if name == SUMMARY_TOOL:
             # CHANGED (2026-10-04, summarize_by): column names only.
             shown = [str(arguments.get(key)) for key in ("column", "by")
-                     if str(arguments.get(key)) in self.profiles.names]
+                     if self._shown_name(arguments.get(key))]
             return "summarizing " + (" by ".join(shown) or "a column")
+        if name == MAKE_TOOL:
+            # CHANGED (2026-10-04, temporary variables): the new name and
+            # the source column only.
+            try:
+                made = temporary_name(arguments.get("name"))
+            except GroupingRefused:
+                made = "a temporary variable"
+            source = arguments.get("from")
+            return f"making {made}" + (
+                f" from {source}" if str(source) in self.profiles.names else "")
         if name == CLASSIFICATION_TOOL:
             column = arguments.get("column")
             shown = str(column) if str(column) in self.profiles.names else "a column"
@@ -2746,6 +3338,14 @@ class VariableAgentSession:
         if bench is not None and bench.handles(name):
             return bench.action_words(name, arguments)
         return "checking the proposal"
+
+    def _shown_name(self, name: Any) -> bool:
+        """True for a column name or a temporary variable of the session:
+        the live line shows such a name and no other text (Added
+        2026-10-04, temporary variables)."""
+        crosstab = getattr(self, "crosstab", None)
+        return str(name) in self.profiles.names or (
+            crosstab is not None and str(name) in crosstab.temporary)
 
     @staticmethod
     def _repair_failed_reply(error: BaseException) -> str:
@@ -2779,9 +3379,15 @@ class VariableAgentSession:
         selection counts as progress.  Sorting set-like arguments prevents a
         caller from evading the breaker by merely reordering columns or pages.
         """
-        if name in {"read_column_profiles", CROSSTAB_TOOL}:
+        if name == "read_column_profiles":
             columns = arguments.get("columns")
             return (name, *sorted(str(item) for item in columns))
+        if name == CROSSTAB_TOOL:
+            # CHANGED (2026-10-04, temporary variables): a temporary
+            # variable counts with its definition, and the groupings count.
+            columns = arguments.get("columns")
+            return (name, *sorted(self.crosstab.identity(item) for item in columns),
+                    _canonical_json(arguments.get("groupings") or {}))
         if name == "search_questionnaire":
             query = " ".join(str(arguments.get("query", "")).split()).casefold()
             document_ids = arguments.get("document_ids")
@@ -2799,7 +3405,8 @@ class VariableAgentSession:
             # bands). The call passed its checks, so the cut points are
             # numbers.
             bands = arguments.get("bands")
-            return (name, str(arguments.get("column")), str(arguments.get("by")),
+            return (name, str(arguments.get("column")),
+                    self.crosstab.identity(arguments.get("by")),
                     tuple(float(cut) for cut in bands or ()))
         if name == CLASSIFICATION_TOOL:
             return (name, str(arguments.get("classification", "")),
@@ -2830,6 +3437,39 @@ class VariableAgentSession:
             return
         self._evidence_reads.add(key)
         self._made_progress()
+
+    def _crosstab_call(self, arguments: Mapping[str, Any]) -> str:
+        """One cross_tabulate_columns call. A refusal is one plain line and
+        no progress.
+
+        CHANGED (2026-10-04, temporary variables): the fill and the
+        variable session share it, and it passes "groupings"."""
+        try:
+            result = _canonical_json(self.crosstab.table(
+                arguments.get("columns"), arguments.get("groupings")))
+        except CrossTabRefused as refusal:
+            self._made_no_progress()
+            return _canonical_json({"status": "refused", "reason": str(refusal)})
+        self._record_evidence_read(CROSSTAB_TOOL, arguments)
+        return result
+
+    def _make_call(self, arguments: Any) -> str:
+        """One make_variable call. The variable stays in the memory of the
+        cross-tab of this session. A refusal is one plain line and no
+        progress; a new definition of a name is progress.
+
+        Added (2026-10-04, temporary variables). The request log keeps the
+        tool name only, as for every tool."""
+        replaced = isinstance(arguments, Mapping) and _safe_temporary_name(
+            arguments.get("name")) in self.crosstab.temporary
+        try:
+            variable = make_temporary(self.crosstab, arguments)
+        except CrossTabRefused as refusal:
+            self._made_no_progress()
+            return _canonical_json({"status": "refused", "reason": str(refusal)})
+        self._record_evidence_key((MAKE_TOOL, variable.name, variable.definition))
+        return _canonical_json({"status": "replaced" if replaced else "made",
+                                **variable.described(), "rule": TEMPORARY_RULE})
 
     def _summary_call(self, arguments: Any) -> str:
         """One summarize_by call. A refusal is one plain line and no
@@ -3090,16 +3730,12 @@ class VariableAgentSession:
             self._record_evidence_read(name, arguments)
             return result
         if name == CROSSTAB_TOOL and self.crosstab is not None:
-            try:
-                result = _canonical_json(self.crosstab.table(arguments.get("columns")))
-            except CrossTabRefused as refusal:
-                self._made_no_progress()
-                return _canonical_json({"status": "refused",
-                                        "reason": str(refusal)})
-            self._record_evidence_read(name, arguments)
-            return result
+            return self._crosstab_call(arguments)
         if name == SUMMARY_TOOL and self.summary is not None:
             return self._summary_call(arguments)
+        # CHANGED (2026-10-04, temporary variables).
+        if name == MAKE_TOOL and self.crosstab is not None:
+            return self._make_call(arguments)
         if self.questionnaire_tools.handles(name):
             return self._questionnaire_call(name, arguments)
         # CHANGED (2026-10-02, benchmarks): the benchmark tools.
@@ -3658,6 +4294,10 @@ class SectionFillSession(VariableAgentSession):
               if self.crosstab is not None else []),
             *([_summary_schema(self.profiles.names)]
               if self.summary is not None else []),
+            # CHANGED (2026-10-04, temporary variables): make_variable comes
+            # with the cross-tab.
+            *([_make_schema(self.profiles.names)]
+              if self.crosstab is not None else []),
             *([_classification_schema(self.profiles.names)]
               if self.classification_offered else []),
             *(self.benchmark_tools.schemas()
@@ -3800,17 +4440,14 @@ class SectionFillSession(VariableAgentSession):
             return result
         if name == CROSSTAB_TOOL and self.crosstab is not None:
             self._tell(action=self._action_words(name, arguments))
-            try:
-                result = _canonical_json(self.crosstab.table(arguments.get("columns")))
-            except CrossTabRefused as refusal:
-                self._made_no_progress()
-                return _canonical_json({"status": "refused",
-                                        "reason": str(refusal)})
-            self._record_evidence_read(name, arguments)
-            return result
+            return self._crosstab_call(arguments)
         if name == SUMMARY_TOOL and self.summary is not None:
             self._tell(action=self._action_words(name, arguments))
             return self._summary_call(arguments)
+        # CHANGED (2026-10-04, temporary variables).
+        if name == MAKE_TOOL and self.crosstab is not None:
+            self._tell(action=self._action_words(name, arguments))
+            return self._make_call(arguments)
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
             return self._questionnaire_call(name, arguments)

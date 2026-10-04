@@ -17,6 +17,74 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the agent can make age groups and other temporary variables (hash: pending)
+
+What changed: the fill, the `lstatus` session and the [s] conversation get
+a new tool, `make_variable`. It makes a **temporary variable** from one
+column of the assembled dataset. The cross-tab can also group a column in
+the same call, and [s] now answers a question about the data with the data
+tools.
+
+1. **Bands.** The agent gives the cut points, for example 15 and 20 for
+   the age groups "0 to 14", "15 to 19", "20 and over" and "missing". The
+   first group starts at the youngest age when that age is 0 or more;
+   otherwise it is "below 15". The agent can also name the groups.
+2. **Groups of codes.** The agent puts codes into new groups, each with
+   its label, for example marital 1 and 2 as "in union". A code that no
+   group names goes to the group "other". A missing value stays "missing".
+3. **The name and the answer.** The name gets the prefix `tmp_`, for
+   example `tmp_agegroup`. The answer gives the count and percent of each
+   new group, never a row. A name that exists is replaced only when the
+   agent asks to replace it.
+4. **Where it lives.** The variable lives only in the memory of its
+   session: one fill, one `lstatus` session or one [s] conversation. It is
+   never saved to the dataset, the proposal, `result.json`, the card, the
+   do-file or a log. The request log keeps only the tool name, as for every
+   tool. A new session starts with none. The comparison session of a card
+   keeps its comparison tools only.
+5. **Where it is used.** `cross_tabulate_columns` takes it as a column,
+   and `summarize_by` takes it as the group column ("by").
+6. **The named groups in one call.** `cross_tabulate_columns` takes
+   "groupings": the bands or the groups of a column, so the table shows
+   the groups that the person named. Such a column can have more than 40
+   values. The tool never picks the groups. A column of numbers with more
+   than 40 values and no groups gets one line, for example "age has 114
+   values. Name the groups, for example 0-14, 15-19 and 20 and over." The
+   [s] agent then uses the groups of the message or asks for them.
+7. **What it refuses.** A row key, an identifier, free text, more than 20
+   groups in a new variable, and a table of more than 200 cells. Each
+   refusal is one plain line.
+8. **Questions about the data in [s].** A question such as "what is the
+   minimum value of age who responded to s4aq1" gets an answer from the
+   data tools (`summarize_by`, `cross_tabulate_columns`, `make_variable`,
+   `read_column_profiles`). The agent never answers "the card does not
+   report it" when a tool can compute it, and it names a missing tool in
+   one line. A question is not a change: the proposal stays as it is.
+9. **Every group of `summarize_by` gets its numbers.** A group with at
+   least one number gets its mean, median, minimum, maximum and
+   percentiles, also a group of 1 person: its one number is its mean, its
+   minimum and its maximum. The SD needs 2 numbers. The line of all rows
+   keeps all its numbers. The first build of `summarize_by`, on the same
+   day, gave a group of fewer than 10 people its counts only.
+
+Why: the owner said: "also, it should be able to create a temporary
+variable, say i asked the agent to crate an age variable by 0 - 14, 15 -
+19 and 20 and above, but it cannot do that". On the cross-tab he said:
+"well im not saying create bands automatically, wha ti want is if i
+specify the age groups to tabullate, it can do that". On the minlaborage
+card he asked for the youngest age among the people who answered s4aq1,
+and the agent said that the card does not report it. He said: "NO i am
+just asking, i want you to summarize the data". Asked whether every group
+should show its full numbers, even a group of 1 person, he said: "yes
+remove that binding".
+
+What you will see: in [s], "make age 0-14, 15-19 and 20 and over and
+cross-tab it by marital" gives the table of those groups. A question about
+the data gets numbers. A group of 1 person shows its number as the mean,
+the minimum and the maximum.
+
+---
+
 ## 2026-10-04: the agent can summarize a column with many values for each group (hash: pending)
 
 What changed: the fill, the `lstatus` session and the [s] conversation get
@@ -25,24 +93,21 @@ that holds numbers, such as an age, for each group of one categorical
 column.
 
 1. **What it gives.** For each group: the rows and the missing count (rows
-   with no number). With at least 10 rows with a number, also the mean, the
-   median, the minimum, the maximum, the SD, and the 10th, 25th, 75th and
-   90th percentiles, rounded to 2 decimals. The answer also has the line of
-   all rows. The missing values of the group column form the group
-   "missing". The numbers count rows, with no weight. The percentiles follow
-   Stata's `summarize, detail`.
-2. **The 10-person rule.** A group with fewer than 10 rows with a number
-   gets its two counts only, with the note "fewer than 10 people: no
-   statistics".
-3. **The bands.** The agent can give 1 to 12 cut points, for example 15,
+   with no number). With at least one number, also the mean, the median,
+   the minimum, the maximum, and the 10th, 25th, 75th and 90th
+   percentiles, and with 2 numbers or more the SD, rounded to 2 decimals.
+   The answer also has the line of all rows. The missing values of the
+   group column form the group "missing". The numbers count rows, with no
+   weight. The percentiles follow Stata's `summarize, detail`.
+2. **The bands.** The agent can give 1 to 12 cut points, for example 15,
    25 and 65. Each group with statistics then gets the counts of the
    **summary bands** "below 15", "15 to below 25", "25 to below 65", "65
    and over" and "missing".
-4. **What it refuses.** A row key, an identifier, free text, a group column
+3. **What it refuses.** A row key, an identifier, free text, a group column
    that the cross-tab refuses, and more than 50 groups. Each refusal is one
    plain line. A text column whose values are all numbers counts as
    numbers.
-5. **The prompts.** The fill, the `lstatus` prompt and the [s] rules say
+4. **The prompts.** The fill, the `lstatus` prompt and the [s] rules say
    when to use it, for example for "the age of the people whose answer is
    blank".
 
@@ -56,8 +121,7 @@ information at all? just summarize? its so simple".
 
 What you will see: in [s], such a question gets an answer with the mean,
 the median, the percentiles and the range of the ages of each group, and
-with the band counts when the agent uses bands. A group of fewer than 10
-people shows its counts only.
+with the band counts when the agent uses bands.
 
 ---
 

@@ -88,6 +88,19 @@ and no repair tool, because a comparison never changes the proposal. The
 session is bound to the card (benchmark_tools.CardBinding), so ours is a
 share of the card's result, and each recorded row goes into comparison.json
 of the card's attempt.
+
+CHANGED (2026-10-04, temporary variables and data questions). Owner,
+2026-10-04: "also, it should be able to create a temporary variable, say i
+asked the agent to crate an age variable by 0 - 14, 15 - 19 and 20 and
+above, but it cannot do that". Every message offers make_variable with the
+other data tools. A temporary variable lives in the memory of the session:
+a cut message gives back the variables of the state before the message,
+and a new conversation starts with none. On the minlaborage card the owner
+asked "what is the minimum value of age who responded to s4aq1", and the
+agent answered that the card does not report it. The owner: "NO i am just
+asking, i want you to summarize the data". card-conversation.md now says
+that a question about the data is answered with the data tools, and the
+refusal of a document tool (NOT_ASKED) names the data tools too.
 """
 from __future__ import annotations
 
@@ -173,10 +186,14 @@ TALK_HELP = ("The agent reads the documents only when your message asks it "
              "to (" + ", ".join(DOCUMENT_WORDS) + "), and it compares with "
              "published figures only when your message asks it to ("
              + ", ".join(COMPARE_WORDS) + "). Esc stops this message.")
+# CHANGED (2026-10-04, data questions): the refusal names the data tools.
+# It was "... Answer from the card facts and the evidence of the first
+# message, or say in one line that the answer needs a document."
 NOT_ASKED = ("The person did not ask you to look in the documents in this "
-             "message. Answer from the card facts and the evidence of the "
-             "first message, or say in one line that the answer needs a "
-             "document.")
+             "message. Answer from the card facts, the evidence of the "
+             "first message and the data tools (summarize_by, "
+             "cross_tabulate_columns, make_variable, read_column_profiles), "
+             "or say in one line that the answer needs a document.")
 NOT_ASKED_COMPARE = ("The person did not ask for a comparison in this message. "
                      "Answer from the card facts, or say in one line that the "
                      "answer needs a comparison.")
@@ -640,7 +657,11 @@ class CardConversation(section_session.SectionFillSession):
 
     def _saved_state(self) -> dict[str, Any]:
         """The state that a cut message gives back: the evidence reads of
-        the session, and the submission state and draft of each slot."""
+        the session, and the submission state and draft of each slot.
+
+        CHANGED (2026-10-04, temporary variables): and the temporary
+        variables of the session. A variable is never changed in place,
+        so a copy of the dict is enough."""
         slots = {}
         for name, slot in self.slots.items():
             fields = {field: copy.deepcopy(getattr(slot, field))
@@ -648,12 +669,17 @@ class CardConversation(section_session.SectionFillSession):
             draft = {field: copy.deepcopy(getattr(slot.draft, field))
                      for field in _DRAFT_FIELDS if hasattr(slot.draft, field)}
             slots[name] = (fields, draft)
-        return {"evidence_reads": set(self._evidence_reads), "slots": slots}
+        temporary = (dict(self.crosstab.temporary)
+                     if self.crosstab is not None else {})
+        return {"evidence_reads": set(self._evidence_reads), "slots": slots,
+                "temporary": temporary}
 
     def _restore(self, saved: Mapping[str, Any]) -> None:
         """Put back the state of _saved_state. A slot that saved a
         proposal keeps its state, because its file exists."""
         self._evidence_reads = set(saved["evidence_reads"])
+        if self.crosstab is not None:
+            self.crosstab.temporary = dict(saved.get("temporary") or {})
         self._request_made_progress = False
         self._request_stalled = False
         for name, (fields, draft) in saved["slots"].items():

@@ -62,6 +62,12 @@ the cross-tab refuses. It gives the summary numbers of the column for each
 group of one categorical column, for example the age of the people whose
 answer is blank (the group "missing").
 <!-- end tool -->
+<!-- tool: make_variable -->
+Use `make_variable` to make a temporary variable, for example age in the
+groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
+`cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
+session. The cross-tab also takes such groups of a column in `groupings`.
+<!-- end tool -->
 There is no prebuilt question index.
 <!-- tool: read_questionnaire_pages -->
 If a page has no usable text layer, read it with `image` true and inspect it

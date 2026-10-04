@@ -213,6 +213,10 @@ Use `summarize_by` for a column with many values, such as an age, which
 the cross-tab refuses. It gives the summary numbers of the column for each
 group of one categorical column, for example the age of the people whose
 answer is blank (the group "missing").
+Use `make_variable` to make a temporary variable, for example age in the
+groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
+`cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
+session. The cross-tab also takes such groups of a column in `groupings`.
 There is no prebuilt question index.
 If a page has no usable text layer, read it with `image` true and inspect it
 visually, and treat the wording as verified only when it is legible.
@@ -299,6 +303,7 @@ search_questionnaire
 read_questionnaire_pages
 cross_tabulate_columns
 summarize_by
+make_variable
 submit_variable_proposal
 repair_variable_proposal
 == first message ==
@@ -357,6 +362,10 @@ Use `summarize_by` for a column with many values, such as an age, which
 the cross-tab refuses. It gives the summary numbers of the column for each
 group of one categorical column, for example the age of the people whose
 answer is blank (the group "missing").
+Use `make_variable` to make a temporary variable, for example age in the
+groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
+`cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
+session. The cross-tab also takes such groups of a column in `groupings`.
 There is no prebuilt question index.
 If a page has no usable text layer, read it with `image` true and inspect it
 visually, and treat the wording as verified only when it is legible.
@@ -443,6 +452,7 @@ search_questionnaire
 read_questionnaire_pages
 cross_tabulate_columns
 summarize_by
+make_variable
 submit_variable_proposal
 repair_variable_proposal
 == first message ==

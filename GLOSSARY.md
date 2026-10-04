@@ -1814,18 +1814,42 @@ budget. Added in build B4a: on THA one request grew from about 25,000 to
 summarizes one column that holds numbers, such as an age, for each group
 of one categorical column, and for all rows. The missing values of the
 categorical column form the group "missing". Each group gets its rows and
-its missing count. A group with at least 10 rows with a number also gets
-the mean, the median, the minimum, the maximum, the SD, the 10th, 25th,
-75th and 90th percentiles and its **summary band** counts. A group with
-fewer gets its two counts only: this is the **10-person rule**. The
-percentiles follow Stata's `summarize, detail` with no weight. The tool
-refuses a row key, an identifier and free text. A number stored as text
-counts as a number. Owner, 2026-10-04: "just summarize? its so simple".
+its missing count. A group with at least one number also gets the mean,
+the median, the minimum, the maximum, the 10th, 25th, 75th and 90th
+percentiles and its **summary band** counts, and with 2 numbers or more
+the SD. A group of 1 person gives its one number as the mean, the minimum
+and the maximum. The owner removed the rule of the first build, which gave
+a group of fewer than 10 people its counts only: "yes remove that binding"
+(2026-10-04). The percentiles follow Stata's `summarize, detail` with no
+weight. The tool refuses a row key, an identifier and free text. A number
+stored as text counts as a number. Owner, 2026-10-04: "just summarize? its
+so simple".
 
 **Summary band.** One range of the numbers of a column in an answer of the
 **summary tool**. The agent gives the cut points, for example 15, 25 and
 65, and the bands are "below 15", "15 to below 25", "25 to below 65", "65
 and over" and "missing". It is not the **Band** of a benchmark comparison.
+
+**Temporary variable.** A variable that the tool `make_variable` makes in
+one session of an agent (added 2026-10-04): one fill, one `lstatus`
+session or one [s] conversation. Its name starts with `tmp_`, for example
+`tmp_agegroup`. It holds the bands of a column of numbers (the cut points
+15 and 20 give "0 to 14", "15 to 19", "20 and over" and "missing") or the
+groups of the codes of a column (marital 1 and 2 as "in union", and the
+codes that no group names as "other"). The agent names the cut points or
+the codes; the tool never picks them. The cross-tab takes it as a column,
+and the **summary tool** takes it as the group column. It lives in memory
+only and is never saved; a new session starts with none. A **grouping** is
+the same bands or groups given to the cross-tab for one call. Owner,
+2026-10-04: "also, it should be able to create a temporary variable, say
+i asked the agent to crate an age variable by 0 - 14, 15 - 19 and 20 and
+above, but it cannot do that".
+
+**Grouping.** The bands or the groups of codes of one column that
+`cross_tabulate_columns` takes in the same call ("groupings"), so the
+table shows the groups that the person named, also for a column with more
+than 40 values. It keeps nothing after the call. See **Temporary
+variable**.
 
 > Added on 2026-09-30 (household fill and universe rule). The owner
 > ruled: "As for subnatid and urban, you are right that it should be

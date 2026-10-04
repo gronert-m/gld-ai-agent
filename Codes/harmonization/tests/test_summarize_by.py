@@ -7,11 +7,12 @@ couldnt collect that information at all? just summarize? its so simple".
 
 summarize_by gives the summary numbers of one column that holds numbers
 for each group of one categorical column ("by"), and the line of all rows.
-A group with fewer than 10 rows with a number gets its row count and its
-missing count only. The tests cover the owner's case, the 10-person rule,
-the refusals, a number stored as text, the percentiles and the median
-against a hand count, the progress rule, and the offer of the tool in the
-fill, the lstatus session and the [s] conversation.
+A group with at least one number gets its statistics; the SD needs 2
+numbers. A group with no number gets its row count and its missing count
+only. The tests cover the owner's case, the small groups, the refusals, a
+number stored as text, the percentiles and the median against a hand count,
+the progress rule, and the offer of the tool in the fill, the lstatus
+session and the [s] conversation.
 
 Every column, code and value in here is invented. No model call and no
 network call happen. Each rule is tested in both directions.
@@ -19,6 +20,24 @@ network call happen. Each rule is tested in both directions.
 A one-off check outside this suite compared summary_statistics with
 Stata's ``summarize, detail`` (no weight) on 28 invented samples of 10 to
 250 numbers. All 252 numbers agreed after the rounding to 2 decimals.
+
+CHANGED (2026-10-04, no 10-person rule): the first build gave a group with
+fewer than 10 rows with a number its two counts only, with the note
+SMALL_GROUP_NOTE. Asked "Should I drop it too, so every group shows its
+full numbers, even a group of 1 person?", the owner answered: "yes remove
+that binding". The tests of the rule now assert the statistics of the small
+groups, each with a CHANGED note and a hand count:
+test_the_other_groups_and_the_line_of_all_rows (the widowed group of 4),
+test_the_widowed_group_shows_its_numbers (it was
+test_no_value_of_the_widowed_group_is_in_the_answer), the class
+TheSmallGroupTests (it was TheTenPersonRuleTests: 9 numbers, a line of all
+rows with 9 numbers, and the new test of a group of 1 and a group of 9),
+test_free_text_is_refused_and_the_reason_holds_no_value (3 numbers),
+test_the_fill_offers_the_tool_and_answers_it (groups of 6 and 5) and
+test_s_offers_the_tool_and_a_group_of_2_gets_its_statistics (it was
+test_s_offers_the_tool_and_a_small_group_gets_counts_only). No assertion
+of another rule changed. The line of all rows keeps its mean, minimum,
+maximum and SD in every case, as before.
 """
 from __future__ import annotations
 
@@ -41,7 +60,6 @@ import test_section_run as run_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
 
 SUMMARY = section_session.SUMMARY_TOOL
-NOTE = section_session.SMALL_GROUP_NOTE
 NAN = float("nan")
 BANDS = [15, 25, 65]
 BAND_NAMES = ["below 15", "15 to below 25", "25 to below 65", "65 and over",
@@ -169,9 +187,20 @@ class TheOwnersCaseTests(unittest.TestCase):
             "bands": [{"band": name, "rows": rows} for name, rows in
                       zip(BAND_NAMES, [0, 10, 0, 0, 1])],
         }, self.groups["Never married"])
-        # Widowed has 4 people: counts only. Its label is the effective one.
-        self.assertEqual({"code": 3, "label": "Widowed", "rows": 4,
-                          "missing": 0, "note": NOTE}, self.groups["Widowed"])
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): Widowed has 4 people, and it asserted the counts and
+        # the note only. Its label is the effective one. By hand: the sum
+        # 291 gives the mean 72.75. The squared deviations sum to 76.75, so
+        # the SD is the root of 76.75 / 3 = 5.06. P = 4 * p / 100: p10 gives
+        # 0.4, the 1st (67); p25: 1, (67 + 71) / 2; p50: 2, (71 + 74) / 2;
+        # p75: 3, (74 + 79) / 2; p90: 3.6, the 4th (79).
+        self.assertEqual({
+            "code": 3, "label": "Widowed", "rows": 4, "missing": 0,
+            "mean": 72.75, "sd": 5.06, "min": 67, "max": 79, "p10": 67,
+            "p25": 69, "median": 72.5, "p75": 76.5, "p90": 79,
+            "bands": [{"band": name, "rows": rows} for name, rows in
+                      zip(BAND_NAMES, [0, 0, 0, 4, 0])],
+        }, self.groups["Widowed"])
         # The groups come in code order, and "missing" comes last.
         self.assertEqual([1, 2, 3, None],
                          [group["code"] for group in self.answer["groups"]])
@@ -185,18 +214,18 @@ class TheOwnersCaseTests(unittest.TestCase):
         self.assertEqual(("age", "marital"),
                          (self.answer["column"], self.answer["by"]))
 
-    def test_no_value_of_the_widowed_group_is_in_the_answer(self):
-        # The widowed ages are inside the range of all rows and are no
-        # statistic of a group of 10 or more, so none of them may appear.
+    def test_the_widowed_group_shows_its_numbers(self):
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): the test asserted that no widowed age is in the answer.
+        # The group of 4 now shows its youngest and its oldest age as its
+        # minimum and its maximum, as a group of 10 or more does.
         shown = set(_numbers(self.answer))
-        self.assertEqual(set(), shown & set(WIDOWED))
+        self.assertLessEqual({67, 79, 25, 61}, shown)
+        # The answer still holds statistics, never a row: the ages 71 and
+        # 74 are no statistic, so they appear nowhere.
         text = section_session._canonical_json(self.answer)
-        for age in WIDOWED:
+        for age in (71, 74):
             self.assertIsNone(re.search(rf"(?<![\d.]){age}(?![\d.])", text), age)
-        # The other direction: a value of a group of 10 or more shows as
-        # its minimum and its maximum.
-        self.assertIn(25, shown)
-        self.assertIn(61, shown)
 
     def test_a_text_by_column_gives_the_same_groups(self):
         text = ["" if math.isnan(code) else str(int(code)) for code in MARITAL]
@@ -226,7 +255,10 @@ class TheOwnersCaseTests(unittest.TestCase):
         self.assertIsNone(answer["by"])
 
 
-class TheTenPersonRuleTests(unittest.TestCase):
+class TheSmallGroupTests(unittest.TestCase):
+    """CHANGED (2026-10-04, no 10-person rule): the class was
+    TheTenPersonRuleTests. Owner: "yes remove that binding"."""
+
     def answer(self, ages, groups):
         profiles = _profiles(
             [{"variable": "sex", "rule_based_type": "binary"}],
@@ -237,14 +269,27 @@ class TheTenPersonRuleTests(unittest.TestCase):
                         profiles=profiles).summarize(
             {"column": "age", "by": "sex", "bands": [30]})
 
-    def test_nine_numbers_give_counts_only_and_ten_give_statistics(self):
+    def test_nine_numbers_and_ten_numbers_both_give_statistics(self):
         # Male: 10 rows, one blank age, so 9 numbers. Female: 10 numbers.
         male = [31, 32, 33, 34, 35, 36, 37, 38, NAN, 39]
         female = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50]
         answer = self.answer([*male, *female], [1] * 10 + [2] * 10)
         first, second = answer["groups"]
-        self.assertEqual({"code": 1, "label": "Male", "rows": 10,
-                          "missing": 1, "note": NOTE}, first)
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): the test was
+        # test_nine_numbers_give_counts_only_and_ten_give_statistics, and
+        # it asserted the counts and the note only for Male. By hand: 31
+        # to 39 give the mean 35. The squared deviations sum to 60, so the
+        # SD is the root of 60 / 8 = 2.74. P = 9 * p / 100: p10 gives 0.9,
+        # the 1st (31); p25: 2.25, the 3rd (33); p50: 4.5, the 5th (35);
+        # p75: 6.75, the 7th (37); p90: 8.1, the 9th (39).
+        self.assertEqual({
+            "code": 1, "label": "Male", "rows": 10, "missing": 1,
+            "mean": 35, "sd": 2.74, "min": 31, "max": 39, "p10": 31,
+            "p25": 33, "median": 35, "p75": 37, "p90": 39,
+            "bands": [{"band": "below 30", "rows": 0},
+                      {"band": "30 and over", "rows": 9},
+                      {"band": "missing", "rows": 1}]}, first)
         self.assertNotIn("note", second)
         self.assertEqual((10, 0, 45.5, 41, 50),
                          (second["rows"], second["missing"], second["median"],
@@ -253,12 +298,63 @@ class TheTenPersonRuleTests(unittest.TestCase):
         # The line of all rows has 19 numbers, so it has its statistics.
         self.assertEqual(31, answer["all_rows"]["min"])
 
-    def test_the_line_of_all_rows_follows_the_rule_too(self):
+    def test_the_line_of_all_rows_with_nine_numbers_has_its_statistics(self):
         answer = self.answer([31, 32, NAN, 34, 35, 36, 37, 38, 39, 40],
                              [1] * 10)
-        self.assertEqual({"group": "all rows", "rows": 10, "missing": 1,
-                          "note": NOTE}, answer["all_rows"])
-        self.assertEqual(set(), set(_numbers(answer)) - {10, 1, 9})
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): the test was test_the_line_of_all_rows_follows_the_rule_too,
+        # and it asserted the counts and the note only. By hand: the 9
+        # numbers sum to 322, so the mean is 35.78. P = 9 * 50 / 100 = 4.5:
+        # the 5th number, 36.
+        whole = answer["all_rows"]
+        self.assertEqual((10, 1, 35.78, 31, 40, 36),
+                         (whole["rows"], whole["missing"], whole["mean"],
+                          whole["min"], whole["max"], whole["median"]))
+        self.assertNotIn("note", whole)
+
+    def test_a_group_of_1_and_a_group_of_9_get_their_statistics(self):
+        # Added (2026-10-04, no 10-person rule). The verifier's probe: A
+        # holds 12 people aged 30 to 41, B 1 person aged 99 and C 9 people
+        # aged 50 to 58. Owner: "yes remove that binding".
+        profiles = _profiles(
+            [{"variable": "team", "rule_based_type": "categorical"}],
+            [{"variable": "team", "kind": "numeric", "status": "enumerated",
+              "values": [{"raw_value": str(code), "value_label": label}
+                         for code, label in ((1, "A"), (2, "B"), (3, "C"))]}])
+        ages = [*range(30, 42), 99, *range(50, 59)]
+        teams = [1] * 12 + [2] + [3] * 9
+        answer = _summary({"age": ages, "team": teams},
+                          profiles=profiles).summarize(
+            {"column": "age", "by": "team"})
+        lines = {group["label"]: group for group in answer["groups"]}
+        # B: one number is its own mean, minimum, maximum and percentiles.
+        # The SD needs 2 numbers, so B has none.
+        self.assertEqual({"code": 2, "label": "B", "rows": 1, "missing": 0,
+                          "mean": 99, "min": 99, "max": 99, "p10": 99,
+                          "p25": 99, "median": 99, "p75": 99, "p90": 99},
+                         lines["B"])
+        # C, by hand: 50 to 58 give the mean 54. The squared deviations sum
+        # to 60, so the SD is the root of 60 / 8 = 2.74. P = 9 * p / 100:
+        # p10 gives the 1st (50), p25 the 3rd (52), p50 the 5th (54), p75
+        # the 7th (56) and p90 the 9th (58).
+        self.assertEqual({"code": 3, "label": "C", "rows": 9, "missing": 0,
+                          "mean": 54, "sd": 2.74, "min": 50, "max": 58,
+                          "p10": 50, "p25": 52, "median": 54, "p75": 56,
+                          "p90": 58}, lines["C"])
+        # A, by hand: 30 to 41 give the mean 35.5. The squared deviations
+        # sum to 143, so the SD is the root of 143 / 11 = 3.61.
+        self.assertEqual((12, 35.5, 3.61, 30, 41),
+                         tuple(lines["A"][key] for key in
+                               ("rows", "mean", "sd", "min", "max")))
+        # The line of all rows keeps every number. The 22 ages sum to 426
+        # + 99 + 486 = 1,011, so the mean is 1,011 / 22 = 45.95.
+        whole = answer["all_rows"]
+        self.assertEqual((22, 0, 45.95, 30, 99),
+                         (whole["rows"], whole["missing"], whole["mean"],
+                          whole["min"], whole["max"]))
+        self.assertIn("sd", whole)
+        for line in (whole, *answer["groups"]):
+            self.assertNotIn("note", line)
 
 
 class TheRefusalTests(unittest.TestCase):
@@ -306,9 +402,12 @@ class TheRefusalTests(unittest.TestCase):
         # The same column with numbers only is accepted.
         data["comment"] = ["3", "12", "", " 7 "] + [""] * 36
         answer = _summary(data).summarize({"column": "comment"})
-        self.assertEqual((40, 37, NOTE),
-                         tuple(answer["all_rows"].get(key)
-                               for key in ("rows", "missing", "note")))
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): it asserted the note of a small group. The 3 numbers
+        # 3, 12 and 7 sum to 22, so the mean is 7.33.
+        self.assertEqual((40, 37, 7.33, 3, 12),
+                         tuple(answer["all_rows"].get(key) for key in
+                               ("rows", "missing", "mean", "min", "max")))
 
     def test_more_than_50_groups_are_refused(self):
         def profiles(codes):
@@ -461,8 +560,18 @@ class TheSessionTests(unittest.TestCase):
         answer = runner.replies[0][0]
         groups = {group["label"]: group for group in answer["groups"]}
         self.assertEqual(["Alpha", "Beta", "missing"], list(groups))
-        # Alpha has 6 people and Beta 5: counts only. All rows: 11 numbers.
-        self.assertEqual(NOTE, groups["Alpha"]["note"])
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): it asserted the note of Alpha. Alpha has the 6 incomes
+        # 100 to 600: the mean 350. Beta has the 5 incomes 700 to 1,100: the
+        # mean 900. The one row of "missing" has no income, so it gets its
+        # counts only. All rows: 11 numbers.
+        self.assertEqual((6, 350, 100, 600),
+                         tuple(groups["Alpha"][key] for key in
+                               ("rows", "mean", "min", "max")))
+        self.assertEqual((5, 900), (groups["Beta"]["rows"],
+                                    groups["Beta"]["mean"]))
+        self.assertEqual({"code": None, "label": "missing", "rows": 1,
+                          "missing": 1}, groups["missing"])
         self.assertEqual((12, 1, 600), (answer["all_rows"]["rows"],
                                         answer["all_rows"]["missing"],
                                         answer["all_rows"]["median"]))
@@ -585,7 +694,12 @@ class TheCardConversationTests(unittest.TestCase):
         self.case.setUp()
         self.addCleanup(self.case.doCleanups)
 
-    def test_s_offers_the_tool_and_a_small_group_gets_counts_only(self):
+    def test_s_offers_the_tool_and_a_group_of_2_gets_its_statistics(self):
+        # CHANGED (2026-10-04, no 10-person rule; owner: "yes remove that
+        # binding"): the test was
+        # test_s_offers_the_tool_and_a_small_group_gets_counts_only. The
+        # stand-in's reply was "Each group has fewer than 10 people.", and
+        # the lines of the answer had the counts and the note only.
         script = _RecordingScript()
         script.talk_with = lambda opening, first: [
             (SUMMARY, {"column": "weight", "by": "q_work", "bands": [1]}),
@@ -593,7 +707,7 @@ class TheCardConversationTests(unittest.TestCase):
             (SUMMARY, {"column": "hhid"}),
             (SUMMARY, {"column": "digit_code"}),
         ]
-        script.talk_reply = "Each group has fewer than 10 people."
+        script.talk_reply = "The weights of each group are in the answer."
         code, lines = self.case.front_door(script, "yes", "s", self.QUESTION,
                                            "", "a", "a")
         text = "\n".join(lines)
@@ -608,17 +722,24 @@ class TheCardConversationTests(unittest.TestCase):
                       "`summarize_by`", talk["system"])
         answer, name, key, digits = talk["replies"]
         # The planted weights are 1.25, 1.5, 0.75 and 2.0, two in each
-        # q_work group: every line has counts only.
-        self.assertEqual(
-            [{"code": 1, "label": "Yes", "rows": 2, "missing": 0, "note": NOTE},
-             {"code": 2, "label": "No", "rows": 2, "missing": 0, "note": NOTE}],
-            answer["groups"])
-        self.assertEqual({"group": "all rows", "rows": 4, "missing": 0,
-                          "note": NOTE}, answer["all_rows"])
-        # The exact lines above hold no statistic. The weight 2.0 is equal
-        # to the code 2 and the count 2, so only the other weights are
-        # searched in the numbers of the answer.
-        self.assertEqual(set(), set(_numbers(answer)) & {1.25, 1.5, 0.75})
+        # q_work group: Yes has 1.25 and 0.75, No has 1.5 and 2.0. By hand,
+        # each pair is 0.5 apart, so each SD is the root of 2 x 0.25 x 0.25
+        # / 1 = 0.35. P = 2 * p / 100: p10 and p25 give the 1st number, p50
+        # gives 1, the mean of both, and p75 and p90 give the 2nd number.
+        def line(code, label, low, high, below):
+            return {"code": code, "label": label, "rows": 2, "missing": 0,
+                    "mean": (low + high) / 2, "sd": 0.35, "min": low,
+                    "max": high, "p10": low, "p25": low,
+                    "median": (low + high) / 2, "p75": high, "p90": high,
+                    "bands": [{"band": "below 1", "rows": below},
+                              {"band": "1 and over", "rows": 2 - below},
+                              {"band": "missing", "rows": 0}]}
+
+        self.assertEqual([line(1, "Yes", 0.75, 1.25, 1),
+                          line(2, "No", 1.5, 2, 0)], answer["groups"])
+        self.assertEqual((4, 0, 0.75, 2), tuple(answer["all_rows"][key] for key in
+                                                ("rows", "missing", "min", "max")))
+        self.assertNotIn("note", answer["all_rows"])
         self.assertEqual(
             "respondent_name is refused: it holds free text, not numbers.",
             name["reason"])
@@ -627,7 +748,7 @@ class TheCardConversationTests(unittest.TestCase):
         # The digit codes "01" and "02" are numbers stored as text.
         self.assertEqual((4, 0), (digits["all_rows"]["rows"],
                                   digits["all_rows"]["missing"]))
-        self.assertIn("  │ Each group has fewer than 10 people.", lines)
+        self.assertIn("  │ The weights of each group are in the answer.", lines)
 
 
 if __name__ == "__main__":

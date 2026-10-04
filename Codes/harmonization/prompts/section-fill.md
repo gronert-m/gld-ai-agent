@@ -44,6 +44,12 @@ percentiles and the band counts of the column for each group of one
 categorical column, for example the age of the people whose answer is
 blank (the group "missing").
 <!-- end tool -->
+<!-- tool: make_variable -->
+Use `make_variable` to make a temporary variable, for example age in the
+groups 0-14, 15-19 and 20 and over (the cut points 15 and 20). Use it in
+`cross_tabulate_columns` or as `by` of `summarize_by`. It lives only in this
+session. The cross-tab also takes such groups of a column in `groupings`.
+<!-- end tool -->
 <!-- tool: read_questionnaire_pages -->
 Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
 page read gives the text of the page, and also its image when the text is
