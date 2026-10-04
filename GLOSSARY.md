@@ -1507,7 +1507,8 @@ the card "waits for empstat". The proposal may list `empstat` in
 `dependencies` or leave it out. Code removes it when no condition names it,
 so both forms give the same saved proposal (B4b simulation fix F1,
 2026-10-01). A calculation with an expression is no operation, and build D
-runs it.
+runs it. Build D2b adds `crosswalk` for `industrycat_isic` and `occup_isco`
+(the **crosswalk step**), and the model may pick it too.
 
 **Weight rule.** The rule of build B4b for `weight` and `weight_q` (owner,
 2026-10-01: "compare the sums with the population of the weight's
@@ -1672,8 +1673,9 @@ only. It has no proposal attempt; its records are in
 record, so the card opens again.
 
 **Two-digit rule.** The rule for an industry or occupation code that needs
-a crosswalk, for now: pad the code on the left with zeros to its full
-width, keep the first two digits and add "00". For example 111 with the
+a crosswalk that no **crosswalk table** holds, when the documentation shows
+that its first two digits are the ISIC or ISCO division: pad the code on the
+left with zeros to its full width, keep the first two digits and add "00". For example 111 with the
 width 4 gives 0100. The operation `pad_two_digit` runs it. The proposal
 records the width and the evidence that decides it (the column label or
 the codebook first, then the storage type, the pattern of the short codes,
@@ -1685,9 +1687,10 @@ direction.
 only its leading zeros (build B3): pad the code on the left with zeros to
 the width 4 and keep every digit. For example 111 gives 0111. The operation
 `pad_full` runs it. The agent uses it when every padded code is in the
-**code list** of the version, and the proposal then declares 4 digits. The
-**two-digit rule** stays for codes that need a crosswalk, for example NACE
-codes against ISIC Rev. 4. The answer of `analyze_gld_classification` in
+**code list** of the version, and the proposal then declares 4 digits. A
+code in a classification that a **crosswalk table** maps (NACE Rev. 2, ISIC
+Rev. 3.1, ISCO-88) uses the **crosswalk step** since build D2b. The
+**two-digit rule** stays for a code that needs another crosswalk. The answer of `analyze_gld_classification` in
 the fill names the operation that fits each version (`operation_fit`).
 Owner, 2026-10-01: "Yes, they should keep to 4 digits, if only the 0 is
 missing in the beginning, and everything matches then lets keep it to four
@@ -1749,7 +1752,10 @@ two-digit code matches several versions with other meanings. For the
 **two-digit rule**, the detailed code is the source code padded to its
 width. Since build B3, the full match decides only when no checked document
 names the version (the **documented version**). The earlier version breaks
-a tie only then.
+a tie only then. Since build D2b, a result of the **crosswalk step** takes
+the target version of its **crosswalk table**, and the full match does not
+run: the ISIC Rev. 4 codes of a NACE table are often in the earlier lists
+too.
 
 **Documented version.** The version of `isic_version` or `isco_version`
 that a checked document names (build B3). The proposal of
@@ -1780,7 +1786,58 @@ The same holds for `occup`.
 **Short classification card.** The card of `industrycat_isic` and
 `occup_isco`: LOGIC gives the rule in one line, then the declared version
 with its match share, then only the codes that are not in the list of that
-version, at most 12. It does not list every stored code.
+version, at most 12. It does not list every stored code. Since build D2b it
+is the **version pair** card, and a result of the **crosswalk step** shows
+its **crosswalk counts** under the rule.
+
+**Version pair.** The card of `industrycat_isic` with `isic_version`, or of
+`occup_isco` with `isco_version` (build D2b). Owner, 2026-10-04: "1 2 6 7 ...
+I think pretty much they are all important". After the free checks of the
+detailed result, code sets the version from its codes (the **documented
+version**, the **full match**, the declared version, or the target of a
+**crosswalk table**). It writes the version attempt at once (task.json
+`paired_with` names the detailed attempt) and runs its checks. The title
+names both variables, for example "Labour (IND) 2-3/4 · industrycat_isic,
+isic_version". WHAT has the line `version: "isic_4" (ISIC Revision 4), set
+by code from the codes`, and NOTES gives the basis of the version. `a`
+approves both, `k` skips both, and `c` shows the code of both. The version
+keeps its own approval.json and its own block of the do-file. A version
+that code cannot set (WHAT says "version: none, code cannot set it", and
+NOTES says why) keeps its own unresolved card after the pair card. So does
+a version result that cannot be approved.
+
+**Crosswalk step.** The operation `crosswalk` of build D2b for
+`industrycat_isic` and `occup_isco`. The agent names a **crosswalk table**,
+and code maps each source code through it. A text code loses its first dot
+(the NACE class 01.11 is 0111), and a code of 1 to 4 digits is padded on the
+left to 4. A code with one target gets that target. A **split code** and a
+code that is not in the table stay missing and count. The Stata block is a
+recode list of the table, so the do-file needs no table file. A
+classification with no bundled table, for example a national
+classification, gives an unresolved card with the reason "no bundled table
+maps the codes of <column>". `industry_orig` and `occup_orig` keep the
+original codes by their contract, so they have no crosswalk.
+
+**Crosswalk table.** One of the three bundled correspondence tables in
+`Codes/tools/resources`: `nace2_isic4` (NACE Rev. 2 to ISIC Rev. 4, UNSD),
+`isic31_isic4` (ISIC Rev. 3.1 to ISIC Rev. 4, UNSD) and `isco88_isco08`
+(ISCO-88 to ISCO-08, the ILO correspondence as the GLD repository holds
+it). Each file is byte-identical to its source, and the README gives the
+URL, the date and the SHA-256. Code checks the SHA-256 before it reads a
+table.
+
+**Split code.** A source code that a **crosswalk table** maps to two or more
+target codes. The tables hold no weights, so the split rule is
+"unresolved": a split code stays missing and counts. The NACE table has no
+split class; the ISIC Rev. 3.1 table has 170 split codes of 298, and the
+ISCO-88 table 168 of 389.
+
+**Crosswalk counts.** The lines of a **crosswalk step** result under the
+rule of its card: "one target" (codes and people), "split codes" (with the
+split rule), "not in table", and "not a code" for a value that the tables
+cannot hold. Under the split codes and the codes not in the table, at most
+12 codes with their people. A value that is not a code is counted and never
+named.
 
 **Extract find.** The find of the labor-status agent. Code builds it from
 the saved lstatus questionnaire extract, with no second read of the PDFs.

@@ -50,7 +50,12 @@ ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 # <places>/<n> - <members>" and holds no "GLD HARMONIZATION - TST_2024_LFS - "
 # now. Owner, 2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in
 # every variable?".
-GROUPS = {"survey constants": rf.FIXTURE_CONSTANTS, "hhid and pid": ("hhid", "pid")}
+# CHANGED (2026-10-04, build D2b): the two version pairs are cards of two
+# variables, with the key prompt of the detailed variable. Owner,
+# 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+GROUPS = {"survey constants": rf.FIXTURE_CONSTANTS, "hhid and pid": ("hhid", "pid"),
+          "industrycat_isic": ("industrycat_isic", "isic_version"),
+          "occup_isco": ("occup_isco", "isco_version")}
 # The invented B2 columns of the four invented rows. Rows 1 and 3 are
 # employed (q_work 1), so the job, industry and occupation cards count them.
 EXTRA = {
@@ -264,14 +269,20 @@ class WholeRunB2Tests(rf.RunCase):
         self.assertIn("pad IndCode to 4 (documented: column label), first two "
                       "digits + 00", card)
         self.assertIn("version isic_4 (declared): 2 of 2 codes, 2 of 2 people", card)
-        self.assertIn("basis: the 2 distinct codes fully match isic_4",
-                      self.card(text, "isic_version"))
+        # CHANGED (2026-10-04, build D2b): the basis of the version is on the
+        # pair card ("version basis: ..."); the test read the card of
+        # isic_version. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn("version basis: the 2 distinct codes fully match isic_4", card)
+        self.assertIn("isic_version approved", text)
         card = " ".join(self.card(text, "industrycat10").split())
         self.assertIn("industrycat10 from industrycat_isic (isic_4)", card)
         self.assertIn("compared with IndSection (the model's map): 2 agree, 0 give "
                       "another group, 0 not in the map", card)
-        self.assertIn("basis: the 2 distinct codes fully match isco_2008",
-                      self.card(text, "isco_version"))
+        # CHANGED (2026-10-04, build D2b): the basis of isco_version is on the
+        # pair card of occup_isco. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
+                      self.card(text, "occup_isco"))
+        self.assertIn("isco_version approved", text)
         self.assertIn("occup from the first digit of occup_isco (isco_2008)",
                       self.card(text, "occup"))
         # The summary line has no B2 waiting list.

@@ -231,11 +231,24 @@ industrycat_isic and occup_isco: two operations pad a code on the left to
 its width. Use `pad_full` when every code, padded on the left to the width
 4, is in the code list of the version. Then only leading zeros were lost.
 Code keeps every digit, and the proposal declares 4 in
-`accepted_detail_digits`. Use `pad_two_digit` when a code needs a crosswalk
-to reach ISIC or ISCO, for example NACE codes against ISIC Rev. 4. Code
-takes the first two digits of the padded code and adds "00" (the two-digit
-rule), and the proposal declares 2 in `accepted_detail_digits`. Decide the
-width from the evidence, in this order: the documented width (the column
+`accepted_detail_digits`. When the codes are in a classification that a
+bundled table maps, use the operation `crosswalk` with that `table`:
+`nace2_isic4` (NACE Rev. 2 to ISIC Rev. 4), `isic31_isic4` (ISIC Rev. 3.1
+to ISIC Rev. 4) or `isco88_isco08` (ISCO-88 to ISCO-08). Code maps each
+code through the table. A code with two or more targets and a code that is
+not in the table stay missing, and the card counts them. The proposal
+declares 4 in `accepted_detail_digits`, the target version of the table in
+`target_revision`, and the crosswalk as available with the table as its
+`reference`. Use `pad_two_digit` when a code needs a crosswalk that no
+bundled table holds, and the documentation shows that its first two digits
+are the ISIC or ISCO division. Code takes the first two digits of the
+padded code and adds "00" (the two-digit rule), and the proposal declares
+2 in `accepted_detail_digits`. When the codes need a crosswalk that no
+bundled table holds and the two-digit rule does not fit (for example a
+national classification with its own divisions), send an unresolved
+proposal. List the column in `sources`, and start the limitation `issue`
+with the words "No bundled table maps". For `pad_full` and
+`pad_two_digit`, decide the width from the evidence, in this order: the documented width (the column
 label, the codebook or the coding box), the storage type (a number loses a
 leading zero and keeps a trailing zero), the pattern of the short codes,
 the code list, and a cross-tab with a broad column. Put the width in
@@ -247,7 +260,8 @@ For a numeric code, set `domain.inspection_request.digit_levels` to [1, 2,
 Use `analyze_gld_classification` to test how the codes of a column match
 the bundled ISIC or ISCO code lists of each version. Give the documented
 width, or null. Its `operation_fit` names the operation that fits each
-version.
+version. Its `crosswalk_fit` gives, for each bundled table, how many
+distinct codes are in the table and how many of them have one target.
 <!-- end tool -->
 
 industrycat10 and occup: propose the recode of the survey's broad column

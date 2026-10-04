@@ -41,6 +41,7 @@ import plan_choices  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import run_fixtures as rf  # noqa: E402
+import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
 import section_session  # noqa: E402
 from test_constructions import pad_proposal  # noqa: E402
@@ -410,7 +411,21 @@ class ClassificationRunCase(rf.RunCase):
         rf.plain_title([variable]), for example "Labour (IND) 3/4 -
         isic_version", and it ended "TST_2024_LFS - <variable>". Owner,
         2026-10-02: "can we remove GLD HARMONIZATIOn GHA 2025 QLFS in every
-        variable?"."""
+        variable?".
+
+        CHANGED (2026-10-04, build D2b): the card of industrycat_isic or
+        occup_isco holds its version too (the version pair), so its title
+        names both and its key prompt is the prompt of the detailed
+        variable. For a detailed variable or a version, the helper takes
+        the pair card when the text has one, else the card of the one
+        variable. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important"."""
+        partner = schema_catalog.VERSION_PARTNERS.get(variable)
+        detail = variable if variable in code_built.VERSION_OF else partner
+        if detail in code_built.VERSION_OF:
+            pair = f"\n{rf.plain_title([detail, code_built.VERSION_OF[detail]])}\n"
+            if pair in text:
+                start = text.index(pair) + 1
+                return text[start:text.index(f"\n{detail} > ", start)]
         start = text.index(f"\n{rf.plain_title([variable])}\n") + 1
         return text[start:text.index(f"\n{variable} > ", start)]
 
@@ -425,8 +440,13 @@ class TheIndustryRunTests(ClassificationRunCase):
     def test_the_version_and_the_derived_industrycat10_by_code(self):
         code, text, asked = self.run_agent("IND", self.ANSWERS)
         self.assertEqual("done", code, text)
-        self.assertEqual(["industry_orig", "industrycat_isic", "isic_version",
-                          "industrycat10", "industrycat4"], asked)
+        # CHANGED (2026-10-04, build D2b): isic_version is on the card of
+        # industrycat_isic, and [a] there approves both, so no card asks
+        # for isic_version. The list held "isic_version" after
+        # "industrycat_isic". Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertEqual(["industry_orig", "industrycat_isic", "industrycat10",
+                          "industrycat4"], asked)
+        self.assertIn("isic_version approved", text)
         # The fill batch holds no version (B2 plan, section 4.2).
         fill = next(item for item in self.script.sessions
                     if item.get("kind") == "section_fill_task")
@@ -443,16 +463,21 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertIn("template line: industrycat_isic is blank where lstatus is not 1",
                       card)
         self.assertNotIn("classification_reference", card)
-        # The version card: code set it from the full match.
+        # The version: code set it from the full match.
+        # CHANGED (2026-10-04, build D2b): the version shows on the card of
+        # industrycat_isic (the version pair). The test read the card of
+        # isic_version: "computed by code", 'every row in scope gets "isic_4"
+        # (ISIC Revision 4)' and "basis: the 2 distinct codes fully match
+        # isic_4". The pair card states the same version and the same basis,
+        # and the version attempt is still code-built. Owner, 2026-10-04:
+        # "1 2 6 7 ... I think pretty much they are all important".
         card = self.card(text, "isic_version")
-        # CHANGED (2026-10-02, card cuts): WHAT says "computed by code" on a
-        # line of its own, with no "proposal: proposed". Before, the line was
-        # "proposal: proposed, computed by code". Owner, 2026-10-02: "Yes to
-        # the four options in screen report".
-        self.assertRegex(card, r"(?m)^ {11}computed by code$")
+        self.assertTrue(card.startswith(rf.plain_title(["industrycat_isic",
+                                                        "isic_version"])), card)
         self.assertNotIn("proposal: proposed", card)
-        self.assertIn('every row in scope gets "isic_4" (ISIC Revision 4)', card)
-        self.assertIn("basis: the 2 distinct codes fully match isic_4", card)
+        self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the codes',
+                      card)
+        self.assertIn("version basis: the 2 distinct codes fully match isic_4", card)
         self.assertEqual("code_built", self.task("isic_version")["origin"])
         # The derived card: the same universe line as the detailed card, the
         # map of the version, and the comparison with the NSO section.
@@ -489,12 +514,25 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertIn("broad fallback: no detailed code", card)
         self.assertIn("recode IndSection to industrycat10", card)
         self.assertIsNone(self.task("industrycat10").get("origin"))
-        # The version waits for its partner.
-        self.assertIn("waits for industrycat_isic", self.card(text, "isic_version"))
+        # CHANGED (2026-10-04, build D2b): [k] on the pair card skips the
+        # version too, so isic_version has no "waits for industrycat_isic"
+        # card. The test asserted that card. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn("isic_version skipped for now", text)
+        self.assertEqual("skipped", section_run.proposal_review.outcome(
+            self.attempt("isic_version")))
+        self.assertNotIn("isic_version", self.state.approved)
 
     def test_a_skipped_version_gives_waits_for_isic_version(self):
-        code, text, asked = self.run_agent("IND", {"industrycat_isic": ["a"],
-                                                   "isic_version": ["k"]})
+        # CHANGED (2026-10-04, build D2b): [a] on the pair card approves the
+        # version, so a version card exists only when code cannot set the
+        # version. The test now makes code set none (version_proposal gives
+        # None, as for an assembled isic_version and isic_version_src); the
+        # version keeps its own card, and [k] there skips it. The answers
+        # and the assertions do not change. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        with mock.patch.object(code_built, "version_proposal",
+                               lambda *_args, **_kwargs: None):
+            code, text, asked = self.run_agent("IND", {"industrycat_isic": ["a"],
+                                                       "isic_version": ["k"]})
         self.assertEqual("done", code, text)
         card = self.card(text, "industrycat10")
         self.assertIn("waits for isic_version", card)
@@ -574,9 +612,18 @@ class TheEarlierVersionTests(ClassificationRunCase):
         code, text, _asked = self.run_agent("IND", TheIndustryRunTests.ANSWERS)
         self.assertEqual("done", code, text)
         card = self.card(text, "isic_version")
-        self.assertIn('every row in scope gets "isic_3" (ISIC Revision 3)', card)
+        # CHANGED (2026-10-04, build D2b): the version is on the pair card,
+        # so its line is 'version: "isic_3" (ISIC Revision 3), set by code
+        # from the codes'; it was 'every row in scope gets "isic_3" (ISIC
+        # Revision 3)' on the card of isic_version. The basis and the flag
+        # stay. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn('version: "isic_3" (ISIC Revision 3), set by code from the codes',
+                      card)
+        # CHANGED (2026-10-04, build D2b): the line "version basis: ..." folds
+        # on the pair card, so the basis is read from the card with its line
+        # breaks joined; the words do not change.
         self.assertIn("basis: the 2 distinct codes fully match isic_3 and isic_3.1: "
-                      "the earlier version", card)
+                      "the earlier version", " ".join(card.split()))
         self.assertIn("flag the version rule gives isic_3, and the industrycat_isic "
                       "proposal declares isic_4", " ".join(card.split()))
         self.assertIn("industrycat10 from industrycat_isic (isic_3)",
@@ -615,9 +662,12 @@ class TheOccupationRunTests(ClassificationRunCase):
             "occup_isco": ["a"], "isco_version": ["a"], "occup": ["a"],
             "occup_skill": ["a"]})
         self.assertEqual("done", code, text)
-        self.assertEqual(["occup_orig", "occup_isco", "isco_version", "occup",
-                          "occup_skill"], asked)
-        self.assertIn("basis: the 2 distinct codes fully match isco_2008",
+        # CHANGED (2026-10-04, build D2b): isco_version is on the card of
+        # occup_isco, so no card asks for it; the list held "isco_version".
+        # The basis is on the pair card. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
+        self.assertIn("isco_version approved", text)
+        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
                       self.card(text, "isco_version"))
         card = self.card(text, "occup")
         self.assertIn("occup from the first digit of occup_isco (isco_2008)", card)

@@ -17,6 +17,88 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the version on the card of its detailed code, and the crosswalk step (build D2b; hash: pending)
+
+What changed: two items of build D, the version pairs on one card (item 6)
+and the crosswalk step (item 7).
+
+1. **The version pair.** `isic_version` shows on the card of
+   `industrycat_isic`, and `isco_version` on the card of `occup_isco`. After
+   the free checks of the detailed result, code sets the version from its
+   codes, with the same rule as before (the **documented version**, else
+   the **full match**, else the declared version). Code writes the version
+   attempt at once and checks it. The title names both variables, for
+   example "Labour (IND) 2-3/4 · industrycat_isic, isic_version". WHAT has
+   one more line, for example `version: "isic_4" (ISIC Revision 4), set by
+   code from the codes`, and NOTES gives `version basis: ...` and the flag
+   of the version rule. `a` approves both, `k` skips both, and `c` shows the
+   code of both. The separate version card is gone. The version keeps its
+   own approval.json and its own block of the do-file. Its result.json pins
+   the result of the detailed attempt, so a later new approval of the
+   detailed code makes the version stale, as before.
+2. **A version that code cannot set.** For example, the assembled data
+   holds columns named `isic_version` and `isic_version_src`. WHAT says
+   "version: none, code cannot set it", one flagged NOTES line gives the
+   reason, and the version keeps its own unresolved card after the pair
+   card. A version result that cannot be approved also keeps its own card.
+3. **The crosswalk step.** A new operation, `crosswalk`, for
+   `industrycat_isic` and `occup_isco`. The agent names a bundled table,
+   and code maps each source code through it. A text code loses its first
+   dot (the NACE class 01.11 is 0111), and a code of 1 to 4 digits is padded
+   on the left to 4. A code with one target gets that target. A code with
+   two or more targets (a **split code**) stays blank, because the tables
+   hold no weights; the card says "split rule: unresolved". A code that is
+   not in the table stays blank too. The version of a crosswalk result is
+   the target of its table (`isic_4` or `isco_2008`), and the full match
+   does not run for it. The Stata block is a recode list of the table, so
+   the do-file needs no table file. A Python-Stata test runs each table.
+4. **The card of a crosswalk.** Under the rule line, one fact a line: "one
+   target" with its codes and people, "split codes" with the split rule,
+   "not in table", and "not a code" for a value that no table can hold.
+   Under the split codes and the codes not in the table, at most 12 codes
+   with their people. A value that is not a code is counted and never
+   named.
+5. **The tables.** Three files in `Codes/tools/resources`, byte-identical
+   to their sources, with the URL, the date and the SHA-256 in the README:
+   NACE Rev. 2 to ISIC Rev. 4 and ISIC Rev. 3.1 to ISIC Rev. 4 from the UN
+   Statistics Division (downloaded on 2026-10-04), and ISCO-88 to ISCO-08,
+   the ILO table as the GLD repository holds it. The ILO pages answered 403
+   with a Cloudflare challenge, so that file comes from the local clone of
+   worldbank/gld. Code checks the SHA-256 of a table before it reads it.
+6. **A national classification.** No table maps it yet. The agent sends an
+   unresolved proposal whose limitation starts "No bundled table maps", and
+   the card says "no bundled table maps the codes of <column>". A
+   crosswalk with no operation gives "needs a crosswalk with no bundled
+   table (a later build)"; it said "needs a crosswalk (build D)".
+7. **The tool of the fill.** The answer of `analyze_gld_classification`
+   gives `crosswalk_fit`: for each table, how many distinct codes of the
+   column are in it, and how many of those have one target. The tool now
+   also accepts a text NACE code with its dot, for example 01.11. A number
+   with a fraction (12.25) is still refused, so no amount reaches the
+   model.
+8. **The contracts.** The policies of `industrycat_isic` and `occup_isco`
+   list the operation `crosswalk` and one more "User decision" rule. Their
+   contracts and output schemas are built again. `industry_orig` and
+   `occup_orig` get no crosswalk: their contracts keep the original codes.
+   The second-job variables are deferred and have no contract.
+
+Why: the owner, 2026-10-04, on the items of build D: "1 2 6 7 ... I think
+pretty much they are all important". Item 6 is "The version pairs on one
+card" and item 7 is "The crosswalk step (four-digit NACE to ISIC)". Many
+surveys code industry or occupation in another classification, for example
+NACE Rev. 2.
+
+What you will see: one card less in IND and in OCC, with the version on the
+card of the detailed code. A survey with NACE, ISIC Rev. 3.1 or ISCO-88
+codes can get ISIC Rev. 4 or ISCO-08 codes, with the counts of the split
+codes and of the codes that are not in the table. The contract change makes
+the next run on a survey with saved IND or OCC work ask the rebuild question
+for IND and OCC one time: "IND: a code update changed its GLD contracts or
+variables". A yes runs the IND find and fill again, and the OCC find and
+fill again (billable).
+
+---
+
 ## 2026-10-04: code compares each card with the stored series, and [s] asks before it uses tokens (hash: pending)
 
 What changed: the cards of seven variables show a comparison with

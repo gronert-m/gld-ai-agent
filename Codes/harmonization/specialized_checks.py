@@ -530,7 +530,20 @@ def _classification(run):
         else:
             absent = sorted(set(candidates) - listed)
             run.add('classification_inventory', 'fail' if absent else 'pass', 'Candidate coverage compared with independent inventory.', missing_candidates=absent)
-        if domain.get('crosswalk', {}).get('availability') == 'available':
+        construction = run.proposal.get('construction') or {}
+        if construction.get('operation') == 'crosswalk':
+            # CHANGED (2026-10-04, build D2b): the crosswalk step. The
+            # operation maps each code through a bundled table whose bytes
+            # code checks (classifications.crosswalk_links), and the Stata
+            # block lists the same links (the parity test). Owner,
+            # 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+            # important".
+            run.add('classification_crosswalk', 'pass',
+                    'The codes go through a bundled correspondence table; the '
+                    'executor and the Stata block use the same table.',
+                    table=construction.get('table'),
+                    split_rule=construction.get('split_rule'))
+        elif domain.get('crosswalk', {}).get('availability') == 'available':
             if 'expected_values' not in run.context:
                 run.add('classification_crosswalk', 'blocked', 'A documented crosswalk requires independently mapped expected results.')
     else:

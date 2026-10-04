@@ -221,7 +221,14 @@ class TheDocumentedRunTests(tc.ClassificationRunCase):
         self.assertEqual("done", code, text)
         card = self.card(text, "isic_version")
         flat = " ".join(card.split())
-        self.assertIn('every row in scope gets "isic_4" (ISIC Revision 4)', card)
+        # CHANGED (2026-10-04, build D2b): the version is on the card of
+        # industrycat_isic (the version pair), so its line is 'version:
+        # "isic_4" (ISIC Revision 4), set by code from the documentation'; it
+        # was 'every row in scope gets "isic_4" (ISIC Revision 4)' on the card
+        # of isic_version. The basis, the flag and the task record stay.
+        # Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the '
+                      'documentation', card)
         self.assertIn("basis: the documentation names isic_4 (a checked column label "
                       "of IndCode); the 2 distinct codes do not fully match it", flat)
         self.assertIn("the 2 distinct codes fully match isic_3 and isic_3.1, and the "
@@ -238,9 +245,16 @@ class TheDocumentedRunTests(tc.ClassificationRunCase):
         code, text, _asked = self.run_agent("IND", tc.TheIndustryRunTests.ANSWERS)
         self.assertEqual("done", code, text)
         card = self.card(text, "isic_version")
-        self.assertIn('every row in scope gets "isic_3" (ISIC Revision 3)', card)
+        # CHANGED (2026-10-04, build D2b): the line of the version on the pair
+        # card; it was 'every row in scope gets "isic_3" (ISIC Revision 3)'.
+        # Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertIn('version: "isic_3" (ISIC Revision 3), set by code from the codes',
+                      card)
+        # CHANGED (2026-10-04, build D2b): the line "version basis: ..." folds
+        # on the pair card, so the basis is read from the card with its line
+        # breaks joined; the words do not change.
         self.assertIn("basis: the 2 distinct codes fully match isic_3 and isic_3.1: "
-                      "the earlier version", card)
+                      "the earlier version", " ".join(card.split()))
         # CHANGED (2026-10-01, B4b item 15): the test asserted the review line
         # "metadata value: No checked document names the version." on the
         # card. The card shows no review line now, so the test asserts that

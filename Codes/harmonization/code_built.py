@@ -567,6 +567,11 @@ VERSION_OF = {partner: version
 # The text of the unresolved occup card for a version with no first-digit
 # rule (decision B2-D11).
 ISCO_RULE_LIMIT = "the first-digit rule holds for ISCO-88 and ISCO-08 only"
+# CHANGED (2026-10-04, build D2b): the words of the source of a version on
+# the pair card (VersionChoice.source).
+DECLARED_SOURCE = "the declared version"
+DOCUMENTED_SOURCE = "the documentation"
+CROSSWALK_SOURCE = "the crosswalk table"
 FULL_MATCH_WIDTH = 4
 
 
@@ -577,13 +582,19 @@ class VersionChoice:
 
     CHANGED (2026-10-01, B3, R2): ``documented`` is the version that a
     checked document names, or None. It has a default, so a choice with
-    four fields stays valid."""
+    four fields stays valid.
+
+    CHANGED (2026-10-04, build D2b): ``source`` names where the version
+    comes from, for the WHAT line of the pair card: "the codes" (a full
+    match), "the declared version", "the documentation" or "the crosswalk
+    table". It has a default too."""
 
     version: str | None
     declared: str | None
     basis: str
     flag: str | None
     documented: str | None = None
+    source: str = "the codes"
 
 
 def detailed_codes(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
@@ -710,17 +721,33 @@ def version_rule(variable: str, proposal: Mapping[str, Any],
     documented_version, with the words ``evidence``), that version is the
     version. The full-match rule then only gives the words of the basis,
     and a full match of another version gives the flag. With no documented
-    version, the rule of B2 stands."""
+    version, the rule of B2 stands.
+
+    CHANGED (2026-10-04, build D2b): a crosswalk gives the codes of the
+    target version of its table, so that version is the version. The
+    full-match rule does not run: the ISIC Rev. 4 codes of a NACE table are
+    often in the earlier lists too, and the earliest full match would be
+    wrong. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+    important"."""
     kind = CLASSIFICATION_OF[variable]
     domain = proposal.get("domain")
     declared = domain.get("target_revision") if isinstance(domain, Mapping) else None
     declared = declared if isinstance(declared, str) else None
     stated = declared or "no version"
+    table = crosswalk_table(proposal)
+    if table is not None:
+        flag = None if table.target == declared else (
+            f"the crosswalk table {table.name} gives {table.target}, and the "
+            f"{variable} proposal declares {stated}")
+        return VersionChoice(table.target, declared,
+                             f"the crosswalk table {table.name} gives {table.target} codes",
+                             flag, source=CROSSWALK_SOURCE)
     codes = detailed_codes(proposal, before, approved)
     if documented is not None:
         return _documented_choice(kind, declared, documented, evidence, codes)
     if isinstance(codes, str):
-        return VersionChoice(declared, declared, f"{codes}: the declared {stated}", None)
+        return VersionChoice(declared, declared, f"{codes}: the declared {stated}", None,
+                             source=DECLARED_SOURCE)
     lists = constructions.classifications.code_lists(kind)
     matches = [version for version in VERSION_ORDER[kind]
                if codes <= lists.get(version, frozenset())]
@@ -731,7 +758,7 @@ def version_rule(variable: str, proposal: Mapping[str, Any],
     if not matches:
         return VersionChoice(declared, declared,
                              f"no version fully matches the {count}: the declared {stated}",
-                             None)
+                             None, source=DECLARED_SOURCE)
     chosen = matches[0]
     if len(matches) == 1:
         basis = f"the {count} {verb} {chosen}"
@@ -741,6 +768,26 @@ def version_rule(variable: str, proposal: Mapping[str, Any],
     flag = None if chosen == declared else (
         f"the version rule gives {chosen}, and the {variable} proposal declares {stated}")
     return VersionChoice(chosen, declared, basis, flag)
+
+
+def crosswalk_table(proposal: Mapping[str, Any]) -> Any:
+    """The bundled table of a crosswalk proposal
+    (schema_catalog.CROSSWALK_TABLES), or None for another construction.
+    Added (2026-10-04, build D2b)."""
+    construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
+    if constructions.operation_of(construction) != "crosswalk":
+        return None
+    name = construction.get("table")
+    return schema_catalog.CROSSWALK_TABLES.get(name) if isinstance(name, str) else None
+
+
+def version_source(choice: VersionChoice, proposal: Mapping[str, Any]) -> str:
+    """The words of the source of a version that code set, for the WHAT line
+    of the pair card: "the crosswalk table", "the documentation", "the
+    declared version" or "the codes". Added (2026-10-04, build D2b)."""
+    if crosswalk_table(proposal) is not None:
+        return CROSSWALK_SOURCE
+    return choice.source
 
 
 def _listed(versions: Sequence[str]) -> str:
@@ -758,7 +805,8 @@ def _documented_choice(kind: str, declared: str | None, documented: str,
     if evidence:
         named += f" ({evidence})"
     if isinstance(codes, str):
-        return VersionChoice(documented, declared, f"{named}; {codes}", None, documented)
+        return VersionChoice(documented, declared, f"{named}; {codes}", None, documented,
+                             source=DOCUMENTED_SOURCE)
     lists = constructions.classifications.code_lists(kind)
     matches = [version for version in VERSION_ORDER[kind]
                if codes <= lists.get(version, frozenset())]
@@ -774,7 +822,8 @@ def _documented_choice(kind: str, declared: str | None, documented: str,
     others = [version for version in matches if version != documented]
     flag = (f"the {count} {verb} {_listed(others)}, and the documentation names "
             f"{documented}: the documented version stands") if others else None
-    return VersionChoice(documented, declared, basis, flag, documented)
+    return VersionChoice(documented, declared, basis, flag, documented,
+                         source=DOCUMENTED_SOURCE)
 
 
 def version_proposal(payload: Any, variable: str, choice: VersionChoice, *,

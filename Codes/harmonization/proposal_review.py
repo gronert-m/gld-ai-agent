@@ -172,6 +172,36 @@ class ReviewDecision:
     failed_attempt: bool = False
 
 
+@dataclass(frozen=True)
+class VersionPair:
+    """The version that code sets for the card of its partner.
+
+    Added (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
+    version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important". ``attempt`` is the version attempt
+    that code wrote and checked for this partner attempt, or None when code
+    cannot set the version; ``reason`` then says why, and the version keeps
+    its own card. ``value`` is the version, ``source`` the words of its
+    source ("the codes", "the declared version", "the documentation" or
+    "the crosswalk table"),
+    ``basis`` and ``flag`` the words of the version rule, and ``status`` the
+    checker status of the version result."""
+
+    variable: str
+    attempt: Path | None
+    value: str | None = None
+    source: str = "the codes"
+    basis: str = ""
+    flag: str | None = None
+    status: str | None = None
+    reason: str | None = None
+
+    @property
+    def decided_with_partner(self) -> bool:
+        """True when one decision on the partner card decides the version."""
+        return self.attempt is not None and self.status in {"pass", "review"}
+
+
 COMPLETE_LSTATUS_RESULT = "complete_lstatus_result"
 LSTATUS_ROUTING_PENDING_AGE = "lstatus_routing_pending_labor_age_rule"
 # CHANGED (2026-09-30, GEO section run): the approval scope of a variable
@@ -192,6 +222,13 @@ _ANSWERED_ANYWAY = "answered_anyway_rows"
 # evidence decides. Codes and whole counts only, at most 20 codes.
 _PAD_DIRECTION = "pad_direction"
 _PAD_DIRECTION_CODES = 20
+# CHANGED (2026-10-04, build D2b): the counts of a crosswalk result
+# (constructions.crosswalk_summary): codes and whole counts only, at most 12
+# codes of each list. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much
+# they are all important". A crosswalk result holds them, and no other
+# result does.
+_CROSSWALK = "crosswalk"
+_CROSSWALK_GROUPS = ("one_target", "split", "not_in_table")
 _HOUSEHOLD_FILL_KEYS = frozenset({"keys", "key_unique",
                                   *checker_layer.HOUSEHOLD_FILL_COUNTS})
 # CHANGED (2026-10-02, build D head rule): the counts of the head rule of
@@ -1097,6 +1134,55 @@ MINIMUM_AGE_VARIABLES = ("minlaborage", "ed_mod_age")
 NO_MINIMUM_AGE = "the questionnaire states no minimum age"
 
 
+_FOUR_DIGIT_CODE = re.compile(r"[0-9]{4}")
+
+
+def _check_crosswalk(diagnostics: Mapping[str, Any],
+                     proposal: Mapping[str, Any]) -> None:
+    """The crosswalk record exists only for a crosswalk proposal, and it
+    names the table of the proposal. It holds 4-digit codes and whole counts
+    only, at most 12 codes of a list.
+
+    Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important"."""
+    held = diagnostics.get(_CROSSWALK)
+    if held is None:
+        return
+    construction = proposal.get("construction")
+    problem = ProposalReviewError("result.json does not contain valid crosswalk counts")
+    if not isinstance(construction, Mapping) \
+            or construction.get("operation") != "crosswalk" \
+            or not isinstance(held, Mapping) \
+            or set(held) != {"table", "split_rule", *_CROSSWALK_GROUPS, "not_a_code"} \
+            or held.get("table") != construction.get("table") \
+            or held.get("split_rule") != construction.get("split_rule") \
+            or not _summary_count(held.get("not_a_code")):
+        raise problem
+    for group in _CROSSWALK_GROUPS:
+        part = held.get(group)
+        keys = {"codes", "rows"} if group == "one_target" else {"codes", "rows", "listed"}
+        if not isinstance(part, Mapping) or set(part) != keys \
+                or not _summary_count(part.get("codes")) \
+                or not _summary_count(part.get("rows")) \
+                or part["codes"] > part["rows"]:
+            raise problem
+        if group == "one_target":
+            continue
+        listed = part.get("listed")
+        item_keys = {"code", "rows", "targets"} if group == "split" else {"code", "rows"}
+        if not isinstance(listed, list) or len(listed) > part["codes"] \
+                or len(listed) > 12:
+            raise problem
+        for item in listed:
+            if not isinstance(item, Mapping) or set(item) != item_keys \
+                    or not isinstance(item.get("code"), str) \
+                    or not _FOUR_DIGIT_CODE.fullmatch(item["code"]) \
+                    or not _summary_count(item.get("rows")) \
+                    or (group == "split" and (not _summary_count(item.get("targets"))
+                                              or item["targets"] < 2)):
+                raise problem
+
+
 # CHANGED (2026-09-30, B1 run loop): the optional record of the approved
 # GLD columns that a result used, as name -> result revision.
 APPROVED_INPUTS = "approved_inputs"
@@ -1150,7 +1236,7 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _HOUSEHOLD_HEAD, _HEAD_BEFORE, _ROUTE_COUNTS,
                                    *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
-                                   _CHAIN_STEPS} \
+                                   _CHAIN_STEPS, _CROSSWALK} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1167,6 +1253,7 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     # CHANGED (2026-10-04, routes build, additions C and D).
     _check_classification(diagnostics, variable)
     _check_chain_steps(diagnostics, proposal)
+    _check_crosswalk(diagnostics, proposal)
     return dict(result)
 
 
@@ -1666,6 +1753,10 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     shift = display.get(_PAD_DIRECTION)
     if isinstance(shift, Mapping):
         counts[_PAD_DIRECTION] = copy.deepcopy(dict(shift))
+    # CHANGED (2026-10-04, build D2b): the counts of a crosswalk result.
+    crosswalk = display.get(_CROSSWALK)
+    if isinstance(crosswalk, Mapping):
+        counts[_CROSSWALK] = copy.deepcopy(dict(crosswalk))
     fill = display.get(_HOUSEHOLD_FILL)
     if isinstance(fill, Mapping):
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
@@ -1808,6 +1899,7 @@ def persist_checked_attempt(
         _check_classification(diagnostics, variable)
         _check_chain_steps(diagnostics, checked.prepared.proposal,
                            required=True)
+        _check_crosswalk(diagnostics, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
     _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
     # CHANGED (2026-10-03, household list): the file goes before result.json,
@@ -3861,6 +3953,13 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
         # CHANGED (2026-10-01, B4b item 17): wage_no_compen from bands.
         return (f"band_midpoint: the midpoint of each band of {source}, the lower "
                 "bound of the open top band, and 0 where empstat is 2 (non-paid)")
+    if operation == "crosswalk":
+        # CHANGED (2026-10-04, build D2b): the crosswalk step.
+        name = construction.get("table")
+        table = schema_catalog.CROSSWALK_TABLES.get(name) if isinstance(name, str) \
+            else None
+        words = f" ({table.source} to {table.target})" if table is not None else ""
+        return f"crosswalk: {source} through {_terminal_text(name or 'unknown')}{words}"
     if operation == "concatenate_padded":
         parts = ", ".join(
             f"{_terminal_text(part.get('source_id'))} "
@@ -3931,14 +4030,72 @@ def fixed_rule_lines(variable: str) -> list[str]:
     return lines
 
 
+def _crosswalk_lines(screen: plan_page.Screen, held: Mapping[str, Any],
+                     proposal: Mapping[str, Any]) -> list[str]:
+    """The counts of a crosswalk result, one fact a line: the codes and the
+    people with one target, the split codes (two or more targets) with the
+    split rule, the codes that are not in the table, and the values that are
+    not codes. Under each of the middle two, at most 12 codes with their
+    people.
+
+    Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important". The brief: the card shows "how many
+    codes and people map one to one, map to several targets (the rule for a
+    split: state it ...), and do not map". A line with a count above zero
+    in the last three groups is flagged, because those people stay blank."""
+    def count(group: str) -> tuple[int, int]:
+        part = held.get(group)
+        part = part if isinstance(part, Mapping) else {}
+        return _count(part.get("codes")), _count(part.get("rows"))
+
+    def listed(group: str) -> list[str]:
+        part = held.get(group)
+        items = part.get("listed") if isinstance(part, Mapping) else None
+        rows = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            code = _terminal_text(item.get("code"))
+            text = f"{code:<13}{_people(_count(item.get('rows')), proposal)}"
+            if group == "split":
+                text += f", {_count(item.get('targets')):,} targets"
+            rows.append(" " * (FACT_WIDTH + 2) + text)
+        return rows
+
+    lines: list[str] = []
+    codes, rows = count("one_target")
+    lines += _fact("one target", f"{_codes(codes)}, {_people(rows, proposal)}")
+    rule = _terminal_text(held.get("split_rule") or "unknown")
+    for group, name, tail in (("split", "split codes",
+                               f", blank (split rule: {rule})"),
+                              ("not_in_table", "not in table", ", blank")):
+        codes, rows = count(group)
+        if not codes and not rows:
+            continue
+        fact = _fact(name, f"{_codes(codes)}, {_people(rows, proposal)}{tail}")
+        lines += [_flagged(screen, "flag", fact[0]), *fact[1:], *listed(group)]
+    other = _count(held.get("not_a_code"))
+    if other:
+        fact = _fact("not a code", f"{_people(other, proposal)}, blank")
+        lines += [_flagged(screen, "flag", fact[0]), *fact[1:]]
+    return lines
+
+
 def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           rule: str, result: Mapping[str, Any] | None,
                           checker: Mapping[str, Any] | None) -> list[str]:
     """The rule in one line, the declared version with its match share, and
     only the codes that are not in the list of that version (at most 12).
     With an undecided width, one flagged line names the codes whose division
-    depends on the pad direction. Codes and counts only."""
+    depends on the pad direction. Codes and counts only.
+
+    CHANGED (2026-10-04, build D2b): a crosswalk result gives its counts
+    under the rule (_crosswalk_lines)."""
     lines = _fold(rule)
+    diagnostics = (result or {}).get("diagnostics") if isinstance(result, Mapping) else None
+    held = diagnostics.get(_CROSSWALK) if isinstance(diagnostics, Mapping) else None
+    if isinstance(held, Mapping):
+        lines += _crosswalk_lines(screen, held, proposal)
     domain = proposal.get("domain")
     revision = _terminal_text(domain.get("target_revision") or "unknown") \
         if isinstance(domain, Mapping) else "unknown"
@@ -5709,17 +5866,61 @@ def data_minimum_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+def version_what(pair: VersionPair) -> str:
+    """The WHAT line of the version on the card of its partner, for example
+    'version: "isic_4" (ISIC Revision 4), set by code from the codes'.
+
+    Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important"."""
+    if pair.attempt is None or pair.value is None:
+        return "version: none, code cannot set it"
+    return (f"version: {_gld_value(pair.variable, pair.value)}, set by code from "
+            f"{_terminal_text(pair.source)}")
+
+
+def version_notes(screen: plan_page.Screen, pair: VersionPair) -> list[str]:
+    """The NOTES lines of the version on the card of its partner: the basis
+    and the flag of the version rule, or the reason that code cannot set the
+    version. A version result that cannot be approved keeps its own card,
+    and one flagged line says so (Added 2026-10-04, build D2b)."""
+    width = LINE_LIMIT - CARD_LABEL - 8
+    notes: list[str] = []
+    if pair.attempt is None:
+        reason = _terminal_text(pair.reason or "code cannot set the version").strip()
+        pieces = _fold(f"{reason}; {pair.variable} keeps its own card", width)
+        return [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+    basis = _terminal_text(pair.basis).strip()
+    if basis:
+        notes += _note("version basis: " + basis)
+    if pair.flag:
+        pieces = _fold(_terminal_text(pair.flag).strip(), width)
+        notes += [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+    if not pair.decided_with_partner:
+        pieces = _fold(f"{pair.variable}: approval is unavailable for its result; it "
+                       "keeps its own card", width)
+        notes += [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+    return notes
+
+
 def _render_variable_review(screen: plan_page.Screen, root: Path,
-                            variable: str) -> None:
+                            variable: str, pair: VersionPair | None = None) -> None:
     """Print the review card of one checked result of another variable.
 
     CHANGED (2026-10-04, routes for every category variable): a route
     result of a category variable gets the route card (route_card). The
-    card of minlaborage and ed_mod_age shows the data minimum under LOGIC."""
+    card of minlaborage and ed_mod_age shows the data minimum under LOGIC.
+
+    CHANGED (2026-10-04, build D2b): ``pair`` is the version that code sets
+    for this card (the card of industrycat_isic or occup_isco). The title
+    names both variables, WHAT gives the version line, and NOTES gives its
+    basis. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+    important"."""
     proposal, result, checker = _display_records(root)
     # CHANGED (2026-10-02, card titles): the survey box shows once; the
     # title box names the template section, the agent, k/n and the variable.
-    card_box(screen, proposal.get("survey_id") or "survey", [variable])
+    names = [variable, pair.variable] if pair is not None and pair.attempt is not None \
+        else [variable]
+    card_box(screen, proposal.get("survey_id") or "survey", names)
     # CHANGED (2026-10-01, B2 new constructions): WHAT of a result that code
     # built ends with "computed by code", and NOTES gives its basis.
     task = _task_record(root)
@@ -5728,7 +5929,8 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # lines of WHAT (classification_lines).
     _block(screen, "WHAT", [_what_line(variable)]
            + proposal_lines(proposal, by_code=by_code)
-           + classification_lines(screen, proposal, result))
+           + classification_lines(screen, proposal, result)
+           + ([version_what(pair)] if pair is not None else []))
     _block(screen, "SOURCE", _source_lines(proposal, root))
     routed = route_card(proposal)
     if routed:
@@ -5772,6 +5974,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
         pieces = _fold(flag, LINE_LIMIT - CARD_LABEL - 8)
         notes = [_flagged(screen, "flag", pieces[0]),
                  *("  " + piece for piece in pieces[1:])] + notes
+    # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
+    if pair is not None:
+        notes = notes + version_notes(screen, pair)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     notes = _with_last_request(root, notes)
     if notes:
@@ -5795,6 +6000,11 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
 # matches the variable but whose codes no document explains (spec R7). The
 # fill prompt asks for these exact words.
 CODES_UNREADABLE = "The codes cannot be read"
+# CHANGED (2026-10-04, build D2b): the start of the limitation issue of a
+# model proposal whose codes need a crosswalk that no bundled table holds,
+# for example a national classification. The fill prompt asks for these
+# exact words.
+NO_TABLE = "No bundled table maps"
 _UNRESOLVED_LOGIC = {
     "no_source": "no source: the find found no column for this variable",
     "find_failed": "the find failed, so no fill ran",
@@ -5855,16 +6065,20 @@ def _unresolved_proposal(root: Path) -> bool:
     return isinstance(proposal, Mapping) and proposal.get("status") == "unresolved"
 
 
-def _codes_column(proposal: Mapping[str, Any]) -> str | None:
+def _codes_column(proposal: Mapping[str, Any],
+                  words: str = CODES_UNREADABLE) -> str | None:
     """The column of the R7 case, or None when the case does not apply.
 
     The case applies to a model proposal whose limitation issue starts with
     CODES_UNREADABLE. The column is the first source of the proposal; an
-    empty text means that the proposal names no source."""
+    empty text means that the proposal names no source.
+
+    CHANGED (2026-10-04, build D2b): ``words`` is the start of the issue, so
+    the same rule finds the case NO_TABLE."""
     for item in proposal.get("limitations") or []:
         issue = item.get("issue") if isinstance(item, Mapping) else None
         if isinstance(issue, str) and issue.strip().casefold().startswith(
-                CODES_UNREADABLE.casefold()):
+                words.casefold()):
             for source in proposal.get("sources") or []:
                 if isinstance(source, Mapping) and isinstance(source.get("id"), str):
                     return source["id"]
@@ -5908,6 +6122,14 @@ def unresolved_logic(proposal: Mapping[str, Any],
             if column:
                 return f"the codes of {_terminal_text(column)} cannot be read", True
             return "the codes cannot be read", True
+        # CHANGED (2026-10-04, build D2b): a classification with no bundled
+        # crosswalk table (for example a national classification). Owner,
+        # 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+        # important". The fill prompt asks for these words.
+        column = _codes_column(proposal, NO_TABLE)
+        if column is not None:
+            return ("no bundled table maps the codes"
+                    + (f" of {_terminal_text(column)}" if column else "")), False
     return _NO_CONSTRUCTION, False
 
 
@@ -5973,8 +6195,12 @@ def outcome(attempt_root: Path | str) -> str:
     return "open"
 
 
-def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
+def render_review(screen: plan_page.Screen, attempt_root: Path | str,
+                  pair: VersionPair | None = None) -> None:
     """Print the review card of one checked lstatus result.
+
+    CHANGED (2026-10-04, build D2b): ``pair`` is the version that code sets
+    for the card of industrycat_isic or occup_isco (_render_variable_review).
 
     CHANGED (2026-09-30, GEO section run): another variable gets its own
     card (_render_variable_review). The lstatus card does not change.
@@ -5998,7 +6224,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
         _render_unresolved_review(screen, root, variable)
         return
     if variable != VARIABLE:
-        _render_variable_review(screen, root, variable)
+        _render_variable_review(screen, root, variable, pair)
         return
     proposal, result, checker = _display_records(root)
     # CHANGED (2026-10-02, card titles): "Labour (LS) 2/3 · lstatus".
@@ -6506,14 +6732,48 @@ def review_failed_attempt(
             )
 
 
+def _decide_pair(screen: plan_page.Screen, pair: VersionPair | None, *,
+                 approve: bool) -> None:
+    """Save the decision of the partner card for the version of the pair.
+
+    Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important". [a] approves a version result that
+    can be approved (pass or review: the [a] is its acknowledgement). [k]
+    skips the version attempt. A version that cannot be approved, and a
+    pair with no version attempt, keep their own card."""
+    if pair is None or pair.attempt is None:
+        return
+    if not approve:
+        save_skip(pair.attempt)
+        screen.mark("flag", f"{pair.variable} skipped for now", whole=True)
+        return
+    if not pair.decided_with_partner:
+        screen.mark("flag", f"{pair.variable} keeps its own card: approval is "
+                    "unavailable for its result", whole=True)
+        return
+    save_approval(pair.attempt, review_acknowledged=pair.status == "review")
+    screen.mark("done", f"{pair.variable} approved", whole=True)
+
+
 def review_attempt(
     attempt_root: Path | str,
     *,
     screen: plan_page.Screen,
     converse: Callable[[Path], bool] | None = None,
     compare: Callable[[Path, str], Any] | None = None,
+    pair: VersionPair | None = None,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
+    version pairs on one card"): ``pair`` is the version that code sets for
+    the card of industrycat_isic or occup_isco. Owner, 2026-10-04: "1 2 6 7
+    ... I think pretty much they are all important". The card shows the
+    version, [c] shows the block of the partner and then the block of the
+    version, [a] approves the partner and then the version (one decision),
+    and [k] skips both. A version result that cannot be approved is not
+    approved, and it keeps its own card. With no version attempt
+    (``pair.attempt`` None), the keys decide the partner only.
 
     The keys are the card's (2026-09-21): [a] approve, [s] spawn agent, [k]
     skip and [c] show the harmonization code. [s] asks one line for the note
@@ -6564,7 +6824,7 @@ def review_attempt(
             f"The {_attempt_variable(root)} attempt is not ready for review; "
             f"next action: {state.next_action}"
         )
-    render_review(screen, root)
+    render_review(screen, root, pair)
     checker = _read_checker(root)
     assert checker is not None
     status = checker["status"]
@@ -6594,7 +6854,7 @@ def review_attempt(
             if converse(root):
                 return ReviewDecision("revised", None)
             if _compare_stamp(root) != stamp:
-                render_review(screen, root)
+                render_review(screen, root, pair)
             continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT)
@@ -6615,6 +6875,11 @@ def review_attempt(
         if folded in {"c", "code"}:
             if not unresolved:
                 _show_code(screen, root)
+                # CHANGED (2026-10-04, build D2b): [c] shows the code of
+                # both. Owner: "so when we show the code, we show the code
+                # for isic_version, industrycat_isic as well."
+                if pair is not None and pair.attempt is not None:
+                    _show_code(screen, pair.attempt)
             continue
         if folded in {"a", "approve"}:
             if unresolved:
@@ -6640,6 +6905,10 @@ def review_attempt(
                 )
             else:
                 screen.mark("done", f"{variable} approved", whole=True)
+            # CHANGED (2026-10-04, build D2b): one decision approves the
+            # version of the pair too, when its result can be approved.
+            if variable != VARIABLE:
+                _decide_pair(screen, pair, approve=True)
             return ReviewDecision(
                 "approve", path, approval_scope=approval_scope
             )
@@ -6648,12 +6917,15 @@ def review_attempt(
             # CHANGED (2026-10-04, lstatus fix A3, F26): "lstatus skipped for
             # now", as on every card. It was "Labor status skipped for now".
             screen.mark("flag", f"{variable} skipped for now", whole=True)
+            # CHANGED (2026-10-04, build D2b): [k] skips the version of the
+            # pair too.
+            _decide_pair(screen, pair, approve=False)
             return ReviewDecision("skip", path)
         if folded == "s" and compare is not None and _asks_compare(answer):
             stamp = _compare_stamp(root)
             compare(root, answer)
             if _compare_stamp(root) != stamp:
-                render_review(screen, root)
+                render_review(screen, root, pair)
             continue
         if folded == "s":
             try:

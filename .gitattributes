@@ -25,3 +25,9 @@
 # This vendored template is pinned byte-for-byte by template-source.json.
 # Ignore whitespace diagnostics here so validation does not rewrite its source bytes.
 Codes/harmonization/templates/GLD_Harmonization_Template.do whitespace=-trailing-space
+
+# The two UNSD correspondence tables are pinned byte for byte, with their CRLF
+# line ends, by the SHA-256 in Codes/tools/resources/README.md. Git must not
+# change their line ends.
+Codes/tools/resources/NACE2_ISIC4.txt -text
+Codes/tools/resources/ISIC31_ISIC4.txt -text

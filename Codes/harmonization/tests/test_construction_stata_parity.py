@@ -34,6 +34,7 @@ from test_constructions import (  # noqa: E402
     date_proposal, days, derived_proposal, join_proposal, millis, pad_proposal)
 from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_band_midpoint import band_proposal  # noqa: E402
+from test_crosswalk import crosswalk_proposal  # noqa: E402
 from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
@@ -156,6 +157,28 @@ CASES = [
      {"wband": "numeric"}, {},
      {"lstatus": [1, 1, 1, 1, 1, 1, 2, 1, 1],
       "empstat": [1, 1, 1, 2, 1, 1, 1, 1, 2]}),
+    # CHANGED (2026-10-04, build D2b): three cases of the new operation
+    # crosswalk, one for each bundled table. The brief: "The Stata block of
+    # a crosswalk (a merge or a recode list) and Python-Stata parity". Owner,
+    # 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+    # The cases are added; no assertion changes. The data holds NACE classes
+    # with a dot and with spaces, a class with a lost zero, a code of the
+    # table form, a split code (0111 of ISIC Rev. 3.1), codes that are not
+    # in a table, a fraction, a negative number, a code that is too wide,
+    # two dots, a text of spaces, a blank and a declared missing code.
+    ("industrycat_isic through NACE Rev. 2 of a text",
+     lambda: crosswalk_proposal(table="nace2_isic4", missing=["99.99"]),
+     {"raw_value": ["01.11", " 47.11 ", "0111", "86.21", "99.99", "", "1.11", "A1",
+                    "01.1", "12345", "1.2.3", "  ", "10.11"]},
+     {"raw_value": "string"}, {}, {"lstatus": [1] * 12 + [2]}),
+    ("industrycat_isic through ISIC Rev. 3.1 of a number",
+     lambda: crosswalk_proposal(table="isic31_isic4", missing=[9998]),
+     {"raw_value": [130.0, 111.0, 9999.0, NAN, 1511.0, 9998.0, 1.5, -5.0, 12345.0, 0.0]},
+     {"raw_value": "numeric"}, {}, {"lstatus": [1] * 10}),
+    ("occup_isco through ISCO-88 of a text",
+     lambda: crosswalk_proposal("occup_isco", "isco88_isco08"),
+     {"raw_value": ["1110", "110", "1141", "5120", "9999", "", "0110", "1210"]},
+     {"raw_value": "string"}, {}, {"lstatus": [1] * 8}),
 ] + [
     (f"industrycat10 of {version}",
      (lambda version=version: derived_proposal("industrycat10", version)),

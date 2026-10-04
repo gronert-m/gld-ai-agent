@@ -2480,6 +2480,12 @@ CLASSIFICATION_FIND_VARIABLES = ("industry_orig", "industrycat_isic", "industryc
 # a name or free text) refuses the call, so no answer of a respondent reaches
 # the model through the tool.
 _CLASSIFICATION_CODE = re.compile(r"(?:[0-9]{1,6}|[A-Za-z]|[XY][0-9]{0,3})")
+# CHANGED (2026-10-04, build D2b): a text value may also be a NACE class or
+# group with its dot (01.11, 1.11, 01.1), so the tool can test a NACE column
+# against the crosswalk tables. A number with a fraction (12.25) is still
+# refused, so no amount reaches the model. Owner, 2026-10-04: "1 2 6 7 ... I
+# think pretty much they are all important".
+_DOTTED_CODE = re.compile(r"[0-9]{1,2}\.[0-9]{1,2}")
 
 
 def _classification_schema(names: Sequence[str]) -> dict[str, Any]:
@@ -2539,6 +2545,44 @@ OPERATION_RULE = (
     "null: neither operation fits every code.")
 
 
+# CHANGED (2026-10-04, build D2b): the words of the crosswalk part of the
+# tool answer.
+CROSSWALK_RULE = (
+    "crosswalk: code maps each code through the bundled table; a code with one "
+    "target gets it, and a split code (two or more targets) or a code that is not "
+    "in the table stays missing. A classification with no bundled table needs an "
+    "unresolved proposal whose limitation starts \"No bundled table maps\".")
+
+
+def crosswalk_fit(counts: Mapping[str, int], classification: str) -> list[dict[str, Any]]:
+    """How the codes of one column fit each bundled crosswalk table of the
+    classification (isic: the tables of industrycat_isic; isco: the tables
+    of occup_isco).
+
+    Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
+    pretty much they are all important". Each row names the table, what it
+    maps, the distinct codes of the column, how many are in the table, and
+    how many of those have one target or are split codes. Names and counts
+    only; a code never reaches the answer."""
+    import constructions  # noqa: PLC0415
+
+    variable = {"isic": "industrycat_isic", "isco": "occup_isco"}.get(
+        str(classification).lower())
+    rows = []
+    codes = {constructions.crosswalk_code(code) for code in counts}
+    for name in sorted(schema_catalog.CROSSWALK_TABLES):
+        table = schema_catalog.CROSSWALK_TABLES[name]
+        if table.variable != variable:
+            continue
+        links = constructions.classifications.crosswalk_links(name)
+        found = [links[code] for code in codes if code is not None and code in links]
+        rows.append({"table": name, "maps": f"{table.source} to {table.target}",
+                     "distinct_codes": len(counts), "in_table": len(found),
+                     "one_target": sum(len(targets) == 1 for targets in found),
+                     "split": sum(len(targets) > 1 for targets in found)})
+    return rows
+
+
 def operation_fit(answer: Mapping[str, Any]) -> dict[str, str | None]:
     """The padding operation that fits each version of one tool answer.
 
@@ -2586,7 +2630,8 @@ def classification_counts(values: Iterable[Any]) -> dict[str, int]:
         code = constructions.classifications._raw_code(value)
         if not code:
             continue
-        if not _CLASSIFICATION_CODE.fullmatch(code):
+        if not _CLASSIFICATION_CODE.fullmatch(code) \
+                and not (isinstance(value, str) and _DOTTED_CODE.fullmatch(code)):
             raise SectionSessionError(
                 "The column holds values that are not classification codes")
         counts[code] = counts.get(code, 0) + 1
@@ -4716,10 +4761,11 @@ class SectionFillSession(VariableAgentSession):
             raise SectionSessionError("The column is not in the assembled dataset")
         documented = arguments.get("documented_version")
         tools = constructions.classifications
+        counts = classification_counts(values)
         result = tools.analyze_gld_classification(
             workspace=tools.RESOURCES,
             classification=str(arguments.get("classification")),
-            counts=classification_counts(values),
+            counts=counts,
             width=arguments.get("width"),
             documented_version=documented if isinstance(documented, str) else None,
         )
@@ -4727,6 +4773,11 @@ class SectionFillSession(VariableAgentSession):
         # fits each version.
         result["operation_fit"] = operation_fit(result)
         result["operation_rule"] = OPERATION_RULE
+        # CHANGED (2026-10-04, build D2b): how the codes fit each bundled
+        # crosswalk table.
+        result["crosswalk_fit"] = crosswalk_fit(counts,
+                                                str(arguments.get("classification")))
+        result["crosswalk_rule"] = CROSSWALK_RULE
         return _canonical_json(result)
 
     def _rehydrate(self) -> str:

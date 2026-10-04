@@ -5,14 +5,24 @@ Every format except raw pads the code on the left to its full width first.
 A code that lost its leading zero (111 for 0111, cereals, division 01)
 must never become 1100 (beverages, division 11). 1100 is also a valid
 code, so the match rate would show 100% and hide the error.
+
+CHANGED (2026-10-04, build D2b, the crosswalk step): the reader of the
+bundled correspondence tables (crosswalk_links). Owner, 2026-10-04: "1 2 6 7
+... I think pretty much they are all important" (item 7 of BUILD-PLAN.md
+section D: "The crosswalk step (four-digit NACE to ISIC)"). The harmonization
+operation crosswalk reads the tables with this one function.
 """
 from __future__ import annotations
 
 import csv
+import functools
+import hashlib
+import io
 import math
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 
 from safety import resolve_inside_workspace
 
@@ -20,6 +30,98 @@ from safety import resolve_inside_workspace
 # The lists that come with the tool. See resources/README.md.
 RESOURCES = Path(__file__).resolve().parent / "resources"
 RESOURCES_SHOWN = "Codes/tools/resources"
+
+
+class CrosswalkFile(NamedTuple):
+    """One bundled correspondence table: its file, the SHA-256 of its bytes,
+    the form of its rows, and the GLD version of its target codes."""
+
+    file: str
+    sha256: str
+    form: str
+    target: str
+
+
+# CHANGED (2026-10-04, build D2b): the bundled correspondence tables. Each
+# file is byte-identical to its source; resources/README.md gives the URL,
+# the date and the SHA-256. schema_catalog.CROSSWALK_TABLES names the same
+# tables for the proposal schema, and a test checks that the two agree.
+CROSSWALK_FILES = {
+    "nace2_isic4": CrosswalkFile(
+        "NACE2_ISIC4.txt",
+        "1220d7f920783418b82d0da6d35cf90a31d69efae47e41835417f5a3bdd5ebfe",
+        "unsd_nace2", "isic_4"),
+    "isic31_isic4": CrosswalkFile(
+        "ISIC31_ISIC4.txt",
+        "5edbf40aa5e75dd778782896dc2054a76bcd252c2fbad9f704d00a883a3f66a5",
+        "unsd_isic31", "isic_4"),
+    "isco88_isco08": CrosswalkFile(
+        "from_isco_88_to_isco_08_direct.txt",
+        "1c0b0e733c451dd938a6f79ee18d77b8b20e9f8c8f9707606505766a4c58debe",
+        "gld_isco", "isco_2008"),
+}
+_FOUR_DIGITS = re.compile(r"[0-9]{4}")
+_NACE_CLASS = re.compile(r"[0-9]{2}\.[0-9]{2}")
+_SHORT_DIGITS = re.compile(r"[0-9]{1,4}")
+
+
+def _table_code(text: str, table: str) -> str:
+    """One 4-digit code of a table row, or ValueError."""
+    if not _FOUR_DIGITS.fullmatch(text):
+        raise ValueError(f"The crosswalk table {table} has a code that is not 4 digits")
+    return text
+
+
+@functools.lru_cache(maxsize=None)
+def crosswalk_links(table: str) -> dict[str, tuple[str, ...]]:
+    """The target codes of each source code of one bundled table.
+
+    Added (2026-10-04, build D2b). The keys and the targets are 4-digit
+    codes. A source code with two or more targets is a split code. The
+    file must have the SHA-256 of CROSSWALK_FILES, so a changed table never
+    runs. The function reads resources/ only and never downloads a table.
+
+    - nace2_isic4: the class rows of the UNSD table (NACE2code "01.11"). The
+      source code is the class without its dot ("0111").
+    - isic31_isic4: every row of the UNSD table.
+    - isco88_isco08: the rows of the GLD table (isco_08_4dig;isco_88_4dig;
+      ...), which lost the leading zeros; both codes are padded to 4."""
+    entry = CROSSWALK_FILES.get(table)
+    if entry is None:
+        raise ValueError(f"{table} is not a bundled crosswalk table")
+    data = (RESOURCES / entry.file).read_bytes()
+    if hashlib.sha256(data).hexdigest() != entry.sha256:
+        raise ValueError(f"The crosswalk table {table} changed: its SHA-256 differs "
+                         f"from resources/README.md")
+    text = data.decode("utf-8-sig")
+    found: dict[str, set[str]] = defaultdict(set)
+    if entry.form in ("unsd_nace2", "unsd_isic31"):
+        source, target = (("NACE2code", "ISIC4code") if entry.form == "unsd_nace2"
+                          else ("ISIC31code", "ISIC4code"))
+        for row in csv.DictReader(io.StringIO(text)):
+            code = (row.get(source) or "").strip()
+            if entry.form == "unsd_nace2":
+                if not _NACE_CLASS.fullmatch(code):
+                    continue
+                code = code.replace(".", "")
+            found[_table_code(code, table)].add(
+                _table_code((row.get(target) or "").strip(), table))
+    else:
+        reader = csv.reader(io.StringIO(text), delimiter=";")
+        header = next(reader, None)
+        if not header or header[:2] != ["isco_08_4dig", "isco_88_4dig"]:
+            raise ValueError(f"The crosswalk table {table} has another header")
+        for row in reader:
+            if not row:
+                continue
+            target, source = (part.strip() for part in row[:2])
+            if not (_SHORT_DIGITS.fullmatch(source) and _SHORT_DIGITS.fullmatch(target)):
+                raise ValueError(f"The crosswalk table {table} has a code that is not "
+                                 "a number")
+            found[left_pad(source, 4)].add(left_pad(target, 4))
+    if not found:
+        raise ValueError(f"The crosswalk table {table} has no row")
+    return {code: tuple(sorted(targets)) for code, targets in sorted(found.items())}
 MIN_WIDTH = 2
 MAX_WIDTH = 6
 MAX_PAD_EXAMPLES = 20

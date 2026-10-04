@@ -185,6 +185,92 @@
     {
       "if": {
         "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "crosswalk"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "table": {
+                "enum": [
+                  "isco88_isco08"
+                ]
+              }
+            }
+          },
+          "domain": {
+            "properties": {
+              "representation": {
+                "const": "numeric"
+              },
+              "accepted_detail_digits": {
+                "const": 4
+              },
+              "crosswalk": {
+                "properties": {
+                  "availability": {
+                    "const": "available"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "crosswalk"
+              },
+              "table": {
+                "const": "isco88_isco08"
+              }
+            },
+            "required": [
+              "operation",
+              "table"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "target_revision": {
+                "const": "isco_2008"
+              },
+              "crosswalk": {
+                "properties": {
+                  "reference": {
+                    "const": "isco88_isco08"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "domain": {
             "type": "object",
             "properties": {
@@ -345,6 +431,11 @@
         "source_heading": "User decision"
       },
       {
+        "id": "crosswalk_tables",
+        "statement": "A crosswalk with a bundled table uses the operation crosswalk: isco88_isco08 (ISCO-88 to ISCO-08). Code maps each source code through the table and sets isco_version to isco_2008. A source code with two or more targets stays missing and counts, because the table holds no weights. A source code that is not in the table stays missing and counts. A classification with no bundled table, for example a national classification, gives an unresolved proposal whose limitation starts \"No bundled table maps\". Owner, 2026-10-04: \"1 2 6 7 ... I think pretty much they are all important\" (the crosswalk step of build D).",
+        "source_heading": "User decision"
+      },
+      {
         "id": "consistent_detail",
         "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
         "source_heading": "Construction notes"
@@ -414,7 +505,8 @@
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
       "pad_two_digit",
-      "pad_full"
+      "pad_full",
+      "crosswalk"
     ]
   }
 }

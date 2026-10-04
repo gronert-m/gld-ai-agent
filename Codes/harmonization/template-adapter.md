@@ -390,7 +390,34 @@ replace T = SRC / `gld_k1' if (G) & KNOWN
 * worker; the value is the midpoint, or the lower bound of the open band
 replace T = 1500.0 if (G) & KNOWN & (TEST_OF_THE_BAND_CODES) == 1
 replace T = 0 if (G) & empstat == 2
+
+* crosswalk (build D2b): the code rule, then one line for each target code
+* of the bundled table with its source codes, at most 9 texts per inlist;
+* a split code and a code that is not in the table are in no line
+tempvar C
+capture confirm string variable SRC
+if _rc == 0 {
+    generate strL C = strtrim(SRC) if KNOWN
+    replace C = subinstr(C, ".", "", 1)
+}
+else {
+    generate strL C = strtrim(strofreal(SRC, "%24.17g")) if KNOWN
+}
+replace C = "" if !regexm(C, "^[0-9]+$") | strlen(C) > 4
+replace C = substr("0000", 1, 4 - strlen(C)) + C if C != ""
+replace T = "0111" if (G) & inlist(C, "0111")
+replace T = "1010" if (G) & inlist(C, "1011", "1012", "1013")
 ```
+
+Build D2b (2026-10-04; owner: "1 2 6 7 ... I think pretty much they are all
+important"): the Stata lines of `crosswalk` are a recode list of the bundled
+table (`Codes/tools/resources`), so the do-file needs no table file. A text
+code loses its first dot (the NACE class 01.11 is 0111); a number keeps its
+digits, so 1.5 fails the digit test as in Python. The list holds only the
+source codes with one target, so a split code and a code that is not in
+the table stay missing, as in Python. The lists have 419 lines for
+`nace2_isic4`, 122 for `isic31_isic4` and 203 for `isco88_isco08`, after
+the 11 lines of the code rule.
 
 Build B4b (2026-10-01): the Stata lines of `divide_by_periods` and
 `band_midpoint`. The first counts k as Python does (CHECKER K3: the

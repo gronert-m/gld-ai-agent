@@ -599,6 +599,57 @@
           ],
           "additionalProperties": false,
           "description": "Code pads the code on the left with zeros to the width 4 and keeps every digit (the full-detail rule). Use it only when every padded code is in the code list of the version."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "classification_crosswalk"
+            },
+            "operation": {
+              "const": "crosswalk"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "table": {
+              "enum": [
+                "isco88_isco08",
+                "isic31_isic4",
+                "nace2_isic4"
+              ],
+              "description": "The bundled correspondence table: nace2_isic4 maps NACE Rev. 2 to isic_4 (UNSD); isic31_isic4 maps ISIC Rev. 3.1 to isic_4 (UNSD); isco88_isco08 maps ISCO-88 to isco_2008 (ILO, as the GLD repository holds it)."
+            },
+            "split_rule": {
+              "const": "unresolved",
+              "description": "A source code with two or more target codes stays missing and counts. The bundled tables hold no weights."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "table",
+            "split_rule",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code maps each source code through the bundled table: a text loses its first dot (01.11 is 0111), and a code of 1 to 4 digits is padded on the left to 4. A code with one target gets it. A split code and a code that is not in the table stay missing. A classification with no bundled table needs an unresolved proposal."
         }
       ]
     },
@@ -2045,6 +2096,132 @@
                   },
                   "accepted_detail_digits": {
                     "const": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "construction": {
+                "properties": {
+                  "table": {
+                    "enum": [
+                      "nace2_isic4",
+                      "isic31_isic4"
+                    ]
+                  }
+                }
+              },
+              "domain": {
+                "properties": {
+                  "representation": {
+                    "const": "numeric"
+                  },
+                  "accepted_detail_digits": {
+                    "const": 4
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "availability": {
+                        "const": "available"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  },
+                  "table": {
+                    "const": "nace2_isic4"
+                  }
+                },
+                "required": [
+                  "operation",
+                  "table"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "target_revision": {
+                    "const": "isic_4"
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "reference": {
+                        "const": "nace2_isic4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  },
+                  "table": {
+                    "const": "isic31_isic4"
+                  }
+                },
+                "required": [
+                  "operation",
+                  "table"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "target_revision": {
+                    "const": "isic_4"
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "reference": {
+                        "const": "isic31_isic4"
+                      }
+                    }
                   }
                 }
               }

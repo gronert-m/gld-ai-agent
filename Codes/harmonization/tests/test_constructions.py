@@ -340,11 +340,16 @@ class OperationSchemaTests(unittest.TestCase):
         # lets impute the wage_no_compen using the midpoint, for the top band,
         # just use the minimum". The map of the five variables below does not
         # change, because none of them has a new operation.
+        # CHANGED (2026-10-04, build D2b): build D2b adds the model operation
+        # crosswalk at the end of the registry, for industrycat_isic and
+        # occup_isco, so occup_isco gets three operations; the tuple ended
+        # with "band_midpoint" and occup_isco had ["pad_two_digit",
+        # "pad_full"]. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
         self.assertEqual(("date_year", "date_month", "pad_two_digit", "pad_full",
-                          "divide_by_periods", "band_midpoint"),
+                          "divide_by_periods", "band_midpoint", "crosswalk"),
                          section_session.EXECUTABLE_OPERATIONS)
         self.assertEqual({"int_year": ["date_year"],
-                          "occup_isco": ["pad_two_digit", "pad_full"]},
+                          "occup_isco": ["pad_two_digit", "pad_full", "crosswalk"]},
                          section_session.executable_operations(
                              ["int_year", "hhid", "occup_isco", "age", "occup"]))
         hhid = section_session.model_schema(output_schema("hhid"))

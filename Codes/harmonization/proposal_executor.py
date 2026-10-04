@@ -2044,6 +2044,14 @@ def execute_variable(
         shift = constructions.pad_direction(proposal_copy, base_columns, in_scope)
         if shift is not None:
             display["pad_direction"] = shift
+        # CHANGED (2026-10-04, build D2b): the counts of a crosswalk: the
+        # codes and the people with one target, with two or more targets and
+        # not in the table. Owner, 2026-10-04: "1 2 6 7 ... I think pretty
+        # much they are all important". Codes and counts only.
+        crosswalk = constructions.crosswalk_summary(proposal_copy, base_columns,
+                                                    in_scope)
+        if crosswalk is not None:
+            display["crosswalk"] = crosswalk
     return VariableExecution(result=result, display=display)
 
 

@@ -701,11 +701,25 @@ already allows, so no strategy enum changes:
 | `isco_major_group` | `calculation_or_derivation` | occup | code only |
 | `divide_by_periods` | `calculation_or_derivation` | weight | model |
 | `band_midpoint` | `imputation` | wage_no_compen | model |
+| `crosswalk` | `classification_crosswalk` | industrycat_isic, occup_isco | model |
 
 Build B4b (2026-10-01) adds `divide_by_periods` (the weight rule: weight is
 a weight for each period divided by k, the number of periods in the file)
 and `band_midpoint` (wage_no_compen from earnings bands; it reads the
 approved `empstat` through `schema_catalog.OPERATION_INPUTS`).
+
+Build D2b (2026-10-04) adds `crosswalk` (owner, 2026-10-04: "1 2 6 7 ... I
+think pretty much they are all important"). The proposal names a bundled
+table of `schema_catalog.CROSSWALK_TABLES` in `table` (`nace2_isic4` and
+`isic31_isic4` for industrycat_isic, `isco88_isco08` for occup_isco) and
+the split rule `unresolved`. The output schema binds the domain to the
+table: the numeric representation with four accepted detail digits, the
+target version of the table in `target_revision`, and the crosswalk as
+available with the table name as its `reference`. The policies of
+industrycat_isic and occup_isco list the operation and the rule
+`crosswalk_tables`. industry_orig and occup_orig keep the original codes,
+so they have no crosswalk. A `classification_crosswalk` construction with
+no operation keeps its old shape and its old reference checks.
 
 The contract copies the list into `x-gld.operations`, and the output schema
 adds one shape for each operation to the construction `oneOf`, next to the

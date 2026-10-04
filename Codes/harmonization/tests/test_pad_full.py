@@ -116,10 +116,13 @@ class TheSchemaTests(unittest.TestCase):
 
     def test_the_policy_registry_holds_both_padding_operations(self):
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
+        # CHANGED (2026-10-04, build D2b): the policies list the operation
+        # crosswalk after the two padding operations; the list was
+        # ["pad_two_digit", "pad_full"]. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
         for variable in ("industrycat_isic", "occup_isco"):
             with self.subTest(variable=variable):
-                self.assertEqual(["pad_two_digit", "pad_full"], catalog.policy_operations(
-                    variable, policies[variable]))
+                self.assertEqual(["pad_two_digit", "pad_full", "crosswalk"],
+                                 catalog.policy_operations(variable, policies[variable]))
         with self.assertRaisesRegex(ValueError, "not registered"):
             catalog.policy_operations("industry_orig", {
                 **policies["industry_orig"], "operations": ["pad_full"]})
@@ -274,7 +277,10 @@ class TheFillTests(unittest.TestCase):
                        "documented_version": None})
         runner = self.fill(("industrycat_isic", "urban"), [[call]])
         opening = json.loads(runner.texts[0])
-        self.assertEqual({"industrycat_isic": ["pad_two_digit", "pad_full"]},
+        # CHANGED (2026-10-04, build D2b): the model may pick crosswalk too;
+        # the list was ["pad_two_digit", "pad_full"]. Owner, 2026-10-04:
+        # "1 2 6 7 ... I think pretty much they are all important".
+        self.assertEqual({"industrycat_isic": ["pad_two_digit", "pad_full", "crosswalk"]},
                          opening["runtime"]["executable_operations"])
         system = " ".join(runner.system.split())
         self.assertIn("Use `pad_full` when every code, padded on the left to the "
@@ -315,8 +321,11 @@ class TheFullDetailRunTests(tc.ClassificationRunCase):
             "occup_isco": ["a"], "isco_version": ["a"], "occup": ["a"],
             "occup_skill": ["a"]})
         self.assertEqual("done", code, text)
-        self.assertEqual(["occup_orig", "occup_isco", "isco_version", "occup",
-                          "occup_skill"], asked)
+        # CHANGED (2026-10-04, build D2b): isco_version is on the card of
+        # occup_isco, so no card asks for it; the list held "isco_version".
+        # The card helper finds the pair card for both names. Owner,
+        # 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
+        self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
         card = self.card(text, "occup_isco")
         self.assertIn("pad_full: pad OccCode to 4 (storage type: number column), "
                       "keep every digit", card)

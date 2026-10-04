@@ -2433,6 +2433,11 @@
         "source_heading": "User decision"
       },
       {
+        "id": "crosswalk_tables",
+        "statement": "A crosswalk with a bundled table uses the operation crosswalk: nace2_isic4 (NACE Rev. 2 to ISIC Rev. 4) or isic31_isic4 (ISIC Rev. 3.1 to ISIC Rev. 4). Code maps each source code through the table and sets isic_version to the target version of the table. A source code with two or more targets stays missing and counts, because the tables hold no weights. A source code that is not in the table stays missing and counts. A classification with no bundled table, for example a national classification, gives an unresolved proposal whose limitation starts \"No bundled table maps\". Owner, 2026-10-04: \"1 2 6 7 ... I think pretty much they are all important\" (the crosswalk step of build D).",
+        "source_heading": "User decision"
+      },
+      {
         "id": "consistent_detail",
         "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
         "source_heading": "Construction notes"
@@ -2477,7 +2482,8 @@
     ],
     "operations": [
       "pad_two_digit",
-      "pad_full"
+      "pad_full",
+      "crosswalk"
     ]
   },
   "occup_isco": {
@@ -2527,6 +2533,11 @@
       {
         "id": "crosswalk",
         "statement": "When a documented applicable crosswalk exists, use it for national-to-international or revision mapping, record versions and source, and flag unmatched or ambiguous source codes instead of choosing arbitrary targets.",
+        "source_heading": "User decision"
+      },
+      {
+        "id": "crosswalk_tables",
+        "statement": "A crosswalk with a bundled table uses the operation crosswalk: isco88_isco08 (ISCO-88 to ISCO-08). Code maps each source code through the table and sets isco_version to isco_2008. A source code with two or more targets stays missing and counts, because the table holds no weights. A source code that is not in the table stays missing and counts. A classification with no bundled table, for example a national classification, gives an unresolved proposal whose limitation starts \"No bundled table maps\". Owner, 2026-10-04: \"1 2 6 7 ... I think pretty much they are all important\" (the crosswalk step of build D).",
         "source_heading": "User decision"
       },
       {
@@ -2584,7 +2595,8 @@
     ],
     "operations": [
       "pad_two_digit",
-      "pad_full"
+      "pad_full",
+      "crosswalk"
     ]
   },
   "industrycat10": {

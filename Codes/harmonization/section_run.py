@@ -114,6 +114,14 @@ the pilot loop of 2026-09-29.
    a yes to the retry question. The lstatus session and [s] never read. A
    read that failed earlier, with its find_failed cards, waits for the retry
    question. A failed lstatus session shows its reason and its requests.
+
+CHANGED (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D: "The
+version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I think pretty
+much they are all important". At the card of industrycat_isic or
+occup_isco, code sets the version from the executed codes (pair_step),
+writes the version attempt and runs its free local stages. The card shows
+the version, and one decision decides both. A version that code cannot set
+keeps its own unresolved card after the partner card.
 """
 from __future__ import annotations
 
@@ -121,6 +129,7 @@ import copy
 from datetime import datetime, timezone
 import functools
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import sys
@@ -749,6 +758,10 @@ def _classification_context(variable: str, proposal: Mapping[str, Any],
     # check metadata_value. Owner: "Yes, the documented version wins!"
     if variable in schema_catalog.CODE_DERIVED and attempt is not None:
         documented = proposal_review._task_record(attempt).get("documented_version")
+        # CHANGED (2026-10-04, build D2b): the target version of a crosswalk
+        # table is a trusted value too (task.json table_version).
+        documented = documented or proposal_review._task_record(attempt).get(
+            "table_version")
         if isinstance(documented, str) and documented:
             found["metadata_expected"] = {variable: documented}
     compare = proposal.get("preserve_and_compare")
@@ -847,8 +860,15 @@ def _execute_and_persist(
     status: Callable[..., None] | None = None,
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved: approved_columns.ApprovedColumns | None = None,
+    pins: Mapping[str, str] | None = None,
 ) -> proposal_review.ResumeState:
     """Validate, execute and check one saved proposal, then persist aggregates.
+
+    CHANGED (2026-10-04, build D2b): ``pins`` are more result revisions for
+    ``approved_inputs`` of result.json. The version of the pair card pins
+    the result of its partner attempt, which [a] then approves with it, so
+    a later new approval of the partner makes the version stale (decision
+    D4), as before the pair card.
 
     The Stata block must write the proposal (render_required=True), so no
     person can approve a number that the do-file cannot make.
@@ -963,7 +983,7 @@ def _execute_and_persist(
             display = {**display, proposal_review.CLASSIFICATION: record}
     return proposal_review.persist_checked_attempt(
         attempt, checked, execution_display=display,
-        approved_inputs=dict(chosen.pins))
+        approved_inputs={**dict(pins or {}), **dict(chosen.pins)})
 
 
 def _cannot_run(
@@ -1307,8 +1327,16 @@ def run_agent(
 
     review_card = before_review(review_attempt, live.done, stored=True)
     review_failure = before_review(review_failed_attempt, live.close)
+    # CHANGED (2026-10-04, build D2b): the pair card needs a review that
+    # takes ``pair`` (proposal_review.review_attempt does). A review of a
+    # test that does not take it keeps the cards of before.
+    try:
+        pair_review = "pair" in inspect.signature(review_attempt).parameters
+    except (TypeError, ValueError):
+        pair_review = False
 
-    def check(survey: Path, payload: Any, root: Path) -> Any:
+    def check(survey: Path, payload: Any, root: Path,
+              pins: Mapping[str, str] | None = None) -> Any:
         variable = root.parent.parent.name
         live.label = f"{section} {variable}"
         live.step("checking", "reading the assembled dataset")
@@ -1317,9 +1345,12 @@ def run_agent(
             return lstatus_pilot._execute_and_persist(
                 survey, payload, root, status=tell, approved=store)
         if default_checks:
+            # CHANGED (2026-10-04, build D2b): the pins of a version of the
+            # pair card (pair_step).
             return execute_and_persist(survey, payload, root, section=section,
                                        status=tell, column_loader=held["columns"],
-                                       approved=store)
+                                       approved=store,
+                                       **({"pins": pins} if pins else {}))
         return execute_and_persist(survey, payload, root)
 
     def payload_of(variable: str) -> Any:
@@ -1854,9 +1885,15 @@ def run_agent(
         """The free local stages and the card of one attempt.
 
         CHANGED (2026-10-01, B4b item 13): ``converse`` is the [s] callback
-        of the card (conversation_for), or None."""
+        of the card (conversation_for), or None.
+
+        CHANGED (2026-10-04, build D2b): the card of industrycat_isic or
+        occup_isco gets its version (pair_step) after its free local
+        stages, so one decision decides both."""
         review = (functools.partial(review_card, converse=converse)
                   if converse is not None else review_card)
+        if variable in code_built.VERSION_OF and pair_review:
+            review = with_pair(variable, review)
         action = state_record.next_action
         if action in {"acceptance", "execution", "result", "checker"}:
             return lstatus_pilot._execute_then_review(
@@ -1892,6 +1929,24 @@ def run_agent(
             if variable in schema_catalog.CODE_DERIVED and attempt is None:
                 version_step(variable)
                 continue
+            # CHANGED (2026-10-04, build D2b): a version attempt of the pair
+            # card that the pair decision did not decide. A partner with no
+            # approval gives "waits for <partner>", and a version of another
+            # partner attempt is built again from the approved partner, with
+            # its own card. A version whose result could not be approved
+            # shows its own card.
+            if variable in schema_catalog.CODE_DERIVED and attempt is not None \
+                    and _origin(attempt) == code_built.CODE_BUILT:
+                paired = proposal_review._task_record(attempt).get("paired_with")
+                if isinstance(paired, str) and paired:
+                    partner = schema_catalog.VERSION_PARTNERS[variable]
+                    if partner not in store:
+                        waits(variable, [partner], attempt)
+                        continue
+                    current = state_of(partner)[0]
+                    if current is None or current.name != paired:
+                        version_step(variable, attempt)
+                        continue
             if attempt is None or state_record is None:
                 raise SectionRunError(f"The {variable} attempt is missing.")
             # S7 (B2): industrycat10 and occup by code when the detailed
@@ -2008,23 +2063,17 @@ def run_agent(
             raise SectionRunError(f"The approved {partner} has no proposal.")
         # CHANGED (2026-10-01, B3, R2): the documented version wins. Owner:
         # "Yes, the documented version wins!"
-        documented, evidence = _documented_version(survey, payload, section, detail)
-        choice = code_built.version_rule(partner, detail, held["columns"](),
-                                         store.column(partner) or [],
-                                         documented=documented, evidence=evidence)
+        # CHANGED (2026-10-04, build D2b): version_choice, version_problem
+        # and version_fields hold the rule, so the pair card (pair_step)
+        # sets the same version.
+        choice = version_choice(partner, detail, store.column(partner) or [])
         proposal = code_built.version_proposal(
             payload, variable, choice, section=section,
             columns=set(payload.available_columns))
         if proposal is None:
-            code_unresolved(variable, (
-                f"the assembled data holds {variable} and {variable}_src"
-                if choice.version is not None else
-                f"no version fully matches the {partner} codes, and its proposal "
-                "declares none"))
+            code_unresolved(variable, version_problem(variable, partner, choice))
             return
-        fields = {"flag": choice.flag} if choice.flag else {}
-        if choice.documented:
-            fields["documented_version"] = choice.documented
+        fields = version_fields(choice)
         try:
             code_built.write_code_attempt(
                 survey, payload, variable, proposal, section=section,
@@ -2033,6 +2082,140 @@ def run_agent(
         except (ValueError, lstatus_pilot.LstatusPilotError) as error:
             code_unresolved(variable, f"code could not build a valid {variable} "
                             f"proposal ({type(error).__name__})")
+
+    def version_choice(partner: str, detail: Mapping[str, Any],
+                       values: Sequence[Any]) -> code_built.VersionChoice:
+        """The version of a detailed result: the documented version first,
+        then the rule of code_built.version_rule (Added 2026-10-04, build
+        D2b, from version_step)."""
+        documented, evidence = _documented_version(survey, payload, section, detail)
+        return code_built.version_rule(partner, detail, held["columns"](), values,
+                                       documented=documented, evidence=evidence)
+
+    def version_problem(variable: str, partner: str,
+                        choice: code_built.VersionChoice) -> str:
+        """Why code builds no version proposal (Added 2026-10-04, build D2b,
+        from version_step)."""
+        if choice.version is not None:
+            return f"the assembled data holds {variable} and {variable}_src"
+        return (f"no version fully matches the {partner} codes, and its proposal "
+                "declares none")
+
+    def version_fields(choice: code_built.VersionChoice,
+                       **extra: Any) -> dict[str, Any] | None:
+        """The task.json fields of a version attempt: the flag, the
+        documented version and, for a crosswalk, the target version of the
+        table (table_version, the trusted value of metadata_value). Added
+        2026-10-04, build D2b."""
+        fields: dict[str, Any] = {"flag": choice.flag} if choice.flag else {}
+        if choice.documented:
+            fields["documented_version"] = choice.documented
+        if choice.source == code_built.CROSSWALK_SOURCE and choice.version:
+            fields["table_version"] = choice.version
+        fields.update(extra)
+        return fields or None
+
+    def executed_column(partner: str, root: Path) -> list[Any] | None:
+        """The executed column of a partner attempt before its decision:
+        the column that this pass executed, else a free replay. None when the
+        replay fails. Added 2026-10-04, build D2b."""
+        found = store.held(root, partner)
+        if found is not None:
+            return list(found[0])
+        try:
+            values, _revision = approved_columns.replay(
+                survey, payload, root, store=store, section=section,
+                column_loader=held["columns"])
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError,
+                lstatus_pilot.LstatusPilotError, ValueError, KeyError):
+            return None
+        return values
+
+    def pair_step(partner: str, root: Path) -> proposal_review.VersionPair | None:
+        """The version of the card of ``partner`` (industrycat_isic or
+        occup_isco), or None when the card has no version line.
+
+        Added (2026-10-04, build D2b, item 6 of BUILD-PLAN.md section D:
+        "The version pairs on one card"). Owner, 2026-10-04: "1 2 6 7 ... I
+        think pretty much they are all important". Code sets the version
+        from the executed codes of the partner attempt, as version_step does
+        after an approval. When code can set it, the version attempt is
+        written at once (task.json paired_with: the partner attempt) and
+        runs its free local stages, so [c] shows its block and [a] approves
+        it with the partner. An attempt of the same partner attempt is used
+        again. When code cannot set the version, the pair has no attempt
+        and a reason, and the version keeps its own card. A version that
+        already has a decision, and an unresolved partner, give None."""
+        variable = code_built.VERSION_OF[partner]
+        if variable not in variables:
+            return None
+        found, record = state_of(variable)
+        if decided(record) is not None:
+            return None
+        detail = proposal_of(root)
+        if not isinstance(detail, Mapping) or detail.get("status") == "unresolved":
+            return None
+        values = executed_column(partner, root)
+        if values is None:
+            return proposal_review.VersionPair(
+                variable, None, reason=f"code could not read the {partner} codes again")
+        choice = version_choice(partner, detail, values)
+        proposal = code_built.version_proposal(
+            payload, variable, choice, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            return proposal_review.VersionPair(
+                variable, None, reason=version_problem(variable, partner, choice))
+        if found is None or _origin(found) != code_built.CODE_BUILT \
+                or proposal_review._task_record(found).get("paired_with") != root.name:
+            try:
+                found = code_built.write_code_attempt(
+                    survey, payload, variable, proposal, section=section,
+                    basis=f"set by code from the codes of {partner}, on the "
+                          f"{partner} card",
+                    fields=version_fields(choice, paired_with=root.name))
+            except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+                return proposal_review.VersionPair(
+                    variable, None, reason=f"code could not build a valid {variable} "
+                                           f"proposal ({type(error).__name__})")
+            record = inspect_attempt(found)
+        if record is not None and record.next_action in {
+                "acceptance", "execution", "result", "checker"}:
+            # The version result pins the result of the partner attempt, as
+            # it pins the approved partner after version_step.
+            revision = (proposal_review._read_result(root) or {}).get("result_revision")
+            pins = {partner: revision} if isinstance(revision, str) else None
+            try:
+                check(survey, payload, found, pins=pins)
+            except (proposal_executor.ProposalExecutionError,
+                    proposal_runtime.ProposalConstructionError) as error:
+                persist_failed_attempt(found, stage="execution", error=error)
+                return proposal_review.VersionPair(
+                    variable, None, reason=f"code could not run the {variable} block")
+            record = inspect_attempt(found)
+        if record is None or record.next_action != "review":
+            return proposal_review.VersionPair(
+                variable, None, reason=f"the {variable} result is not ready for review")
+        construction = (proposal_of(found) or {}).get("construction") or {}
+        checker = proposal_review._read_checker(found) or {}
+        return proposal_review.VersionPair(
+            variable, found, value=construction.get("value"),
+            source=code_built.version_source(choice, detail), basis=choice.basis,
+            flag=choice.flag, status=checker.get("status"))
+
+    def with_pair(partner: str, review: Callable) -> Callable:
+        """The review of the partner card with its version (pair_step), only
+        while the partner attempt waits for its review: an attempt with a
+        saved decision gets no new version attempt. Added 2026-10-04, build
+        D2b."""
+        def call(root: Path, *, screen: plan_page.Screen, **options: Any):
+            if inspect_attempt(root).next_action == "review":
+                pair = pair_step(partner, root)
+                if pair is not None:
+                    options["pair"] = pair
+            return review(root, screen=screen, **options)
+        return call
 
     def model_attempt_of(attempt: Path | None) -> Path | None:
         """The model attempt behind the current attempt of a broad variable:

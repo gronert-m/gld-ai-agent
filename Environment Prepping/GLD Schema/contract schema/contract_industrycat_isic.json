@@ -185,6 +185,132 @@
     {
       "if": {
         "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "crosswalk"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "properties": {
+              "table": {
+                "enum": [
+                  "nace2_isic4",
+                  "isic31_isic4"
+                ]
+              }
+            }
+          },
+          "domain": {
+            "properties": {
+              "representation": {
+                "const": "numeric"
+              },
+              "accepted_detail_digits": {
+                "const": 4
+              },
+              "crosswalk": {
+                "properties": {
+                  "availability": {
+                    "const": "available"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "crosswalk"
+              },
+              "table": {
+                "const": "nace2_isic4"
+              }
+            },
+            "required": [
+              "operation",
+              "table"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "target_revision": {
+                "const": "isic_4"
+              },
+              "crosswalk": {
+                "properties": {
+                  "reference": {
+                    "const": "nace2_isic4"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "construction": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "crosswalk"
+              },
+              "table": {
+                "const": "isic31_isic4"
+              }
+            },
+            "required": [
+              "operation",
+              "table"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "domain": {
+            "properties": {
+              "target_revision": {
+                "const": "isic_4"
+              },
+              "crosswalk": {
+                "properties": {
+                  "reference": {
+                    "const": "isic31_isic4"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "status": {
             "const": "unresolved"
           }
@@ -289,6 +415,11 @@
         "source_heading": "User decision"
       },
       {
+        "id": "crosswalk_tables",
+        "statement": "A crosswalk with a bundled table uses the operation crosswalk: nace2_isic4 (NACE Rev. 2 to ISIC Rev. 4) or isic31_isic4 (ISIC Rev. 3.1 to ISIC Rev. 4). Code maps each source code through the table and sets isic_version to the target version of the table. A source code with two or more targets stays missing and counts, because the tables hold no weights. A source code that is not in the table stays missing and counts. A classification with no bundled table, for example a national classification, gives an unresolved proposal whose limitation starts \"No bundled table maps\". Owner, 2026-10-04: \"1 2 6 7 ... I think pretty much they are all important\" (the crosswalk step of build D).",
+        "source_heading": "User decision"
+      },
+      {
         "id": "consistent_detail",
         "statement": "Use one defensible detailed level or one two-digit fallback level within the survey/job/reference source. Restore documented width before taking prefixes; leave codes missing if still invalid.",
         "source_heading": "Construction notes"
@@ -348,7 +479,8 @@
     "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
     "operations": [
       "pad_two_digit",
-      "pad_full"
+      "pad_full",
+      "crosswalk"
     ]
   }
 }

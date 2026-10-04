@@ -142,6 +142,30 @@ count. Before the approval, the card says that it is not weighted yet.
   of its classification variable (industrycat_isic, occup_isco, lstatus),
   and [c] shows the code of both. Owner: "so when we show the code, we
   show the code for isic_version, industrycat_isic as well."
+  Built for isic_version and isco_version in build D2b (the version pair;
+  owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+  important"). The title names both variables, for example
+  `Labour (IND) 2-3/4 · industrycat_isic, isic_version`. WHAT gets one line
+  after the WHAT line of the partner, for example
+  `version: "isic_4" (ISIC Revision 4), set by code from the codes` ("from
+  the documentation", "from the declared version" or "from the crosswalk
+  table" when that set it). NOTES gives `version basis: <the basis>` and the
+  flag of the version rule. [a] approves both, [k] skips both and [c] shows
+  the block of each. A version that code cannot set gets the WHAT line
+  `version: none, code cannot set it` and one flagged NOTES line with the
+  reason; it keeps its own unresolved card after the pair card. A version
+  result that cannot be approved also keeps its own card. icls_v keeps its
+  own card: the model sets it, not code.
+- A crosswalk result (the operation crosswalk, build D2b) gives its counts
+  under the rule line of LOGIC, one fact a line: `one target` (codes and
+  people), `split codes` with the split rule (`blank (split rule:
+  unresolved)`), `not in table`, and `not a code`. Under the split codes and
+  the codes not in the table, at most 12 codes with their people (and the
+  number of targets of a split code). A line of the last three groups with
+  a count above zero is flagged. The rule line names the table, for example
+  `crosswalk: NaceCode through nace2_isic4 (NACE Rev. 2 to isic_4)`. A
+  classification with no bundled table gives the unresolved card with the
+  LOGIC line `no bundled table maps the codes of <column>`.
 - A detailed classification (industrycat_isic, occup_isco): LOGIC gives
   the rule in one line, then the version with its match share, then only
   the codes that match no list. The card does not list every stored code.
@@ -322,9 +346,12 @@ pattern sends that variable to the SUR fill batch instead.
   (the measure, ours, the published value, the gap), the source line, a
   flag for a year that is not the survey year, and one line for each series
   with no value. Owner, 2026-10-04: "its just code you can run".
-- Not built yet: rule 2 (build D), the version pairs on one card of rule 3
-  (build D), and the rows of rule 4 for `hsize`, `whours_2` and the annual
-  hours, whose variables are deferred.
+- Built in build D2b (branch d2b, hash pending): the version pair of
+  rule 3 (isic_version on the card of industrycat_isic, isco_version on the
+  card of occup_isco, one decision for both), and the crosswalk counts of
+  rule 3.
+- Not built yet: rule 2 (build D), and the rows of rule 4 for `hsize`,
+  `whours_2` and the annual hours, whose variables are deferred.
 
 ## 7. The checks and the display of the card (build B4b)
 
@@ -452,6 +479,9 @@ unless the rule names a card.
      approval, the keys_unclear card, and the cards that code rules decide:
      `isic_version`, `isco_version`, and `industrycat10` and `occup` when
      the detailed variable is approved. A card that code built has no [s].
+     On the version pair card (build D2b), [s] is the [s] of the detailed
+     variable; the version attempt of the pair stays undecided, and the
+     revised detailed card gets a new version attempt.
      On the lstatus card that waits for a parent, [s] shows one line,
      "lstatus waits for <names>. No agent runs until it has an approved
      result.", and saves no note (2026-10-04, lstatus fix A1). A note with

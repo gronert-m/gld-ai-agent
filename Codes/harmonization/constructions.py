@@ -28,6 +28,12 @@ gives wage_no_compen from earnings bands (owner, 2026-10-01: "Ok if no exact
 amount then lets impute the wage_no_compen using the midpoint, for the top
 band, just use the minimum"), with 0 for a non-paid worker (approved empstat
 2).
+
+CHANGED (2026-10-04, build D2b): one more operation of the closed set.
+crosswalk maps each source code of industrycat_isic or occup_isco through a
+bundled correspondence table (Codes/tools/resources). Owner, 2026-10-04: "1 2
+6 7 ... I think pretty much they are all important" (item 7 of BUILD-PLAN.md
+section D: "The crosswalk step (four-digit NACE to ISIC)").
 """
 from __future__ import annotations
 
@@ -437,6 +443,134 @@ def band_value(value: Any, bands: Sequence[Mapping[str, Any]], empstat: Any,
 
 
 # ---------------------------------------------------------------------------
+# crosswalk (2026-10-04, build D2b)
+# ---------------------------------------------------------------------------
+#
+# Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important"
+# (item 7 of BUILD-PLAN.md section D: "The crosswalk step (four-digit NACE to
+# ISIC)"). The agent names a bundled correspondence table, and code maps
+# each source code through it. The tables hold no weights, so a code with
+# two or more targets (a split code) stays missing and counts (the split
+# rule "unresolved"). A code that is not in the table stays missing and
+# counts. The functions hold names, codes and counts only.
+
+# The width of the codes of every bundled table.
+CROSSWALK_WIDTH = 4
+# The most split codes and codes not in the table that the diagnostics list.
+CROSSWALK_LISTED = 12
+
+
+def crosswalk_code(value: Any) -> str | None:
+    """The 4-digit source code of one value, or None when the value is not a
+    code that the tables can hold.
+
+    A text is stripped of spaces, as Stata's strtrim() does, and its first
+    dot goes (the NACE class 01.11 is 0111). A number must be whole and
+    below 2**53 (code_text); it keeps no dot, so 1.5 is not a code. The
+    code must hold 1 to 4 digits, and it is padded on the left to 4."""
+    if isinstance(value, str):
+        text: str | None = value.strip(" ").replace(".", "", 1)
+    else:
+        text = code_text(value)
+    if text is None or not _DIGITS.fullmatch(text) or len(text) > CROSSWALK_WIDTH:
+        return None
+    return classifications.left_pad(text, CROSSWALK_WIDTH)
+
+
+def crosswalk_links(construction: Mapping[str, Any],
+                    variable: Any) -> Mapping[str, tuple[str, ...]]:
+    """The links of the table of one crosswalk construction.
+
+    The table must be a bundled table of the variable
+    (schema_catalog.CROSSWALK_TABLES), and the split rule must be
+    "unresolved". OperationError names the problem with names only."""
+    name = construction.get("table")
+    table = schema_catalog.CROSSWALK_TABLES.get(name) if isinstance(name, str) else None
+    if table is None or table.variable != variable:
+        raise OperationError(f"The crosswalk table is not a table of {variable}")
+    if construction.get("split_rule") != schema_catalog.CROSSWALK_SPLIT_RULE:
+        raise OperationError("The crosswalk split rule is not unresolved")
+    try:
+        return classifications.crosswalk_links(name)
+    except (OSError, ValueError, UnicodeError):
+        raise OperationError(f"The crosswalk table {name} does not read") from None
+
+
+def crosswalk_value(value: Any, links: Mapping[str, Sequence[str]],
+                    missing_codes: Sequence[Any] = ()) -> tuple[Any, bool]:
+    """The target code of one source value, and True when the value is not a
+    code, is not in the table or is a split code (it counts).
+
+    A blank and a declared missing code stay missing and do not count."""
+    if checker_layer.missing(value) or _declared_missing(value, missing_codes):
+        return None, False
+    code = crosswalk_code(value)
+    targets = links.get(code) if code is not None else None
+    if not targets or len(targets) != 1:
+        return None, True
+    return targets[0], False
+
+
+def _listed(counts: Mapping[str, int], links: Mapping[str, Sequence[str]] | None
+            ) -> list[dict[str, Any]]:
+    ordered = sorted(counts, key=lambda code: (-counts[code], code))
+    return [{"code": code, "rows": counts[code],
+             **({"targets": len(links[code])} if links is not None else {})}
+            for code in ordered[:CROSSWALK_LISTED]]
+
+
+def crosswalk_summary(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
+                      rows: Sequence[bool]) -> dict[str, Any] | None:
+    """The counts of a crosswalk result for the card, or None for another
+    construction.
+
+    Only the in-scope rows count, and a blank or a declared missing code
+    does not count. Each group gives its distinct codes and its rows: one
+    target, split (two or more targets) and not in the table, with at most
+    12 codes of the last two. A value that is not a code is counted and
+    never named, so no free text reaches the card."""
+    construction = proposal.get("construction")
+    if operation_of(construction) != "crosswalk":
+        return None
+    source = construction.get("source_id")
+    values = before.get(source) if isinstance(source, str) else None
+    if values is None:
+        return None
+    try:
+        links = crosswalk_links(construction, proposal.get("variable"))
+    except OperationError:
+        return None
+    declared = next((item.get("missing_codes") or [] for item in proposal.get("sources") or []
+                     if isinstance(item, Mapping) and item.get("id") == source), [])
+    one: dict[str, int] = {}
+    split: dict[str, int] = {}
+    absent: dict[str, int] = {}
+    not_a_code = 0
+    for row, value in enumerate(values):
+        if row >= len(rows) or not rows[row]:
+            continue
+        if checker_layer.missing(value) or _declared_missing(value, declared):
+            continue
+        code = crosswalk_code(value)
+        if code is None:
+            not_a_code += 1
+            continue
+        targets = links.get(code)
+        bucket = absent if not targets else one if len(targets) == 1 else split
+        bucket[code] = bucket.get(code, 0) + 1
+    return {
+        "table": construction["table"],
+        "split_rule": construction["split_rule"],
+        "one_target": {"codes": len(one), "rows": sum(one.values())},
+        "split": {"codes": len(split), "rows": sum(split.values()),
+                  "listed": _listed(split, links)},
+        "not_in_table": {"codes": len(absent), "rows": sum(absent.values()),
+                         "listed": _listed(absent, None)},
+        "not_a_code": not_a_code,
+    }
+
+
+# ---------------------------------------------------------------------------
 # one operation over the rows
 # ---------------------------------------------------------------------------
 
@@ -545,6 +679,17 @@ def row_function(
         empstat = approved["empstat"]
         missing = codes(source)
         return lambda row: band_value(values[row], bands, empstat[row], missing)
+    if name == "crosswalk":
+        # CHANGED (2026-10-04, build D2b): the crosswalk step. Owner,
+        # 2026-10-04: "1 2 6 7 ... I think pretty much they are all
+        # important".
+        source = construction["source_id"]
+        values = column(source)
+        if types and types.get(source) not in ("string", "numeric"):
+            raise OperationError(f"The source column {source} has no trusted kind")
+        links = crosswalk_links(construction, variable)
+        missing = codes(source)
+        return lambda row: crosswalk_value(values[row], links, missing)
     detail = construction["detail_variable"]
     if detail != schema_catalog.CODE_INPUTS.get(variable):
         raise OperationError(f"The detailed variable of {variable} is not known")
@@ -794,6 +939,46 @@ def _band_lines(compiler: Any, source: str, bands: Sequence[Mapping[str, Any]],
     return lines
 
 
+def _crosswalk_lines(compiler: Any, source: str, links: Mapping[str, Sequence[str]],
+                     target: str, guard: str) -> list[str]:
+    """The Stata lines of crosswalk: a recode list of the table.
+
+    Added (2026-10-04, build D2b). The code rule is the rule of
+    crosswalk_code: a text is trimmed and loses its first dot, a number
+    keeps its digits (so 1.5 fails the digit test), and a code of 1 to 4
+    digits is padded on the left to 4. Then one line for each target code,
+    with its source codes in inlist chunks of 9 texts. Only the codes with
+    one target are listed, so a split code and a code that is not in the
+    table stay missing, as in Python. The do-file needs no table file."""
+    known = compiler.known(source)
+    local = _local(compiler, "code")
+    code = f"`{local}'"
+    width = CROSSWALK_WIDTH
+    lines = [
+        f"tempvar {local}",
+        f"capture confirm string variable {source}",
+        "if _rc == 0 {",
+        f"    generate strL {code} = strtrim({source}) if {known}",
+        f'    replace {code} = subinstr({code}, ".", "", 1)',
+        "}",
+        "else {",
+        f'    generate strL {code} = strtrim(strofreal({source}, "%24.17g")) if {known}',
+        "}",
+        f'replace {code} = "" if !regexm({code}, "^[0-9]+$") | strlen({code}) > {width}',
+        f'replace {code} = substr("{"0" * width}", 1, {width} - strlen({code})) + {code} '
+        f'if {code} != ""',
+    ]
+    by_target: dict[str, list[str]] = {}
+    for source_code, targets in links.items():
+        if len(targets) == 1:
+            by_target.setdefault(targets[0], []).append(source_code)
+    for target_code in sorted(by_target):
+        for chunk in _chunks(sorted(by_target[target_code])):
+            lines.append(f'replace {target} = "{target_code}" if ({guard}) '
+                         f"& inlist({code}, {_quoted(chunk)})")
+    return lines
+
+
 def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
                 guard: str) -> list[str]:
     """The Stata lines of one operation, for template_adapter._Compiler.
@@ -828,6 +1013,12 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
         source = construction["source_id"]
         compiler.source_kind(source)
         return _band_lines(compiler, source, construction["bands"], target, guard)
+    if name == "crosswalk":
+        # CHANGED (2026-10-04, build D2b): the crosswalk step.
+        source = construction["source_id"]
+        compiler.source_kind(source)
+        links = crosswalk_links(construction, compiler.variable)
+        return _crosswalk_lines(compiler, source, links, target, guard)
     if name == "isic_broad_group":
         version = construction["version"]
         if version not in schema_catalog.ISIC_VERSIONS:

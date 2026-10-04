@@ -73,7 +73,42 @@ OPERATIONS = {
     # minimum". A non-paid worker (approved empstat 2) gets 0.
     'band_midpoint': Operation('band_midpoint', 'imputation',
                                ('wage_no_compen',), False),
+    # CHANGED (2026-10-04, build D2b): the crosswalk step. Owner, 2026-10-04:
+    # "1 2 6 7 ... I think pretty much they are all important" (item 7 of
+    # BUILD-PLAN.md section D: "The crosswalk step (four-digit NACE to
+    # ISIC)"). The agent names a bundled table (CROSSWALK_TABLES), and code
+    # maps each source code through it. industry_orig and occup_orig keep
+    # the original codes by their contract, so they get no crosswalk.
+    'crosswalk': Operation('crosswalk', 'classification_crosswalk',
+                           ('industrycat_isic', 'occup_isco'), False),
 }
+
+
+class CrosswalkTable(NamedTuple):
+    """One bundled correspondence table of the operation crosswalk: its
+    name, the detailed variable that it fills, the source classification in
+    words, the GLD version of its target codes, and its publisher."""
+    name: str
+    variable: str
+    source: str
+    target: str
+    publisher: str
+
+
+# CHANGED (2026-10-04, build D2b): the bundled tables. The files, their URLs,
+# dates and SHA-256 are in Codes/tools/resources/README.md
+# (classifications.CROSSWALK_FILES reads them). The tables hold no weights,
+# so the one split rule is "unresolved": a source code with two or more
+# targets stays missing and counts.
+CROSSWALK_TABLES = {
+    'nace2_isic4': CrosswalkTable('nace2_isic4', 'industrycat_isic', 'NACE Rev. 2',
+                                  'isic_4', 'UNSD'),
+    'isic31_isic4': CrosswalkTable('isic31_isic4', 'industrycat_isic', 'ISIC Rev. 3.1',
+                                   'isic_4', 'UNSD'),
+    'isco88_isco08': CrosswalkTable('isco88_isco08', 'occup_isco', 'ISCO-88',
+                                    'isco_2008', 'ILO, as the GLD repository holds it'),
+}
+CROSSWALK_SPLIT_RULE = 'unresolved'
 # The evidence that decides the width of a pad_two_digit code, in the order
 # of the B2 spec (S7, "The pad direction"). undecided: no evidence decides.
 WIDTH_BASES = ('documented', 'storage_type', 'short_code_pattern', 'code_list',
@@ -313,7 +348,11 @@ STRATEGY_BUILDS = {
     'calculation_or_derivation': ('a calculation outside the closed operations',
                                   'build D'),
     'multi_question_construction': ('several questions', 'build D'),
-    'classification_crosswalk': ('a crosswalk', 'build D'),
+    # CHANGED (2026-10-04, build D2b): a crosswalk with a bundled table runs
+    # (the operation crosswalk). A crosswalk with no operation names a table
+    # that is not bundled, for example a national classification. It was
+    # ('a crosswalk', 'build D').
+    'classification_crosswalk': ('a crosswalk with no bundled table', 'a later build'),
     'imputation': ('an imputation', 'a later build'),
 }
 
@@ -975,6 +1014,26 @@ def operation_shape(name):
                                  'and the lower bound to the open top band (upper '
                                  'null). A non-paid worker (approved empstat 2) gets '
                                  '0. Use it only when the survey has no exact amount.'))
+    elif name == 'crosswalk':
+        # Added (2026-10-04, build D2b): the crosswalk step. variable_constraints
+        # keeps the tables of the variable and binds the domain to the table.
+        tables = '; '.join(f'{table.name} maps {table.source} to {table.target} '
+                           f'({table.publisher})' for table in CROSSWALK_TABLES.values())
+        shape = obj({**head, 'source_id': TEXT,
+                     'table': {'enum': sorted(CROSSWALK_TABLES), 'description': (
+                         'The bundled correspondence table: ' + tables + '.')},
+                     'split_rule': {'const': CROSSWALK_SPLIT_RULE, 'description': (
+                         'A source code with two or more target codes stays '
+                         'missing and counts. The bundled tables hold no '
+                         'weights.')},
+                     **common},
+                    description=('Code maps each source code through the bundled '
+                                 'table: a text loses its first dot (01.11 is 0111), '
+                                 'and a code of 1 to 4 digits is padded on the left '
+                                 'to 4. A code with one target gets it. A split code '
+                                 'and a code that is not in the table stay missing. '
+                                 'A classification with no bundled table needs an '
+                                 'unresolved proposal.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
                      'detail_variable': {'const': CODE_INPUTS['industrycat10']},
@@ -1284,6 +1343,38 @@ def variable_constraints(variable):
                 'representation': {'const': 'numeric'},
                 'accepted_detail_digits': {'const': FULL_DETAIL_WIDTH}}}}},
         })
+    if variable in OPERATIONS['crosswalk'].variables:
+        # CHANGED (2026-10-04, build D2b): a crosswalk names a bundled table of
+        # the variable. The domain declares a 4-digit numeric result, the
+        # crosswalk as available with the table as its reference, and the
+        # target version of the table.
+        tables = [table for table in CROSSWALK_TABLES.values()
+                  if table.variable == variable]
+        crosswalk = {'type': 'object', 'properties': {'operation': {'const': 'crosswalk'}},
+                     'required': ['operation']}
+        constraints.append({
+            'if': {'properties': {'construction': crosswalk}},
+            'then': {'properties': {
+                'construction': {'properties': {
+                    'table': {'enum': [table.name for table in tables]}}},
+                'domain': {'properties': {
+                    'representation': {'const': 'numeric'},
+                    'accepted_detail_digits': {'const': FULL_DETAIL_WIDTH},
+                    'crosswalk': {'properties': {
+                        'availability': {'const': 'available'}}}}}}},
+        })
+        for table in tables:
+            constraints.append({
+                'if': {'properties': {'construction': {
+                    'type': 'object', 'properties': {
+                        'operation': {'const': 'crosswalk'},
+                        'table': {'const': table.name}},
+                    'required': ['operation', 'table']}}},
+                'then': {'properties': {'domain': {'properties': {
+                    'target_revision': {'const': table.target},
+                    'crosswalk': {'properties': {
+                        'reference': {'const': table.name}}}}}}},
+            })
     if variable.startswith('occup_isco'):
         four_digits={'type':'string','pattern':r'^[0-9]{4}$'}
         literal_guard = {
@@ -1865,7 +1956,10 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         if domain['representation']=='numeric' and not {1,2,3,4}<=set(domain['inspection_request']['digit_levels']):
             _refuse('Request numeric classification matches at each digit level',
                     [('domain','inspection_request','digit_levels')])
-        if construction['strategy']=='classification_crosswalk':
+        # CHANGED (2026-10-04, build D2b): the operation crosswalk has no
+        # target_classification or crosswalk_reference. Its output schema
+        # binds the table, the reference and the target version.
+        if construction['strategy']=='classification_crosswalk' and construction.get('operation') is None:
             if construction['target_classification']!=domain['target_revision']:
                 _refuse('Crosswalk target and declared revision disagree',
                         [('construction','target_classification'),('domain','target_revision')])
