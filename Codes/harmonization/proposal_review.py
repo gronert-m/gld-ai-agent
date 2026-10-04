@@ -267,6 +267,12 @@ _ROUTE_MISSES = "route_misses"
 # when a line cleared people, and its route counts are then counted after
 # the lines. The arity of each kind of rule of template_adapter.fixed_rules.
 _TEMPLATE_CLEARED = "template_cleared"
+# CHANGED (2026-10-04, the route table after the head rule): the counts of
+# the people whose code the head rule changed, on a relationharm route
+# result (proposal_executor._head_rule_rows, checker_layer.HEAD_RULE_ROWS).
+# A result has the key only when the rule changed people, and its route
+# counts are then counted after the rule.
+_HEAD_RULE_ROWS = "head_rule_rows"
 _RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1}
 _RULE_INPUT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
 # CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
@@ -1017,16 +1023,21 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
 
     CHANGED (2026-10-04, the route table after the template lines): a route
     result can also hold the counts of the template lines
-    (_template_cleared_rows). No other result holds them."""
+    (_template_cleared_rows). No other result holds them.
+
+    CHANGED (2026-10-04, the route table after the head rule): a
+    relationharm route result can also hold the head rule rows
+    (_check_head_rule_rows). No other result holds them."""
     keys = {_ROUTE_COUNTS, *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS, _ROUTE_MISSES}
     held = keys & set(diagnostics)
     problem = ProposalReviewError("result.json does not contain valid route counts")
+    extra = {_TEMPLATE_CLEARED, _HEAD_RULE_ROWS} & set(diagnostics)
     if not route_card(proposal):
-        if held or _TEMPLATE_CLEARED in diagnostics:
+        if held or extra:
             raise problem
         return
     if not held and not required:
-        if _TEMPLATE_CLEARED in diagnostics:
+        if extra:
             raise problem
         return
     if held != keys:
@@ -1069,6 +1080,48 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
         total += item["rows"]
     if total != diagnostics["no_true_route_rows"]:
         raise problem
+    if _HEAD_RULE_ROWS in diagnostics:
+        _check_head_rule_rows(diagnostics, proposal)
+
+
+def _check_head_rule_rows(diagnostics: Mapping[str, Any],
+                          proposal: Mapping[str, Any]) -> None:
+    """The head rule rows of a relationharm route result agree with the head
+    counts and the walk counts.
+
+    Added (2026-10-04, the route table after the head rule). They hold the
+    whole counts of checker_layer.HEAD_RULE_ROWS. new_heads and
+    heads_to_other equal the head counts, and the rule changed one person
+    or more. The new heads with no value before the rule are at most the
+    new heads, and each part is at most the walk count of its kind."""
+    problem = ProposalReviewError(
+        "result.json does not contain valid head rule rows")
+    held = diagnostics[_HEAD_RULE_ROWS]
+    heads = diagnostics.get(_HOUSEHOLD_HEAD)
+    names = checker_layer.HEAD_RULE_ROWS
+    if proposal.get("variable") != "relationharm" \
+            or not isinstance(heads, Mapping) or not isinstance(held, Mapping) \
+            or set(held) != set(names) \
+            or not all(_summary_count(held.get(name)) for name in names):
+        raise problem
+    if held["new_heads"] != heads.get("new_heads") \
+            or held["heads_to_other"] != heads.get("heads_to_other") \
+            or held["new_heads"] + held["heads_to_other"] < 1 \
+            or held["new_heads_no_route"] + held["new_heads_undecided"] \
+            > held["new_heads"] \
+            or held["new_heads_no_route"] > diagnostics["no_true_route_rows"] \
+            or held["new_heads_undecided"] > diagnostics["unresolved_route_rows"]:
+        raise problem
+
+
+def _head_rule_counts(diagnostics: Mapping[str, Any]) -> dict[str, int]:
+    """The head rule rows of a result (checker_layer.HEAD_RULE_ROWS), with 0
+    for each count when the result has none.
+
+    Added (2026-10-04, the route table after the head rule)."""
+    held = diagnostics.get(_HEAD_RULE_ROWS)
+    held = held if isinstance(held, Mapping) else {}
+    return {name: _count(held.get(name)) for name in checker_layer.HEAD_RULE_ROWS}
 
 
 def _check_data_minimum(diagnostics: Mapping[str, Any], variable: str) -> None:
@@ -1281,7 +1334,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _HOUSEHOLD_HEAD, _HEAD_BEFORE, _ROUTE_COUNTS,
                                    *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
-                                   _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED} \
+                                   _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
+                                   _HEAD_RULE_ROWS} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1850,6 +1904,9 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         # CHANGED (2026-10-04, the route table after the template lines).
         if display.get(_TEMPLATE_CLEARED):
             counts[_TEMPLATE_CLEARED] = copy.deepcopy(display[_TEMPLATE_CLEARED])
+        # CHANGED (2026-10-04, the route table after the head rule).
+        if isinstance(display.get(_HEAD_RULE_ROWS), Mapping):
+            counts[_HEAD_RULE_ROWS] = copy.deepcopy(dict(display[_HEAD_RULE_ROWS]))
     # CHANGED (2026-10-04, the minimum ages): the youngest approved age with
     # an answer in the named column (minlaborage, ed_mod_age).
     if isinstance(display.get(_DATA_MINIMUM), Mapping):
@@ -3699,6 +3756,13 @@ def _template_words(rule: Any) -> str:
     return "template line"
 
 
+# CHANGED (2026-10-04, the route table after the head rule): the words of
+# the head rule rows of the relationharm route table, in the words of the
+# NOTES line of the head rule ("no head -> spouse, ...; extras -> 5").
+HEAD_RULE_WORDS = (("new_heads", "head rule: no head -> head (1)"),
+                   ("heads_to_other", "head rule: extra head -> other relatives (5)"))
+
+
 def _route_table(proposal: Mapping[str, Any],
                  diagnostics: Mapping[str, Any], *,
                  describe: Callable[[Any, Any], str] | None = None) -> list[str]:
@@ -3715,7 +3779,16 @@ def _route_table(proposal: Mapping[str, Any],
     result with template line counts counts each route after the lines,
     and each line that cleared people gets a row after the people outside
     the universe, with the reason (_template_words). The rows of each code
-    then add up to its NUMBERS row."""
+    then add up to its NUMBERS row.
+
+    CHANGED (2026-10-04, the route table after the head rule): a
+    relationharm result with head rule rows counts each route after the
+    head rule. The new heads and the heads that got 5 each get a row after
+    the people outside the universe, with the code in the words. A new
+    head who had no value before the rule leaves the row "no route fits"
+    or "could not be decided". The rows of each code then add up to its
+    NUMBERS row, and the rows inside the universe add up to the people
+    asked."""
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
     routes = routes if isinstance(routes, list) else []
@@ -3737,6 +3810,10 @@ def _route_table(proposal: Mapping[str, Any],
     if words is not None or outside:
         universe = len(rows)
         rows.append(("-", words, outside))
+    head = _head_rule_counts(diagnostics)
+    for name, text in HEAD_RULE_WORDS:
+        if head[name]:
+            rows.append(("-", text, head[name]))
     template_rows = [item for item in diagnostics.get(_TEMPLATE_CLEARED) or []
                      if isinstance(item, Mapping)]
     for item in template_rows:
@@ -3755,8 +3832,10 @@ def _route_table(proposal: Mapping[str, Any],
                else 0)
     if cleared:
         rows.append(("-", LABOR_AGE_ROW, cleared))
-    rows.append(("-", "no route fits", _count(diagnostics.get("no_true_route_rows"))))
-    undecided = _count(diagnostics.get("unresolved_route_rows"))
+    rows.append(("-", "no route fits", _count(
+        _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"])))
+    undecided = _count(_count(diagnostics.get("unresolved_route_rows"))
+                       - head["new_heads_undecided"])
     if undecided:
         rows.append(("-", "could not be decided", undecided))
     scope = proposal.get("scope")
@@ -4105,6 +4184,12 @@ HOUSEHOLD_ROSTER_LINE = ("every person record counts; a file without the "
 # those not seeking but available. Underemployment should basically be a
 # question among the employed, who still want to work more work. Nlfreason i
 # think we talked about that."
+# CHANGED (2026-10-04, the D2a check, round 1): the nlfreason line states
+# the owner's rule of 2026-09-30: "if those people who are available to work
+# are not looking for work, then we go and see what their reason was". The
+# line gave the reason for no job search to every person with a blank
+# availability reason, and the rule check, the VAR page and the statement
+# availability_first did not.
 LABOR_RULES = {
     "potential_lf": ("rule: 1 = searched but not available, or available but "
                      "did not search; 0 = both answers known and neither case; "
@@ -4112,8 +4197,9 @@ LABOR_RULES = {
     "underemployment": ("rule: 1 = an employed person who wants more work (more "
                         "hours, more work or another job); 0 = asked and does "
                         "not; availability is not needed"),
-    "nlfreason": ("rule: the reason for no availability first; when it is blank, "
-                  "the reason for no job search"),
+    "nlfreason": ("rule: the reason for no availability first; the reason for "
+                  "no job search only for a person who gave no reason for no "
+                  "availability, could start work and did not look for work"),
 }
 
 
@@ -6031,10 +6117,14 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                   if item["code"] is None)
     outside = _count(diagnostics.get("out_of_scope_rows"))
     undecided = _count(diagnostics.get("scope_unknown_rows"))
-    no_route = _count(diagnostics.get("no_true_route_rows"))
+    # CHANGED (2026-10-04, the route table after the head rule): a new head
+    # who had no value before the head rule is not blank in NUMBERS.
+    head = _head_rule_counts(diagnostics)
+    no_route = _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"]
     short = ROUTE_NOUNS.get(variable, ("value", "value"))[1]
     exact = (missing - outside - undecided == no_route
-             and not _count(diagnostics.get("unresolved_route_rows")))
+             and not (_count(diagnostics.get("unresolved_route_rows"))
+                      - head["new_heads_undecided"]))
     blank_label = f"No {short}" + (" (no route fits)" if exact else "")
     scope = proposal.get("scope")
     applies = scope.get("applies_if") if isinstance(scope, Mapping) else None

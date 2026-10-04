@@ -388,8 +388,17 @@ class TheCardTests(LaborCase):
                                r"available\) \(1\)")
         self.assertRegex(text, r"6  R1 is blank -> R2 = Studying\s+student \(did not "
                                r"search\) \(1\)")
-        self.assertRegex(text, r"rule: the reason for no availability first; when it "
-                               r"is blank, the reason for no job\s+search")
+        # CHANGED (2026-10-04, the D2a check, round 1): the line states the
+        # owner's rule of 2026-09-30, "if those people who are available to
+        # work are not looking for work, then we go and see what their reason
+        # was". The old line "when it is blank, the reason for no job search"
+        # gave that reason to every person with a blank availability reason,
+        # and the rule check on the same card flagged them.
+        self.assertRegex(text, r"rule: the reason for no availability first; the "
+                               r"reason for no job search only for a\s+person who "
+                               r"gave no reason for no availability, could start "
+                               r"work and did not look for\s+work")
+        self.assertNotIn("when it is blank", text)
         self.assertIn("template line: nlfreason is blank where lstatus is not 3", text)
         self.assertIn("Ready for your decision", text)
 

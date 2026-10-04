@@ -17,6 +17,57 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the relationharm route table counts after the head rule, and the nlfreason rule line states your rule (hash: pending)
+
+What changed: two parts of the cards now agree with the rest of the card.
+
+1. **The relationharm route table.** On the relationharm route card, each
+   route row now counts its people after the **head rule**. The people
+   whose code the rule changed get the **head rule rows** after the row of
+   the people outside the universe: "head rule: no head -> head (1)" and
+   "head rule: extra head -> other relatives (5)". A new head who had no
+   value before the rule leaves the row "no route fits". The route rows of
+   each code now add up to the NUMBERS row of that code, as on every other
+   route card.
+2. **The nlfreason rule line.** The line in LOGIC now says: "rule: the
+   reason for no availability first; the reason for no job search only for
+   a person who gave no reason for no availability, could start work and
+   did not look for work". It is on the route card and on the recode card.
+
+Why: the check of the D2a move found two places where one card
+contradicted itself. On invented rows (two heads in household A, two
+spouses and no head in household B), NUMBERS showed "2 spouse 1" and "5
+other relatives 1", but the route table showed "spouse 2" and no row for
+code 5. The route table counted the codes before the head rule. The old
+nlfreason line said "when it is blank, the reason for no job search", so it
+gave that reason to every person with a blank availability reason. The rule
+check, the VAR page and the contract statement `availability_first` follow
+your rule of 2026-09-30: "if those people who are available to work are not
+looking for work, then we go and see what their reason was". On invented
+rows, routes that followed the old line word for word got the flag "rule
+check: 4 people get the reason for no job search against the rule" on the
+same card.
+
+What you will see: the route table of relationharm on the same invented
+rows (they are invented, not a measurement) is now:
+
+    route  result                                        people
+    1      head                                               2
+    2      spouse                                             1
+    3      child                                              1
+    4      lodger                                             0
+    -      head rule: no head -> head (1)                     1
+    -      head rule: extra head -> other relatives (5)       1
+    -      no route fits                                      0
+
+NUMBERS shows "1 head 3", "2 spouse 1" and "5 other relatives 1", and the
+rows agree. A card where the head rule changes nobody does not change. A
+result that was saved before this change keeps its old table. The nlfreason
+card shows the new rule line. No value, Stata block, payload or contract
+changes, so no agent rebuilds and nothing is billable.
+
+---
+
 ## 2026-10-04: the VAR pages of underemployment and nlfreason state your rules (hash: pending)
 
 What changed: the contracts of underemployment and nlfreason no longer

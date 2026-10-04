@@ -917,7 +917,9 @@ for whom a route could not be decided, only when there are some. From
 the **fixed template lines**. Each line that cleared people after a route
 gets a row with the reason, for example "template line: lstatus is not 3",
 after the row of the people outside the universe. The route rows of each
-code then add up to the NUMBERS row of that code.
+code then add up to the NUMBERS row of that code. On the `relationharm`
+route card, each route also counts its people after the **head rule**, and
+the **head rule rows** follow the row of the people outside the universe.
 
 **Category variable.** A GLD variable with a closed list of codes and
 labels in its contract that a fill can recode. There are 17: urban, male,
@@ -1003,8 +1005,11 @@ person can check the routes against it. potential_lf: 1 = searched but not
 available, or available but did not search; 0 = both answers known and
 neither case; blank when an answer is blank. underemployment: 1 = an employed
 person who wants more work; 0 = asked and does not; availability is not
-needed. nlfreason: the reason for no availability first; when it is blank,
-the reason for no job search. The template lines of the universe follow it.
+needed. nlfreason: the reason for no availability first; the reason for no
+job search only for a person who gave no reason for no availability, could
+start work and did not look for work (owner, 2026-09-30: "if those people who
+are available to work are not looking for work, then we go and see what their
+reason was"). The template lines of the universe follow it.
 Added on 2026-10-04 (build D2a; owner: "Potential_lf shoud just be seeking
 but not available or those not seeking but available. Underemployment should
 basically be a question among the employed, who still want to work more
@@ -2165,6 +2170,17 @@ other member's code changes. The rule reads the approved `hhid`, `pid`,
 `male` and `age`, so `relationharm` waits for them. It comes from the
 skill `gld_hh_head_recode`. The executor, the checker and the Stata block
 use the same rule, and a test runs Python against Stata.
+
+**Head rule rows.** The rows of the **route table** of a `relationharm`
+route card that count the people whose code the **head rule** changed:
+"head rule: no head -> head (1)" and "head rule: extra head -> other
+relatives (5)". Each route row then counts its people after the rule. A new
+head who had no value before the rule leaves the row "no route fits" or
+"could not be decided". The route rows and the head rule rows of each code
+add up to the NUMBERS row of that code. A rule that changes nobody gives no
+row. The key `head_rule_rows` of result.json holds the counts. Added on
+2026-10-04 (the check of the D2a move found that the route table counted
+the codes before the rule).
 
 **Household list.** The file `household-heads.csv` in the attempt folder of
 `relationharm`. It has one row for each person that the **head rule**

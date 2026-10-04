@@ -779,6 +779,13 @@ HOUSEHOLD_HEAD_COUNTS = ('households', 'no_head_households',
                          'multiple_head_households', 'new_heads',
                          'heads_to_other', 'tied_households',
                          'no_relationship_households')
+# Added (2026-10-04, the route table after the head rule): the counts of
+# the head rule rows of a relationharm route result
+# (proposal_executor._head_rule_rows). new_heads and heads_to_other equal
+# the head counts. The last two count the new heads that had no value
+# because no route fit them or because a route could not be decided.
+HEAD_RULE_ROWS = ('new_heads', 'heads_to_other', 'new_heads_no_route',
+                  'new_heads_undecided')
 # Added (2026-10-03, household list): the rows of household-heads.csv
 # (proposal_review.HOUSEHOLD_LIST). Owner, 2026-10-03: "the household id
 # should he stored somewhere but not in the output bec its too long but if i

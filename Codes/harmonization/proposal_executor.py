@@ -333,6 +333,45 @@ def _template_cleared(
     return found
 
 
+def _head_rule_rows(
+    before: Sequence[Any],
+    after: Sequence[Any],
+    chosen: list[Optional[int]],
+    missed: Sequence[Optional[str]],
+    route_counts: list[int],
+) -> Optional[dict[str, int]]:
+    """The people whose relationharm code the head rule changed after a
+    route, or None when the rule changed nobody.
+
+    Added (2026-10-04, the route table after the head rule). The check of
+    the D2a move found that the route table of a relationharm route card
+    counted the codes before the head rule, but NUMBERS counts them after
+    it. Each route count loses the people whose code the rule changed, as
+    for the template lines (_template_cleared). The return value holds the
+    counts of checker_layer.HEAD_RULE_ROWS: the new heads (code 1), the
+    heads that got 5, and the new heads that had no value before the rule
+    because no route fit them ("no_route") or because a route could not be
+    decided ("unknown"), as ``missed`` gives. ``chosen`` gives the index of
+    the route of each row, or None. A row that the rule changed gets None,
+    so that a later line cannot take it off its route again."""
+    found = dict.fromkeys(checker_layer.HEAD_RULE_ROWS, 0)
+    for row, (old, new) in enumerate(zip(before, after)):
+        if checker_layer.equal(old, new):
+            continue
+        if checker_layer.equal(new, checker_layer.HEAD_CODE):
+            found["new_heads"] += 1
+            if missed[row] == "no_route":
+                found["new_heads_no_route"] += 1
+            elif missed[row] == "unknown":
+                found["new_heads_undecided"] += 1
+        else:
+            found["heads_to_other"] += 1
+        if chosen[row] is not None:
+            route_counts[chosen[row]] -= 1
+            chosen[row] = None
+    return found if found["new_heads"] or found["heads_to_other"] else None
+
+
 def _row_count(*column_sets: Mapping[str, Sequence[Any]]) -> int:
     lengths = {len(column) for columns in column_sets for column in columns.values()}
     if len(lengths) > 1:
@@ -1927,6 +1966,9 @@ def execute_variable(
     # CHANGED (2026-10-04, the route table after the template lines): the
     # index of the route of each row, for the counts after the lines.
     chosen: list[Optional[int]] = [None] * row_count
+    # CHANGED (2026-10-04, the route table after the head rule): the walk
+    # outcome of each row that got no value ("no_route" or "unknown").
+    missed: list[Optional[str]] = [None] * row_count
     unresolved_route_rows = no_true_route_rows = 0
     misses = RouteMisses(proposal_copy) if routed else None
     for row in range(row_count):
@@ -1950,8 +1992,10 @@ def execute_variable(
                 chosen[row] = index
             elif outcome == "unknown":
                 unresolved_route_rows += 1
+                missed[row] = "unknown"
             else:
                 no_true_route_rows += 1
+                missed[row] = "no_route"
                 misses.add(interpreter, row)
             continue
         if operation_row is not None:
@@ -2019,6 +2063,10 @@ def execute_variable(
     # present it like that before the code and after the code".
     head_before = None
     head_list: list = []
+    # CHANGED (2026-10-04, the route table after the head rule): on a route
+    # result, the routes count after the rule, and the people whose code the
+    # rule changed get rows of their own (_head_rule_rows).
+    head_rows = None
     if variable == "relationharm" and construction is not None:
         trusted = {**dependency_values, **approved_values}
         absent = [name for name in checker_layer.HEAD_INPUTS
@@ -2030,9 +2078,13 @@ def execute_variable(
         head_before = result_summary(
             variable, values,
             listed=_listed_targets(proposal_copy, categorical_profiles))
+        ruled = values
         values, head_counts = checker_layer.household_head(
             values, {name: trusted[name] for name in checker_layer.HEAD_INPUTS},
             in_scope, listing=head_list)
+        if route_walk is not None:
+            head_rows = _head_rule_rows(ruled, values, chosen, missed,
+                                        route_counts)
     # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
     # block, for example `replace empstat = . if lstatus != 1`. A line whose
     # input is not given stays pending, and the values do not change.
@@ -2080,6 +2132,8 @@ def execute_variable(
         display["no_true_route_rows"] = no_true_route_rows
         if template_cleared:
             display["template_cleared"] = template_cleared
+        if head_rows is not None:
+            display["head_rule_rows"] = head_rows
         for name in _ROUTE_STATE_DISPLAY:
             display[name] = int(route_walk.counts.get(name, 0))
         display["route_misses"] = misses.summary()

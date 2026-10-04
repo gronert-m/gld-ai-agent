@@ -124,7 +124,15 @@ class WholeRunD2aTests(unittest.TestCase):
                          {item["value"]: item["rows"]
                           for item in self.result("hsize")["summary"]["values"]})
         # The three labor cards: routes, the rule line and the template line.
-        for variable, words in (("nlfreason", "the reason for no availability first"),
+        # CHANGED (2026-10-04, the D2a check, round 1): the nlfreason words
+        # include the owner's condition for the reason for no job search
+        # ("if those people who are available to work are not looking for
+        # work"). The old words matched the old line too, which gave that
+        # reason to every person with a blank availability reason.
+        for variable, words in (("nlfreason", "the reason for no availability first; "
+                                 "the reason for no job search only for a person "
+                                 "who gave no reason for no availability, could "
+                                 "start work and did not look for work"),
                                 ("potential_lf", "1 = searched but not available"),
                                 ("underemployment", "availability is not needed")):
             with self.subTest(variable=variable):

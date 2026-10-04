@@ -130,6 +130,15 @@ count. Before the approval, the card says that it is not weighted yet.
   code, and the rows inside the universe add up to the people asked. A
   line that clears nobody has no row. Owner, 2026-09-29: "I want to see
   that route result and people table".
+- The route table after the head rule (2026-10-04, the D2a check, round
+  1). On the relationharm route card, each route row counts its people
+  after the head rule. The people whose code the rule changed get the
+  head rule rows after the row of the people outside the universe: "head
+  rule: no head -> head (1)" and "head rule: extra head -> other relatives
+  (5)". A new head who had no value before the rule leaves the row "no
+  route fits" or "could not be decided". The route rows of each code add
+  up to the NUMBERS row of that code here too. A rule that changes nobody
+  has no row.
 - The classification (2026-10-04, addition C): a "several questions"
   variable has the WHAT line "built from 3 questions (E1, E2, E3)". A copy
   or a recode of it has the WHAT flag "the find named 3 questions (E1, E2,
@@ -151,8 +160,11 @@ count. Before the approval, the card says that it is not weighted yet.
   answers known and neither case; blank when an answer is blank".
   underemployment: "rule: 1 = an employed person who wants more work (more
   hours, more work or another job); 0 = asked and does not; availability is
-  not needed". nlfreason: "rule: the reason for no availability first; when
-  it is blank, the reason for no job search". A potential_lf or
+  not needed". nlfreason: "rule: the reason for no availability first; the
+  reason for no job search only for a person who gave no reason for no
+  availability, could start work and did not look for work" (owner,
+  2026-09-30: "if those people who are available to work are not looking
+  for work, then we go and see what their reason was"). A potential_lf or
   underemployment code that needs a blank answer fails the check
   blank_part, and the card shows its line under the verdict. Owner,
   2026-10-04: "Potential_lf shoud just be seeking but not available or those
