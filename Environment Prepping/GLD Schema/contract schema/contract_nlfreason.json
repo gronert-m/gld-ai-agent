@@ -159,7 +159,7 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing GLD nlfreason only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy a supplied reason already using the GLD definitions and codes within the outside-labour-force universe.",
-      "recode_or_standardize": "Map a documented availability reason, or search reason when availability reason is unavailable, into the five canonical categories.",
+      "recode_or_standardize": "Map the documented reason for no availability into the five canonical categories. A recode cannot test the conditions of availability_first. Recode the reason for no job search only when the survey asks no question that availability_first tests. These questions are the reason for no availability, whether the person could start work and whether the person looked for work. Then state the limitation. Otherwise, give the reason for no job search through the routes of multi_question_construction (User decision).",
       "multi_question_construction": "Combine the reason for no availability and the reason for no job search through ordered routes: the availability reason first (User decision)."
     },
     "semantic_requirements": [

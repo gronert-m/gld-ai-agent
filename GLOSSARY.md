@@ -1044,7 +1044,12 @@ that reason only to people who could start work and did not look. When the
 roles are missing, the card says that code cannot check the rule. Added on
 2026-10-04 (the check of build D2a found that no code check enforced the two
 rules; owner, 2026-10-02: "It should just show me the numbers rather than
-deny the coding proposal").
+deny the coding proposal"). A copy or a recode gets no rule check. For this
+reason, the note of the strategy `recode_or_standardize` in the nlfreason
+contract allows a recode of the reason for no job search only when the
+survey asks no question that the rule tests. In every other case, the fill
+gives that reason through routes (round 2 of the check of the D2a move,
+2026-10-04).
 
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route

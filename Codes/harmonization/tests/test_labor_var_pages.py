@@ -19,6 +19,14 @@ reason was" (2026-09-30).
 Each check runs in both directions: the pinned page and the contract hold
 the rule, and the old page of b01a198, and a contract built from it, fail
 the same check.
+
+Added (2026-10-04, round 2 of the check). The note of the strategy
+recode_or_standardize of nlfreason said "or search reason when availability
+reason is unavailable". It gave the reason for no job search to every
+person with no availability reason, also to a person who could not start
+work or who looked for work.
+The JOB find and the JOB fill read this note with availability_first. The
+note now keeps the owner's rule, and the old note fails the same check.
 """
 from __future__ import annotations
 
@@ -84,8 +92,40 @@ RULES = {
 }
 
 
+# The recode note of nlfreason before round 2 of the check. A recode cannot
+# test who could start work and did not look for work, so this note gave the
+# reason for no job search against the owner's rule.
+OLD_RECODE_NOTE = ("Map a documented availability reason, or search reason when "
+                   "availability reason is unavailable, into the five canonical "
+                   "categories.")
+OLD_RECODE_WORDS = "search reason when availability reason is unavailable"
+
+# The sentences of the recode note that keep the owner's rule.
+RECODE_RULE = (
+    "A recode cannot test the conditions of availability_first.",
+    "Recode the reason for no job search only when the survey asks no question "
+    "that availability_first tests.",
+    "These questions are the reason for no availability, whether the person "
+    "could start work and whether the person looked for work.",
+    "Then state the limitation.",
+    "Otherwise, give the reason for no job search through the routes of "
+    "multi_question_construction (User decision).",
+)
+
+
 def flat(text):
     return " ".join(text.split())
+
+
+def recode_problems(notes):
+    """The owner's-rule problems of the strategy notes of nlfreason: each
+    rule sentence that the recode note lacks, and the old words in any
+    note."""
+    found = [f"lacks: {sentence}" for sentence in RECODE_RULE
+             if flat(sentence) not in flat(notes["recode_or_standardize"])]
+    found += [f"holds: {OLD_RECODE_WORDS} ({name})"
+              for name, note in sorted(notes.items()) if OLD_RECODE_WORDS in flat(note)]
+    return found
 
 
 def sources():
@@ -113,15 +153,19 @@ def problems(variable, guidance):
     return found
 
 
-def build_contract(variable, source_map):
-    """The contract that the catalog build gives with ``source_map``."""
-    policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
+def policies():
+    return json.loads((catalog.ROOT / "schema-policies.json").read_text())
+
+
+def build_contract(variable, source_map, policy=None):
+    """The contract that the catalog build gives with ``source_map``, and
+    with ``policy`` in place of the policy of the variable when given."""
     with (catalog.ROOT / "construction-strategies.csv").open() as stream:
         row = next(item for item in csv.DictReader(stream)
                    if item["gld_variable"] == variable)
     metadata, sections, provenance = catalog.load_guidance(variable, source_map)
-    contract, _output = catalog.build_pair(variable, policies[variable], metadata,
-                                           sections, provenance, row)
+    contract, _output = catalog.build_pair(variable, policy or policies()[variable],
+                                           metadata, sections, provenance, row)
     return contract
 
 
@@ -269,6 +313,44 @@ class TheContractTests(unittest.TestCase):
         self.assertIn("When one reason question gives several reasons",
                       requirements["reason_priority"])
         self.assertIn("availability_first decides", requirements["reason_priority"])
+
+
+class TheRecodeNoteTests(unittest.TestCase):
+    """Round 2 of the check: the note of recode_or_standardize of nlfreason
+    gave the reason for no job search to every person with no availability
+    reason."""
+
+    def test_the_policy_and_the_contract_keep_the_rule(self):
+        notes = {"schema-policies.json": policies()["nlfreason"]["strategy_notes"],
+                 "contract_nlfreason.json":
+                     contract_on_disk("nlfreason")["x-gld"]["allowed_strategies"]}
+        for name, strategy_notes in notes.items():
+            with self.subTest(file=name):
+                self.assertEqual([], recode_problems(strategy_notes))
+                self.assertNotIn(OLD_RECODE_NOTE,
+                                 strategy_notes["recode_or_standardize"])
+
+    def test_the_note_names_a_statement_of_the_contract(self):
+        knowledge = contract_on_disk("nlfreason")["x-gld"]
+        ids = {item["id"] for item in knowledge["semantic_requirements"]}
+        self.assertIn("availability_first", ids)
+        self.assertIn("multi_question_construction", knowledge["allowed_strategies"])
+
+    def test_a_contract_with_the_old_note_fails_the_same_check(self):
+        # The other direction: the build with the old note gives a contract
+        # that lacks every rule sentence and holds the old words.
+        policy = copy.deepcopy(policies()["nlfreason"])
+        policy["strategy_notes"]["recode_or_standardize"] = OLD_RECODE_NOTE
+        knowledge = build_contract("nlfreason", sources(), policy)["x-gld"]
+        found = recode_problems(knowledge["allowed_strategies"])
+        self.assertEqual(len(RECODE_RULE) + 1, len(found), found)
+        self.assertIn(f"holds: {OLD_RECODE_WORDS} (recode_or_standardize)", found)
+
+    def test_the_old_words_in_another_note_fail_the_check(self):
+        notes = dict(contract_on_disk("nlfreason")["x-gld"]["allowed_strategies"])
+        notes["direct_copy"] = OLD_RECODE_NOTE
+        self.assertEqual([f"holds: {OLD_RECODE_WORDS} (direct_copy)"],
+                         recode_problems(notes))
 
 
 if __name__ == "__main__":

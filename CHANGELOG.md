@@ -17,6 +17,51 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the recode note of the nlfreason contract keeps your rule (hash: pending)
+
+What changed: the contract of nlfreason has one note for each strategy.
+The note of the recode (`recode_or_standardize`) said: "Map a documented
+availability reason, or search reason when availability reason is
+unavailable, into the five canonical categories." It now says: "Map the
+documented reason for no availability into the five canonical categories. A
+recode cannot test the conditions of availability_first. Recode the reason
+for no job search only when the survey asks no question that
+availability_first tests. These questions are the reason for no
+availability, whether the person could start work and whether the person
+looked for work. Then state the limitation. Otherwise, give the reason for
+no job search through the routes of multi_question_construction (User
+decision)." The note is in `schema-policies.json`, and the catalog was
+built again. Only `contract_nlfreason.json` changes. The VAR page and its
+pin do not change.
+
+Why: the second check of the D2a move found that the old note gave the
+reason for no job search to every person with no availability reason. Your
+rule of 2026-09-30 gives it only to a person who could start work and did
+not look for work: "if those people who are available to work are not
+looking for work, then we go and see what their reason was". The User
+decision `availability_first` says the same, but the JOB find and the JOB
+fill read the note too. A recode maps the codes of one question and tests no
+other answer. On invented rows (they are invented, not a measurement), a
+survey asked whether the person looked for work and whether the person
+could start work, but asked no reason for no availability. A recode of the
+reason for no job search alone, as the old note allowed, gave "1 Student" to
+a person who could not start work and "4 Disabled" to a person who looked
+for work. On a second set of invented rows, the same kind of recode coded 6
+of 16 people against your rule.
+
+What you will see: the JOB fill reads the new note. When the survey asks
+one of the three questions, the note sends the reason for no job search to
+routes, and the rule check counts the people that the routes code against
+your rule. A recode of the reason for no job search stays only for a survey
+that asks none of the three questions, with the limitation stated. Code
+still checks no recode, so a recode that breaks the note gets no flag on
+its card. No card, no check and no value changes. The contract of nlfreason
+changes, so JOB rebuilds once: a yes to the rebuild question runs the find
+and the fill of JOB again (billable). When this change lands with the D2a
+changes below, one rebuild of JOB covers all of them.
+
+---
+
 ## 2026-10-04: the relationharm route table counts after the head rule, and the nlfreason rule line states your rule (hash: pending)
 
 What changed: two parts of the cards now agree with the rest of the card.
