@@ -544,7 +544,10 @@ class SameNameUnresolvedTests(SameNameCase):
 
         script = rf.RunScript()
         script.proposals["age"] = overwrite
-        code, lines = self.section("DEM", "k", "k", "k", "k", "k",
+        # CHANGED (2026-10-04, build D2a): six answers, one for each DEM card
+        # (hsize waits for hhid here and gets [k]). It had five. A fixture
+        # change; no assertion changed. Owner, 2026-10-04: "1 2 6 7".
+        code, lines = self.section("DEM", "k", "k", "k", "k", "k", "k",
                                    runner_factory=script.factory)
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn("local failure", self.card(lines, "age"))

@@ -2481,6 +2481,11 @@ def _source_lines(proposal: Mapping[str, Any], root: Path) -> list[str]:
         if isinstance(construction, Mapping) else None
     if isinstance(detail, str) and detail:
         lines.append(f"{_cut(detail, 15):<16}{'approved GLD':<16}{'-':<36}-")
+    # CHANGED (2026-10-04, build D2a): the count of hsize reads the approved
+    # hhid, which is no assembled source either.
+    key = construction.get("key_variable") if isinstance(construction, Mapping) else None
+    if isinstance(key, str) and key:
+        lines.append(f"{_cut(key, 15):<16}{'approved GLD':<16}{'-':<36}-")
     # CHANGED (2026-10-02, card cuts): SOURCE has no "questionnaire <file>"
     # rows. The plan page and the questionnaire prompt name the same files
     # (option C6 of the screens brainstorm). Owner, 2026-10-02: "Yes to the
@@ -3967,6 +3972,11 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
             for part in construction.get("parts") or [] if isinstance(part, Mapping))
         separator = _terminal_text(construction.get("separator") or "-")
         return f'join {parts} with "{separator}"'
+    if operation == "household_count":
+        # CHANGED (2026-10-04, build D2a): hsize, a count per household.
+        key = _terminal_text(construction.get("key_variable") or "unknown")
+        return (f"household_count: {variable} = the people with the same "
+                f"approved {key}")
     detail = _terminal_text(construction.get("detail_variable") or "unknown")
     version = _terminal_text(construction.get("version") or "unknown")
     if operation == "isic_broad_group":
@@ -3975,6 +3985,37 @@ def _operation_line(construction: Mapping[str, Any], variable: str) -> str | Non
     if operation == "isco_major_group":
         return f"{variable} from the first digit of {detail} ({version})"
     return f"{_words(operation)} (an operation of the closed set)"
+
+
+# CHANGED (2026-10-04, build D2a): the second LOGIC line of the hsize card.
+# The policy of hsize: "A filtered adult or labor file may not contain a
+# complete household roster".
+HOUSEHOLD_ROSTER_LINE = ("every person record counts; a file without the "
+                         "whole roster gives smaller households")
+# CHANGED (2026-10-04, build D2a): the owner's rule of each labor variable,
+# one LOGIC line on its card, so the person can check the routes against it.
+# Owner, 2026-10-04: "Potential_lf shoud just be seeking but not available or
+# those not seeking but available. Underemployment should basically be a
+# question among the employed, who still want to work more work. Nlfreason i
+# think we talked about that."
+LABOR_RULES = {
+    "potential_lf": ("rule: 1 = searched but not available, or available but "
+                     "did not search; 0 = both answers known and neither case; "
+                     "blank when an answer is blank"),
+    "underemployment": ("rule: 1 = an employed person who wants more work (more "
+                        "hours, more work or another job); 0 = asked and does "
+                        "not; availability is not needed"),
+    "nlfreason": ("rule: the reason for no availability first; when it is blank, "
+                  "the reason for no job search"),
+}
+
+
+def labor_rule_lines(variable: str) -> list[str]:
+    """The rule line of potential_lf, underemployment or nlfreason, or [].
+
+    Added (2026-10-04, build D2a)."""
+    text = LABOR_RULES.get(variable)
+    return _fold(text) if text else []
 
 
 # CHANGED (2026-10-01, B2 new constructions, stage 3): the short
@@ -4162,7 +4203,11 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     industrycat_isic and occup_isco get the short classification card
     (_classification_lines). A model proposal of industrycat10 or occup
     starts with "broad fallback: no detailed code", because code derives the
-    variable when the detailed variable is approved (spec S7)."""
+    variable when the detailed variable is approved (spec S7).
+
+    CHANGED (2026-10-04, build D2a): the rule line of potential_lf,
+    underemployment and nlfreason (labor_rule_lines) comes before the fixed
+    lines, as on the route card."""
     lines = _construction_lines(screen, proposal, root, result=result,
                                 checker=checker)
     variable = str(proposal.get("variable"))
@@ -4172,7 +4217,7 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                                       "isco_major_group"):
         lines = [BROAD_FALLBACK, *lines]
     if isinstance(construction, Mapping):
-        lines += fixed_rule_lines(variable)
+        lines += labor_rule_lines(variable) + fixed_rule_lines(variable)
     return lines
 
 
@@ -4223,6 +4268,9 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                              checker)
     if operation is not None and construction.get("operation") == "band_midpoint":
         return lines + _fold(operation) + _band_rows(proposal, root)
+    if operation is not None and construction.get("operation") == "household_count":
+        # CHANGED (2026-10-04, build D2a): the limit of a count of records.
+        return lines + _fold(operation) + _fold(HOUSEHOLD_ROSTER_LINE)
     if operation is not None:
         return lines + _fold(operation)
     if strategy == "direct_copy":
@@ -4976,6 +5024,36 @@ def _pair_lines(screen: plan_page.Screen, variable: str,
     return lines
 
 
+def _household_size_lines(variable: str,
+                          checker: Mapping[str, Any] | None) -> list[str]:
+    """The households by size on the hsize card, with the bands of
+    CARD-RULES.md section 4 (1, 2, 3, 4, 5, 6, 7-9, 10+): the households and
+    their people in each band, then the households in all. Counts only.
+
+    Added (2026-10-04, build D2a). The counts come from the metric ``sizes``
+    of the check household_size_consistency."""
+    if variable != "hsize":
+        return []
+    metrics = _finding_metrics(checker, "household_size_consistency")
+    sizes = metrics.get("sizes") if isinstance(metrics, Mapping) else None
+    if not isinstance(sizes, Mapping) or not isinstance(sizes.get("bands"), list):
+        return []
+    width = _UNIVERSE_WIDTH
+    lines = ["", f"{'households by size':<{width}}{'households':>12}{'people':>10}"]
+    for item in sizes["bands"]:
+        if not isinstance(item, Mapping):
+            continue
+        band = _cut(_terminal_text(item.get("band")), width - 3)
+        lines.append(f"  {band:<{width - 2}}{_count(item.get('households')):>12,}"
+                     f"{_count(item.get('people')):>10,}")
+    other = _count(sizes.get("other_households"))
+    if other:
+        lines.append(f"  {'two sizes or no size':<{width - 2}}{other:>12,}")
+    lines.append(f"  {'households':<{width - 2}}"
+                 f"{_count(sizes.get('households')):>12,}")
+    return lines
+
+
 def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
     """The statistics of wage_no_compen for each pay period, on the unitwage
     card (CARD-RULES.md section 4: "the summary statistics, per pay period
@@ -5056,14 +5134,19 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         lines += domain_flag_lines(screen, proposal, checker)
         # CHANGED (2026-10-02, lighter checks): the flag lines of the checks
         # whose count no band line shows.
+        # CHANGED (2026-10-04, build D2a): the band flag "0 or below" of
+        # hsize shows the count of household_size_positive.
         lines += check_flag_lines(
             screen, proposal, checker,
-            shown=("weekly_hours", "wage_nonnegative") if summary.get("flags") else ())
+            shown=("weekly_hours", "wage_nonnegative", "household_size_positive")
+            if summary.get("flags") else ())
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
                 lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
-        return lines + _pair_lines(screen, variable, checker)
+        # CHANGED (2026-10-04, build D2a): the households by size of hsize.
+        return (lines + _pair_lines(screen, variable, checker)
+                + _household_size_lines(variable, checker))
     # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
     # replaces the rows-checked line and the rows, and "not asked" replaces
     # the line of the people outside the scope. "Blank" is a row inside the
@@ -5933,10 +6016,16 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
            + ([version_what(pair)] if pair is not None else []))
     _block(screen, "SOURCE", _source_lines(proposal, root))
     routed = route_card(proposal)
+    # CHANGED (2026-10-04, build D2a): the owner's rule of potential_lf,
+    # underemployment and nlfreason under LOGIC, then the template lines of
+    # the universe. A card of another construction gets both from
+    # _variable_logic_lines.
+    rule = labor_rule_lines(variable)
     if routed:
         _block(screen, "UNIVERSE", route_universe_lines(screen, proposal, checker))
         _block(screen, "LOGIC", route_logic_lines(screen, proposal, root,
-                                                  result=result))
+                                                  result=result)
+               + ([""] + rule + fixed_rule_lines(variable) if rule else []))
     else:
         _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
                                                       result=result, checker=checker)

@@ -980,6 +980,40 @@ questionnaire that states no minimum age gives an unresolved proposal with
 the reason "the questionnaire states no minimum age". The agent looks once
 for the age: the find's shortlist and at most one search.
 
+**Household count.** The operation `household_count` of the closed set. Code
+builds `hsize` with it, with no model call: the number of person records
+with the same approved `hhid`. Every person record counts, also a member with
+`relationharm` 6, because VAR-hsize.md counts person records and
+VAR-relationharm.md calls code 6 "unrelated household members". A record with
+a blank `hhid` gets no `hsize`. The approved `hhid` holds the period part of
+the key of prep, so a file that pools periods counts each household in each
+period. The card shows the people with each size, then **households by
+size**: the households and their people in the bands 1, 2, 3, 4, 5, 6, 7-9
+and 10+. While `hhid` has no approval, the card says "waits for hhid". Added
+on 2026-10-04 (build D2a; owner: "1 2 6 7").
+
+**Labor rule line.** One LOGIC line on the cards of `potential_lf`,
+`underemployment` and `nlfreason` that gives the owner's rule, so that a
+person can check the routes against it. potential_lf: 1 = searched but not
+available, or available but did not search; 0 = both answers known and
+neither case; blank when an answer is blank. underemployment: 1 = an employed
+person who wants more work; 0 = asked and does not; availability is not
+needed. nlfreason: the reason for no availability first; when it is blank,
+the reason for no job search. The template lines of the universe follow it.
+Added on 2026-10-04 (build D2a; owner: "Potential_lf shoud just be seeking
+but not available or those not seeking but available. Underemployment should
+basically be a question among the employed, who still want to work more
+work. Nlfreason i think we talked about that.").
+
+**Blank part.** The check `blank_part` of `potential_lf` and
+`underemployment`. It fails when a route gives a code that needs a blank
+answer, for example "P2 is not Yes" on a person with no answer to P2. Code
+reads each blank answer of the route as unknown: a route that stays true
+does not need the blank answer, and a route that becomes unknown needs it. A
+person with a blank part gets no code (owner's rule). `nlfreason` has no
+such check, because its search-reason routes test that the availability
+reason is blank on purpose. Added on 2026-10-04 (build D2a).
+
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route
@@ -1205,10 +1239,11 @@ extract (the **extract find**), and lstatus runs on its own route path
 between the cards of `minlaborage` and `icls_v`.
 
 **Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
-run order, each with its variables in card order. Three marks go with it:
+run order, each with its variables in card order. Four marks go with it:
 `CODE_BUILT` (the 8 SUR variables that code builds), `CODE_DERIVED`
-(`isic_version` and `isco_version`) and `AUTOMATIC_AFTER` (each parent with
-the **automatic variables** whose cards follow it). A check
+(`isic_version` and `isco_version`), `CODE_COUNTED` (`hsize`, which code
+counts from the approved `hhid`, from 2026-10-04) and `AUTOMATIC_AFTER` (each
+parent with the **automatic variables** whose cards follow it). A check
 (`check_agent_table`) makes sure that the agents, the **waiting list** and
 the automatic variables equal the 51 coded variables and the 4 automatic
 variables of the catalog, with no variable in two places. A drift stops the
@@ -1232,18 +1267,20 @@ again before its first card. Added on 2026-10-02 (owner: "we just want that
 at the very first").
 
 **Waiting list.** The variables that wait for a later build. They get no
-model call and no card, and the **summary line** names them. Build D:
-`hsize`, `nlfreason`, `potential_lf` and `underemployment`. The list of
-build B2 is gone: B2 builds its eight SUR variables and its four automatic
-variables.
+model call and no card, and the **summary line** names them. The list is
+empty from 2026-10-04: build D2a put `hsize` in DEM and `nlfreason`,
+`potential_lf` and `underemployment` in JOB (owner, 2026-10-04: "1 2 6 7...
+I think pretty much they are all important"). The list of build B2 is gone
+too: B2 builds its eight SUR variables and its four automatic variables.
 
 **Summary line.** The last line of the **whole run**, also after a pause, a
 Ctrl-C or a safe failure. It gives the approved, skipped, unresolved and
 open counts, the **stale approvals** when there are some, the deferred
 count, and the requests and tokens of the whole run. One counter serves
 all agents, and a reused saved step counts 0 requests. The counts cover the
-47 agent variables and the 4 **automatic variables**. A dim line below it
-names the **waiting list** of build D. After a **gateway error**, the stop
+51 agent variables and the 4 **automatic variables**. A dim line below it
+names the **waiting list** when it holds a variable (none from 2026-10-04).
+After a **gateway error**, the stop
 line of the error comes first and the summary line follows it (build B4a).
 
 **Unresolved card.** The short card of a variable with no runnable result:

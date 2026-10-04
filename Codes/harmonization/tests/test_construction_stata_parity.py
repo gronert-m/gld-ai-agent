@@ -35,6 +35,7 @@ from test_constructions import (  # noqa: E402
 from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_band_midpoint import band_proposal  # noqa: E402
 from test_crosswalk import crosswalk_proposal  # noqa: E402
+from test_hsize_count import count_proposal  # noqa: E402
 from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
 from test_template_adapter import render  # noqa: E402
@@ -179,6 +180,16 @@ CASES = [
      lambda: crosswalk_proposal("occup_isco", "isco88_isco08"),
      {"raw_value": ["1110", "110", "1141", "5120", "9999", "", "0110", "1210"]},
      {"raw_value": "string"}, {}, {"lstatus": [1] * 8}),
+    # CHANGED (2026-10-04, build D2a): one case of the new operation
+    # household_count, with the approved hhid in an order that is not sorted
+    # and a missing key (hsize by hand: 3, 2, 3, 2, 3, blank, 2, 2). The case
+    # is added; no assertion changes. Owner, 2026-10-04: "1 2 6 7" (build D,
+    # item 2: "hsize: a count per household").
+    ("hsize, the people of each approved hhid",
+     count_proposal,
+     {"x": [1.0] * 8},
+     {"x": "numeric"}, {},
+     {"hhid": [3.0, 1.0, 3.0, 2.0, 3.0, NAN, 1.0, 2.0]}),
 ] + [
     (f"industrycat10 of {version}",
      (lambda version=version: derived_proposal("industrycat10", version)),

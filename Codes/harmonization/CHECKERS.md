@@ -220,6 +220,23 @@ The catalog refuses a data step that names an unknown question, a question
 with no matched binding, two equal questions, or no asked_if and no
 no_skip, and a route with the chain source data and no data step.
 
+CHANGED (2026-10-04, build D2a): the check `blank_part` of the routes of
+`potential_lf` and `underemployment`. For each person with a code, it
+evaluates the route that gave the code again, with each blank answer (and
+each stored code outside the code map) read as unknown. A route that stays
+true does not need the blank answer, for example the other branch of an
+`any`. A route that becomes unknown needs it, and the person counts. Any
+count fails the check, because the owner's rule gives no code when a part is
+blank: "Potential_lf shoud just be seeking but not available or those not
+seeking but available" and "Underemployment should basically be a question
+among the employed, who still want to work more work". A skipped question
+(a verified skip) and an approved GLD column read as before. `nlfreason`
+has no such check: its search-reason routes test that the availability
+reason is blank on purpose. The check `household_size_consistency` of
+`hsize` also gives the metric `sizes`: the households and their people in
+the bands 1, 2, 3, 4, 5, 6, 7-9 and 10+, and the households with two sizes
+or none. The hsize card shows it as "households by size".
+
 CHANGED (2026-10-01, B2 new constructions, stage 3): `type_domain` checks a
 numpy scalar as its Python value. Late addition L1 of the B1 free
 simulation: a direct copy of Year gave numpy int64 values, and the JSON

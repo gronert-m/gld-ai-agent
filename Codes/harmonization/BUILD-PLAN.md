@@ -137,6 +137,8 @@ each card as it comes (confirmed 2026-09-30: "yes").
   nlfreason, potential_lf, underemployment and hsize. It makes no model
   call for them and shows no card. The summary line at the end names them
   as "waiting for build D". The first run after D codes them.
+- Build D2a (2026-10-04) codes them: hsize in DEM, the other three in JOB.
+  The waiting list is empty, and the summary line has no waiting line.
 - If the model proposes a construction that cannot run yet for another
   variable, that variable gets an unresolved card with the reason.
 
@@ -342,7 +344,8 @@ CARD-RULES.md sections 3 and 4:
 | D1 list. The head rule before and after, and the household list | Landed (c13e968) | the NUMBERS table of the relationharm card has the counts before and after the head rule; household-heads.csv in the attempt folder has one row (hhid, pid, before, after, reason) for each person that the rule changed or flagged; result.json keeps the counts and the SHA-256 of the file, never a row; the card names the file and its row count, never an id; household_guard.py refuses the file by its name and by its header line in each tool that the model can call (owner, 2026-10-03: "the household id should he stored somewhere but not in the output bec its too long but if i pull it up i should be able to see the hhid.") |
 | W2. The ILOSTAT population | Landed (1fb3956) | when WDI gives no population within 5 years of the survey year, the fetch takes it from ILOSTAT (UN estimates): POP_2WAP_SEX_AGE_NB_A for the population aged 15 and over, and that value plus CLD_2POP_SEX_AGE_NB_A (age 0 to 14) for the total population; WDI stays first and a WDI value is never replaced; benchmarks.json names the source and the year of each population; the weight card names the source; one dim line under the fetch line (owner, 2026-10-03: "Yes. take it from ILOSTAT") |
 | D2b. The version pairs on one card, and the crosswalk step | Landed (hash pending) | isic_version on the card of industrycat_isic and isco_version on the card of occup_isco, with one decision for both; a version that code cannot set keeps its own unresolved card; the do-file keeps both blocks; the operation crosswalk with three bundled tables (NACE Rev. 2 and ISIC Rev. 3.1 to ISIC Rev. 4 from UNSD, ISCO-88 to ISCO-08 from the GLD copy of the ILO table), the split rule "unresolved", a recode list in Stata, the crosswalk counts on the card, and the version of the table; a national classification gives an unresolved card with its reason; the policies of industrycat_isic and occup_isco list the operation, so IND and OCC rebuild once (paid) (owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important") |
-| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search); calculations (hsize per household); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
+| D2a. nlfreason, potential_lf, underemployment and hsize | Landed (hash: pending) | items 1 and 2 of section D: the three labor variables in JOB with routes (when the find marks them "several questions", as the routes build says) and the owner's rules as User decision statements (potential_lf: searched but not available, or available but did not search; underemployment: the wish alone; nlfreason: the availability reason first), the check blank_part, the rule line on each card; hsize counted by code from the approved hhid (household_count, every person record counts) with the households by size on its card; the waiting list is empty; DEM and JOB rebuild once (owner, 2026-10-04: "1 2 6 7... I think pretty much they are all important") |
+| D. The harder constructions | Later | Routes for any variable (nlfreason, potential_lf, underemployment; nlfreason codes the reason for no availability first, then the reason for no job search; landed in D2a); calculations (hsize per household; landed in D2a); the household head's value for the blank members of a household with two values (moved from B2); the household checks of relationcs (relationharm landed in D1); the weighted column (weighted shares, with the GLD weight); the WDI and ILOSTAT employment and unemployment rates on the lstatus card (the version pairs and the crosswalk step landed in D2b) |
 
 Owner, 2026-09-30: "Yes split it into B1 and B2". B1 gives the whole-survey
 run in the console first. Each part of B2 turns some unresolved cards into
@@ -555,8 +558,27 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
 
 
 1. Routes for nlfreason (the reason for no availability first, then the
-   reason for no job search), potential_lf and underemployment.
-2. hsize: a count per household.
+   reason for no job search), potential_lf and underemployment. Landed in
+   build D2a (hash: pending). Owner, 2026-10-04: "1 2 6 7. Potential_lf
+   shoud just be seeking but not available or those not seeking but
+   available. Underemployment should basically be a question among the
+   employed, who still want to work more work. Nlfreason i think we talked
+   about that. I think pretty much they are all important". The three are
+   in JOB, after unempldur_u, as section 3 shows. The rules are User
+   decision statements of their contracts: potential_lf is 1 for "searched
+   but not available" or "available but did not search", 0 when both answers
+   are known and neither is true, and missing when a part is blank;
+   underemployment is 1 for an employed person who wants more work, with no
+   availability test (the owner's rule replaces the VAR page), and 0 for one
+   who was asked and does not; nlfreason takes the reason for no
+   availability first, then the reason for no job search. The check
+   blank_part fails a potential_lf or underemployment code that needs a
+   blank answer.
+2. hsize: a count per household. Landed in build D2a (hash: pending). Code
+   counts the person records of each approved hhid (the operation
+   household_count), with no model call. Every person record counts:
+   VAR-hsize.md counts person records, and relationharm 6 holds unrelated
+   household members. The card shows the households by size.
 3. The household checks of relationcs. The relationharm check and the
    head rule landed in D1 (710b472).
 4. The household-head rule for a household with two values.

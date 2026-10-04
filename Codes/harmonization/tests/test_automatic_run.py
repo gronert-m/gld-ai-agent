@@ -184,7 +184,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
                          counts)
         self.assertEqual(["educat5", "educat4", "industrycat4", "occup_skill"],
                          section_run.automatic_names(survey_run.agent_variables()))
-        self.assertEqual(51, len(survey_run.counted_variables()))
+        # CHANGED (2026-10-04, build D2a): 55, the 51 agent variables and the
+        # 4 automatic variables. It was 51 (47 and 4): hsize, nlfreason,
+        # potential_lf and underemployment were on the waiting list. Owner,
+        # 2026-10-04: "1 2 6 7... I think pretty much they are all important".
+        self.assertEqual(55, len(survey_run.counted_variables()))
 
 
 if __name__ == "__main__":

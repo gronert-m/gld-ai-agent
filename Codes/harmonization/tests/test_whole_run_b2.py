@@ -73,8 +73,10 @@ EXTRA_VALUE_LABELS = {"EduLevel": {1: "None", 3: "Primary", 5: "Secondary",
                                    7: "University"}}
 # The cards that the script approves; every other card gets [k]. whours
 # fails (168 or more is impossible), so its "a" is refused and [k] follows.
+# CHANGED (2026-10-04, build D2a): hsize is approved too, after the keys
+# card: code counts it from the approved hhid. Owner, 2026-10-04: "1 2 6 7".
 APPROVE = ("survey constants", "hhid and pid", "int_year", "int_month", "weight",
-           "age", "subnatid1", "urban", "educat7", "educat5", "educat4",
+           "age", "hsize", "subnatid1", "urban", "educat7", "educat5", "educat4",
            "minlaborage", "lstatus", "icls_v", "whours", "industrycat_isic",
            "isic_version", "industrycat10", "industrycat4", "occup_isco",
            "isco_version", "occup", "occup_skill")
@@ -227,6 +229,17 @@ class WholeRunB2Tests(rf.RunCase):
         self.assertIn("hhid = hhid-quarter", card)
         self.assertIn("pid  = hhid-quarter-pid", card)
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
+        # Added (2026-10-04, build D2a): the hsize card. hhid holds the
+        # quarter, so each of the 4 people is a household of one in its
+        # quarter (the household-period grain). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        card = self.card(text, "hsize")
+        self.assertIn("household_count: hsize = the people with the same approved "
+                      "hhid", card)
+        self.assertRegex(card, r"\n +1 +4 +100\.0%\n")
+        self.assertRegex(card, r"\n +1 +4 +4\n +2 +0 +0\n")
+        self.assertRegex(card, r"\n +households +4\n")
+        self.assertIn("hsize approved", text)
         self.assertEqual("hhid_src", self.proposal("hhid")["preserve_and_compare"]
                          ["preserved_names"][0]["name"])
         self.assertEqual("pid_src", self.proposal("pid")["preserve_and_compare"]
@@ -289,11 +302,17 @@ class WholeRunB2Tests(rf.RunCase):
         # CHANGED (2026-10-02, lighter checks): 28 approved and 0 skipped, it
         # was 27 and 1. The whours card with 168 hours is approved now (see
         # the whours note above), so the run skips no card.
-        self.assertIn("TST_2024_LFS: 28 approved, 0 skipped, 23 unresolved, 0 open",
+        # CHANGED (2026-10-04, build D2a): 29 approved and 26 unresolved, it
+        # was 28 and 23. hsize is approved (above), and the JOB find marks
+        # nlfreason, potential_lf and underemployment no_source on this
+        # fixture. The waiting line is gone; the test asserted "waiting for
+        # build D: hsize, nlfreason, potential_lf, underemployment".
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertIn("TST_2024_LFS: 29 approved, 0 skipped, 26 unresolved, 0 open",
                       text)
         self.assertNotIn("build B2", text)
-        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
-                      "underemployment", text)
+        self.assertNotIn("waiting for build", text)
 
     def test_the_weight_card_gives_the_ratio_with_a_population(self):
         (self.work / "benchmarks.json").parent.mkdir(parents=True, exist_ok=True)

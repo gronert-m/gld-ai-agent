@@ -477,9 +477,14 @@ def card_answers(script: RunScript | None = None, *, skip_lstatus=False,
 def approve_age(case: RunCase) -> RunScript:
     """Run the DEM agent alone and approve age, so the labor-status agent
     can run its session (decision D1). It returns the script of the DEM
-    run; its sessions are not the sessions of the test."""
+    run; its sessions are not the sessions of the test.
+
+    CHANGED (2026-10-04, build D2a): six answers, one for each DEM card. The
+    hsize card comes after age, and here it waits for hhid, so it gets [k].
+    It had five answers. This is a fixture change; no assertion changed.
+    Owner, 2026-10-04: "1 2 6 7"."""
     script = RunScript()
-    ask, lines, held = case.answers("a", "k", "k", "k", "k")
+    ask, lines, held = case.answers("a", "k", "k", "k", "k", "k")
     import section_run  # noqa: PLC0415
 
     code = section_run.run(case.survey, section="DEM", say=lines.append,

@@ -179,6 +179,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named potential_lf or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "search_xor_availability",
+        "statement": "Owner, 2026-10-04: \"Potential_lf shoud just be seeking but not available or those not seeking but available.\" potential_lf has a value only for lstatus = 3, inside the labour-module age universe. Code 1 when the person searched for work but was not available, or was available but did not search. Code 0 when both answers are known and neither case is true. Leave potential_lf missing when the search answer or the availability answer is blank or unknown. Write each route on explicit answers (eq or in), so that a blank answer fits no route. Use routes when search and availability are two questions. One question that gives the value stays a recode.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {

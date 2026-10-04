@@ -766,9 +766,12 @@ class PlanPage:
         # CHANGED (2026-10-01, B2 new constructions, stage 3): the versions
         # that code sets (CODE_DERIVED) count "by code" too, for example
         # "industry 3 by model and 1 by code" (B2 plan, section 4.4).
+        # CHANGED (2026-10-04, build D2a): hsize, which code counts
+        # (CODE_COUNTED), counts "by code" too: "DEM 5 by model and 1 by code".
         def agent_count(agent) -> str:
             by_code = sum(name in schema_catalog.CODE_BUILT
                           or name in schema_catalog.CODE_DERIVED
+                          or name in schema_catalog.CODE_COUNTED
                           for name in agent.variables)
             if not by_code:
                 return f"{agent.page_name} {len(agent.variables)}"
@@ -799,9 +802,15 @@ class PlanPage:
         automatic = sum(len(names) for names in schema_catalog.AUTOMATIC_AFTER.values())
         s.dim(f"{progress.count(automatic, 'automatic variable')}, by code after "
               "their parent")
-        s.dim("; ".join(f"waiting for build {build}: "
-                        f"{progress.count(len(names), 'variable')}"
-                        for build, names in schema_catalog.WAITING.items()))
+        # CHANGED (2026-10-04, build D2a): the waiting list is empty now, so
+        # the line shows only when a list holds a variable. It showed
+        # "waiting for build D: 4 variables". Owner, 2026-10-04: "1 2 6 7".
+        waiting = "; ".join(f"waiting for build {build}: "
+                            f"{progress.count(len(names), 'variable')}"
+                            for build, names in schema_catalog.WAITING.items()
+                            if names)
+        if waiting:
+            s.dim(waiting)
         if self.confirmation_only:
             self.failed_finds()
 

@@ -41,6 +41,15 @@ so the maximum of the run is 9 x (10 + 10) + 2 x 10 = 200. The new goldens
 were made with write_golden_files() and checked by diff: only "at most 79"
 becomes "at most 200" (line 12 of the plain file and line 14 of the styled
 file), and the fold does not change.
+
+CHANGED (2026-10-04, build D2a): the two goldens changed once more. Owner,
+2026-10-04: "1 2 6 7... I think pretty much they are all important". hsize
+is in DEM, and code counts it, so the counts line names "DEM 5 by model and
+1 by code"; JOB holds nlfreason, potential_lf and underemployment, so it
+names "main job 11"; and the waiting list is empty, so the line "waiting
+for build D: 4 variables" is gone. The new goldens were made with
+write_golden_files() and checked by diff: only lines 8 and 9 (plain) and 10
+and 11 (styled) change, with the new fold, and the waiting line goes.
 """
 from __future__ import annotations
 
@@ -118,12 +127,17 @@ class RunPlanPageTests(unittest.TestCase):
         # code variables, and the B2 waiting line is gone (B2 plan, section
         # 3.5). B1 had "SUR 6, DEM 5, ..., main job 8," and "waiting for
         # build B2: 12 variables; waiting for build D: 4 variables".
-        self.assertIn("     SUR 6 by model and 8 by code, DEM 5, GEO 2, EDU 5,", body)
+        # CHANGED (2026-10-04, build D2a): "DEM 5 by model and 1 by code" (code
+        # counts hsize) and "main job 11", with the new fold. The lines were
+        # "     SUR 6 by model and 8 by code, DEM 5, GEO 2, EDU 5," and
+        # "     labor status 3, main job 8,". Owner, 2026-10-04: "1 2 6 7".
+        self.assertIn("     SUR 6 by model and 8 by code, DEM 5 by model and 1 by code,",
+                      body)
+        self.assertIn("     GEO 2, EDU 5, labor status 3, main job 11,", body)
         # CHANGED (2026-10-01, B2 new constructions, stage 3): the versions are
         # built by code (B2 plan, section 4.4, C22). Owner: "Yes, a full match
         # of the codes set isic_version". It was "     labor status 3, main job
         # 8, industry 4, occupation 4," and "     wage 2 variables".
-        self.assertIn("     labor status 3, main job 8,", body)
         self.assertIn("     industry 3 by model and 1 by code,", body)
         self.assertIn("     occupation 3 by model and 1 by code, wage 2 variables", body)
         # CHANGED (2026-10-01, B4b item 26): the maximum was "at most 79". It
@@ -133,7 +147,10 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("     each agent: one questionnaire read and one fill; at most "
                       f"{session_limits.max_requests()}", body)
         self.assertIn("4 automatic variables, by code after their parent", body)
-        self.assertIn("waiting for build D: 4 variables", body)
+        # CHANGED (2026-10-04, build D2a): the waiting list is empty, so no
+        # waiting line shows. It asserted "waiting for build D: 4 variables".
+        # Owner, 2026-10-04: "1 2 6 7".
+        self.assertNotIn("waiting for build", "\n".join(body))
         self.assertNotIn("build B2", "\n".join(body))
         self.assertIn(YELLOW_BILLABLE, self.text("styled"))
 
@@ -180,12 +197,16 @@ class RunPlanPageTests(unittest.TestCase):
     def test_a_waiting_variable_does_not_make_a_resumed_run(self):
         # The other direction: a saved attempt of a variable that waits for
         # build D is not a saved run of the 9 agents.
+        # CHANGED (2026-10-04, build D2a): no variable waits now, so the test
+        # plants panel, a deferred variable outside the 9 agents. It planted
+        # hsize, which is in DEM now. The meaning stays: a variable outside
+        # the agents makes no saved run. Owner, 2026-10-04: "1 2 6 7".
         # CHANGED (2026-10-01, B4a item 1): the assertion was
         # assertNotIn("A saved run exists", text). After item 1 that line
         # never shows, so the test now asserts that the saved-run block and
         # the resume prompt are absent. The meaning stays. Owner,
         # 2026-10-01: "If no previous run, no need to mention anything".
-        self.plant("hsize")
+        self.plant("panel")
         text = self.text()
         self.assertNotIn("the saved run", text)
         self.assertNotIn("Continue where you left off", text)
@@ -222,7 +243,14 @@ class RunPlanPageTests(unittest.TestCase):
         self.assertIn("SUR 8 by model and 6 by code", text)
         with mock.patch.object(schema_catalog, "CODE_BUILT", ()):
             text = self.text()
-        self.assertIn("SUR 14, DEM 5", text)
+        # CHANGED (2026-10-04, build D2a): code counts hsize (CODE_COUNTED),
+        # so DEM names "5 by model and 1 by code". It was "SUR 14, DEM 5".
+        # Owner, 2026-10-04: "1 2 6 7".
+        self.assertIn("SUR 14, DEM 5 by model and 1 by code", text)
+        # Added (2026-10-04, build D2a): the other direction of CODE_COUNTED.
+        with mock.patch.object(schema_catalog, "CODE_COUNTED", {}):
+            text = self.text()
+        self.assertIn("SUR 6 by model and 8 by code, DEM 6,", text)
         after = {"educat7": ("educat5", "educat4")}
         with mock.patch.object(schema_catalog, "AUTOMATIC_AFTER", after):
             text = self.text()

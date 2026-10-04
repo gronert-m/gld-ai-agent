@@ -684,7 +684,12 @@ class TheDocumentTests(retry_tests.RetryCase):
     def test_a_survey_with_a_doc_technical_file_only_runs_the_read(self):
         self.move_pdfs()
         script = self.script()
-        ask, lines, _held = self.answers("a", "k", "k", "k", "k")
+        # CHANGED (2026-10-05, join with build D2a): one more "k". D2a adds
+        # the hsize card to DEM after age, so DEM has six cards and the five
+        # answers ran out at relationharm (the run paused with code 2). The
+        # answers were "a", "k", "k", "k", "k". This is an input change only;
+        # the assertions do not change.
+        ask, lines, _held = self.answers("a", "k", "k", "k", "k", "k")
         self.assertEqual(0, section_run.run(self.survey, section="DEM",
                                             say=lines.append, ask=ask,
                                             runner_factory=script.factory))
@@ -712,7 +717,12 @@ class TheDocumentTests(retry_tests.RetryCase):
         for pdf in (self.case.master / "Doc" / "Questionnaires").glob("*.pdf"):
             pdf.unlink()
         script = self.script()
-        ask, lines, _held = self.answers("a", "k", "k", "k", "k")
+        # CHANGED (2026-10-05, join with build D2a): one more "k". D2a adds
+        # the hsize card to DEM after age, so DEM has six cards and the five
+        # answers ran out at relationharm (the run paused with code 2). The
+        # answers were "a", "k", "k", "k", "k". This is an input change only;
+        # the assertions do not change.
+        ask, lines, _held = self.answers("a", "k", "k", "k", "k", "k")
         self.assertEqual(0, section_run.run(self.survey, section="DEM",
                                             say=lines.append, ask=ask,
                                             runner_factory=script.factory))

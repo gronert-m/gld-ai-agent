@@ -160,7 +160,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD nlfreason only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy a supplied reason already using the GLD definitions and codes within the outside-labour-force universe.",
       "recode_or_standardize": "Map a documented availability reason, or search reason when availability reason is unavailable, into the five canonical categories.",
-      "multi_question_construction": "Follow questionnaire branches to select applicable reasons and documented priority; do not synthesize a reason from incompatible branches."
+      "multi_question_construction": "Combine the reason for no availability and the reason for no job search through ordered routes: the availability reason first (User decision)."
     },
     "semantic_requirements": [
       {
@@ -169,9 +169,9 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "reason_precedence",
-        "statement": "Prefer why the person was not available; use why the person did not search when that is all the questionnaire asks, and document the limitation.",
-        "source_heading": "Construction notes"
+        "id": "availability_first",
+        "statement": "Owner, 2026-09-30: \"start with why not available to work, if those people who are available to work are not looking for work, then we go and see what their reason was\". nlfreason has a value only for lstatus = 3. Code the reason why the person was not available first. When the person gives no reason for no availability, code the reason why the person did not look for work. Put the routes of the availability reason first. Each route of the search reason also tests that the availability reason is blank (eq null). When the questionnaire asks only one of the two reasons, use it and state the limitation. Do not make a reason that no question gives.",
+        "source_heading": "User decision"
       },
       {
         "id": "reason_priority",

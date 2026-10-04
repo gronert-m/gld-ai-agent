@@ -129,7 +129,13 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual([], boxes(lines))
         # Added (2026-10-02, card titles): no card, so no survey box.
         self.assertNotIn(rf.SURVEY_BOX, lines)
-        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 41 unresolved, 0 open",
+        # CHANGED (2026-10-04, build D2a): 45 unresolved, it was 41. hsize
+        # waits for hhid (keys_unclear on this fixture), and nlfreason,
+        # potential_lf and underemployment wait for the skipped lstatus. The
+        # four were on the waiting list and had no card.
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 45 unresolved, 0 open",
                       text)
         self.assertIn("0 requests", text)
         self.assertIn("0 tokens", text)
@@ -170,10 +176,15 @@ class WholeRunTests(rf.RunCase):
         # The first "k" skips the 5 constants of the constants card, and the
         # second "k" the countrycode card. The B1 line was "0 approved, 0
         # skipped, 2 unresolved, 37 open".
-        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 1 unresolved, 45 open",
+        # CHANGED (2026-10-04, build D2a): 49 open, it was 45: hsize,
+        # nlfreason, potential_lf and underemployment are agent variables
+        # now. The waiting line is gone; the test asserted "waiting for build
+        # D: hsize, nlfreason, potential_lf, underemployment".
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 1 unresolved, 49 open",
                       text)
-        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
-                      "underemployment", text)
+        self.assertNotIn("waiting for build", text)
 
     def test_a_ctrl_c_gives_130_and_the_summary(self):
         lines: list[str] = []
@@ -196,7 +207,11 @@ class WholeRunTests(rf.RunCase):
         # and the summary counts the 4 automatic variables (B2 plan, R7).
         # The one "k" skips the 5 constants. The B1 line was "0 approved, 0
         # skipped, 1 unresolved, 38 open".
-        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 0 unresolved, 46 open",
+        # CHANGED (2026-10-04, build D2a): 50 open, it was 46: the four
+        # variables of the old waiting list are agent variables now.
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 0 unresolved, 50 open",
                       text)
 
     def test_a_safe_failure_gives_1_and_the_summary(self):
@@ -229,7 +244,11 @@ class WholeRunTests(rf.RunCase):
         # 18 variables of JOB, IND, OCC and WAGE, industrycat4 and
         # occup_skill are open. The B1 line was "6 approved, 0 skipped, 15
         # unresolved, 18 open".
-        self.assertIn("TST_2024_LFS: 11 approved, 0 skipped, 20 unresolved, 20 open",
+        # CHANGED (2026-10-04, build D2a): 21 unresolved and 23 open, it was
+        # 20 and 20. DEM has hsize, which waits for hhid (unresolved), and JOB
+        # has 11 variables (3 more open). Owner, 2026-10-04: "1 2 6 7... I
+        # think pretty much they are all important".
+        self.assertIn("TST_2024_LFS: 11 approved, 0 skipped, 21 unresolved, 23 open",
                       text)
         self.assertNotIn("empstat", boxes(lines))
 
@@ -256,11 +275,19 @@ class WholeRunTests(rf.RunCase):
         # code that waits for hhid and pid. The test asserted find_failed
         # for every DEM variable; it now asserts that card for relationharm
         # and find_failed for the four other DEM variables, as before.
+        # CHANGED (2026-10-04, build D2a): hsize is in DEM now. Code counts
+        # it, so it is never in the find or the fill; here it waits for the
+        # unresolved hhid. Owner, 2026-10-04: "1 2 6 7... I think pretty much
+        # they are all important".
         for variable in schema_catalog.agent_variables("DEM"):
             pointer = json.loads((work / variable / "current.json").read_text())
             task = json.loads((self.work / pointer["task"]["ref"]).read_text())
             if variable == "relationharm":
                 self.assertEqual(("waits_for", "hhid and pid"),
+                                 (task["origin"], task["waits_for"]))
+                continue
+            if variable == "hsize":
+                self.assertEqual(("waits_for", "hhid"),
                                  (task["origin"], task["waits_for"]))
                 continue
             self.assertEqual("find_failed", task["origin"], variable)
@@ -299,22 +326,36 @@ class WholeRunTests(rf.RunCase):
         # Owner: "On the short-fix: yes do them". Reason: F5, "make it clear
         # that the 18 are the deferred variables of the plan". The B2 lines
         # were "... 0 open, 18 deferred, 13 requests" and "42,250 tokens".
-        self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 40 unresolved, "
+        # CHANGED (2026-10-04, build D2a): 44 unresolved, it was 40. hsize
+        # waits for hhid (keys_unclear on this fixture), and the JOB find
+        # marks nlfreason, potential_lf and underemployment no_source. The
+        # requests stay 13: code counts hsize, and the three get no fill. The
+        # waiting line is gone; the test asserted "waiting for build D: hsize,
+        # nlfreason, potential_lf, underemployment", and that a waiting
+        # variable gets no card. Now each of the four gets a card.
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 44 unresolved, "
                          "0 open, 18 deferred by the plan", end[0])
         self.assertEqual("      13 requests, 42,250 tokens", end[1])
         joined = " ".join(line.strip() for line in end)
-        self.assertNotIn("waiting for build B2", joined)
-        self.assertIn("waiting for build D: hsize, nlfreason, potential_lf, "
-                      "underemployment", joined)
+        self.assertNotIn("waiting for build", joined)
         self.assertTrue(all(len(line) <= 99 for line in end), end)
-        # A waiting variable gets no card and no attempt.
-        for variable in schema_catalog.WAITING["D"]:
-            self.assertFalse((self.work / "variables" / variable).exists())
+        for variable in ("hsize", "nlfreason", "potential_lf", "underemployment"):
+            self.assertTrue((self.work / "variables" / variable / "current.json")
+                            .is_file(), variable)
 
     def test_an_agent_table_drift_stops_before_any_request(self):
-        waiting = dict(schema_catalog.WAITING)
-        waiting["D"] = ("hsize", "nlfreason", "potential_lf")
-        with mock.patch.object(schema_catalog, "WAITING", waiting):
+        # CHANGED (2026-10-04, build D2a): the drift is a JOB row with no
+        # underemployment. It was a D list with three of the four variables,
+        # but the D list is gone and the four are agent variables now.
+        # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        agents = tuple(
+            agent._replace(variables=tuple(name for name in agent.variables
+                                           if name != "underemployment"))
+            for agent in schema_catalog.AGENTS)
+        with mock.patch.object(schema_catalog, "AGENTS", agents):
             code, lines, _held = self.run_all(None)
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
@@ -324,7 +365,10 @@ class WholeRunTests(rf.RunCase):
         # The other direction: the real table passes.
         # CHANGED (2026-10-01, B2 new constructions): SUR holds the 8 code
         # variables, so the agents hold 47 variables (B2 plan, R2). It was 39.
-        self.assertEqual(47, schema_catalog.check_agent_table()["agents"])
+        # CHANGED (2026-10-04, build D2a): 51, with hsize, nlfreason,
+        # potential_lf and underemployment. It was 47. Owner, 2026-10-04: "1 2
+        # 6 7... I think pretty much they are all important".
+        self.assertEqual(51, schema_catalog.check_agent_table()["agents"])
 
 
 class LaborStatusAgentTests(rf.RunCase):

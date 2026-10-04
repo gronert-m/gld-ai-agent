@@ -205,7 +205,9 @@ _NEEDED = {
 }
 # CHANGED (2026-10-01, B2 new constructions): the variables whose checker
 # context takes the keys of the B2 key plan (decision B2-D32).
-_KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q")
+# CHANGED (2026-10-04, build D2a): and hsize, whose household checks group
+# the rows by hhid and the period part of the key.
+_KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q", "hsize")
 # CHANGED (2026-10-01, B2 new constructions, stage 3): the origins of a
 # current attempt of industrycat10 or occup after which code derives the
 # variable, when its detailed variable and the version are approved (spec
@@ -1258,6 +1260,11 @@ def run_agent(
         variable that is not approved leaves the model's broad map as the
         card (the broad fallback).
 
+    CHANGED (2026-10-04, build D2a): 11. hsize leaves the fill batch. At its
+    card an approved hhid gives a code attempt with the count of each
+    household (count_step); a hhid that is not approved gives "waits for
+    hhid".
+
     CHANGED (2026-10-01, B4b item 13): ``talk`` runs the card conversation.
     [s] on a model card opens it (decision B4b-D8, the guards of
     conversation_for). A revised proposal that the runtime accepts becomes
@@ -1814,7 +1821,9 @@ def run_agent(
         LAB payload, its section and its column loader (payload_of,
         section_of, loader_of), and the find of the saved extract
         (route_find). It never reads."""
-        if variable in schema_catalog.CODE_DERIVED:
+        # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
+        if variable in schema_catalog.CODE_DERIVED \
+                or variable in schema_catalog.CODE_COUNTED:
             return None
         if _origin(attempt) not in _TALK_FROM:
             return None
@@ -1947,6 +1956,12 @@ def run_agent(
                     if current is None or current.name != paired:
                         version_step(variable, attempt)
                         continue
+            # CHANGED (2026-10-04, build D2a): hsize with no attempt gets its
+            # code attempt (the count of the approved hhid), or the card that
+            # waits for hhid.
+            if variable in schema_catalog.CODE_COUNTED and attempt is None:
+                count_step(variable)
+                continue
             if attempt is None or state_record is None:
                 raise SectionRunError(f"The {variable} attempt is missing.")
             # S7 (B2): industrycat10 and occup by code when the detailed
@@ -2016,6 +2031,11 @@ def run_agent(
             # meets the code rule first, with no model call.
             if variable in schema_catalog.CODE_DERIVED:
                 version_step(variable, attempt)
+                continue
+            # CHANGED (2026-10-04, build D2a): [s] on the hsize card counts
+            # again, with no model call.
+            if variable in schema_catalog.CODE_COUNTED:
+                count_step(variable, attempt)
                 continue
             if variable in schema_catalog.CODE_INPUTS and derive_step(variable, attempt):
                 continue
@@ -2216,6 +2236,31 @@ def run_agent(
                     options["pair"] = pair
             return review(root, screen=screen, **options)
         return call
+
+    def count_step(variable: str, attempt: Path | None = None) -> None:
+        """The code attempt of hsize: the count of the approved hhid
+        (schema_catalog.CODE_COUNTED), or the card that waits for hhid.
+
+        Added (2026-10-04, build D2a). Owner, 2026-10-04: "1 2 6 7" (build
+        D, item 2: "hsize: a count per household"). No model call."""
+        key = schema_catalog.CODE_COUNTED[variable]
+        if key not in store:
+            waits(variable, [key], attempt)
+            return
+        proposal = code_built.count_proposal(
+            payload, variable, section=section,
+            columns=set(payload.available_columns))
+        if proposal is None:
+            code_unresolved(variable, f"the assembled data holds {variable} and "
+                            f"{variable}_src", attempt)
+            return
+        try:
+            code_built.write_code_attempt(survey, payload, variable, proposal,
+                                          section=section,
+                                          basis=code_built.COUNT_BASIS)
+        except (ValueError, lstatus_pilot.LstatusPilotError) as error:
+            code_unresolved(variable, f"code could not build a valid {variable} "
+                            f"proposal ({type(error).__name__})", attempt)
 
     def model_attempt_of(attempt: Path | None) -> Path | None:
         """The model attempt behind the current attempt of a broad variable:
@@ -2674,7 +2719,10 @@ def run_agent(
                 # CHANGED (2026-10-01, B2 new constructions, stage 3): code
                 # sets isic_version and isco_version at their card, so they
                 # leave the fill batch (B2 plan, section 4.2).
-                if variable not in schema_catalog.CODE_DERIVED:
+                # CHANGED (2026-10-04, build D2a): code counts hsize at its
+                # card, so it leaves the fill batch too.
+                if variable not in schema_catalog.CODE_DERIVED \
+                        and variable not in schema_catalog.CODE_COUNTED:
                     batch.append(variable)
                 continue
             failure = _failure_record(attempt)

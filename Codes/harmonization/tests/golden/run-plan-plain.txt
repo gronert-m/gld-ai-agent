@@ -5,8 +5,8 @@
 11:23:45 1  use approved assembly            free
 11:23:45 2  build the payload of each agent  free, one Python profile pass each
 11:23:45 3  run 9 agents in order            billable
-11:23:45      SUR 6 by model and 8 by code, DEM 5, GEO 2, EDU 5,
-11:23:45      labor status 3, main job 8,
+11:23:45      SUR 6 by model and 8 by code, DEM 5 by model and 1 by code,
+11:23:45      GEO 2, EDU 5, labor status 3, main job 11,
 11:23:45      industry 3 by model and 1 by code,
 11:23:45      occupation 3 by model and 1 by code, wage 2 variables
 11:23:45      each agent: one questionnaire read and one fill; at most 200
@@ -14,7 +14,6 @@
 11:23:45 4  calculate and check              free, local Python
 11:23:45 5  show one card per variable       free
 11:23:45 4 automatic variables, by code after their parent
-11:23:45 waiting for build D: 4 variables
 
 -- the questionnaires that each find attaches ----------------------
 11:23:45 LFS-Household-Roster.pdf    9 pages

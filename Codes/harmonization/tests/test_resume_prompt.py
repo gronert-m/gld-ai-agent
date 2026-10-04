@@ -60,7 +60,9 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertIn("-- the saved run", text)
         self.assertIn(plan_page.REUSE_LEAD, stripped)
         self.assertIn("SUR   14 decided cards, a saved find", stripped)
-        self.assertIn("DEM   5 decided cards, a saved find", stripped)
+        # CHANGED (2026-10-04, build D2a): DEM has 6 cards, with hsize after
+        # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
+        self.assertIn("DEM   6 decided cards, a saved find", stripped)
         self.assertIn("GEO   0 decided cards, a saved find", stripped)
         self.assertIn("No saved work for EDU, LS, JOB, IND, OCC and WAGE.", stripped)
         self.assertIn(RESUME.format(variable="subnatid1"), text)

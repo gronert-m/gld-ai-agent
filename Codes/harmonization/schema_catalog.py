@@ -81,6 +81,13 @@ OPERATIONS = {
     # the original codes by their contract, so they get no crosswalk.
     'crosswalk': Operation('crosswalk', 'classification_crosswalk',
                            ('industrycat_isic', 'occup_isco'), False),
+    # CHANGED (2026-10-04, build D2a): hsize, a count per household. Code
+    # counts the person records of each approved hhid, with no model call.
+    # Owner, 2026-10-04: "1 2 6 7" and "I think pretty much they are all
+    # important" (BUILD-PLAN.md section D, item 2: "hsize: a count per
+    # household").
+    'household_count': Operation('household_count', 'calculation_or_derivation',
+                                 ('hsize',), True),
 }
 
 
@@ -254,16 +261,28 @@ AGENTS = (
           ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
            'veralt', 'hhid', 'pid', 'wave', 'int_year', 'int_month', 'weight',
            'weight_q', 'survey')),
+    # CHANGED (2026-10-04, build D2a): hsize joins DEM after age, as in the
+    # table of BUILD-PLAN.md section 3 ("DEM | age, hsize, male, marital,
+    # relationcs, relationharm"). Code counts it from the approved hhid of
+    # SUR (CODE_COUNTED).
     Agent('DEM', 'Demography', 'DEM',
-          ('age', 'male', 'marital', 'relationcs', 'relationharm')),
+          ('age', 'hsize', 'male', 'marital', 'relationcs', 'relationharm')),
     Agent('GEO', 'Geography', 'GEO', ('subnatid1', 'urban')),
     Agent('EDU', 'Education', 'EDU',
           ('ed_mod_age', 'educat7', 'educat_orig', 'literacy', 'school')),
     Agent('LS', 'Labor status', 'labor status',
           ('minlaborage', 'lstatus', 'icls_v'), route='lstatus'),
+    # CHANGED (2026-10-04, build D2a): nlfreason, potential_lf and
+    # underemployment join JOB, at the end, as in the table of BUILD-PLAN.md
+    # section 3 ("LAB main job | ... unempldur_u, nlfreason, potential_lf,
+    # underemployment"). Their universe is the approved lstatus. JOB runs
+    # after LS, so its payload holds the approval of lstatus and the fill can
+    # name it. In LS the fill runs before the lstatus card, so the approved
+    # lstatus does not exist yet. Owner, 2026-10-04: "1 2 6 7".
     Agent('JOB', 'Main job', 'main job',
           ('empstat', 'ocusec', 'contract', 'firmsize_l', 'firmsize_u',
-           'whours', 'unempldur_l', 'unempldur_u')),
+           'whours', 'unempldur_l', 'unempldur_u', 'nlfreason', 'potential_lf',
+           'underemployment')),
     # CHANGED (2026-10-01, B2 new constructions, stage 3): the version comes
     # right after its partner, before the broad variable. Code sets the
     # version from the codes of the approved detailed variable, and code
@@ -303,9 +322,12 @@ TEMPLATE_SECTIONS = {
 # SUR variables that code builds are in SUR (CODE_BUILT), and the four
 # automatic variables follow their parent cards (AUTOMATIC_AFTER). Decision
 # B2-D20 of the B2 plan.
-WAITING = {
-    'D': ('hsize', 'nlfreason', 'potential_lf', 'underemployment'),
-}
+# CHANGED (2026-10-04, build D2a): the D list is gone. hsize is in DEM, and
+# nlfreason, potential_lf and underemployment are in JOB. Owner, 2026-10-04:
+# "1 2 6 7... I think pretty much they are all important". The list stays,
+# empty, so that a later build can hold a variable back again. It was
+# {'D': ('hsize', 'nlfreason', 'potential_lf', 'underemployment')}.
+WAITING: dict[str, tuple] = {}
 
 # CHANGED (2026-10-01, B2 new constructions): the marks of the agent table
 # (B2 plan, decision B2-D30). CODE_BUILT holds the SUR variables that code
@@ -317,6 +339,15 @@ WAITING = {
 CODE_BUILT = ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
               'veralt', 'hhid', 'pid')
 CODE_DERIVED = ('isic_version', 'isco_version')
+# CHANGED (2026-10-04, build D2a): the variables that code counts, with no
+# model call, and the approved GLD key of each count. hsize is the number of
+# person records with the same approved hhid (the operation household_count).
+# Every person record counts: VAR-hsize.md says "Household size must equal
+# the number of person records in each household", and VAR-relationharm.md
+# calls the people of code 6 "unrelated household members", so relationharm
+# leaves no one out. The approved hhid holds the period part of the key of
+# prep, so the count is at the household-period grain of a pooled file.
+CODE_COUNTED = {'hsize': 'hhid'}
 
 # CHANGED (2026-10-01, B2 new constructions): the automatic variables, after
 # the card of their parent, in the order of the official template (spec S4,
@@ -370,6 +401,9 @@ NEEDS = {
     # hhid, pid, male and age (checker_layer.HEAD_INPUTS). Owner,
     # 2026-10-02: "So there should be one household head."
     'relationharm': ('hhid', 'pid', 'age', 'male'),
+    # CHANGED (2026-10-04, build D2a): code counts hsize from the approved
+    # hhid (CODE_COUNTED). A skipped hhid gives "waits for hhid".
+    'hsize': ('hhid',),
     'lstatus': ('age', 'minlaborage'),
     'icls_v': ('lstatus',),
     'empstat': ('lstatus',),
@@ -380,6 +414,13 @@ NEEDS = {
     'whours': ('lstatus',),
     'unempldur_l': ('lstatus',),
     'unempldur_u': ('lstatus', 'unempldur_l'),
+    # CHANGED (2026-10-04, build D2a): the universe of the three labor
+    # variables is the approved lstatus. The template blocks of potential_lf
+    # and underemployment also clear `age < minlaborage & !missing(age)`, so
+    # they read the approved age and minlaborage too.
+    'nlfreason': ('lstatus',),
+    'potential_lf': ('age', 'minlaborage', 'lstatus'),
+    'underemployment': ('age', 'minlaborage', 'lstatus'),
     'industry_orig': ('lstatus',),
     'industrycat_isic': ('lstatus',),
     'industrycat10': ('lstatus',),
@@ -513,7 +554,7 @@ def card_place(variable):
 def check_agent_table():
     """Check that the agents, the marks and the waiting list equal the scope.
 
-    The agent variables and WAITING['D'] must equal the active catalog. The
+    The agent variables and the WAITING lists must equal the active catalog. The
     automatic variables of AUTOMATIC_AFTER must equal the automatic catalog,
     and each parent must be an agent variable. No name can be in two places.
     CODE_BUILT must be in SUR, and CODE_DERIVED must be the versions whose
@@ -524,6 +565,11 @@ def check_agent_table():
     CHANGED (2026-10-01, B2 new constructions): the B2 waiting list is gone.
     The check reads the marks CODE_BUILT, CODE_DERIVED and AUTOMATIC_AFTER in
     its place (B2 plan, decisions B2-D20 and B2-D30).
+
+    CHANGED (2026-10-04, build D2a): the D list is gone too, so the check
+    reads every list of WAITING (none today), and it returns their count as
+    ``waiting``. It was ``waiting_D``. Each variable of CODE_COUNTED must be
+    in an agent, and its key must be one of its parents (NEEDS).
     """
     places = {}
     for agent in AGENTS:
@@ -553,7 +599,8 @@ def check_agent_table():
                          f'missing={sorted(automatic - after)}, '
                          f'extra={sorted(after - automatic)}')
     in_agents = {variable for agent in AGENTS for variable in agent.variables}
-    stray_automatic = sorted((in_agents | set(WAITING['D'])) & automatic)
+    waiting = {variable for names in WAITING.values() for variable in names}
+    stray_automatic = sorted((in_agents | waiting) & automatic)
     if stray_automatic:
         raise ValueError('An automatic variable is in an agent or a waiting list: '
                          + ', '.join(stray_automatic))
@@ -561,7 +608,7 @@ def check_agent_table():
         if parent not in in_agents:
             raise ValueError(f'The parent {parent} of an automatic variable is not '
                              'in an agent.')
-    coded = in_agents | set(WAITING['D'])
+    coded = in_agents | waiting
     active = set(scopes['active'])
     if coded != active:
         raise ValueError(
@@ -582,11 +629,16 @@ def check_agent_table():
         order = agent_variables(code)
         if order.index(version) < order.index(partner):
             raise ValueError(f'{version} comes before its partner {partner}.')
+    for variable, key in CODE_COUNTED.items():
+        if variable not in in_agents or key not in NEEDS.get(variable, ()):
+            raise ValueError(f'The counted variable {variable} is not in an agent, '
+                             f'or {key} is not one of its parents.')
     return {
         'agents': len(in_agents),
         'code_built': len(CODE_BUILT),
+        'code_counted': len(CODE_COUNTED),
         'automatic': len(after),
-        'waiting_D': len(WAITING['D']),
+        'waiting': len(waiting),
     }
 
 
@@ -1034,6 +1086,14 @@ def operation_shape(name):
                                  'and a code that is not in the table stay missing. '
                                  'A classification with no bundled table needs an '
                                  'unresolved proposal.'))
+    elif name == 'household_count':
+        # Added (2026-10-04, build D2a): hsize. Code writes this shape; the
+        # fill never sees it (code-only).
+        shape = obj({**head, 'key_variable': {'const': CODE_COUNTED['hsize']},
+                     **common},
+                    description=('Code counts the person records with the same '
+                                 'approved hhid. Every person record counts. A '
+                                 'record with a blank hhid gets no hsize.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
                      'detail_variable': {'const': CODE_INPUTS['industrycat10']},

@@ -300,7 +300,12 @@ class TheSkippedParentTests(JobRunCase):
         # constants card approves its 5 constants, and countrycode, hhid, pid
         # and the 4 automatic cards add 7 unresolved.
         # The B1 line was "4 approved, 1 skipped, 34 unresolved".
-        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 41 unresolved", text)
+        # CHANGED (2026-10-04, build D2a): 4 more unresolved. hsize waits for
+        # hhid (keys_unclear on this fixture), and nlfreason, potential_lf
+        # and underemployment get cards in JOB now (they were on the waiting
+        # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
+        # all important".
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 45 unresolved", text)
 
     def test_k_on_firmsize_l_gives_firmsize_u_a_waits_for_card_and_no_new_fill(self):
         script = self.script()
@@ -493,7 +498,12 @@ class TheResumeTests(JobRunCase):
         # and the 4 automatic cards add 7 unresolved.
         # The B1 lines were "9 approved (1 stale), 0 skipped, 30 unresolved"
         # and "9 approved, 0 skipped".
-        self.assertIn("TST_2024_LFS: 14 approved (1 stale), 0 skipped, 37 unresolved",
+        # CHANGED (2026-10-04, build D2a): 4 more unresolved. hsize waits for
+        # hhid (keys_unclear on this fixture), and nlfreason, potential_lf
+        # and underemployment get cards in JOB now (they were on the waiting
+        # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
+        # all important".
+        self.assertIn("TST_2024_LFS: 14 approved (1 stale), 0 skipped, 41 unresolved",
                       text)
         # The other direction: with the real records, nothing is stale.
         code, lines, _held = self.run_all(None)
@@ -783,7 +793,12 @@ class TheFailedSessionTests(JobRunCase):
         # constants card approves its 5 constants, and countrycode, hhid, pid
         # and the 4 automatic cards add 7 unresolved.
         # The B1 line was "4 approved, 0 skipped, 35 unresolved, 0 open".
-        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped, 42 unresolved, 0 open",
+        # CHANGED (2026-10-04, build D2a): 4 more unresolved. hsize waits for
+        # hhid (keys_unclear on this fixture), and nlfreason, potential_lf
+        # and underemployment get cards in JOB now (they were on the waiting
+        # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
+        # all important".
+        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped, 46 unresolved, 0 open",
                       text)
         # A rerun shows no card and starts no lstatus session.
         code, lines, _held = self.run_all(None)

@@ -133,7 +133,7 @@
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified GLD household size after reconciling it with person-record coverage.",
       "direct_copy": "Copy reported household size only when consistent with the documented household membership and roster coverage.",
-      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain."
+      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain. Code does this with the operation household_count on the approved hhid (User decision)."
     },
     "semantic_requirements": [
       {
@@ -145,6 +145,11 @@
         "id": "roster_consistency",
         "statement": "Household size must match the number of person records in the household; unexplained discrepancy must be reviewed against survey design.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "count_by_code",
+        "statement": "Code builds hsize with no model call: hsize is the number of person records with the same approved hhid. Every person record counts. relationharm leaves no one out, because its code 6 holds unrelated household members. A record with a blank hhid gets no hsize. The approved hhid holds the period part of the key of prep, so a file that pools periods counts each household in each period. Owner, 2026-10-04: \"1 2 6 7\" (build D, item 2: \"hsize: a count per household\").",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
@@ -173,6 +178,9 @@
       "preserve_and_compare_survey_count": "0",
       "preserve_and_compare_pct": "0.0"
     },
-    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability."
+    "enforcement_note": "Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.",
+    "operations": [
+      "household_count"
+    ]
   }
 }

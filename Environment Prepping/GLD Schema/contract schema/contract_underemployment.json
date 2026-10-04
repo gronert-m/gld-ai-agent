@@ -145,9 +145,9 @@
     "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing GLD underemployment only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
-      "direct_copy": "Copy a question or supplied indicator that directly establishes wanting and being able to take more work in the eligible employed universe.",
+      "direct_copy": "Copy a question or supplied indicator that directly establishes that an employed person wants more work, in the eligible employed universe.",
       "recode_or_standardize": "Recode documented answer categories to the binary definition.",
-      "multi_question_construction": "Combine desire for more work/hours or another job with separately required availability and questionnaire routing."
+      "multi_question_construction": "Combine the questions about more hours, more work or another job through ordered routes. Availability is not required (User decision)."
     },
     "semantic_requirements": [
       {
@@ -156,9 +156,9 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "desire_and_availability",
-        "statement": "Require evidence of wanting more work and taking it if available; where asked separately, both components must support a positive result.",
-        "source_heading": "Construction notes"
+        "id": "wish_alone",
+        "statement": "Owner, 2026-10-04: \"Underemployment should basically be a question among the employed, who still want to work more work.\" underemployment has a value only for lstatus = 1, inside the labour-module age universe. Code 1 when the employed person wants more work: more hours, more work or another job. The wish alone is enough. Availability is not required, also when the survey asks it in a separate question. Code 0 for an employed person who was asked and does not want more work. Leave underemployment missing for an employed person with a blank answer, and when the survey asks no such question. Write each route on explicit answers (eq or in), so that a blank answer fits no route.",
+        "source_heading": "User decision"
       },
       {
         "id": "negative_answer",

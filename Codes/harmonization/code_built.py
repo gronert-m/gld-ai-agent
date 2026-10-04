@@ -1023,6 +1023,37 @@ def derived_basis(variable: str, version: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# hsize, a count per household (2026-10-04, build D2a)
+# ---------------------------------------------------------------------------
+
+COUNT_BASIS = "counted by code from the approved hhid, with no model call"
+
+
+def count_proposal(payload: Any, variable: str, *, section: str,
+                   columns: Sequence[str] | set[str]) -> dict[str, Any] | None:
+    """The code-built proposal of hsize: the operation household_count on
+    the approved hhid (schema_catalog.CODE_COUNTED).
+
+    Added (2026-10-04, build D2a). Owner, 2026-10-04: "1 2 6 7" (build D,
+    item 2: "hsize: a count per household"). The proposal reads the approved
+    hhid as an approved column (schema_catalog.NEEDS), so it declares no
+    dependency. Its scope is everyone. None when code must build nothing
+    (decision B2-D24: hsize_src is also an assembled column)."""
+    key = schema_catalog.CODE_COUNTED.get(variable)
+    if key is None:
+        raise CodeBuiltError(f"Code counts no {variable}.")
+    proposal = proposal_frame(payload, variable, section=section)
+    proposal["evidence"] = [code_evidence("gld_rule", f"contract_{variable}.json")]
+    proposal["construction"] = {
+        "strategy": "calculation_or_derivation", "operation": "household_count",
+        "key_variable": key, "evidence_refs": ["e1"],
+        "explanation": ("Code counts the person records with the same approved "
+                        f"{key}. Every person record counts."),
+    }
+    return keep_assembled(proposal, columns)
+
+
+# ---------------------------------------------------------------------------
 # The weight rule (2026-10-01, B4b item 16)
 # ---------------------------------------------------------------------------
 

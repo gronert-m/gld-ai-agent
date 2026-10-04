@@ -10,6 +10,11 @@ B2-D20 and B2-D30). The owner approved the B2 spec on 2026-09-30: "Yes
 approve". BUILD-PLAN.md section 3: "SUR | Code: harmonization, countrycode,
 year, survname, vermast, veralt, hhid, pid. Model: wave, int_year, int_month,
 weight, weight_q, survey".
+
+CHANGED (2026-10-04, build D2a): hsize joins DEM and nlfreason,
+potential_lf and underemployment join JOB, as in the table of BUILD-PLAN.md
+section 3. The waiting list is empty. Owner, 2026-10-04: "1 2 6 7... I think
+pretty much they are all important".
 """
 from __future__ import annotations
 
@@ -33,16 +38,27 @@ import schema_catalog as catalog
 # set isic_version" (B2 plan, section 4.4). The rows were ('industry_orig',
 # 'industrycat_isic', 'industrycat10', 'isic_version') and ('occup_orig',
 # 'occup_isco', 'occup', 'isco_version').
+# CHANGED (2026-10-04, build D2a): the DEM row has hsize after age, and the JOB
+# row ends with nlfreason, potential_lf and underemployment (BUILD-PLAN.md
+# section 3). The rows were ('age', 'male', 'marital', 'relationcs',
+# 'relationharm') and ('empstat', 'ocusec', 'contract', 'firmsize_l',
+# 'firmsize_u', 'whours', 'unempldur_l', 'unempldur_u'). Owner, 2026-10-04: "1
+# 2 6 7. Potential_lf shoud just be seeking but not available or those not
+# seeking but available. Underemployment should basically be a question among
+# the employed, who still want to work more work. Nlfreason i think we talked
+# about that. I think pretty much they are all important".
 SPEC_TABLE = (
     ('SUR', 'Survey', ('harmonization', 'countrycode', 'year', 'survname', 'vermast',
                        'veralt', 'hhid', 'pid', 'wave', 'int_year', 'int_month',
                        'weight', 'weight_q', 'survey')),
-    ('DEM', 'Demography', ('age', 'male', 'marital', 'relationcs', 'relationharm')),
+    ('DEM', 'Demography', ('age', 'hsize', 'male', 'marital', 'relationcs',
+                           'relationharm')),
     ('GEO', 'Geography', ('subnatid1', 'urban')),
     ('EDU', 'Education', ('ed_mod_age', 'educat7', 'educat_orig', 'literacy', 'school')),
     ('LS', 'Labor status', ('minlaborage', 'lstatus', 'icls_v')),
     ('JOB', 'Main job', ('empstat', 'ocusec', 'contract', 'firmsize_l', 'firmsize_u',
-                         'whours', 'unempldur_l', 'unempldur_u')),
+                         'whours', 'unempldur_l', 'unempldur_u', 'nlfreason',
+                         'potential_lf', 'underemployment')),
     ('IND', 'Industry', ('industry_orig', 'industrycat_isic', 'isic_version',
                          'industrycat10')),
     ('OCC', 'Occupation', ('occup_orig', 'occup_isco', 'isco_version', 'occup')),
@@ -74,19 +90,33 @@ class AgentTableTests(unittest.TestCase):
         # {'agents': 39, 'waiting_B2': 8, 'automatic': 4, 'waiting_D': 4}.
         # The 8 code variables moved into SUR, and the B2 list is gone
         # (decision B2-D20).
-        self.assertEqual({'agents': 47, 'code_built': 8, 'automatic': 4, 'waiting_D': 4},
+        # CHANGED (2026-10-04, build D2a): the four D variables are in DEM and
+        # JOB, so the agents hold 51 and nothing waits. The key waiting_D is
+        # now waiting (every list), and code_counted counts hsize. The dict
+        # was {'agents': 47, 'code_built': 8, 'automatic': 4, 'waiting_D': 4}.
+        # Owner, 2026-10-04: "1 2 6 7. Potential_lf shoud just be seeking but
+        # not available or those not seeking but available. Underemployment
+        # should basically be a question among the employed, who still want to
+        # work more work. Nlfreason i think we talked about that. I think
+        # pretty much they are all important".
+        self.assertEqual({'agents': 51, 'code_built': 8, 'code_counted': 1,
+                          'automatic': 4, 'waiting': 0},
                          catalog.check_agent_table())
+        self.assertEqual({}, catalog.WAITING)
         self.assertFalse(hasattr(catalog, 'WAITING') and 'B2' in catalog.WAITING)
 
     def test_the_parts_give_the_73_variables_of_the_catalog(self):
         # CHANGED (2026-10-01, B2 new constructions): the automatic names come
         # from AUTOMATIC_AFTER and the waiting names from WAITING['D'] only.
         # The B1 counts were (39, 12, 4, 18).
+        # CHANGED (2026-10-04, build D2a): the waiting names come from every
+        # list of WAITING, which is empty. The counts were (47, 4, 4, 18).
+        # Owner, 2026-10-04: "1 2 6 7".
         scopes = catalog.catalog_scopes()
         agents = [v for agent in catalog.AGENTS for v in agent.variables]
         automatic = [v for names in catalog.AUTOMATIC_AFTER.values() for v in names]
-        waiting = list(catalog.WAITING['D'])
-        self.assertEqual((47, 4, 4, 18),
+        waiting = [v for names in catalog.WAITING.values() for v in names]
+        self.assertEqual((51, 0, 4, 18),
                          (len(agents), len(waiting), len(automatic), len(scopes['deferred'])))
         everything = agents + waiting + automatic + list(scopes['deferred'])
         self.assertEqual(73, len(everything))
@@ -111,12 +141,21 @@ class AgentTableTests(unittest.TestCase):
         self.assertEqual(constructions.AUTOMATIC_PARENT,
                          {child: parent for parent, children in catalog.AUTOMATIC_AFTER.items()
                           for child in children})
+        # Added (2026-10-04, build D2a): code counts hsize from the approved
+        # hhid, a parent that comes earlier in run order.
+        self.assertEqual({'hsize': 'hhid'}, catalog.CODE_COUNTED)
+        self.assertEqual('DEM', catalog.agent_of('hsize'))
+        self.assertIn('hhid', catalog.NEEDS['hsize'])
 
     def test_the_lookups(self):
         self.assertEqual(catalog.section_variables('GEO'), catalog.agent_variables('GEO'))
         self.assertEqual('LS', catalog.agent_of('icls_v'))
         self.assertEqual('IND', catalog.agent_of('isic_version'))
-        self.assertIsNone(catalog.agent_of('hsize'))
+        # CHANGED (2026-10-04, build D2a): hsize is in DEM, and nlfreason is
+        # in JOB. The assertion was assertIsNone(agent_of('hsize')). Owner,
+        # 2026-10-04: "1 2 6 7".
+        self.assertEqual('DEM', catalog.agent_of('hsize'))
+        self.assertEqual('JOB', catalog.agent_of('nlfreason'))
         self.assertIsNone(catalog.agent_of('panel'))
         with self.assertRaisesRegex(ValueError, 'Unknown agent: LAB'):
             catalog.agent_variables('LAB')
@@ -133,7 +172,9 @@ class AgentTableTests(unittest.TestCase):
         with mock.patch.object(catalog, 'AGENTS', agents):
             with self.assertRaisesRegex(ValueError, 'two places.*age'):
                 catalog.check_agent_table()
-        waiting = {'D': catalog.WAITING['D'] + ('urban',)}
+        # CHANGED (2026-10-04, build D2a): the D list is gone, so the test
+        # makes one with urban. It was catalog.WAITING['D'] + ('urban',).
+        waiting = {'D': ('urban',)}
         with mock.patch.object(catalog, 'WAITING', waiting):
             with self.assertRaisesRegex(ValueError, 'two places.*urban'):
                 catalog.check_agent_table()
@@ -172,10 +213,22 @@ class AgentTableTests(unittest.TestCase):
         with mock.patch.object(catalog, 'CODE_DERIVED', ('isic_version', 'icls_v')):
             with self.assertRaisesRegex(ValueError, 'code-derived versions'):
                 catalog.check_agent_table()
+        # CHANGED (2026-10-04, build D2a): the parent outside every agent is
+        # panel (deferred), because hsize is in DEM now. It was hsize. Owner,
+        # 2026-10-04: "1 2 6 7".
         after = {**catalog.AUTOMATIC_AFTER, 'educat7': ('educat5',),
-                 'hsize': ('educat4',)}
+                 'panel': ('educat4',)}
         with mock.patch.object(catalog, 'AUTOMATIC_AFTER', after):
-            with self.assertRaisesRegex(ValueError, 'parent hsize'):
+            with self.assertRaisesRegex(ValueError, 'parent panel'):
+                catalog.check_agent_table()
+        # Added (2026-10-04, build D2a): CODE_COUNTED in both directions. A
+        # counted variable outside every agent, and a key that is not a
+        # parent, are refused.
+        with mock.patch.object(catalog, 'CODE_COUNTED', {'panel': 'hhid'}):
+            with self.assertRaisesRegex(ValueError, 'counted variable panel'):
+                catalog.check_agent_table()
+        with mock.patch.object(catalog, 'CODE_COUNTED', {'hsize': 'pid'}):
+            with self.assertRaisesRegex(ValueError, 'pid is not one of its parents'):
                 catalog.check_agent_table()
 
     def test_the_check_refuses_a_version_before_its_partner(self):
@@ -187,10 +240,12 @@ class AgentTableTests(unittest.TestCase):
         # The same version after its partner passes.
         # CHANGED (2026-10-01, B2 new constructions): 47 agent variables, as
         # SUR holds the 8 code variables (B2 plan, R2). It was 39.
+        # CHANGED (2026-10-04, build D2a): 51, with hsize in DEM and the three
+        # labor variables in JOB. It was 47. Owner, 2026-10-04: "1 2 6 7".
         agents = replaced('IND', ('industry_orig', 'industrycat_isic', 'isic_version',
                                   'industrycat10'))
         with mock.patch.object(catalog, 'AGENTS', agents):
-            self.assertEqual(47, catalog.check_agent_table()['agents'])
+            self.assertEqual(51, catalog.check_agent_table()['agents'])
 
     def test_the_check_refuses_a_version_outside_the_agent_of_its_partner(self):
         agents = tuple(

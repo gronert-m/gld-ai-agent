@@ -364,7 +364,9 @@ class TheScanTests(PausedRunCase):
         sur = scan.agent("SUR")
         self.assertEqual((), sur.decided)
         self.assertEqual(len(schema_catalog.agent_variables("SUR")), sur.stale_decided)
-        self.assertEqual(5, scan.agent("DEM").stale_decided)
+        # CHANGED (2026-10-04, build D2a): DEM has 6 cards, with hsize after
+        # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
+        self.assertEqual(6, scan.agent("DEM").stale_decided)
         self.assertEqual(0, scan.agent("GEO").stale_decided)
         self.assertFalse(sur.saved_find)
         self.assertEqual("harmonization", scan.left_off)
@@ -402,7 +404,9 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.assertIn("flag  " + self.LEAD, lines)
         stripped = [line.strip() for line in lines]
         self.assertIn(f"SUR: {NEW_EXTRA}; 14 decided cards are not reused", stripped)
-        self.assertIn(f"DEM: {NEW_EXTRA}; 5 decided cards are not reused", stripped)
+        # CHANGED (2026-10-04, build D2a): DEM has 6 cards, with hsize after
+        # age. It had 5. Owner, 2026-10-04: "1 2 6 7".
+        self.assertIn(f"DEM: {NEW_EXTRA}; 6 decided cards are not reused", stripped)
         self.assertIn(f"GEO: {NEW_EXTRA}", stripped)
         self.assertIn(run_start.REBUILD_PROMPT + "no", lines)
         self.assertEqual("flag  " + run_start.STOPPED_KEPT, lines[-1])

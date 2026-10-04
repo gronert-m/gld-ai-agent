@@ -1022,7 +1022,7 @@
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain a verified GLD household size after reconciling it with person-record coverage.",
       "direct_copy": "Copy reported household size only when consistent with the documented household membership and roster coverage.",
-      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain."
+      "calculation_or_derivation": "Count person records by reliable household identity at the applicable household-period grain. Code does this with the operation household_count on the approved hhid (User decision)."
     },
     "requirements": [
       {
@@ -1034,6 +1034,11 @@
         "id": "roster_consistency",
         "statement": "Household size must match the number of person records in the household; unexplained discrepancy must be reviewed against survey design.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "count_by_code",
+        "statement": "Code builds hsize with no model call: hsize is the number of person records with the same approved hhid. Every person record counts. relationharm leaves no one out, because its code 6 holds unrelated household members. A record with a blank hhid gets no hsize. The approved hhid holds the period part of the key of prep, so a file that pools periods counts each household in each period. Owner, 2026-10-04: \"1 2 6 7\" (build D, item 2: \"hsize: a count per household\").",
+        "source_heading": "User decision"
       }
     ],
     "family": "household_size",
@@ -1050,7 +1055,10 @@
       },
       "source_heading": "Consistency checks",
       "reason": "Household size must equal the number of person records in each household, so fractional literals cannot represent the required count. No arbitrary household-size cap is added."
-    }
+    },
+    "operations": [
+      "household_count"
+    ]
   },
   "age": {
     "allowed_strategies": [
@@ -1704,6 +1712,11 @@
         "id": "preserve_provided",
         "statement": "If a supplied column named potential_lf or a supplied equivalent is available, verify it before retention; preserve it separately when reconstructing and request an independent comparison only when both constructions are possible.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "search_xor_availability",
+        "statement": "Owner, 2026-10-04: \"Potential_lf shoud just be seeking but not available or those not seeking but available.\" potential_lf has a value only for lstatus = 3, inside the labour-module age universe. Code 1 when the person searched for work but was not available, or was available but did not search. Code 0 when both answers are known and neither case is true. Leave potential_lf missing when the search answer or the availability answer is blank or unknown. Write each route on explicit answers (eq or in), so that a blank answer fits no route. Use routes when search and availability are two questions. One question that gives the value stays a recode.",
+        "source_heading": "User decision"
       }
     ],
     "family": "potential_labor_force",
@@ -1725,9 +1738,9 @@
     ],
     "strategy_notes": {
       "verified_gld_variable_retained": "Retain an existing GLD underemployment only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
-      "direct_copy": "Copy a question or supplied indicator that directly establishes wanting and being able to take more work in the eligible employed universe.",
+      "direct_copy": "Copy a question or supplied indicator that directly establishes that an employed person wants more work, in the eligible employed universe.",
       "recode_or_standardize": "Recode documented answer categories to the binary definition.",
-      "multi_question_construction": "Combine desire for more work/hours or another job with separately required availability and questionnaire routing."
+      "multi_question_construction": "Combine the questions about more hours, more work or another job through ordered routes. Availability is not required (User decision)."
     },
     "requirements": [
       {
@@ -1736,9 +1749,9 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "desire_and_availability",
-        "statement": "Require evidence of wanting more work and taking it if available; where asked separately, both components must support a positive result.",
-        "source_heading": "Construction notes"
+        "id": "wish_alone",
+        "statement": "Owner, 2026-10-04: \"Underemployment should basically be a question among the employed, who still want to work more work.\" underemployment has a value only for lstatus = 1, inside the labour-module age universe. Code 1 when the employed person wants more work: more hours, more work or another job. The wish alone is enough. Availability is not required, also when the survey asks it in a separate question. Code 0 for an employed person who was asked and does not want more work. Leave underemployment missing for an employed person with a blank answer, and when the survey asks no such question. Write each route on explicit answers (eq or in), so that a blank answer fits no route.",
+        "source_heading": "User decision"
       },
       {
         "id": "negative_answer",
@@ -1780,7 +1793,7 @@
       "verified_gld_variable_retained": "Retain an existing GLD nlfreason only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy a supplied reason already using the GLD definitions and codes within the outside-labour-force universe.",
       "recode_or_standardize": "Map a documented availability reason, or search reason when availability reason is unavailable, into the five canonical categories.",
-      "multi_question_construction": "Follow questionnaire branches to select applicable reasons and documented priority; do not synthesize a reason from incompatible branches."
+      "multi_question_construction": "Combine the reason for no availability and the reason for no job search through ordered routes: the availability reason first (User decision)."
     },
     "requirements": [
       {
@@ -1789,9 +1802,9 @@
         "source_heading": "Construction notes"
       },
       {
-        "id": "reason_precedence",
-        "statement": "Prefer why the person was not available; use why the person did not search when that is all the questionnaire asks, and document the limitation.",
-        "source_heading": "Construction notes"
+        "id": "availability_first",
+        "statement": "Owner, 2026-09-30: \"start with why not available to work, if those people who are available to work are not looking for work, then we go and see what their reason was\". nlfreason has a value only for lstatus = 3. Code the reason why the person was not available first. When the person gives no reason for no availability, code the reason why the person did not look for work. Put the routes of the availability reason first. Each route of the search reason also tests that the availability reason is blank (eq null). When the questionnaire asks only one of the two reasons, use it and state the limitation. Do not make a reason that no question gives.",
+        "source_heading": "User decision"
       },
       {
         "id": "reason_priority",

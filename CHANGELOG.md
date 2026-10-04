@@ -17,6 +17,100 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: nlfreason, potential_lf, underemployment and hsize get cards (hash: pending)
+
+What changed: the four variables of the waiting list now run. hsize is in
+the Demography agent (DEM), and code counts it. nlfreason, potential_lf and
+underemployment are in the Main job agent (JOB), and the fill can build each
+of them with routes when the find marks it "several questions". The waiting
+list is empty.
+
+1. **Where they run.** hsize comes after age in DEM. The three labor
+   variables come at the end of JOB, after unempldur_u. This is the agent
+   table of BUILD-PLAN.md section 3. They are in JOB and not in LS because
+   their universe is the approved lstatus: JOB runs after the lstatus card,
+   so its payload holds the approval of lstatus. In LS the fill runs before
+   the lstatus card.
+2. **potential_lf.** It has a value only for people with lstatus 3, inside
+   the labour-module age universe. It is 1 when the person looked for work
+   but could not start, or could start but did not look. It is 0 when both
+   answers are known and neither case is true. It is blank when one of the
+   two answers is blank.
+3. **underemployment.** It has a value only for people with lstatus 1. It
+   is 1 when the employed person wants more work: more hours, more work or
+   another job. The wish alone is enough. Availability is not needed, also
+   when the survey asks it in a separate question; your rule replaces the
+   rule of the VAR page. It is 0 for an employed person who was asked and
+   does not want more work, and blank when the person gave no answer or the
+   survey asks no such question.
+4. **nlfreason.** It has a value only for people with lstatus 3. The
+   reason why the person could not start work comes first. When the person
+   gives no such reason (for example, the person could start), the reason
+   why the person did not look for work comes next.
+5. **The rules in the contracts.** Each rule is a User decision statement
+   in the contract of its variable, with your words. The old underemployment
+   rule that asked for availability, and the old nlfreason rule that used
+   the search reason only when the questionnaire asked nothing else, are
+   gone.
+6. **Classify first, and the chain from the data.** The three follow the
+   rules of the routes build, as every route variable does. The find
+   classifies each of them first. The fill may use routes only for a
+   variable that the find marks "several questions", and the card then
+   says, for example, "built from 2 questions (P1, P2)". A variable that
+   the find marks "one question" gets a copy, a recode or a fixed value,
+   and routes for it are refused with one line. When the survey has no
+   questionnaire and the codebook prints no skip rule, each step of a route
+   comes from the data, and code counts who answered.
+7. **A check.** A potential_lf or underemployment code that needs a blank
+   answer fails the new check **blank part**, and the card shows it under
+   the verdict. For example, the route "looked for work and the answer to
+   the availability question is not Yes" gives 1 to a person with no
+   availability answer, and your rule wants a blank there. A route whose
+   other branch is true does not count.
+8. **The labor cards.** LOGIC ends with one rule line of your rule, then
+   the template lines that clear the people outside the universe (for
+   example "template line: potential_lf is blank where lstatus is not 3").
+9. **hsize.** Code counts the person records with the same approved hhid,
+   with no model call (the operation `household_count`). Every person record
+   counts. The VAR page says "Household size must equal the number of person
+   records in each household", and relationharm code 6 holds unrelated
+   household members, so relationharm leaves no one out. A record with a
+   blank hhid gets no hsize. The approved hhid holds the period part of the
+   key, so a file that pools periods counts each household in each period.
+   The card shows the people with each size, then **households by size**:
+   the households and their people in the bands 1, 2, 3, 4, 5, 6, 7-9 and
+   10+. The card has no `[s]`, because no model is involved. While hhid has
+   no approval, the card says "waits for hhid". The Stata block counts with
+   `bysort hhid` and sorts the data back to its order, and Python and Stata
+   give the same rows.
+10. **The plan page and the summary.** The plan page says "DEM 5 by model
+    and 1 by code" and "main job 11". The waiting line is gone from the plan
+    page and from the summary line.
+
+Why: you said on 2026-10-04, about the items of build D: "1 2 6 7.
+Potential_lf shoud just be seeking but not available or those not seeking
+but available. Underemployment should basically be a question among the
+employed, who still want to work more work. Nlfreason i think we talked
+about that. I think pretty much they are all important". Items 1 and 2 of
+build D are these four variables. For nlfreason, your rule of 2026-09-30:
+"start with why not available to work, if those people who are available to
+work are not looking for work, then we go and see what their reason was".
+
+What you will see: the contracts of hsize, nlfreason, potential_lf and
+underemployment change in one change, and the payloads of DEM and JOB get
+new tasks. So DEM and JOB rebuild once. The next run on a survey with saved
+work asks the rebuild question for DEM and JOB, and a yes runs the find and
+the fill of each again (billable). hsize itself costs no request. The other
+agents do not change. The audit still gives 51 of 51 for each probe; the
+four variables were in the active catalog before, and now they are in the
+agents too (51 agent variables, it was 47). The VAR pages of the four do not
+change; the User decision statements override the older guidance (the
+policy precedence of each contract). This change sits on the routes change
+below (commit 764ee47). When both changes land before the next run, one
+rebuild of DEM and JOB covers both.
+
+---
+
 ## 2026-10-04: the version on the card of its detailed code, and the crosswalk step (build D2b; hash: pending)
 
 What changed: two items of build D, the version pairs on one card (item 6)

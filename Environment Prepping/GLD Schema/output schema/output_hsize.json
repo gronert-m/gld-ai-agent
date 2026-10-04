@@ -386,6 +386,43 @@
             "explanation"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "calculation_or_derivation"
+            },
+            "operation": {
+              "const": "household_count"
+            },
+            "key_variable": {
+              "const": "hhid"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "key_variable",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code counts the person records with the same approved hhid. Every person record counts. A record with a blank hhid gets no hsize.",
+          "x-code-only": true
         }
       ]
     },

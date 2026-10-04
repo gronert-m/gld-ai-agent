@@ -130,6 +130,34 @@ count. Before the approval, the card says that it is not weighted yet.
   then each printed step with its page; then the flag "Check the chain
   before you approve". The data table and the GLD map stay as in the
   mockup.
+- potential_lf, underemployment and nlfreason (build D2a): LOGIC ends with
+  the rule line of the owner's rule, then the template lines of the
+  universe, on the route card and on a recode card. potential_lf: "rule: 1
+  = searched but not available, or available but did not search; 0 = both
+  answers known and neither case; blank when an answer is blank".
+  underemployment: "rule: 1 = an employed person who wants more work (more
+  hours, more work or another job); 0 = asked and does not; availability is
+  not needed". nlfreason: "rule: the reason for no availability first; when
+  it is blank, the reason for no job search". A potential_lf or
+  underemployment code that needs a blank answer fails the check
+  blank_part, and the card shows its line under the verdict. Owner,
+  2026-10-04: "Potential_lf shoud just be seeking but not available or those
+  not seeking but available. Underemployment should basically be a question
+  among the employed, who still want to work more work. Nlfreason i think we
+  talked about that." The three follow the classification and the chain
+  from the data of the routes build: a "several questions" card has the
+  WHAT line "built from 2 questions (P1, P2)", and a chain from the data
+  comes before the rule line.
+- hsize (build D2a): code counts it from the approved hhid, with no model
+  call. SOURCE names hhid as an approved GLD column. LOGIC gives
+  "household_count: hsize = the people with the same approved hhid" and
+  "every person record counts; a file without the whole roster gives smaller
+  households". NUMBERS gives the people with each size (section 4), then
+  "households by size": the households and their people in the bands 1, 2,
+  3, 4, 5, 6, 7-9 and 10+, then the households in all. NOTES gives the
+  basis "counted by code from the approved hhid, with no model call". The
+  card has [a], [k] and [c], and no [s]. While hhid has no approval, the
+  card says "waits for hhid". Owner, 2026-10-04: "1 2 6 7".
 - A categorical recode (for example marital, urban, male): a table of
   each stored code and label and the GLD code it maps to; NUMBERS gives
   the count of each GLD code.
@@ -198,7 +226,7 @@ count. Before the approval, the card says that it is not weighted yet.
 | Variables | Bands | Flags |
 |---|---|---|
 | age | 0-14, 15-24, 25-64, 65+ (to the cap of 200) | below 0 or above 200: rows of the table, and one flag line "outside the GLD range (0 to 200)" with the count (owner, 2026-10-02: "Use 200 as the age cap") |
-| hsize | 1, 2, 3, 4, 5, 6, 7-9, 10+ | 0 or below; hsize equals the member count of the household |
+| hsize | 1, 2, 3, 4, 5, 6, 7-9, 10+ (people, and households by size) | 0 or below; hsize equals the member count of the household (the check household_size_consistency) |
 | whours, whours_2 (per week) | 0, 1-14, 15-29, 30-39, 40-48, 49-60, 61-84, 85-111 | 112-167 implausible (16 x 7); 168+ impossible (24 x 7) |
 | t_hours_total, t_hours_others (per year) | 0, 1-499, 500-999, 1,000-1,999, 2,000-2,999, 3,000-5,823 | 5,824-8,735 implausible (16 x 7 x 52); 8,736+ impossible (24 x 7 x 52) |
 | unempldur_l and unempldur_u (months), one shared table | the survey's own lower-upper pairs, with counts | lower above upper |
@@ -350,8 +378,11 @@ pattern sends that variable to the SUR fill batch instead.
   rule 3 (isic_version on the card of industrycat_isic, isco_version on the
   card of occup_isco, one decision for both), and the crosswalk counts of
   rule 3.
-- Not built yet: rule 2 (build D), and the rows of rule 4 for `hsize`,
-  `whours_2` and the annual hours, whose variables are deferred.
+- Built on the branch d2a (hash: pending): the rule line and the template
+  lines of potential_lf, underemployment and nlfreason (rule 3), the hsize
+  card with the households by size (rules 3 and 4).
+- Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
+  and the annual hours, whose variables are deferred.
 
 ## 7. The checks and the display of the card (build B4b)
 

@@ -302,9 +302,13 @@ class TheWordingTests(unittest.TestCase):
         text = [ESCAPE.sub("", line) for line in lines]
         self.assertTrue(text[0].endswith(", 18 deferred by the plan"), text)
         self.assertNotRegex(" ".join(text), r"18 deferred(?! by the plan)")
-        # The build D list stays on its own dim line.
-        self.assertEqual("waiting for build D: hsize, nlfreason, potential_lf, "
-                         "underemployment", text[-1])
+        # CHANGED (2026-10-04, build D2a): the waiting list is empty, so no
+        # dim line names it, and the usage line is the last line. The test
+        # asserted that the last line was "waiting for build D: hsize,
+        # nlfreason, potential_lf, underemployment". Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # important".
+        self.assertNotIn("waiting for build", " ".join(text))
+        self.assertEqual("      0 requests, 0 tokens", text[-1])
 
     def test_one_row_and_one_code(self):
         self.assertEqual("1 row", review._rows(1))

@@ -1383,6 +1383,16 @@ NUMBER_BANDS: dict[str, dict[str, tuple]] = {
         "bands": (("0 or above", 0, True, None, False),),
         "flags": (("below 0", None, False, 0, False, "impossible"),),
     },
+    # CHANGED (2026-10-04, build D2a): the hsize row of CARD-RULES.md
+    # section 4, "1, 2, 3, 4, 5, 6, 7-9, 10+" with the flag "0 or below".
+    # hsize is a whole count, so the flag holds every value below 1.
+    "hsize": {
+        "bands": (("1", 1, True, 2, False), ("2", 2, True, 3, False),
+                  ("3", 3, True, 4, False), ("4", 4, True, 5, False),
+                  ("5", 5, True, 6, False), ("6", 6, True, 7, False),
+                  ("7-9", 7, True, 10, False), ("10+", 10, True, None, False)),
+        "flags": (("0 or below", None, False, 1, False, "impossible"),),
+    },
 }
 # A number with no bands: one band for every value.
 _ANY_NUMBER = {"bands": (("with a value", None, False, None, False),), "flags": ()}

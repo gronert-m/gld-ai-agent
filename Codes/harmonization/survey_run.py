@@ -141,7 +141,12 @@ def summary_line(screen: plan_page.Screen, survey: Path,
     for line in lines[1:]:
         screen.line(screen.c({"done": "g", "flag": "y"}[kind], line),
                     6 if screen.styled else 8)
+    # CHANGED (2026-10-04, build D2a): the waiting list is empty, so the
+    # summary has no waiting line. It had "waiting for build D: hsize,
+    # nlfreason, potential_lf, underemployment".
     for build, names in schema_catalog.WAITING.items():
+        if not names:
+            continue
         text = f"waiting for build {build}: " + ", ".join(names)
         for piece in textwrap.wrap(text, LINE_LIMIT - 4,
                                    subsequent_indent="  "):

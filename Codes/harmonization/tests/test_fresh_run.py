@@ -133,7 +133,10 @@ class TheListTests(FreshCase):
         self.assertIn("-- set aside for a fresh run", "\n".join(lines))
         self.assertIn(fresh_run.LEAD, stripped)
         self.assertIn("SUR   5 approved cards, 9 unresolved, 1 saved find", stripped)
-        self.assertIn("DEM   1 approved card, 4 unresolved, 1 saved find, 1 saved fill",
+        # CHANGED (2026-10-04, build D2a): DEM has 5 unresolved cards, with
+        # hsize (it waits for hhid here). It had 4. Owner, 2026-10-04: "1 2 6
+        # 7".
+        self.assertIn("DEM   1 approved card, 5 unresolved, 1 saved find, 1 saved fill",
                       stripped)
         self.assertIn("GEO   0 approved cards, 1 saved find, 1 saved fill", stripped)
         self.assertIn("No saved work for EDU, LS, JOB, IND, OCC and WAGE.", stripped)
@@ -426,7 +429,10 @@ class ThePlanOnlyTests(FreshCase):
                                      say=(lines := []).append)
         self.assertIsNone(code)
         stripped = [line.strip() for line in lines]
-        self.assertIn("DEM   1 approved card, 4 unresolved, 1 saved find, 1 saved fill",
+        # CHANGED (2026-10-04, build D2a): DEM has 5 unresolved cards, with
+        # hsize (it waits for hhid here). It had 4. Owner, 2026-10-04: "1 2 6
+        # 7".
+        self.assertIn("DEM   1 approved card, 5 unresolved, 1 saved find, 1 saved fill",
                       stripped)
         self.assertIn(fresh_run.PLAN_ONLY, " ".join(stripped))
         self.assertEqual(before, tree(self.work))
@@ -490,7 +496,10 @@ class TheSectionTests(job.JobRunCase):
 
     def rerun_dem(self, age) -> str:
         script = self.script(age=age)
-        ask, lines, held = self.answers("a", "k", "k", "k", "k")
+        # CHANGED (2026-10-04, build D2a): six answers, one for each DEM card
+        # (hsize waits for hhid here and gets [k]). It had five. A fixture
+        # change; no assertion changed. Owner, 2026-10-04: "1 2 6 7".
+        ask, lines, held = self.answers("a", "k", "k", "k", "k", "k")
         code = section_run.run(self.survey, section="DEM", say=lines.append,
                                ask=ask, runner_factory=script.factory)
         self.assertEqual((0, []), (code, held), "\n".join(lines))

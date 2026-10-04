@@ -185,7 +185,11 @@ def _household_groups(run):
         # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
         _range(run, 'household_size_positive', 1, review=True)
         inconsistent = sum(len({run.values[i] for i in rows if not missing(run.values[i])}) > 1 for rows in groups.values())
-        run.add('household_size_consistency', 'fail' if inconsistent else 'pass', 'Household size must be constant within household-period.', affected_households=inconsistent)
+        # CHANGED (2026-10-04, build D2a): the size distribution of the
+        # households (household_size_bands), for the households-by-size table of
+        # the hsize card.
+        run.add('household_size_consistency', 'fail' if inconsistent else 'pass', 'Household size must be constant within household-period.', affected_households=inconsistent,
+                sizes=household_size_bands(run.values, groups))
         if run.context.get('complete_roster') is True:
             bad = sum(not missing(run.values[i]) and not equal(run.values[i], len(rows))
                       for rows in groups.values() for i in rows)
@@ -198,6 +202,96 @@ def _household_groups(run):
     # household head."
     else:
         run.add('relationship_source_codes', 'review', 'Original relationship categories require their survey-specific codebook.')
+
+
+# CHANGED (2026-10-04, build D2a): the size bands of the households-by-size
+# table on the hsize card, the hsize row of CARD-RULES.md section 4: "1, 2,
+# 3, 4, 5, 6, 7-9, 10+". (label, lowest size, highest size or None).
+HOUSEHOLD_SIZE_BANDS = (('1', 1, 1), ('2', 2, 2), ('3', 3, 3), ('4', 4, 4),
+                        ('5', 5, 5), ('6', 6, 6), ('7-9', 7, 9), ('10+', 10, None))
+
+
+def household_size_bands(values, groups):
+    """The households and their people in each size band, from the hsize
+    of each household. Counts only, never a key or a value of one row.
+
+    Added (2026-10-04, build D2a). Owner, 2026-10-04: "1 2 6 7" (build D,
+    item 2: "hsize: a count per household"). ``groups`` maps each household
+    key to its rows. A household whose rows have two sizes, or no size, or
+    a size outside the bands counts in ``other_households``."""
+    bands = [{'band': label, 'households': 0, 'people': 0}
+             for label, _low, _high in HOUSEHOLD_SIZE_BANDS]
+    other = 0
+    for rows in groups.values():
+        sizes = {values[i] for i in rows if not missing(values[i])}
+        size = next(iter(sizes)) if len(sizes) == 1 else None
+        place = None
+        if numeric(size) and size == int(size):
+            place = next((index for index, (_label, low, high)
+                          in enumerate(HOUSEHOLD_SIZE_BANDS)
+                          if size >= low and (high is None or size <= high)), None)
+        if place is None:
+            other += 1
+            continue
+        bands[place]['households'] += 1
+        bands[place]['people'] += len(rows)
+    return {'households': len(groups), 'bands': bands, 'other_households': other}
+
+
+# CHANGED (2026-10-04, build D2a): the owner's rule for potential_lf and
+# underemployment: a person whose answer is blank gets no code. Owner,
+# 2026-10-04: "Potential_lf shoud just be seeking but not available or those
+# not seeking but available" and "Underemployment should basically be a
+# question among the employed, who still want to work more work". The brief
+# of the build: "Missing when a part cannot be established". A code that a
+# route gives only because it reads a blank answer as an answer (for example
+# ne, not_in or eq null on a blank) breaks the rule, so the check fails.
+BLANK_PART = ('A code needs a blank answer, and a blank answer gives no code '
+              '(the owner\'s rule).')
+
+
+class _BlankAsUnknown:
+    """The conditions of a run with each blank answer read as unknown.
+
+    A route that is still true does not need the blank answer: for example
+    the other branch of an "any" is true. A route that becomes unknown
+    needs it. A skipped question (a verified skip) and an approved GLD
+    column read as before."""
+
+    condition = checker_layer.Run.condition
+
+    def __init__(self, run):
+        self.run = run
+
+    def input_value(self, reference, row):
+        value = self.run.input_value(reference, row)
+        if value is checker_layer.UNKNOWN or value is checker_layer.NOT_APPLICABLE:
+            return value
+        if isinstance(reference, Mapping) and 'gld_variable' in reference:
+            return value
+        return checker_layer.UNKNOWN if missing(value) else value
+
+
+def _blank_parts(run):
+    """Count the people with a code whose route needs a blank answer.
+
+    Added (2026-10-04, build D2a). Only a route result has routes. The
+    rows outside the scope and the rows that the fixed lines cleared do not
+    count."""
+    construction = run.proposal.get('construction') or {}
+    if construction.get('strategy') != 'multi_question_construction':
+        return
+    routes = construction.get('routes') or []
+    _diagnostics, outcomes = run.route_trace()
+    strict = _BlankAsUnknown(run)
+    bad = 0
+    for row, outcome in enumerate(outcomes):
+        if outcome is None or outcome[1] != 'assigned' or missing(run.values[row]):
+            continue
+        route = routes[outcome[0]] if outcome[0] < len(routes) else {}
+        if strict.condition(route.get('when'), row) is not True:
+            bad += 1
+    run.count('blank_part', bad, BLANK_PART)
 
 
 def _marital(run):
@@ -251,6 +345,11 @@ def _labor(run):
                       for v, s in zip(run.values, cols[0]))
             run.count('labor_status_universe', bad,
                       'Potential labor force values and nonparticipation reasons require outside-LF status.')
+        # CHANGED (2026-10-04, build D2a): a potential_lf code needs both
+        # parts. nlfreason reads a blank availability reason on purpose (the
+        # search reason comes next), so it has no such check.
+        if run.variable == 'potential_lf':
+            _blank_parts(run)
         return
     declared_dependencies = set(run.proposal.get('dependencies', []))
     # CHANGED (2026-09-30, B1 run loop): the check also runs with the
@@ -313,6 +412,10 @@ def _arrangement(run):
 
 def _binary(run):
     _employed(run)
+    # CHANGED (2026-10-04, build D2a): an underemployment code needs the
+    # answer of the employed person (the owner's rule).
+    if run.variable == 'underemployment':
+        _blank_parts(run)
     if run.variable == 'contract':
         run.add('contract_scope', 'review', 'Check the documented employee/contract question universe; employment alone does not establish eligibility.')
 

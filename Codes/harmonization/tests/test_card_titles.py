@@ -129,7 +129,11 @@ class TheTitleTests(unittest.TestCase):
                          review.card_title(["occup_skill"]))
 
     def test_a_name_with_no_agent_or_two_agents_shows_the_names_alone(self):
-        self.assertEqual("hsize", review.card_title(["hsize"]))
+        # CHANGED (2026-10-04, build D2a): hsize is in DEM now, so the name
+        # with no agent is panel (deferred). It was review.card_title(["hsize"])
+        # == "hsize". Owner, 2026-10-04: "1 2 6 7".
+        self.assertEqual("panel", review.card_title(["panel"]))
+        self.assertEqual("Demography (DEM) 2/6 · hsize", review.card_title(["hsize"]))
         self.assertEqual("age, wave", review.card_title(["age", "wave"]))
         self.assertEqual("", review.card_title([]))
 

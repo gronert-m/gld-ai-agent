@@ -1217,7 +1217,7 @@
       "runtime_conditionally_supported_strategies": "calculation_or_derivation[arithmetic_minmax_floor_round_concat_only]",
       "runtime_review_required_strategy_cases": "",
       "runtime_review_required_operation_cases": "condition:contains_any|condition:contains_all|expression:extract_year|expression:extract_month|expression:completed_years|expression:age_at_interview|expression:count_by_group|expression:normalize_weights",
-      "runtime_closed_operations": "",
+      "runtime_closed_operations": "household_count",
       "runtime_verdict": "REVIEW_REQUIRED_FOR_LISTED_SCHEMA_ALLOWED_CASES"
     },
     {

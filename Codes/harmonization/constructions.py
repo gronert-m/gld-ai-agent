@@ -34,6 +34,11 @@ crosswalk maps each source code of industrycat_isic or occup_isco through a
 bundled correspondence table (Codes/tools/resources). Owner, 2026-10-04: "1 2
 6 7 ... I think pretty much they are all important" (item 7 of BUILD-PLAN.md
 section D: "The crosswalk step (four-digit NACE to ISIC)").
+
+CHANGED (2026-10-04, build D2a): the code-only operation household_count
+gives hsize, the number of person records with the same approved hhid
+(owner, 2026-10-04: "1 2 6 7"; build D, item 2: "hsize: a count per
+household").
 """
 from __future__ import annotations
 
@@ -571,6 +576,33 @@ def crosswalk_summary(proposal: Mapping[str, Any], before: Mapping[str, Sequence
 
 
 # ---------------------------------------------------------------------------
+# household_count (2026-10-04, build D2a)
+# ---------------------------------------------------------------------------
+
+def household_sizes(keys: Sequence[Any]) -> list[Any]:
+    """hsize of each row: the number of rows with the same household key,
+    or None for a row with a blank key.
+
+    Added (2026-10-04, build D2a). Owner, 2026-10-04: "1 2 6 7" (build D,
+    item 2: "hsize: a count per household"). Every person record counts
+    (VAR-hsize.md: "Household size must equal the number of person records
+    in each household"). The key compares as Stata's ``bysort hhid``
+    compares it: a text exactly, a number by value. A blank is Stata's
+    missing(): None, NaN or exactly "" (checker_layer.stata_missing), so a
+    text of spaces is a key, as in Stata."""
+    counts: dict[tuple, int] = {}
+    parts: list[tuple | None] = []
+    for key in keys:
+        if checker_layer.stata_missing(key):
+            parts.append(None)
+            continue
+        part = checker_layer._household_part(key)
+        parts.append(part)
+        counts[part] = counts.get(part, 0) + 1
+    return [None if part is None else counts[part] for part in parts]
+
+
+# ---------------------------------------------------------------------------
 # one operation over the rows
 # ---------------------------------------------------------------------------
 
@@ -690,6 +722,16 @@ def row_function(
         links = crosswalk_links(construction, variable)
         missing = codes(source)
         return lambda row: crosswalk_value(values[row], links, missing)
+    if name == "household_count":
+        # CHANGED (2026-10-04, build D2a): hsize from the approved hhid.
+        key = construction["key_variable"]
+        if key != schema_catalog.CODE_COUNTED.get(variable):
+            raise OperationError(f"The key of {variable} is not known")
+        approved = approved_columns or {}
+        if key not in approved:
+            raise OperationError(f"The approved {key} column is unavailable")
+        sizes = household_sizes(approved[key])
+        return lambda row: (sizes[row], False)
     detail = construction["detail_variable"]
     if detail != schema_catalog.CODE_INPUTS.get(variable):
         raise OperationError(f"The detailed variable of {variable} is not known")
@@ -979,6 +1021,25 @@ def _crosswalk_lines(compiler: Any, source: str, links: Mapping[str, Sequence[st
     return lines
 
 
+def _count_lines(compiler: Any, key: str, target: str, guard: str) -> list[str]:
+    """The Stata lines of household_count.
+
+    Added (2026-10-04, build D2a). ``bysort`` counts the rows of each key,
+    and the sort on the row number gives back the order of the data, so the
+    next blocks see the rows as before. A row with a missing key gets no
+    count, as in Python (household_sizes). The GLD column hhid exists,
+    because the hhid block comes before the hsize block in the template."""
+    row = _local(compiler, "row")
+    size = _local(compiler, "size")
+    return [
+        f"tempvar {row} {size}",
+        f"generate long `{row}' = _n",
+        f"bysort {key}: generate double `{size}' = _N if !missing({key})",
+        f"sort `{row}'",
+        f"replace {target} = `{size}' if ({guard}) & !missing({key})",
+    ]
+
+
 def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
                 guard: str) -> list[str]:
     """The Stata lines of one operation, for template_adapter._Compiler.
@@ -1019,6 +1080,12 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
         compiler.source_kind(source)
         links = crosswalk_links(construction, compiler.variable)
         return _crosswalk_lines(compiler, source, links, target, guard)
+    if name == "household_count":
+        # CHANGED (2026-10-04, build D2a): hsize from the approved hhid.
+        key = construction["key_variable"]
+        if key not in schema_catalog.CODE_COUNTED.values():
+            raise OperationError("The key of the count is not known")
+        return _count_lines(compiler, key, target, guard)
     if name == "isic_broad_group":
         version = construction["version"]
         if version not in schema_catalog.ISIC_VERSIONS:
