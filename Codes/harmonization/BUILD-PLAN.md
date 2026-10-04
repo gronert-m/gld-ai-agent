@@ -573,7 +573,10 @@ Owner decisions of 2026-10-02 on the later builds: the construction of educat7 f
    who was asked and does not; nlfreason takes the reason for no
    availability first, then the reason for no job search. The check
    blank_part fails a potential_lf or underemployment code that needs a
-   blank answer.
+   blank answer. The rule check (labor_rule, hash: pending) reads the
+   question roles of the routes of potential_lf and nlfreason and flags,
+   with counts and never a fail, the people whose code differs from the
+   owner's rule or comes from the wrong question.
 2. hsize: a count per household. Landed in build D2a (hash: pending). Code
    counts the person records of each approved hhid (the operation
    household_count), with no model call. Every person record counts:

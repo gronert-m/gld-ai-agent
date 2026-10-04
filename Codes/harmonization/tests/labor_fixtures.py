@@ -16,6 +16,13 @@ weeks?" (avail_more), U3 "Would you like another job?" (other_job), R1 "Why
 were you not available to start work?" (why_na) and R2 "Why did you not
 look for work?" (why_ns). The approved GLD columns lstatus, age and
 minlaborage come with each set of rows, as the run gives them.
+
+CHANGED (2026-10-04, the rule check of potential_lf and nlfreason): the
+route proposals name their question roles (construction.question_roles), as
+the output schema now asks. potential_lf names P1 as the search question
+and P2 as the availability question. nlfreason names R1 and R2 as the two
+reasons; with ``status`` it also binds P1 and P2 and names them. ``roles``
+False leaves the roles out. No route and no value changes.
 """
 from __future__ import annotations
 
@@ -67,11 +74,27 @@ def _with_scope(proposal, scope):
     return proposal
 
 
-def potential_lf_routes(*, scope=None, blank_reads=False):
+# The question roles of the yes-or-no questions P1 and P2 (invented codes:
+# 1 Yes, 2 No).
+SEARCH_ROLE = {"question_id": "P1", "yes": [1], "no": [2]}
+AVAILABILITY_ROLE = {"question_id": "P2", "yes": [1], "no": [2]}
+
+
+def _with_roles(proposal, roles):
+    """The proposal with construction.question_roles, or as it is (None)."""
+    if roles is not None:
+        proposal["construction"]["question_roles"] = copy.deepcopy(roles)
+    return proposal
+
+
+def potential_lf_routes(*, scope=None, blank_reads=False, roles=True,
+                        both_yes=False):
     """potential_lf from P1 (look) and P2 (avail), the owner's rule.
 
     ``blank_reads`` gives a wrong first route that reads a blank P2 as "not
-    available" (P2 ne Yes), for the blank-part check."""
+    available" (P2 ne Yes), for the blank-part check. ``both_yes`` gives the
+    wrong route "searched and available -> 1" in place of 0, for the rule
+    check. ``roles`` False leaves question_roles out."""
     questions = [rf.question("P1", "Did you look for work in the last four weeks?",
                              YES_NO, page=21),
                  rf.question("P2", "Could you start work within two weeks?",
@@ -84,11 +107,14 @@ def potential_lf_routes(*, scope=None, blank_reads=False):
     routes = [
         first,
         rf.route(1, "available, did not search", rf.test("P1", 2), rf.test("P2", 1)),
-        rf.route(0, "searched and available", rf.test("P1", 1), rf.test("P2", 1)),
+        rf.route(1 if both_yes else 0, "searched and available",
+                 rf.test("P1", 1), rf.test("P2", 1)),
         rf.route(0, "neither", rf.test("P1", 2), rf.test("P2", 2)),
     ]
     proposal = rf.routes_proposal("potential_lf", questions, bindings, routes,
                                   sources=("look", "avail"))
+    _with_roles(proposal, {"search": SEARCH_ROLE, "availability": AVAILABILITY_ROLE}
+                if roles else None)
     return _with_scope(proposal, scope)
 
 
@@ -135,30 +161,51 @@ SEARCH_TO_GLD = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 5}
 _LABELS = {1: "student", 2: "housekeeper", 3: "retired", 4: "disabled", 5: "other"}
 
 
-def nlfreason_routes(*, scope=None, search_first=False):
+def nlfreason_routes(*, scope=None, search_first=False, roles=True, status=False,
+                     available_only=False):
     """nlfreason from R1 (why_na) first, then R2 (why_ns) when R1 is blank.
 
     ``search_first`` puts the routes of the search reason first and drops
     the blank test, the order that the owner's rule forbids. It gives
-    another code to a person with both reasons."""
+    another code to a person with both reasons.
+
+    ``roles`` names R1 and R2 as the two reasons; with ``status`` the
+    proposal also binds P1 (look) and P2 (avail), which no route reads, and
+    names them as the search and the availability questions. Without
+    ``status`` the two are null. ``available_only`` (with ``status``) makes
+    each route of the search reason also test P1 = No and P2 = Yes: the
+    owner's rule, "if those people who are available to work are not
+    looking for work, then we go and see what their reason was"."""
     questions = [rf.question("R1", "Why were you not available to start work?",
                              AVAILABILITY_REASONS, page=22),
                  rf.question("R2", "Why did you not look for work?", SEARCH_REASONS,
                              page=22)]
     bindings = [rf.binding("R1", "why_na", tuple(AVAILABILITY_TO_GLD)),
                 rf.binding("R2", "why_ns", tuple(SEARCH_TO_GLD))]
+    sources = ["why_na", "why_ns"]
+    if status:
+        questions += [rf.question("P1", "Did you look for work in the last four weeks?",
+                                  YES_NO, page=21),
+                      rf.question("P2", "Could you start work within two weeks?",
+                                  YES_NO, page=21)]
+        bindings += [rf.binding("P1", "look", (1, 2)), rf.binding("P2", "avail", (1, 2))]
+        sources += ["look", "avail"]
     available = [rf.route(gld, f"{_LABELS[gld]} (not available)", rf.test("R1", code))
                  for code, gld in AVAILABILITY_TO_GLD.items()]
     searched = []
     for gld in sorted(set(SEARCH_TO_GLD.values())):
         codes = [code for code, value in SEARCH_TO_GLD.items() if value == gld]
         answer = rf.test("R2", codes if len(codes) > 1 else codes[0])
-        searched.append(
-            rf.route(gld, f"{_LABELS[gld]} (did not search)", answer) if search_first
-            else rf.route(gld, f"{_LABELS[gld]} (did not search)", eq_null("R1"), answer))
+        tests = ([] if search_first else [eq_null("R1")]) + (
+            [rf.test("P1", 2), rf.test("P2", 1)] if available_only else []) + [answer]
+        searched.append(rf.route(gld, f"{_LABELS[gld]} (did not search)", *tests))
     routes = searched + available if search_first else available + searched
     proposal = rf.routes_proposal("nlfreason", questions, bindings, routes,
-                                  sources=("why_na", "why_ns"))
+                                  sources=sources)
+    _with_roles(proposal, {"availability_reason": "R1", "search_reason": "R2",
+                           "availability": AVAILABILITY_ROLE if status else None,
+                           "search": SEARCH_ROLE if status else None}
+                if roles else None)
     return _with_scope(proposal, scope)
 
 
@@ -293,6 +340,32 @@ def nlfreason_rows():
     ]
     columns = _columns(rows, ("lstatus", "age", "minlaborage", "why_na", "why_ns"))
     expected = [row[5] for row in rows]
+    approved = {name: columns.pop(name) for name in APPROVED}
+    return columns, approved, expected
+
+
+def nlfreason_status_rows():
+    """(inputs, approved columns, expected nlfreason), by hand, for
+    nlfreason_routes(status=True, available_only=True): the reason for no
+    job search goes only to people who could start work (P2 = Yes) and did
+    not look (P1 = No). Added (2026-10-04, the rule check)."""
+    rows = [
+        # lstatus, age, minlaborage, look, avail, why_na, why_ns -> nlfreason
+        (3, 19, 15, 2, 2, 1, NAN, 1),       # could not start: in school (R1)
+        (3, 70, 15, 2, 2, 4, 1, 4),         # both reasons: the availability reason
+        (3, 33, 15, 2, 1, NAN, 2, 2),       # could start, did not look: family
+        (3, 34, 15, 2, 1, NAN, 6, 5),       # could start, did not look: other
+        (3, 40, 15, 2, 2, NAN, 1, None),    # could not start, no R1: no search reason
+        (3, 41, 15, 2, NAN, NAN, 3, None),  # availability blank: no search reason
+        (3, 42, 15, 1, 1, NAN, 4, None),    # looked for work: no search reason
+        (3, 43, 15, NAN, 1, NAN, 4, None),  # search blank: no search reason
+        (3, 44, 15, 2, 1, NAN, NAN, None),  # no reason
+        (1, 45, 15, 2, 1, NAN, 2, None),    # employed
+        (2, 46, 15, 1, 1, 4, 1, None),      # unemployed, with both reasons
+    ]
+    columns = _columns(rows, ("lstatus", "age", "minlaborage", "look", "avail",
+                              "why_na", "why_ns"))
+    expected = [row[7] for row in rows]
     approved = {name: columns.pop(name) for name in APPROVED}
     return columns, approved, expected
 

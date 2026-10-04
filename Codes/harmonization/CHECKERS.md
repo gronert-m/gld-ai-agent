@@ -237,6 +237,32 @@ reason is blank on purpose. The check `household_size_consistency` of
 the bands 1, 2, 3, 4, 5, 6, 7-9 and 10+, and the households with two sizes
 or none. The hsize card shows it as "households by size".
 
+CHANGED (2026-10-04, the rule check of potential_lf and nlfreason): the
+check `labor_rule` of a route result of `potential_lf` or `nlfreason`. It
+reads `construction.question_roles`: the job search question and the
+availability question, each with the codes of yes and of no, and for
+nlfreason the two reason questions too (a role is null when the survey asks
+no such question). For potential_lf it computes the owner's rule again for
+each person with lstatus 3: 1 when the person looked but could not start,
+or could start but did not look; 0 when both answers are known and neither
+case is true; blank when an answer is blank. The template lines then clear
+the same people as in the executor, and each person whose code differs
+counts, with the metric `differences` (the proposed code, the code of the
+rule and the people). For nlfreason it counts each person with lstatus 3
+whose code comes from the reason for no job search although the rule does
+not allow it, with the metric `wrong_question`. A code comes from that
+question when its route does not stay true with the answer (the question
+id or its column) read as unknown. Each person counts once, in the first
+cause that applies: a reason for no availability, could not start work, no
+availability answer, looked for work, no job-search answer. The metric
+`unchecked` names a null search or availability question. The finding is a
+review, never a fail: the check of build D2a found that no code check
+enforced the two rules, and the owner said on 2026-10-02: "It should just
+show me the numbers rather than deny the coding proposal". A route result
+with no question roles, or with a role on a question that has not exactly
+one matched binding, gets a review with `roles` "missing" or "unbound".
+A copy or a recode gets no finding. The check never changes a value.
+
 CHANGED (2026-10-01, B2 new constructions, stage 3): `type_domain` checks a
 numpy scalar as its Python value. Late addition L1 of the B1 free
 simulation: a direct copy of Year gave numpy int64 values, and the JSON

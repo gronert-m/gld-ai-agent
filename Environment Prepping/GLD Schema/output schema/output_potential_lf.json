@@ -444,6 +444,101 @@
             "explanation": {
               "type": "string",
               "minLength": 1
+            },
+            "question_roles": {
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "object",
+                  "properties": {
+                    "question_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question id of the job search question, for example \"Did you look for work in the last four weeks?\". It needs a matched binding."
+                    },
+                    "yes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"looked for work\", as the conditions test the question."
+                    },
+                    "no": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"did not look for work\", as the conditions test the question."
+                    }
+                  },
+                  "required": [
+                    "question_id",
+                    "yes",
+                    "no"
+                  ],
+                  "additionalProperties": false
+                },
+                "availability": {
+                  "type": "object",
+                  "properties": {
+                    "question_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question id of the availability question, for example \"Could you start work within two weeks?\". It needs a matched binding."
+                    },
+                    "yes": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"could start work\", as the conditions test the question."
+                    },
+                    "no": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "description": "The codes of the answer \"could not start work\", as the conditions test the question."
+                    }
+                  },
+                  "required": [
+                    "question_id",
+                    "yes",
+                    "no"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "search",
+                "availability"
+              ],
+              "additionalProperties": false,
+              "description": "The two bound questions of the owner's rule. Code computes the rule again from their answers and flags on the card the people with lstatus 3 whose potential_lf differs. It never changes a value."
             }
           },
           "required": [

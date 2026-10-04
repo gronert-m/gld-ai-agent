@@ -174,6 +174,15 @@ Bind each question of a route to its column, and map its stored codes in
 the binding `code_map`. When a question's column is missing, use another
 column and name the step in the route's `substitutes`.
 
+The routes of potential_lf and nlfreason name the bound questions of the
+owner's rule in `construction.question_roles`, as the output schema shows.
+potential_lf names the search question and the availability question, each
+with the codes of yes and of no. nlfreason names the two reason questions
+and the search and availability questions, or null for a question that the
+survey does not ask. Bind the search and availability questions also when
+no route reads them. Code computes the rule again from these answers and
+flags on the card each person whose value differs. It never changes a value.
+
 Each route has a chain source. `chain_source` "questionnaire" (the default)
 is the printed chain. Use "data" when no document prints a filter of the
 chain. Then list in `data_steps` each step that no document prints: the

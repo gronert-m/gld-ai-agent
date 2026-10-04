@@ -5920,6 +5920,101 @@ def _reach_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+# CHANGED (2026-10-04, the rule check of potential_lf and nlfreason): the
+# flags of the review finding labor_rule (specialized_checks), counts only.
+# The check of build D2a found that no code check enforced the order of the
+# nlfreason routes or the exclusive-or of potential_lf. The finding is a
+# flag, never a fail. Owner, 2026-10-02: "It should just show me the numbers
+# rather than deny the coding proposal".
+LABOR_RULE_CHECK = "labor_rule"
+# The kinds of an nlfreason that comes from the wrong question, in the order
+# of specialized_checks.ORDER_KINDS, and their words on the card.
+_ORDER_WORDS = (
+    ("availability_reason", "they gave a reason for no availability"),
+    ("not_available", "they could not start work"),
+    ("no_availability_answer", "they have no availability answer"),
+    ("looked", "they looked for work"),
+    ("no_search_answer", "they have no job-search answer"),
+)
+# The words of a role that code cannot check, when question_roles of
+# nlfreason names no such question (null).
+_UNCHECKED_WORDS = {"availability": ("could start work", "availability question"),
+                    "search": ("did not look for work", "search question")}
+
+
+def _rule_code(value: Any) -> str:
+    return "blank" if value is None else _scalar_text(value)
+
+
+def rule_check_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                     checker: Mapping[str, Any] | None) -> list[str]:
+    """The flags of the rule check of potential_lf or nlfreason on the route
+    card: the people whose code differs from the owner's rule (potential_lf)
+    or comes from the wrong question (nlfreason), with one count for each
+    kind, and the flag that code cannot check the rule or a part of it. []
+    when the check passed or did not run.
+
+    Added (2026-10-04, the rule check of potential_lf and nlfreason)."""
+    metrics = _finding_metrics(checker, LABOR_RULE_CHECK)
+    if not isinstance(metrics, Mapping):
+        return []
+    variable = str(proposal.get("variable"))
+    room = LINE_LIMIT - CARD_LABEL - 8
+    lines: list[str] = []
+
+    def flag(text: str) -> None:
+        pieces = _fold(text, room)
+        lines.append(_flagged(screen, "flag", pieces[0]))
+        lines.extend("  " + piece for piece in pieces[1:])
+
+    def detail(text: str) -> None:
+        lines.extend("    " + piece for piece in _fold(text, room - 2))
+
+    roles = metrics.get("roles")
+    if roles == "missing":
+        flag("code cannot check the rule: the routes name no question roles "
+             "(question_roles)")
+        return lines
+    if roles == "unbound":
+        named = ", ".join(_terminal_text(item).strip()
+                          for item in metrics.get("unbound") or []
+                          if isinstance(item, str))
+        flag(f"code cannot check the rule: question_roles names {named}, which "
+             "has no matched binding")
+        return lines
+    count = _count(metrics.get("affected_rows"))
+    if variable == "potential_lf":
+        if count:
+            people = _count(metrics.get("people"))
+            flag(f"rule check: {count:,} of {_people(people, proposal)} with "
+                 f"lstatus 3 {'has' if count == 1 else 'have'} a code that "
+                 "differs from the rule")
+            for item in metrics.get("differences") or []:
+                rows = _count(item.get("rows")) if isinstance(item, Mapping) else 0
+                if rows:
+                    detail(f"{variable} {_rule_code(item.get('proposed'))} where the "
+                           f"rule gives {_rule_code(item.get('rule'))}: "
+                           f"{_people(rows, proposal)}")
+        return lines
+    if count:
+        flag(f"rule check: {_people(count, proposal)} "
+             f"{'gets' if count == 1 else 'get'} the reason for no job search "
+             "against the rule")
+        kinds = metrics.get("wrong_question")
+        kinds = kinds if isinstance(kinds, Mapping) else {}
+        for key, words in _ORDER_WORDS:
+            rows = _count(kinds.get(key))
+            if rows:
+                detail(f"{words}: {_people(rows, proposal)}")
+    unchecked = [name for name in metrics.get("unchecked") or []
+                 if name in _UNCHECKED_WORDS]
+    if unchecked:
+        who = " and ".join(_UNCHECKED_WORDS[name][0] for name in unchecked)
+        what = " and no ".join(_UNCHECKED_WORDS[name][1] for name in unchecked)
+        flag(f"code cannot check who {who}: question_roles names no {what}")
+    return lines
+
+
 def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any],
                        checker: Mapping[str, Any] | None = None) -> list[str]:
@@ -5970,6 +6065,8 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     lines += _reach_lines(screen, proposal, checker)
     lines += domain_flag_lines(screen, proposal, checker, skip=("codes_rows",))
     lines += check_flag_lines(screen, proposal, checker)
+    # CHANGED (2026-10-04, the rule check of potential_lf and nlfreason).
+    lines += rule_check_lines(screen, proposal, checker)
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:

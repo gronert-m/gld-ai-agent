@@ -294,6 +294,261 @@ def _blank_parts(run):
     run.count('blank_part', bad, BLANK_PART)
 
 
+# CHANGED (2026-10-04, the rule check of potential_lf and nlfreason): the
+# check labor_rule. The check of build D2a found: "No code check enforces
+# the order of the nlfreason routes or the exclusive-or of potential_lf. If
+# the model writes 'searched and available -> 1' or puts the search reason
+# first, every check passes." The check reads the question roles of the
+# route result (schema_catalog.RULE_ROLES) and counts the people whose code
+# differs from the owner's rule. It is a review with counts, never a fail.
+# Owner, 2026-10-02: "It should just show me the numbers rather than deny
+# the coding proposal". The owner's rules, 2026-10-04: "Potential_lf shoud
+# just be seeking but not available or those not seeking but available";
+# 2026-09-30, for nlfreason: "start with why not available to work, if
+# those people who are available to work are not looking for work, then we
+# go and see what their reason was".
+LABOR_RULE = 'labor_rule'
+LABOR_RULE_MESSAGES = {
+    'potential_lf': ('Code computed the owner\'s rule again from the search and '
+                     'availability answers. The card counts the people with '
+                     'lstatus 3 whose potential_lf differs.'),
+    'nlfreason': ('Code checked the order of the owner\'s rule. The card counts '
+                  'the people whose nlfreason comes from the wrong question.'),
+}
+LABOR_RULE_UNCHECKED = {
+    'missing': ('Code cannot check the owner\'s rule: the routes name no '
+                'question_roles. No value changes.'),
+    'unbound': ('Code cannot check the owner\'s rule: question_roles names a '
+                'question with no matched binding. No value changes.'),
+}
+# The kinds of an nlfreason that comes from the reason for no job search
+# although the rule does not allow it, in the order of the rule. Each person
+# counts once, in the first kind that applies.
+ORDER_KINDS = ('availability_reason', 'not_available', 'no_availability_answer',
+               'looked', 'no_search_answer')
+
+
+def _role_question(role):
+    """The question id of one role: an answer role holds it, and a reason
+    role is it. None for a null role."""
+    if isinstance(role, Mapping):
+        role = role.get('question_id')
+    return role if isinstance(role, str) and role else None
+
+
+# The yes-or-no roles; every other role is the question id of a reason.
+ANSWER_ROLES = ('search', 'availability')
+
+
+def _role_form(name, role):
+    """True when one role has its form: an answer role is null or holds a
+    question id and the lists yes and no; a reason role is null or a
+    question id."""
+    if role is None:
+        return True
+    if name not in ANSWER_ROLES:
+        return _role_question(role) is not None
+    return (isinstance(role, Mapping) and _role_question(role) is not None
+            and isinstance(role.get('yes'), list) and isinstance(role.get('no'), list))
+
+
+def _role_problem(run, roles):
+    """(problem, questions): None when code can use the roles; "missing"
+    when question_roles or one of its roles is absent or out of form;
+    "unbound" with the named questions that have not exactly one matched
+    binding."""
+    names = schema_catalog.RULE_ROLES[run.variable]
+    if not isinstance(roles, Mapping) or any(
+            name not in roles or not _role_form(name, roles[name]) for name in names):
+        return 'missing', []
+    if run.variable == 'potential_lf' and any(
+            _role_question(roles[name]) is None for name in names):
+        return 'missing', []
+    named = []
+    for name in names:
+        question = _role_question(roles[name])
+        if question is not None and question not in named:
+            named.append(question)
+    unbound = [question for question in named
+               if len(run.question_parts(question)[0]) != 1]
+    return ('unbound', unbound) if unbound else (None, [])
+
+
+def _answer(run, role, row):
+    """"yes", "no" or None for one yes-or-no role. A blank answer, a
+    skipped question, an unknown answer and a code in neither list give
+    None."""
+    value = run.input_value({'question_id': role['question_id']}, row)
+    if value is checker_layer.UNKNOWN or value is checker_layer.NOT_APPLICABLE \
+            or isinstance(value, list) or missing(value):
+        return None
+    if _is(value, *(role.get('yes') or [])):
+        return 'yes'
+    return 'no' if _is(value, *(role.get('no') or [])) else None
+
+
+def _answered(run, question, row):
+    """True when the question has an answer: not blank, not skipped and
+    not unknown. A stored code outside the code map reads as blank."""
+    value = run.input_value({'question_id': question}, row)
+    if value is checker_layer.UNKNOWN or value is checker_layer.NOT_APPLICABLE:
+        return False
+    return bool(value) if isinstance(value, list) else not missing(value)
+
+
+def _plain(value):
+    """A code for the metrics: None for a blank, an int for a whole number."""
+    if missing(value):
+        return None
+    if numeric(value) and value == int(value):
+        return int(value)
+    return checker_layer._python_scalar(value)
+
+
+def _potential_lf_rule(run, lstatus, roles):
+    """The people with lstatus 3 and the pairs (proposed, rule, rows) where
+    the proposed potential_lf differs from the owner's rule, or None when
+    the template lines cannot be replayed.
+
+    The rule: 1 when the person looked for work but could not start, or
+    could start but did not look; 0 when both answers are known and neither
+    case is true; blank when an answer is blank. The template lines of the
+    variable then clear the same people as in the executor."""
+    try:
+        from . import template_adapter
+    except ImportError:
+        import template_adapter
+    search, availability = roles['search'], roles['availability']
+    asked = [equal(status, 3) for status in lstatus]
+    expected = [None] * run.n
+    for row in range(run.n):
+        if not asked[row]:
+            continue
+        looked, available = _answer(run, search, row), _answer(run, availability, row)
+        if looked is not None and available is not None:
+            expected[row] = 1 if (looked == 'yes') != (available == 'yes') else 0
+    try:
+        expected, _cleared, _pending = checker_layer.apply_fixed_rules(
+            run.variable, expected, template_adapter.fixed_rules(run.variable),
+            checker_layer.fixed_rule_columns(run))
+    except ValueError:
+        return None
+    pairs = Counter()
+    for row in range(run.n):
+        if asked[row] and not equal(run.values[row], expected[row]):
+            pairs[(_plain(run.values[row]), expected[row])] += 1
+
+    def order(item):
+        return [(value is None, str(value)) for value in item[0]]
+    return sum(asked), [{'proposed': proposed, 'rule': rule, 'rows': rows}
+                        for (proposed, rule), rows in sorted(pairs.items(), key=order)]
+
+
+class _WithoutQuestion:
+    """The conditions of a run with the answer to one question read as
+    unknown: its question id and the columns of its matched binding. A
+    route that stays true does not need the question; a route that does not
+    stay true needs it."""
+
+    condition = checker_layer.Run.condition
+
+    def __init__(self, run, question):
+        self.run = run
+        self.question = question
+        bindings = run.question_parts(question)[0]
+        self.columns = {source for binding in bindings
+                        for source in binding.get('source_ids') or []
+                        if isinstance(source, str)}
+
+    def input_value(self, reference, row):
+        if isinstance(reference, Mapping) and (
+                reference.get('question_id') == self.question
+                or reference.get('source_id') in self.columns):
+            return checker_layer.UNKNOWN
+        return self.run.input_value(reference, row)
+
+
+def _order_kind(run, row, roles):
+    """The kind of a wrong nlfreason from the search reason (ORDER_KINDS),
+    or None when the rule allows the search reason for this person."""
+    reason = roles['availability_reason']
+    if reason is not None and _answered(run, reason, row):
+        return 'availability_reason'
+    if roles['availability'] is not None:
+        answer = _answer(run, roles['availability'], row)
+        if answer != 'yes':
+            return 'not_available' if answer == 'no' else 'no_availability_answer'
+    if roles['search'] is not None:
+        answer = _answer(run, roles['search'], row)
+        if answer != 'no':
+            return 'looked' if answer == 'yes' else 'no_search_answer'
+    return None
+
+
+def _nlfreason_order(run, lstatus, roles):
+    """The people with lstatus 3 whose nlfreason comes from the reason for
+    no job search although the rule does not allow it, by kind, and the
+    roles that code cannot check.
+
+    The rule: the reason for no availability comes first; the reason for no
+    job search applies only to people who could start work and did not
+    look. A code comes from the search reason when its route needs the
+    answer to that question. With no search reason (null), no code can come
+    from it. With no availability or no search question (null), that part
+    stays unchecked."""
+    kinds = dict.fromkeys(ORDER_KINDS, 0)
+    reason = roles['search_reason']
+    if reason is None:
+        return kinds, []
+    unchecked = [name for name in ('availability', 'search') if roles[name] is None]
+    construction = run.proposal.get('construction') or {}
+    routes = construction.get('routes') or []
+    _diagnostics, outcomes = run.route_trace()
+    without = _WithoutQuestion(run, reason)
+    for row, outcome in enumerate(outcomes):
+        if outcome is None or outcome[1] != 'assigned' or missing(run.values[row]) \
+                or not equal(lstatus[row], 3):
+            continue
+        route = routes[outcome[0]] if outcome[0] < len(routes) else {}
+        if without.condition(route.get('when'), row) is True:
+            continue
+        kind = _order_kind(run, row, roles)
+        if kind is not None:
+            kinds[kind] += 1
+    return kinds, unchecked
+
+
+def _labor_rule(run, lstatus):
+    """The review finding labor_rule of a route result of potential_lf or
+    nlfreason. A copy or a recode has no routes and gets no finding.
+
+    Added (2026-10-04, the rule check of potential_lf and nlfreason)."""
+    construction = run.proposal.get('construction') or {}
+    if construction.get('strategy') != 'multi_question_construction':
+        return
+    roles = construction.get('question_roles')
+    problem, questions = _role_problem(run, roles)
+    if problem is not None:
+        run.add(LABOR_RULE, 'review', LABOR_RULE_UNCHECKED[problem], affected_rows=0,
+                roles=problem, unbound=questions)
+        return
+    if run.variable == 'potential_lf':
+        found = _potential_lf_rule(run, lstatus, roles)
+        if found is None:
+            return
+        people, differences = found
+        bad = sum(item['rows'] for item in differences)
+        run.add(LABOR_RULE, 'review' if bad else 'pass',
+                LABOR_RULE_MESSAGES['potential_lf'], affected_rows=bad,
+                roles='named', people=people, differences=differences)
+        return
+    kinds, unchecked = _nlfreason_order(run, lstatus, roles)
+    bad = sum(kinds.values())
+    run.add(LABOR_RULE, 'review' if bad or unchecked else 'pass',
+            LABOR_RULE_MESSAGES['nlfreason'], affected_rows=bad, roles='named',
+            wrong_question=kinds, unchecked=unchecked)
+
+
 def _marital(run):
     cols = run.columns('age', check='marital_age')
     if not cols: return
@@ -345,6 +600,9 @@ def _labor(run):
                       for v, s in zip(run.values, cols[0]))
             run.count('labor_status_universe', bad,
                       'Potential labor force values and nonparticipation reasons require outside-LF status.')
+            # CHANGED (2026-10-04, the rule check of potential_lf and
+            # nlfreason): the owner's rule, recounted by code (labor_rule).
+            _labor_rule(run, cols[0])
         # CHANGED (2026-10-04, build D2a): a potential_lf code needs both
         # parts. nlfreason reads a blank availability reason on purpose (the
         # search reason comes next), so it has no such check.

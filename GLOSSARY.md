@@ -1019,6 +1019,28 @@ person with a blank part gets no code (owner's rule). `nlfreason` has no
 such check, because its search-reason routes test that the availability
 reason is blank on purpose. Added on 2026-10-04 (build D2a).
 
+**Question roles.** The field `question_roles` of the routes of
+`potential_lf` and `nlfreason`. It names which bound question is the job
+search question and which is the availability question, each with the codes
+of yes and of no as the conditions test the question. For nlfreason it also
+names the question of the reason for no availability and the question of
+the reason for no job search. A role of nlfreason is null when the survey
+asks no such question. The fill writes the roles, and code reads them for
+the **rule check**. They change no value. Added on 2026-10-04 (the rule
+check).
+
+**Rule check.** The check `labor_rule` of the routes of `potential_lf` and
+`nlfreason`. It is a flag with counts on the route card, never a fail. For
+potential_lf, code computes the owner's rule again from the answers of the
+**question roles** for each person with lstatus 3, and counts the people
+whose code differs. For nlfreason, code counts the people with lstatus 3
+whose code comes from the reason for no job search although the rule gives
+that reason only to people who could start work and did not look. When the
+roles are missing, the card says that code cannot check the rule. Added on
+2026-10-04 (the check of build D2a found that no code check enforced the two
+rules; owner, 2026-10-02: "It should just show me the numbers rather than
+deny the coding proposal").
+
 **Readable Stata form.** The form of the saved Stata block when every
 labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route

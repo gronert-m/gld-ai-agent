@@ -17,6 +17,78 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: code checks the rules of potential_lf and nlfreason (hash: pending)
+
+What changed: the route cards of potential_lf and nlfreason get the
+**rule check**. Code computes your rule again from the answers and flags
+the people whose code differs. The flag gives counts, and it never stops
+the card.
+
+1. **The question roles.** In the routes of the two variables, the fill
+   now names the **question roles**: the job search question and the
+   availability question, each with the codes of yes and of no. For
+   nlfreason it also names the question of the reason for no availability
+   and the question of the reason for no job search. A question that the
+   survey does not ask is null. The roles change no value.
+2. **potential_lf.** For each person with lstatus 3, code gives 1 when
+   the person looked for work but could not start, or could start but did
+   not look. It gives 0 when both answers are known and neither case is
+   true, and blank when an answer is blank. The template lines then clear
+   the same people as in the result. Each person whose code differs
+   counts, with one count for each pair of codes.
+3. **nlfreason.** The reason for no availability comes first. The reason
+   for no job search goes only to people who could start work and did not
+   look. Code counts the people with lstatus 3 whose code comes from the
+   reason for no job search when the rule does not allow it, with one count
+   for each cause: a reason for no availability, could not start work, no
+   availability answer, looked for work, or no job-search answer.
+4. **When code cannot check.** Routes with no question roles, or with a
+   role on a question that has no matched binding, get the flag "code
+   cannot check the rule". An nlfreason result that names no search
+   question or no availability question gets a flag that names the part
+   that code cannot check.
+5. A copy or a recode has no routes, so it gets no rule check.
+
+Why: the check of build D2a found: "No code check enforces the order of
+the nlfreason routes or the exclusive-or of potential_lf. If the model
+writes 'searched and available -> 1' or puts the search reason first,
+every check passes." Your words of 2026-10-02: "It should just show me the
+numbers rather than deny the coding proposal". Your rules: "Potential_lf
+shoud just be seeking but not available or those not seeking but
+available" (2026-10-04), and for nlfreason "start with why not available
+to work, if those people who are available to work are not looking for
+work, then we go and see what their reason was" (2026-09-30).
+
+What you will see: on invented rows (they are invented, not a
+measurement), potential_lf routes with "searched and available -> 1" give
+these lines under the route table:
+
+    flag rule check: 2 of 12 people with lstatus 3 have a code that differs from the rule
+        potential_lf 1 where the rule gives 0: 2 people
+
+nlfreason routes with the search reason first give:
+
+    flag rule check: 5 people get the reason for no job search against the rule
+        they gave a reason for no availability: 1 person
+        they could not start work: 1 person
+        they have no availability answer: 1 person
+        they looked for work: 1 person
+        they have no job-search answer: 1 person
+
+A card that follows your rule shows no new line. A flagged card still says
+"Ready for your decision". The contract statement of nlfreason still says
+that the reason for no job search comes when the availability reason is
+blank. The check uses your words, "those people who are available to work
+are not looking for work", so routes that follow the contract statement can
+get the flag for people who could not start work or who looked for work.
+
+The output schemas of potential_lf and nlfreason change, and the fill
+prompt asks for the question roles. JOB rebuilds once: a yes to the rebuild
+question runs the find and the fill of JOB again (billable). No value,
+Stata block or contract changes.
+
+---
+
 ## 2026-10-04: the route table counts after the template lines (hash: pending)
 
 What changed: each route row of the route table now counts its people

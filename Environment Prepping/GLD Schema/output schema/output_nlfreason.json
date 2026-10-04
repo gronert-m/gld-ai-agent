@@ -444,6 +444,135 @@
             "explanation": {
               "type": "string",
               "minLength": 1
+            },
+            "question_roles": {
+              "type": "object",
+              "properties": {
+                "availability_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "description": "The question id of the reason why the person could not start work, or null when the survey asks no such question. It needs a matched binding."
+                },
+                "search_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "description": "The question id of the reason why the person did not look for work, or null when the survey asks no such question. It needs a matched binding."
+                },
+                "availability": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "question_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The question id of the availability question, for example \"Could you start work within two weeks?\". It needs a matched binding."
+                        },
+                        "yes": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "description": "The codes of the answer \"could start work\", as the conditions test the question."
+                        },
+                        "no": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "description": "The codes of the answer \"could not start work\", as the conditions test the question."
+                        }
+                      },
+                      "required": [
+                        "question_id",
+                        "yes",
+                        "no"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "The availability question, for example \"Could you start work within two weeks?\", or null when the survey asks no such question."
+                },
+                "search": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "question_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The question id of the job search question, for example \"Did you look for work in the last four weeks?\". It needs a matched binding."
+                        },
+                        "yes": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "description": "The codes of the answer \"looked for work\", as the conditions test the question."
+                        },
+                        "no": {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "description": "The codes of the answer \"did not look for work\", as the conditions test the question."
+                        }
+                      },
+                      "required": [
+                        "question_id",
+                        "yes",
+                        "no"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "The job search question, for example \"Did you look for work in the last four weeks?\", or null when the survey asks no such question."
+                }
+              },
+              "required": [
+                "availability_reason",
+                "search_reason",
+                "availability",
+                "search"
+              ],
+              "additionalProperties": false,
+              "description": "The bound questions of the owner's rule: the reason for no availability comes first, and the reason for no job search applies only to people who could start work and did not look. Bind the availability and the search questions also when no route reads them. Code counts the people whose nlfreason comes from the wrong question and flags them on the card. It never changes a value."
             }
           },
           "required": [

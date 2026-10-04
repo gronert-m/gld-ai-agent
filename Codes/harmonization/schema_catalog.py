@@ -928,6 +928,83 @@ def recode_unmapped_rule(variable):
     return 'missing_and_flag'
 
 
+# CHANGED (2026-10-04, the rule check of potential_lf and nlfreason): the
+# question roles of a route result. The check of build D2a found: "No code
+# check enforces the order of the nlfreason routes or the exclusive-or of
+# potential_lf." Code must know which bound question is the search question,
+# which is the availability question, and which are the two reason
+# questions. The fill names them in question_roles, and code counts the
+# people whose code differs from the owner's rule (specialized_checks,
+# the check labor_rule). The check is a flag with counts, never a fail and
+# never a refusal. Owner, 2026-10-02: "It should just show me the numbers
+# rather than deny the coding proposal". The field is optional, so a route
+# result without it stays valid, and its card says that code cannot check
+# the rule.
+RULE_ROLES = {
+    'potential_lf': ('search', 'availability'),
+    'nlfreason': ('availability_reason', 'search_reason', 'availability', 'search'),
+}
+_ROLE_CODE = {'type': ['string', 'number', 'boolean']}
+
+
+def answer_role_shape(question, yes, no, *, nullable=False):
+    """One yes-or-no question of question_roles: its question id, and the
+    codes of yes and of no as the conditions test the question."""
+    shape = obj({
+        'question_id': {**TEXT, 'description': (
+            f'The question id of {question}. It needs a matched binding.')},
+        'yes': {**arr(_ROLE_CODE, 1, uniqueItems=True), 'description': (
+            f'The codes of the answer "{yes}", as the conditions test the question.')},
+        'no': {**arr(_ROLE_CODE, 1, uniqueItems=True), 'description': (
+            f'The codes of the answer "{no}", as the conditions test the question.')},
+    })
+    if nullable:
+        return {'oneOf': [{'type': 'null'}, shape], 'description': (
+            f'{question[0].upper()}{question[1:]}, or null when the survey asks '
+            'no such question.')}
+    return shape
+
+
+_SEARCH_QUESTION = ('the job search question, for example "Did you look for '
+                    'work in the last four weeks?"')
+_AVAILABILITY_QUESTION = ('the availability question, for example "Could you '
+                          'start work within two weeks?"')
+
+
+def question_roles_shape(variable):
+    """The optional field question_roles of the routes of potential_lf or
+    nlfreason, or None for another variable."""
+    search = ('looked for work', 'did not look for work')
+    available = ('could start work', 'could not start work')
+    if variable == 'potential_lf':
+        return obj({
+            'search': answer_role_shape(_SEARCH_QUESTION, *search),
+            'availability': answer_role_shape(_AVAILABILITY_QUESTION, *available),
+        }, description=(
+            'The two bound questions of the owner\'s rule. Code computes the '
+            'rule again from their answers and flags on the card the people '
+            'with lstatus 3 whose potential_lf differs. It never changes a value.'))
+    if variable == 'nlfreason':
+        def reason(words):
+            return {'type': ['string', 'null'], 'minLength': 1, 'description': (
+                f'The question id of the reason {words}, or null when the survey '
+                'asks no such question. It needs a matched binding.')}
+        return obj({
+            'availability_reason': reason('why the person could not start work'),
+            'search_reason': reason('why the person did not look for work'),
+            'availability': answer_role_shape(_AVAILABILITY_QUESTION, *available,
+                                              nullable=True),
+            'search': answer_role_shape(_SEARCH_QUESTION, *search, nullable=True),
+        }, description=(
+            'The bound questions of the owner\'s rule: the reason for no '
+            'availability comes first, and the reason for no job search applies '
+            'only to people who could start work and did not look. Bind the '
+            'availability and the search questions also when no route reads '
+            'them. Code counts the people whose nlfreason comes from the wrong '
+            'question and flags them on the card. It never changes a value.'))
+    return None
+
+
 def strategy_shapes(variable, policy=None):
     common = {'evidence_refs':refs(1), 'explanation':TEXT}
     def shape(strategy, fields):
@@ -972,6 +1049,11 @@ def strategy_shapes(variable, policy=None):
         # The step is optional, so it stays out of each shape's required list.
         for strategy in ('direct_copy', 'recode_or_standardize'):
             shapes[strategy]['properties']['household_fill'] = household_fill_shape()
+    roles = question_roles_shape(variable)
+    if roles is not None:
+        # CHANGED (2026-10-04, the rule check of potential_lf and nlfreason):
+        # the roles are optional, so they stay out of the required list.
+        shapes['multi_question_construction']['properties']['question_roles'] = roles
     return shapes
 
 

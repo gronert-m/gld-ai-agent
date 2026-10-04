@@ -162,6 +162,20 @@ count. Before the approval, the card says that it is not weighted yet.
   from the data of the routes build: a "several questions" card has the
   WHAT line "built from 2 questions (P1, P2)", and a chain from the data
   comes before the rule line.
+- The rule check of potential_lf and nlfreason (2026-10-04, the D2a
+  check): NUMBERS of the route card ends with the flags of the check
+  labor_rule, counts only. potential_lf: "rule check: 2 of 12 people with
+  lstatus 3 have a code that differs from the rule", then one line for each
+  pair, for example "potential_lf 1 where the rule gives 0: 2 people".
+  nlfreason: "rule check: 5 people get the reason for no job search against
+  the rule", then one line for each cause ("they gave a
+  reason for no availability: 1 person"). With no question roles: "code cannot check the rule: the routes
+  name no question roles (question_roles)". A null search or availability
+  question of nlfreason: "code cannot check who could start work and did not
+  look for work: question_roles names no availability question and no search
+  question". A correct card has no line, and every line is a flag, so the
+  card stays "Ready for your decision". Owner, 2026-10-02: "It should just
+  show me the numbers rather than deny the coding proposal".
 - hsize (build D2a): code counts it from the approved hhid, with no model
   call. SOURCE names hhid as an approved GLD column. LOGIC gives
   "household_count: hsize = the people with the same approved hhid" and
@@ -394,8 +408,9 @@ pattern sends that variable to the SUR fill batch instead.
   rule 3.
 - Built on the branch d2a (hash: pending): the rule line and the template
   lines of potential_lf, underemployment and nlfreason (rule 3), the hsize
-  card with the households by size (rules 3 and 4), and the route table
-  after the template lines on every route card (rule 3).
+  card with the households by size (rules 3 and 4), the route table
+  after the template lines on every route card (rule 3), and the flags of
+  the rule check of potential_lf and nlfreason (rule 3).
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 
