@@ -283,24 +283,54 @@ def _apply_fixed_rules(
     variable: str,
     values: Sequence[Any],
     columns: Mapping[str, Sequence[Any]],
+    *,
+    cleared_rows: Optional[list] = None,
 ) -> tuple[list[Any], int, tuple]:
     """The fixed template lines of one variable, with trusted inputs only.
 
     Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
     GLD template blocks, for example `replace empstat = . if lstatus != 1`,
     in Python too, so that Python and Stata give the same rows." A rule
-    whose input is not given stays pending, and the values do not change."""
+    whose input is not given stays pending, and the values do not change.
+
+    CHANGED (2026-10-04, the route table after the template lines):
+    ``cleared_rows`` gets the rows that each line cleared
+    (checker_layer.apply_fixed_rules)."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
         except ImportError:
             import template_adapter  # noqa: PLC0415
         return checker_layer.apply_fixed_rules(
-            variable, values, template_adapter.fixed_rules(variable), columns)
+            variable, values, template_adapter.fixed_rules(variable), columns,
+            cleared_rows=cleared_rows)
     except ValueError as error:
         raise ProposalExecutionError(
             f"The fixed lines of the {variable} block cannot run "
             f"({type(error).__name__})") from None
+
+
+def _template_cleared(
+    cleared_rows: Sequence[tuple[tuple, Sequence[int]]],
+    chosen: Sequence[Optional[int]],
+    route_counts: list[int],
+) -> list[dict[str, Any]]:
+    """The people that the fixed template lines cleared after a route.
+
+    Added (2026-10-04, the route table after the template lines). Each
+    route count loses the people that a line cleared, so the route table
+    counts each route after the template lines, as NUMBERS does. The return
+    value holds one count for each line that cleared people, in template
+    order: {"rule": the rule of template_adapter.fixed_rules, "rows": N}.
+    ``chosen`` gives the index of the route of each row, or None."""
+    found: list[dict[str, Any]] = []
+    for rule, rows in cleared_rows:
+        for row in rows:
+            if chosen[row] is not None:
+                route_counts[chosen[row]] -= 1
+        if rows:
+            found.append({"rule": list(rule), "rows": len(rows)})
+    return found
 
 
 def _row_count(*column_sets: Mapping[str, Sequence[Any]]) -> int:
@@ -685,6 +715,7 @@ def _build_display(
     labor_age_rows_set_missing: int,
     route_states: Optional[Mapping[str, int]] = None,
     answered_anyway_rows: Optional[int] = None,
+    template_cleared: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -742,6 +773,11 @@ def _build_display(
         },
         **({} if answered_anyway_rows is None
            else {"answered_anyway_rows": answered_anyway_rows}),
+        # CHANGED (2026-10-04, the route table after the template lines):
+        # the people that the labor-age rule cleared after a route. The
+        # route counts above are counted after the rule.
+        **({"template_cleared": list(template_cleared)} if template_cleared
+           else {}),
         "result_revision": revision,
     }
 
@@ -862,10 +898,10 @@ def execute_lstatus(
     values: list[Any] = [None] * row_count
     routes = construction.get("routes", []) if construction else []
     route_counts = [0] * len(routes)
-    # CHANGED (2026-10-04, lstatus fix A3, F20): the route of each row, so
-    # the route counts can leave out the rows that the labor-age rule sets
-    # to missing.
-    route_of_row: list[Optional[int]] = [None] * row_count
+    # CHANGED (2026-10-04, lstatus fix A3, F20, and the route table after
+    # the template lines): the index of the route of each row, for the
+    # counts after the labor-age rule.
+    chosen: list[Optional[int]] = [None] * row_count
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])
     )
@@ -932,7 +968,7 @@ def execute_lstatus(
                 route_walk.routes[index]["assign"]["value"]
             )
             route_counts[index] += 1
-            route_of_row[row] = index
+            chosen[row] = index
         elif outcome == "unknown":
             unresolved_route_rows += 1
         else:
@@ -946,20 +982,24 @@ def execute_lstatus(
     # template block (template_adapter.fixed_rules), and its inputs are the
     # approved dependencies or the approved columns of the run. Decision D1:
     # "lstatus is missing when age is below minlaborage or blank".
-    routed = values
+    # CHANGED (2026-10-04, the route table after the template lines): the
+    # route counts are counted after the rule, and the people that the rule
+    # cleared after a route get a count of their own. The values do not
+    # change.
+    cleared_rows: list = []
     values, labor_age_rows_set_missing, pending = _apply_fixed_rules(
-        "lstatus", values, {**dependency_values, **approved_values})
+        "lstatus", values, {**dependency_values, **approved_values},
+        cleared_rows=cleared_rows)
     labor_age_gate_status = "pending_dependencies" if pending else "applied"
     # CHANGED (2026-10-04, lstatus fix A3, F20): the route counts are the
     # people that each route gives after the labor-age rule, as NUMBERS
-    # counts them. A row that the rule set to missing leaves its route count;
-    # the card shows those rows in their own row. Before, the route table
-    # counted them in their route, so "Employed 2" in NUMBERS stood over
-    # "1 employed 4" in the route table.
-    for row, index in enumerate(route_of_row):
-        if index is not None and not _missing(routed[row]) \
-                and _missing(values[row]):
-            route_counts[index] -= 1
+    # counts them. Before, the route table counted them in their route,
+    # so "Employed 2" in NUMBERS stood over "1 employed 4" in the route
+    # table. The join of the lstatus fix and the route table after the
+    # template lines keeps one subtraction: _template_cleared takes each
+    # person that the rule cleared off the count of the route.
+    template_cleared = (_template_cleared(cleared_rows, chosen, route_counts)
+                        if routes else [])
 
     revision = _result_revision(values)
     after["lstatus"] = values
@@ -983,6 +1023,7 @@ def execute_lstatus(
         labor_age_rows_set_missing=labor_age_rows_set_missing,
         route_states=route_walk.counts,
         answered_anyway_rows=answered_anyway_rows,
+        template_cleared=template_cleared,
     )
     display["route_counts_after_rule"] = True
     return LstatusExecution(result=result, display=display)
@@ -1883,6 +1924,9 @@ def execute_variable(
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])) if routed else None
     route_counts = [0] * len(routes)
+    # CHANGED (2026-10-04, the route table after the template lines): the
+    # index of the route of each row, for the counts after the lines.
+    chosen: list[Optional[int]] = [None] * row_count
     unresolved_route_rows = no_true_route_rows = 0
     misses = RouteMisses(proposal_copy) if routed else None
     for row in range(row_count):
@@ -1903,6 +1947,7 @@ def execute_variable(
                 values[row] = copy.deepcopy(
                     route_walk.routes[index]["assign"]["value"])
                 route_counts[index] += 1
+                chosen[row] = index
             elif outcome == "unknown":
                 unresolved_route_rows += 1
             else:
@@ -1991,8 +2036,16 @@ def execute_variable(
     # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
     # block, for example `replace empstat = . if lstatus != 1`. A line whose
     # input is not given stays pending, and the values do not change.
+    # CHANGED (2026-10-04, the route table after the template lines): on a
+    # route result, each route count loses the people that a line cleared,
+    # and each line that cleared people gets a count. The values do not
+    # change.
+    cleared_rows: list = []
     values, _cleared, _pending = _apply_fixed_rules(
-        variable, values, {**dependency_values, **approved_values})
+        variable, values, {**dependency_values, **approved_values},
+        cleared_rows=cleared_rows)
+    template_cleared = (_template_cleared(cleared_rows, chosen, route_counts)
+                        if route_walk is not None else [])
 
     revision = _result_revision(values, variable)
     after[variable] = values
@@ -2025,6 +2078,8 @@ def execute_variable(
                                                        route_counts))]
         display["unresolved_route_rows"] = unresolved_route_rows
         display["no_true_route_rows"] = no_true_route_rows
+        if template_cleared:
+            display["template_cleared"] = template_cleared
         for name in _ROUTE_STATE_DISPLAY:
             display[name] = int(route_walk.counts.get(name, 0))
         display["route_misses"] = misses.summary()

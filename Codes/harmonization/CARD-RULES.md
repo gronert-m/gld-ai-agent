@@ -88,8 +88,11 @@ facts moved:
   approval applies to routing logic only".
 - The recall period is the first fact line of LOGIC.
 - The route table counts each route after the labor-age rule. The people
-  that the rule set to missing have their own row, "set to missing by the
-  labor-age rule", above zero.
+  that the rule set to missing have their own row, "labor-age rule: age <
+  minlaborage or blank", above zero, before "no route fits" (CHANGED
+  2026-10-04 in the join with the route table after the template lines;
+  the row was "set to missing by the labor-age rule", after "no route
+  fits").
 
 ## 2. Weighted results after weight
 
@@ -116,6 +119,17 @@ count. Before the approval, the card says that it is not weighted yet.
   cannot reach. NOTES starts with "routes: 8 from 3 questions (E1, E2,
   E3)". [c] shows one `replace` line for each route and one line that
   clears the people outside the universe.
+- The route table after the template lines (2026-10-04, the D2a check).
+  Each route row of every route card counts its people after the fixed
+  template lines. The lstatus card is included. Each line that cleared
+  people after a route gets a row of its own after the row of the people
+  outside the universe, with the reason: "template line: lstatus is not
+  3", "template line: age < minlaborage", "template line: wage_no_compen
+  is blank", or on the lstatus card "labor-age rule: age < minlaborage or
+  blank". The route rows of each code add up to the NUMBERS row of that
+  code, and the rows inside the universe add up to the people asked. A
+  line that clears nobody has no row. Owner, 2026-09-29: "I want to see
+  that route result and people table".
 - The classification (2026-10-04, addition C): a "several questions"
   variable has the WHAT line "built from 3 questions (E1, E2, E3)". A copy
   or a recode of it has the WHAT flag "the find named 3 questions (E1, E2,
@@ -380,7 +394,8 @@ pattern sends that variable to the SUR fill batch instead.
   rule 3.
 - Built on the branch d2a (hash: pending): the rule line and the template
   lines of potential_lf, underemployment and nlfreason (rule 3), the hsize
-  card with the households by size (rules 3 and 4).
+  card with the households by size (rules 3 and 4), and the route table
+  after the template lines on every route card (rule 3).
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 

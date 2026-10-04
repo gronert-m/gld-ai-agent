@@ -261,6 +261,14 @@ _HOUSEHOLD_LIST_POINTER = "household_heads"
 _ROUTE_COUNTS = "route_counts"
 _ROUTE_ROWS = ("unresolved_route_rows", "no_true_route_rows")
 _ROUTE_MISSES = "route_misses"
+# CHANGED (2026-10-04, the route table after the template lines): the
+# people that each fixed template line cleared after a route, on a route
+# result (proposal_executor._template_cleared). A result has the key only
+# when a line cleared people, and its route counts are then counted after
+# the lines. The arity of each kind of rule of template_adapter.fixed_rules.
+_TEMPLATE_CLEARED = "template_cleared"
+_RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1}
+_RULE_INPUT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
 # CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
 # and ed_mod_age (proposal_executor.data_minimum).
 _DATA_MINIMUM = "data_minimum"
@@ -966,6 +974,35 @@ def _scalar_value(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool))
 
 
+def _template_cleared_rows(value: Any) -> int:
+    """The sum of the template line counts of a route result. Each count
+    names one rule of template_adapter.fixed_rules and its rows (1 or
+    more), and a rule shows once.
+
+    Added (2026-10-04, the route table after the template lines)."""
+    problem = ProposalReviewError(
+        "result.json does not contain valid template line counts")
+    if not isinstance(value, list) or not value:
+        raise problem
+    total = 0
+    seen: list[list] = []
+    for item in value:
+        if not isinstance(item, Mapping) or set(item) != {"rule", "rows"}:
+            raise problem
+        rule, rows = item["rule"], item["rows"]
+        if not isinstance(rule, list) or not rule \
+                or _RULE_ARITY.get(rule[0]) != len(rule) or rule in seen \
+                or not (len(rule) < 2 or (isinstance(rule[1], str)
+                                          and _RULE_INPUT.fullmatch(rule[1]))) \
+                or not (len(rule) < 3 or (isinstance(rule[2], int)
+                                          and not isinstance(rule[2], bool))) \
+                or not _summary_count(rows) or rows < 1:
+            raise problem
+        seen.append(rule)
+        total += rows
+    return total
+
+
 def _check_route_diagnostics(diagnostics: Mapping[str, Any],
                              proposal: Mapping[str, Any], *,
                              required: bool = False) -> None:
@@ -976,18 +1013,26 @@ def _check_route_diagnostics(diagnostics: Mapping[str, Any],
 
     Added (2026-10-04, routes for every category variable). A result of
     another proposal has none of these keys. ``required``: a route result
-    must have them (persist_checked_attempt)."""
+    must have them (persist_checked_attempt).
+
+    CHANGED (2026-10-04, the route table after the template lines): a route
+    result can also hold the counts of the template lines
+    (_template_cleared_rows). No other result holds them."""
     keys = {_ROUTE_COUNTS, *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS, _ROUTE_MISSES}
     held = keys & set(diagnostics)
     problem = ProposalReviewError("result.json does not contain valid route counts")
     if not route_card(proposal):
-        if held:
+        if held or _TEMPLATE_CLEARED in diagnostics:
             raise problem
         return
     if not held and not required:
+        if _TEMPLATE_CLEARED in diagnostics:
+            raise problem
         return
     if held != keys:
         raise problem
+    if _TEMPLATE_CLEARED in diagnostics:
+        _template_cleared_rows(diagnostics[_TEMPLATE_CLEARED])
     routes = proposal["construction"].get("routes") or []
     counts = diagnostics[_ROUTE_COUNTS]
     if not isinstance(counts, list) or len(counts) != len(routes):
@@ -1236,7 +1281,7 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _HOUSEHOLD_HEAD, _HEAD_BEFORE, _ROUTE_COUNTS,
                                    *_ROUTE_ROWS, *_ROUTE_STATE_COUNTS,
                                    _ROUTE_MISSES, _DATA_MINIMUM, CLASSIFICATION,
-                                   _CHAIN_STEPS, _CROSSWALK} \
+                                   _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1313,7 +1358,10 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     expected_diagnostics = {
         "route_counts", "labor_age_gate", *_DIAGNOSTIC_COUNTS
     }
-    optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY}
+    # CHANGED (2026-10-04, the route table after the template lines): a
+    # route result can hold the people that the labor-age rule cleared
+    # after a route.
+    optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED}
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
@@ -1324,7 +1372,8 @@ def _read_result(root: Path) -> dict[str, Any] | None:
             "result.json contains invalid aggregate execution diagnostics"
         )
     for name in (*_DIAGNOSTIC_COUNTS,
-                 *(item for item in optional if item in diagnostics)):
+                 *(item for item in optional
+                   if item in diagnostics and item != _TEMPLATE_CLEARED)):
         count = diagnostics.get(name)
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise ProposalReviewError(
@@ -1367,6 +1416,14 @@ def _read_result(root: Path) -> dict[str, Any] | None:
         raise ProposalReviewError(
             "result.json contains an invalid labor-age diagnostic"
         )
+    # The people that the rule cleared after a route are all the people
+    # that the rule cleared, because a route gives each value.
+    if _TEMPLATE_CLEARED in diagnostics and (
+            not routes or age_gate["status"] != "applied"
+            or _template_cleared_rows(diagnostics[_TEMPLATE_CLEARED])
+            != age_gate["rows_set_missing"]):
+        raise ProposalReviewError(
+            "result.json does not contain valid template line counts")
     return result
 
 
@@ -1728,6 +1785,10 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         rows_set_missing = 0
     if status == "pending_dependencies":
         rows_set_missing = 0
+    # CHANGED (2026-10-04, the route table after the template lines): the
+    # people that the labor-age rule cleared after a route, when there are
+    # some. The route counts above are then counted after the rule.
+    cleared = display.get(_TEMPLATE_CLEARED)
     return {
         "route_counts": routes,
         "labor_age_gate": {
@@ -1736,6 +1797,8 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         },
         **counts,
         **after_rule,
+        **({_TEMPLATE_CLEARED: copy.deepcopy(list(cleared))}
+           if isinstance(cleared, list) and cleared else {}),
     }
 
 
@@ -1784,6 +1847,9 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
         for name in (*_ROUTE_ROWS, *_ROUTE_STATE_COUNTS):
             counts[name] = display.get(name)
         counts[_ROUTE_MISSES] = copy.deepcopy(display.get(_ROUTE_MISSES))
+        # CHANGED (2026-10-04, the route table after the template lines).
+        if display.get(_TEMPLATE_CLEARED):
+            counts[_TEMPLATE_CLEARED] = copy.deepcopy(display[_TEMPLATE_CLEARED])
     # CHANGED (2026-10-04, the minimum ages): the youngest approved age with
     # an answer in the named column (minlaborage, ed_mod_age).
     if isinstance(display.get(_DATA_MINIMUM), Mapping):
@@ -3604,7 +3670,33 @@ def _outside_words(proposal: Mapping[str, Any]) -> str | None:
     return f"not ({_unwrapped(text)})"
 
 
-LABOR_AGE_ROW = "set to missing by the labor-age rule"
+# CHANGED (2026-10-04, join of the lstatus fix and the route table after
+# the template lines): the row of the people that the labor-age rule set
+# to missing. The lstatus fix named it "set to missing by the labor-age
+# rule", and the route table after the template lines named it
+# "labor-age rule: age < minlaborage or blank". The card shows one row,
+# with the words of the template lines and of the NUMBERS fact.
+LABOR_AGE_ROW = "labor-age rule: age < minlaborage or blank"
+
+
+def _template_words(rule: Any) -> str:
+    """Why one fixed template line cleared the people of its route-table
+    row, for example "template line: lstatus is not 3".
+
+    Added (2026-10-04, the route table after the template lines). The words
+    follow the template lines of LOGIC (fixed_rule_lines), and the
+    labor-age rule of lstatus keeps its name."""
+    kind = rule[0] if isinstance(rule, list) and rule else None
+    if kind == "ne" and len(rule) == 3:
+        return (f"template line: {_terminal_text(rule[1]).strip()} is not "
+                f"{_scalar_text(rule[2])}")
+    if kind == "missing" and len(rule) == 2:
+        return f"template line: {_terminal_text(rule[1]).strip()} is blank"
+    if kind == "labor_age_known":
+        return "template line: age < minlaborage"
+    if kind == "labor_age":
+        return LABOR_AGE_ROW
+    return "template line"
 
 
 def _route_table(proposal: Mapping[str, Any],
@@ -3617,7 +3709,13 @@ def _route_table(proposal: Mapping[str, Any],
 
     CHANGED (2026-10-04, routes for every category variable): ``describe``
     gives the words of a route (route, value) on the route card of another
-    variable. None keeps the lstatus words."""
+    variable. None keeps the lstatus words.
+
+    CHANGED (2026-10-04, the route table after the template lines): a
+    result with template line counts counts each route after the lines,
+    and each line that cleared people gets a row after the people outside
+    the universe, with the reason (_template_words). The rows of each code
+    then add up to its NUMBERS row."""
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
     routes = routes if isinstance(routes, list) else []
@@ -3639,16 +3737,25 @@ def _route_table(proposal: Mapping[str, Any],
     if words is not None or outside:
         universe = len(rows)
         rows.append(("-", words, outside))
-    rows.append(("-", "no route fits", _count(diagnostics.get("no_true_route_rows"))))
+    template_rows = [item for item in diagnostics.get(_TEMPLATE_CLEARED) or []
+                     if isinstance(item, Mapping)]
+    for item in template_rows:
+        rows.append(("-", _template_words(item.get("rule")),
+                     _count(item.get("rows"))))
     # CHANGED (2026-10-04, lstatus fix A3, F20): a result whose route counts
     # leave out the rows of the labor-age rule (_AFTER_RULE) shows those rows
     # in their own row, above zero. The rows then add up to the total.
+    # CHANGED (2026-10-04, join): a result with template line counts has
+    # that row already (_template_words), so this row comes only from a
+    # result with the marker and no template line counts, at the same place.
     gate = diagnostics.get("labor_age_gate")
     cleared = (_count(gate.get("rows_set_missing"))
-               if diagnostics.get(_AFTER_RULE) is True and isinstance(gate, Mapping)
-               and gate.get("status") == "applied" else 0)
+               if not template_rows and diagnostics.get(_AFTER_RULE) is True
+               and isinstance(gate, Mapping) and gate.get("status") == "applied"
+               else 0)
     if cleared:
         rows.append(("-", LABOR_AGE_ROW, cleared))
+    rows.append(("-", "no route fits", _count(diagnostics.get("no_true_route_rows"))))
     undecided = _count(diagnostics.get("unresolved_route_rows"))
     if undecided:
         rows.append(("-", "could not be decided", undecided))

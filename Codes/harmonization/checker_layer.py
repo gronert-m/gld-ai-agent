@@ -632,7 +632,8 @@ def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
 
 def apply_fixed_rules(variable: str, values: Sequence[Any],
                       rules: Sequence[Sequence[Any]],
-                      columns: Mapping[str, Sequence[Any]]) -> tuple:
+                      columns: Mapping[str, Sequence[Any]], *,
+                      cleared_rows: list | None = None) -> tuple:
     """Apply the fixed template lines of one variable to its values.
 
     Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
@@ -645,6 +646,12 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
     only when each of its input columns is in ``columns``; else it is
     pending. The return value is (values, cleared rows, pending rules). A
     cleared row had a value and is missing now.
+
+    CHANGED (2026-10-04, the route table after the template lines): when
+    ``cleared_rows`` is a list, each rule that applies adds one pair (rule,
+    rows) to it, in template order. The rows are the rows that the rule
+    cleared. The executor counts the routes after the template lines with
+    it. The values are the same with or without it.
     """
     result = list(values)
     cleared = 0
@@ -656,12 +663,16 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
             continue
         if any(len(columns[name]) != len(result) for name in inputs):
             raise ValueError(f'A fixed rule input of {variable} has another row count.')
+        rows = []
         for row, value in enumerate(result):
             if stata_missing(value):
                 continue
             if _fixed_rule_clears(rule, columns, row):
                 result[row] = None
                 cleared += 1
+                rows.append(row)
+        if cleared_rows is not None:
+            cleared_rows.append((tuple(rule), rows))
     return result, cleared, tuple(pending)
 
 

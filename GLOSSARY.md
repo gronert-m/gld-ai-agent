@@ -912,7 +912,12 @@ of the route show it. Without it, they show the GLD label of the route's value.
 the review card. It has one row for each route: the route number, the route
 label and the count of people. Then it has a row for the people outside the
 universe, a row for the people that no route fits, and a row for the people
-for whom a route could not be decided, only when there are some.
+for whom a route could not be decided, only when there are some. From
+2026-10-04 every route card has it, and each route counts its people after
+the **fixed template lines**. Each line that cleared people after a route
+gets a row with the reason, for example "template line: lstatus is not 3",
+after the row of the people outside the universe. The route rows of each
+code then add up to the NUMBERS row of that code.
 
 **Category variable.** A GLD variable with a closed list of codes and
 labels in its contract that a fill can recode. There are 17: urban, male,

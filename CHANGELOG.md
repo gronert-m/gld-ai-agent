@@ -17,6 +17,43 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-10-04: the route table counts after the template lines (hash: pending)
+
+What changed: each route row of the route table now counts its people
+after the **fixed template lines**. This holds on every route card, the
+lstatus card included. Each template line that cleared people after a
+route gets a row of its own, with the reason. The route rows of each code
+now add up to the NUMBERS row of that code, and the rows inside the
+universe add up to the people asked.
+
+Why: the check of build D2a found that the two tables disagreed when the
+template lines cleared people after a route. On its invented rows, route 1
+showed 3 people, but NUMBERS showed "1 Yes 2". The template lines had
+cleared an employed person and a person below the labor age. They counted
+under "No status", and no row named them. Your card wish of 2026-09-29: "I
+want to see that route result and people table".
+
+What you will see: the route table of potential_lf on the same invented
+rows (they are invented, not a measurement) is now:
+
+    route  result                            people
+    1      searched, not available                1
+    2      available, did not search              1
+    3      searched and available                 0
+    4      neither                                1
+    -      template line: age < minlaborage       1
+    -      template line: lstatus is not 3        3
+    -      no route fits                          1
+
+NUMBERS shows "0 No 1", "1 Yes 2" and "No status 5", and the rows agree.
+The lstatus card names its line "labor-age rule: age < minlaborage or
+blank". A card whose template lines clear nobody does not change. A result
+that was saved before this change keeps its old table. No value, Stata
+block, payload or contract changes, so no agent rebuilds and nothing is
+billable.
+
+---
+
 ## 2026-10-04: nlfreason, potential_lf, underemployment and hsize get cards (hash: pending)
 
 What changed: the four variables of the waiting list now run. hsize is in
